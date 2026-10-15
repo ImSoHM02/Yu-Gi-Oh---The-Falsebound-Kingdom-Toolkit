@@ -564,11 +564,11 @@ static std::shared_ptr<Loaded> load_disc(const std::string& path, bool verify, J
     }
     d.mv = mv_disc_open(path.c_str(), verify ? 1 : 0, err, sizeof(err));
     if (d.mv == nullptr) {
-        ld->error = err[0] != ' ' ? err : "cannot open the disc image";
+        ld->error = err[0] != '\0' ? err : "cannot open the disc image";
         free_disc(d);
         return ld;
     }
-    if (err[0] != ' ') {
+    if (err[0] != '\0') {
         ld->warning = err;
     }
     if (d.iso == nullptr) {
@@ -1397,15 +1397,22 @@ bool App::Impl::run_test_action(const std::string& action)
         return true;
     }
     if (verb == "expect" || verb == "expectnot") {
+        /* expect: a log line since the cursor contains `arg`; the cursor moves past it (consecutive expects match in order).
+         * expectnot: no line since the cursor contains it; the cursor moves to the end. */
         bool found = false;
+        size_t at = test_log.size();
 
         for (size_t i = expect_cursor; i < test_log.size(); i++) {
+            if (test_log[i].rfind("[test-ui] ", 0) == 0) {
+                continue; /* the runner's own lines (this action's echo among them) */
+            }
             if (test_log[i].find(arg) != std::string::npos) {
                 found = true;
+                at = i + 1;
                 break;
             }
         }
-        expect_cursor = test_log.size();
+        expect_cursor = verb == "expect" && found ? at : test_log.size();
         if (found != (verb == "expect")) {
             test_fail(verb + " \"" + arg + "\"");
         } else {

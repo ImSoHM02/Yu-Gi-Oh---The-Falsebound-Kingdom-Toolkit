@@ -338,10 +338,16 @@ private:
     void free_tpl_view();
     ImTextureID tpl_texture(int i);
     bool passes_filter(const MvEntry& e) const;
+    Context* ctx_ = nullptr; /* for set_msg (the app outlives the tabs) */
     void set_msg(const std::string& text)
     {
         export_msg = text;
-        std::printf("[export] %s\n", text.c_str());
+        if (ctx_ != nullptr) {
+            bool bad = text.find("refused") != std::string::npos || text.find("failed") != std::string::npos;
+            ctx_->log(bad ? Level::Error : Level::Info, "[export] %s", text.c_str());
+        } else {
+            std::printf("[export] %s\n", text.c_str());
+        }
     }
     void browse(Context& ctx);
     void request_action(Context& ctx, int act);
@@ -426,6 +432,7 @@ void ViewerTab::on_disc_opened(Context& ctx)
     Options& o = options();
     const MvCatalog* cat = ctx.disc().cat;
 
+    ctx_ = &ctx;
     pane.start_yaw = o.shot_yaw;
     pane.start_pitch = o.shot_pitch;
     if (first_open) {
