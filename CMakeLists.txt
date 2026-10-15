@@ -1,9 +1,31 @@
-# fk_modelview (model viewer, extractor and importer) and fk_isotool (disc patcher) for Yu-Gi-Oh! The Falsebound Kingdom
-# (README.md, IMPORT.md). Separate programs in their own repository; for now they build inside the PC port's CMake project
-# (port/CMakeLists.txt adds this directory when it exists). fk_modelview reads the disc itself (nod), converts model archives with
-# the port's converter (port_dat), draws them with the game's own HSD library (decomp_game, only the HSD objects the linker needs)
-# through Aurora, exports glTF and PNG, and imports glTF onto a donor's skeleton (the archive writer). fk_isotool is plain C.
+# The Falsebound Kingdom Toolkit (fk_toolkit: model viewer and extractor, model importer, disc patcher, and the tabs that join later) and
+# fk_isotool (the Patch tab's command-line twin) for Yu-Gi-Oh! The Falsebound Kingdom (README.md, IMPORT.md). Separate programs in their
+# own repository; for now they build inside the PC port's CMake project (port/CMakeLists.txt adds this directory when it exists).
+# fk_toolkit reads the disc itself (nod), converts model archives with the port's converter (port_dat), draws them with the game's own HSD
+# library (decomp_game, only the HSD objects the linker needs) through Aurora, exports glTF and PNG, imports glTF onto a donor's skeleton
+# (the archive writer) and patches disc images with fk_iso (plain C, shared with fk_isotool).
 get_filename_component(MV_PORT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+
+# fk_iso: the disc patcher library (isotool/fk_iso.h), plain C, no Aurora.
+add_library(fk_iso STATIC isotool/fk_iso.c)
+target_include_directories(fk_iso PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+set_target_properties(fk_iso PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# fk_isotool: the command-line twin of the Patch tab.
+add_executable(fk_isotool isotool/fk_isotool.c)
+target_link_libraries(fk_isotool PRIVATE fk_iso)
+set_target_properties(fk_isotool PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+# ---- fk_script: mission script disassembler / assembler / validator (script/, SCRIPTS.md). Plain C, no Aurora. ----
+# fks_core is the engine (the Scripts tab, script/scripts_tab.cpp, links it); fk_script is the command line tool on top of it.
+add_library(fks_core STATIC
+  script/fks_util.c script/fks_ops.c script/fks_disc.c script/fks_dis.c script/fks_asm.c script/fks_check.c)
+target_include_directories(fks_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/script")
+set_target_properties(fks_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_executable(fk_script script/fk_script.c)
+target_link_libraries(fk_script PRIVATE fks_core)
+set_target_properties(fk_script PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+# ---- end fk_script ----
 
 if (AURORA_LIBS)
   add_library(mv_core STATIC
@@ -14,27 +36,22 @@ if (AURORA_LIBS)
   # zlib: the PNG reader of the importer (mv_texenc.c)
   target_link_libraries(mv_core PUBLIC decomp_env port_dat ${AURORA_LIBS} ZLIB::ZLIB)
   target_include_directories(mv_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-  add_executable(fk_modelview WIN32 mv_main.cpp "${MV_PORT_DIR}/src/win_console.c" "${MV_PORT_DIR}/src/port_screenshot.c")
-  set_target_properties(fk_modelview PROPERTIES CXX_STANDARD 20 CXX_EXTENSIONS OFF
+
+  # The tabs: tk_tab_*.cpp here, and any <folder>/*_tab.cpp directly under this directory (tk_tab.h "Adding a tab"). A folder may bring
+  # more sources or libraries with a tk_tab.cmake file, included below with the target fk_toolkit defined.
+  file(GLOB TK_TABS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tk_tab_*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/*/*_tab.cpp")
+  file(GLOB TK_TAB_CMAKE CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*/tk_tab.cmake")
+  add_executable(fk_toolkit WIN32 tk_main.cpp tk_app.cpp tk_modelpane.cpp ${TK_TABS}
+    "${MV_PORT_DIR}/src/win_console.c" "${MV_PORT_DIR}/src/port_screenshot.c")
+  set_target_properties(fk_toolkit PROPERTIES CXX_STANDARD 20 CXX_EXTENSIONS OFF
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
-  target_include_directories(fk_modelview PRIVATE "${MV_PORT_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}" ${AURORA_INCLUDE})
-  target_link_libraries(fk_modelview PRIVATE mv_core decomp_game ${AURORA_LIBS})
+  target_include_directories(fk_toolkit PRIVATE "${MV_PORT_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}" ${AURORA_INCLUDE})
+  target_link_libraries(fk_toolkit PRIVATE mv_core fk_iso decomp_game ${AURORA_LIBS})
   if (MSVC)
-    target_link_options(fk_modelview PRIVATE /errorlimit:0)
+    target_link_options(fk_toolkit PRIVATE /errorlimit:0)
   endif ()
-  aurora_copy_runtime_dlls(fk_modelview)
+  foreach (tk_cmake IN LISTS TK_TAB_CMAKE)
+    include("${tk_cmake}")
+  endforeach ()
+  aurora_copy_runtime_dlls(fk_toolkit)
 endif ()
-
-# fk_isotool: the disc patcher (IMPORT.md), plain C, no Aurora.
-add_executable(fk_isotool isotool/fk_isotool.c)
-set_target_properties(fk_isotool PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
-
-# ---- fk_script: mission script disassembler / assembler / validator (script/, SCRIPTS.md). Plain C, no Aurora. ----
-# fks_core is the engine (the toolkit's Scripts tab links it); fk_script is the command line tool on top of it.
-add_library(fks_core STATIC
-  script/fks_util.c script/fks_ops.c script/fks_disc.c script/fks_dis.c script/fks_asm.c script/fks_check.c)
-target_include_directories(fks_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/script")
-add_executable(fk_script script/fk_script.c)
-target_link_libraries(fk_script PRIVATE fks_core)
-set_target_properties(fk_script PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
-# ---- end fk_script ----
