@@ -12,7 +12,7 @@ namespace tk {
 
 struct Options {
     std::string disc, out_dir, user_dir, screenshot, shot_dir, select, shot_ids, export_all, export_textures_dir, dump_text;
-    int win_x = -1, win_y = -1, win_w = 1280, win_h = 760;
+    int win_x = -1, win_y = -1, win_w = 1280, win_h = 720;
     bool list = false, verify = true, anim = true, shot_ui = false, shot_grid = true, follow = false;
     int fps = 30;
     float shot_yaw = 0.55f, shot_pitch = 0.18f;
