@@ -1,0 +1,41 @@
+/*
+ * The Falsebound Kingdom Toolkit: command-line options (every option of the former fk_modelview keeps working; README.md lists
+ * them). Parsed once in tk_main.cpp; tabs read them through tk::options().
+ */
+#ifndef TK_OPTIONS_H
+#define TK_OPTIONS_H
+
+#include <string>
+#include <vector>
+
+namespace tk {
+
+struct Options {
+    std::string disc, out_dir, user_dir, screenshot, shot_dir, select, shot_ids, export_all, export_textures_dir, dump_text;
+    int win_x = -1, win_y = -1, win_w = 1280, win_h = 760;
+    bool list = false, verify = true, anim = true, shot_ui = false, shot_grid = true, follow = false;
+    int fps = 30;
+    float shot_yaw = 0.55f, shot_pitch = 0.18f;
+    int shot_set = -1;
+    float shot_frame = 0;
+    std::string export_ids, info_ids, export_groups;
+    std::string test_ui;                      /* --test-ui a,b,c (README.md "Test hooks") */
+    std::string test_ui_file;                 /* --test-ui-file <file>: one action per line */
+    std::string roundtrip, roundtrip_groups;  /* archive writer round trip (mv_arctest.c) */
+    std::string arcdump;                      /* --arcdump */
+    std::string import_gltf, import_donor, import_out; /* --import (IMPORT.md) */
+    std::vector<std::string> overrides;       /* --override id=file.dat */
+    int tex_format = -1;
+    bool keep_matanim = false;
+    bool no_reopen = false;                   /* --no-reopen: do not reopen the last ISO at start */
+};
+
+Options& options();
+
+/* "monster:<id>" (0x.. or decimal), "<group index>:<id>" or a plain monster id -> catalogue index, or -1. */
+int find_entry(const struct MvCatalog* c, const std::string& sel);
+std::vector<int> parse_ids(const std::string& list);
+
+} // namespace tk
+
+#endif
