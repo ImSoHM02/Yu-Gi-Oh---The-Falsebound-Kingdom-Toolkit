@@ -460,6 +460,18 @@ int fks_disassemble(const uint8_t* lsc, size_t size, const char* name, const Fks
 
         char own[8], fa[8], fb[8];
 
+        if (names != NULL && n[0] != 0xFF && (n[8] != 0xFF || n[9] != 0xFF || n[10] != 0xFF)) {
+            int q;
+
+            fks_buf_printf(out, "; base %d shop:", i);
+            for (q = 0; q < 3; q++) {
+                if (n[8 + q] != 0xFF && fks_skill_name(names, n[8 + q]) != NULL) {
+                    fks_buf_printf(out, "%s %s", q ? "," : "", fks_skill_name(names, n[8 + q]));
+                }
+            }
+            fks_buf_putc(out, '\n');
+        }
+
         if (owner_name(n[0]) != NULL) {
             snprintf(own, sizeof(own), "%s", owner_name(n[0]));
         } else {
@@ -491,6 +503,18 @@ int fks_disassemble(const uint8_t* lsc, size_t size, const char* name, const Fks
     {
         FksBuf b = { 0 };
 
+        if (names != NULL) {
+            int q;
+
+            for (q = 0; q < 3; q++) {
+                int sk = lsc[FKS_OFF_REWARD_SKILLS + q];
+
+                if (sk != 0xFF && fks_skill_name(names, sk) != NULL) {
+                    fks_buf_printf(out, "%s %s", q == 0 ? "; reward skill cards:" : ",", fks_skill_name(names, sk));
+                }
+            }
+            fks_buf_putc(out, '\n');
+        }
         fks_buf_puts(&b, ".reward skills=");
         for (i = 0; i < 3; i++) {
             uint8_t s = lsc[FKS_OFF_REWARD_SKILLS + i];
