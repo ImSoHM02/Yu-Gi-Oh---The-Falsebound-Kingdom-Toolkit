@@ -7,6 +7,8 @@
  *   fk_script check     <file.lsc|file.txt> [--iso <iso>] [--strict]
  *   fk_script roundtrip <iso> [--script y01]
  *   fk_script ops       [--markdown]
+ *   fk_script hexdump   <iso|file.lsc|file.txt> [--script y01] [--annotate] [--iso-offsets] [--iso <iso>] [-o <file.txt>]
+ *   fk_script bytediff  <original> <new> [--script y01] [--iso <iso>] [-o <file.txt>]
  *
  * An edited script goes into a patched disc copy (or an .fkp patch) with fk_isotool or the Patch tab of fk_toolkit:
  *   fk_isotool patch --disc <iso> --out <new.iso> --file y01.lsc=<built file>
@@ -91,7 +93,7 @@ typedef struct Opts {
     const char* script;
     const char* out;
     unsigned dis_flags;
-    int strict, no_check, markdown;
+    int strict, no_check, markdown, annotate, iso_offsets;
 } Opts;
 
 static int parse_opts(int argc, char** argv, int first, Opts* o, const char** positional, int max_pos)
@@ -110,6 +112,8 @@ static int parse_opts(int argc, char** argv, int first, Opts* o, const char** po
         else if (strcmp(a, "--strict") == 0) o->strict = 1;
         else if (strcmp(a, "--no-check") == 0) o->no_check = 1;
         else if (strcmp(a, "--markdown") == 0) o->markdown = 1;
+        else if (strcmp(a, "--annotate") == 0) o->annotate = 1;
+        else if (strcmp(a, "--iso-offsets") == 0) o->iso_offsets = 1;
         else if (a[0] == '-' && a[1] != '\0') {
             fprintf(stderr, "unknown option %s\n", a);
             return 0;
@@ -528,6 +532,207 @@ static int cmd_roundtrip(int argc, char** argv)
     return same == total ? 0 : 1;
 }
 
+/* ---- hexdump and bytediff --------------------------------------------------------------------------------------------------- */
+
+/* The file name part of a path. */
+static const char* base_name(const char* p)
+{
+    const char* s = p;
+
+    for (; *p; p++) {
+        if (*p == '/' || *p == '\\') {
+            s = p + 1;
+        }
+    }
+    return s;
+}
+
+typedef struct Loaded {
+    uint8_t img[FKS_LSC_SIZE];
+    char name[64];       /* the disc's spelling when known ("y01.lsc"), else the file name */
+    long long iso_base;  /* where the disc's file of that name starts in the image, -1 when unknown */
+} Loaded;
+
+/* A script from a disc image (with --script), a built .lsc file or a text file (assembled). `disc` (may be NULL) gives the names and
+ * the ISO offset. Returns 0 with a message on failure. */
+static int load_script_arg(const char* path, const char* script, FksDisc* disc, const FksNames* names, Loaded* out)
+{
+    size_t sz = 0;
+    uint8_t* data;
+    char list[64][16];
+    int n;
+    const char* nm;
+
+    memset(out, 0, sizeof(*out));
+    out->iso_base = -1;
+    if (is_iso(path)) {
+        char err[256];
+        FksDisc* d = fks_disc_open(path, 1, err, sizeof(err));
+
+        if (d == NULL) {
+            fprintf(stderr, "%s\n", err);
+            return 0;
+        }
+        n = fks_disc_scripts(d, list, 64);
+        if (script == NULL || (nm = find_script(list, n, script)) == NULL) {
+            fprintf(stderr, script == NULL ? "%s: a disc image needs --script <name> (see `fk_script list`)\n" : "no script %s on the disc\n",
+                    script == NULL ? path : script);
+            fks_disc_close(d);
+            return 0;
+        }
+        data = fks_disc_read_file(d, nm, &sz);
+        snprintf(out->name, sizeof(out->name), "%s", nm);
+        out->iso_base = fks_disc_file_offset(d, nm);
+        fks_disc_close(d);
+        if (data == NULL || sz != FKS_LSC_SIZE) {
+            fprintf(stderr, "cannot read %s\n", nm);
+            free(data);
+            return 0;
+        }
+        memcpy(out->img, data, FKS_LSC_SIZE);
+        free(data);
+        return 1;
+    }
+    data = read_file(path, &sz);
+    if (data == NULL) {
+        fprintf(stderr, "cannot read %s\n", path);
+        return 0;
+    }
+    if (sz == FKS_LSC_SIZE) {
+        memcpy(out->img, data, FKS_LSC_SIZE);
+    } else {
+        FksDiag dg = { 0 };
+        int ok = fks_assemble((const char*)data, sz, names, out->img, NULL, &dg);
+
+        if (!ok || dg.errors > 0) {
+            report(&dg, path, 2);
+            fprintf(stderr, "%s: not a %u-byte script and its text does not assemble\n", path, FKS_LSC_SIZE);
+            fks_diag_free(&dg);
+            free(data);
+            return 0;
+        }
+        fks_diag_free(&dg);
+    }
+    free(data);
+    /* the name: --script, else the file name (a text file "y01.txt" stands for y01.lsc) */
+    snprintf(out->name, sizeof(out->name), "%s", script != NULL ? script : base_name(path));
+    {
+        size_t l = strlen(out->name);
+
+        if (l > 4 && out->name[l - 4] == '.') {
+            out->name[l - 4] = '\0';
+        }
+    }
+    if (disc != NULL) {
+        n = fks_disc_scripts(disc, list, 64);
+        nm = find_script(list, n, out->name);
+        if (nm != NULL) {
+            snprintf(out->name, sizeof(out->name), "%s", nm);
+            out->iso_base = fks_disc_file_offset(disc, nm);
+            return 1;
+        }
+    }
+    strncat(out->name, ".lsc", sizeof(out->name) - strlen(out->name) - 1);
+    return 1;
+}
+
+/* The disc for names and offsets: the --iso option, or the first argument when it is an image. */
+static FksDisc* open_names_disc(const char* iso, const char* first, FksNames** names)
+{
+    char err[256];
+    const char* p = iso != NULL ? iso : (first != NULL && is_iso(first) ? first : NULL);
+    FksDisc* d;
+
+    *names = NULL;
+    if (p == NULL) {
+        return NULL;
+    }
+    d = fks_disc_open(p, 1, err, sizeof(err));
+    if (d == NULL) {
+        fprintf(stderr, "%s\n", err);
+        return NULL;
+    }
+    *names = names_from_disc(d);
+    return d;
+}
+
+static int write_or_print(const char* out, const FksBuf* b)
+{
+    if (out != NULL) {
+        if (!write_file(out, b->p, b->n)) {
+            return 0;
+        }
+        fprintf(stderr, "written to %s\n", out);
+        return 1;
+    }
+    fwrite(b->p, 1, b->n, stdout);
+    return 1;
+}
+
+static int cmd_hexdump(int argc, char** argv)
+{
+    const char* pos[1] = { NULL };
+    Opts o;
+    FksNames* names = NULL;
+    FksDisc* disc;
+    Loaded* l = (Loaded*)malloc(sizeof(Loaded));
+    FksBuf b = { 0 };
+    int rc = 1;
+
+    if (!parse_opts(argc, argv, 2, &o, pos, 1) || pos[0] == NULL) {
+        fprintf(stderr, "usage: fk_script hexdump <iso|file.lsc|file.txt> [--script y01] [--annotate] [--iso-offsets] [--iso <iso>] [-o <file.txt>]\n");
+        free(l);
+        return 2;
+    }
+    disc = open_names_disc(o.iso, pos[0], &names);
+    if (load_script_arg(pos[0], o.script, disc, names, l)) {
+        if (o.iso_offsets && l->iso_base < 0) {
+            fprintf(stderr, "--iso-offsets needs the disc (--iso <iso>) and a script name it has (--script)\n");
+        } else {
+            fks_hexdump(l->img, FKS_LSC_SIZE, l->name, names, l->iso_base, (o.annotate ? FKS_HEX_ANNOTATE : 0u) | (o.iso_offsets ? FKS_HEX_ISO : 0u), &b);
+            rc = write_or_print(o.out, &b) ? 0 : 1;
+        }
+    }
+    fks_buf_free(&b);
+    fks_names_free(names);
+    fks_disc_close(disc);
+    free(l);
+    return rc;
+}
+
+static int cmd_bytediff(int argc, char** argv)
+{
+    const char* pos[2] = { NULL, NULL };
+    Opts o;
+    FksNames* names = NULL;
+    FksDisc* disc;
+    Loaded* a = (Loaded*)malloc(sizeof(Loaded));
+    Loaded* b = (Loaded*)malloc(sizeof(Loaded));
+    FksBuf t = { 0 };
+    FksByteDiff d;
+    int rc = 1;
+
+    if (!parse_opts(argc, argv, 2, &o, pos, 2) || pos[0] == NULL || pos[1] == NULL) {
+        fprintf(stderr, "usage: fk_script bytediff <original: iso|file.lsc|file.txt> <new: file.lsc|file.txt> [--script y01] [--iso <iso>] [-o <file.txt>]\n");
+        free(a);
+        free(b);
+        return 2;
+    }
+    disc = open_names_disc(o.iso, pos[0], &names);
+    if (load_script_arg(pos[0], o.script, disc, names, a) && load_script_arg(pos[1], o.script != NULL ? o.script : a->name, disc, names, b)) {
+        fks_bytediff(a->img, b->img, names, &d);
+        fks_bytediff_text(&d, a->name, a->iso_base, &t);
+        rc = write_or_print(o.out, &t) ? 0 : 1;
+        fks_bytediff_free(&d);
+    }
+    fks_buf_free(&t);
+    fks_names_free(names);
+    fks_disc_close(disc);
+    free(a);
+    free(b);
+    return rc;
+}
+
 static void ops_text(void)
 {
     int i, k;
@@ -599,6 +804,8 @@ int main(int argc, char** argv)
                 "  fk_script check     <file.lsc|file.txt> [--iso <iso>] [--strict]\n"
                 "  fk_script roundtrip <iso> [--script y01]\n"
                 "  fk_script ops       [--markdown]\n"
+                "  fk_script hexdump   <iso|file.lsc|file.txt> [--script y01] [--annotate] [--iso-offsets] [--iso <iso>] [-o <file.txt>]\n"
+                "  fk_script bytediff  <original: iso|file.lsc|file.txt> <new: file.lsc|file.txt> [--script y01] [--iso <iso>] [-o <file.txt>]\n"
                 "Put a built script into a patched disc copy with: fk_isotool patch --disc <iso> --out <new.iso> --file y01.lsc=<built file>\n");
         return 2;
     }
@@ -608,6 +815,8 @@ int main(int argc, char** argv)
     if (strcmp(argv[1], "check") == 0) return cmd_check(argc, argv);
     if (strcmp(argv[1], "roundtrip") == 0) return cmd_roundtrip(argc, argv);
     if (strcmp(argv[1], "ops") == 0) return cmd_ops(argc, argv);
+    if (strcmp(argv[1], "hexdump") == 0) return cmd_hexdump(argc, argv);
+    if (strcmp(argv[1], "bytediff") == 0) return cmd_bytediff(argc, argv);
     fprintf(stderr, "unknown command %s\n", argv[1]);
     return 2;
 }
