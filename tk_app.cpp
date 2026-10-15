@@ -354,6 +354,7 @@ struct App::Impl : public Context {
     size_t test_pos = 0;
     int test_wait = 20;
     int test_failures = 0;
+    int cancel_countdown = 0;
     size_t expect_cursor = 0;
     bool testing_ = false;
 
@@ -783,7 +784,7 @@ void App::Impl::poll_jobs()
             }
             owned->spec.done(*this, owned->ok, owned->cancel.load(), rep);
         }
-        if (!owned->ok && owned->cancel) {
+        if (!owned->ok && owned->cancel && !owned->spec.done) {
             log(Level::Warn, "%s: cancelled", owned->spec.title.c_str());
         }
     }
@@ -1386,6 +1387,10 @@ bool App::Impl::run_test_action(const std::string& action)
         }
         return true;
     }
+    if (verb == "cancelsoon") { /* the next action's jobs are cancelled after <frames> frames of running */
+        cancel_countdown = std::max(1, std::atoi(arg.c_str()));
+        return true;
+    }
     if (verb == "mark") {
         expect_cursor = test_log.size();
         return true;
@@ -1423,6 +1428,10 @@ void App::Impl::test_step()
     }
     if (!test_ready()) {
         test_wait = std::max(test_wait, 5);
+        if (cancel_countdown > 0 && !jobs.empty() && --cancel_countdown == 0) {
+            log(Level::Info, "[test-ui] cancelling the running jobs");
+            cancel_all_jobs();
+        }
         return;
     }
     if (test_wait > 0) {

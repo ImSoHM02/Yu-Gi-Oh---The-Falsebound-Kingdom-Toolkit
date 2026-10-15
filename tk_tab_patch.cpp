@@ -585,6 +585,7 @@ void PatchTab::draw_panel(Context& ctx)
     ImGui::SameLine();
     /* ---- right: pending list, outputs, report ---- */
     ImGui::BeginChild("##right", ImVec2(0, 0), ImGuiChildFlags_None);
+    ImGui::PushTextWrapPos(0.0f);
     FkJob& pj = ctx.pending();
     ImGui::SeparatorText("Pending replacements");
     if (pj.n == 0) {
@@ -711,6 +712,7 @@ void PatchTab::draw_panel(Context& ctx)
         }
     }
     ImGui::EndChild();
+    ImGui::PopTextWrapPos();
     ImGui::EndChild();
 }
 
