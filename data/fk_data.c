@@ -211,8 +211,12 @@ static int cmd_fields(int markdown)
         const FkdTable* t = fkd_table_at(ti);
 
         static const char* const idn[4] = { "", ".<id>", ".<id>.<id>", ".<id>.<id>.<id>" };
-        int nsec = t->section != NULL ? t->nsec : t->ndim;
+        int nsec = t->section != NULL ? t->nsec : t->ndim, rows = 0, r;
         char pre[64] = "";
+
+        for (r = 0; r < t->rows; r++) {
+            rows += fkd_row_exists(t, r);
+        }
 
         if (t->prefix != NULL) {
             /* "env.%d.light.%d." -> "env.<n>.light.<n>." */
@@ -233,14 +237,14 @@ static int cmd_fields(int markdown)
             if (t->readonly) {
                 printf("\n### `%s`: %s (read-only)\n\n%s Rows: %d at `0x%08X`; not written to or read from edits files.\n\n| Member | Column | Bytes | Range | "
                        "What it is |\n|---|---|---|---|---|\n",
-                       t->key, t->title, t->doc, t->rows, t->addr);
+                       t->key, t->title, t->doc, rows, t->addr);
             } else {
                 printf("\n### `%s`: %s\n\n%s Rows: %d at `0x%08X`; sections `[%s%s]`%s%s%s.\n\n| Member | Column | Bytes | Range | What it is |\n|---|---|---|---|---|\n",
-                       t->key, t->title, t->doc, t->rows, t->addr, t->section != NULL ? t->section : t->key, idn[nsec], pre[0] ? ", keys `" : "", pre,
+                       t->key, t->title, t->doc, rows, t->addr, t->section != NULL ? t->section : t->key, idn[nsec], pre[0] ? ", keys `" : "", pre,
                        pre[0] ? "<member>`" : "");
             }
         } else {
-            printf("%s (%s): %d rows at 0x%08X%s\n", t->key, t->title, t->rows, t->addr, t->readonly ? " (read-only)" : "");
+            printf("%s (%s): %d rows at 0x%08X%s\n", t->key, t->title, rows, t->addr, t->readonly ? " (read-only)" : "");
         }
         for (fi = 0; fi < t->nf; fi++) {
             const FkdField* f = &t->f[fi];

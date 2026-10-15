@@ -7,6 +7,12 @@
  *     marshals (MarshalDef, 10 x 57 at 0x80177F9E), skill cards (SkillDef, 14 x 61 at 0x801788BE), the experience table
  *     (u16 x 100 at 0x801781D8), the monster growth table (5 x 240 at 0x801782A0), the marshal growth table (3 x 10 at 0x80178750),
  *     the affinity bonuses (u16 x 3 x 11 x 5 at 0x8017876E) and thresholds (u8 x 5 at 0x801788B8);
+ *   - the scene tables: arenas (ArenaDef, 0x990 bytes x 20 at 0x8015B230: scenery placements, fog and lights of three times of
+ *     day, the battle camera) and stages (StageDef, 0x7A0 x 27 at 0x80167170: placements, fog, lights), shown as several views
+ *     (placements, fog, lights, camera) that share the export section [arena.<n>] / [stage.<n>];
+ *   - the missions (MissionDef, 0x8E bytes, arrays of 22, 21 and 10 at 0x80159118, 0x80159D4C, 0x8015A8F4) with their enemy
+ *     armies (UnitSetup x 8 each), the start units (UnitSetup x 3 x 10 at 0x8015B000), the debug duels (0x8015AE80) and, read-only,
+ *     the mission counts (u8 x 3 at 0x8015AFFC);
  *   - the text bank: 4,791 messages, a table of u32 start indexes at 0x800ECAA0 (in u16 units) into a blob of u16 glyph codes at
  *     0x800F157C (0x57940 bytes, 179,360 codes; the retail bank fills it exactly). A message is a run of codes; bit 15 marks its
  *     last code. Bit 14 would mark a reference node; the retail bank has none and this engine never writes one.

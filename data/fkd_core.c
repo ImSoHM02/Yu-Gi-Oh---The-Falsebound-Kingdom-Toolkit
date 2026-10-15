@@ -619,7 +619,7 @@ void fkd_row_name(const FkdDb* db, const FkdTable* t, int row, char* out, size_t
         snprintf(out, n, "%s, mission %d: stage %d", k_story_names[ids[0] % 3], ids[1], (int)fkd_get(db, t, row, &t->f[0], 0));
     } else if (strcmp(t->key, "enemy") == 0) {
         unit_name(db, fkd_get(db, t, row, &t->f[1], 0), u, sizeof(u));
-        snprintf(out, n, "%s %d, unit %d: %s", k_story_names[ids[0] % 3], ids[1], ids[2], u);
+        snprintf(out, n, "%s, mission %d, enemy unit %d: %s", k_story_names[ids[0] % 3], ids[1], ids[2], u);
     } else if (strcmp(t->key, "start_unit") == 0) {
         unit_name(db, fkd_get(db, t, row, &t->f[1], 0), u, sizeof(u));
         snprintf(out, n, "%s, unit %d: %s", k_story_names[ids[0] % 3], ids[1], u);
@@ -822,7 +822,15 @@ void fkd_enum_name(const FkdDb* db, int en, int32_t v, char* out, size_t n)
 
 void fkd_format_float(float v, char* out, size_t n)
 {
-    snprintf(out, n, "%.9g", (double)v);
+    int prec;
+
+    /* the shortest text that reads back as the same float (0.0001, not 9.99999975e-05) */
+    for (prec = 6; prec <= 9; prec++) {
+        snprintf(out, n, "%.*g", prec, (double)v);
+        if ((float)strtod(out, NULL) == v) {
+            break;
+        }
+    }
     if (strchr(out, '.') == NULL && strchr(out, 'e') == NULL && strchr(out, 'n') == NULL && strchr(out, 'i') == NULL) {
         size_t o = strlen(out);
 

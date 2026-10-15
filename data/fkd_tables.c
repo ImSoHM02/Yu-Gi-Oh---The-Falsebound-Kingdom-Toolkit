@@ -244,20 +244,23 @@ static const FkdField k_fog[] = {
 enum { LG_LIGHT, LG_POS, LG_DESC };
 static const char* const k_light_groups[] = { "Light", "Position and target", "Description", NULL };
 
+#define LDESC_DOC                                                                                                                     \
+    "The light's description, six 32-bit words whose meaning depends on the light's type (Flags, high nibble): type 3 (point) "     \
+    "ref_br, ref_dist, dist_func; type 5 (spot) cutoff, spot_func, ref_br, ref_dist, dist_func; types 4 and 6 (with attenuation) "      \
+    "a0, a1, a2, k0, k1, k2; other types do not read it. The grid shows each word as the row's type reads it (a float or an "          \
+    "integer); files keep the raw 32-bit word, and a float written there (1.5) sets the float. The game's tables declare the words "  \
+    "as plain 32-bit values because three description types overlap here."
 #define LDESC(i)                                                                                                                      \
     T_("desc." #i, "Desc " #i, 0x20 + 4 * (i), 4, 0, FKD_EN_NONE, LG_DESC, 0, 0,                                                      \
-       "Word " #i " of the light's description. What it is depends on the light's type (Flags, high nibble): type 3 (point) "          \
-       "ref_br, ref_dist, dist_func; type 5 (spot) cutoff, spot_func, ref_br, ref_dist, dist_func; types 4 and 6 (with attenuation) "    \
-       "a0, a1, a2, k0, k1, k2; other types do not read it. The grid shows the word as the row's type reads it (a float or an "          \
-       "integer); files keep the raw 32-bit word, and a float written there (1.5) sets the float.",                                   \
-       FKD_T_LDESC)
+       "Word " #i " of the light's description (see desc.0: its meaning depends on the light's type).", FKD_T_LDESC)
+#define LDESC0 T_("desc.0", "Desc 0", 0x20, 4, 0, FKD_EN_NONE, LG_DESC, 0, 0, LDESC_DOC, FKD_T_LDESC)
 
 #define LIGHT_FIELDS(fl_doc, pos_doc, int_doc)                                                                                       \
     HEX8("flags", "Flags", 0x00, LG_LIGHT, FKD_EN_LIGHT_FLAGS, fl_doc),                                                               \
         RGBA("color", "Colour", 0x01, LG_LIGHT, "Light colour, red green blue alpha."),                                                \
         F32("pos.0", "Pos X", 0x08, LG_POS, pos_doc), F32("pos.1", "Pos Y", 0x0C, LG_POS, "Position Y."),                             \
         F32("pos.2", "Pos Z", 0x10, LG_POS, "Position Z."), F32("interest.0", "Target X", 0x14, LG_POS, int_doc),                     \
-        F32("interest.1", "Target Y", 0x18, LG_POS, "Target Y."), F32("interest.2", "Target Z", 0x1C, LG_POS, "Target Z."), LDESC(0), \
+        F32("interest.1", "Target Y", 0x18, LG_POS, "Target Y."), F32("interest.2", "Target Z", 0x1C, LG_POS, "Target Z."), LDESC0,   \
         LDESC(1), LDESC(2), LDESC(3), LDESC(4), LDESC(5)
 
 static const FkdField k_arena_light[] = {
@@ -429,9 +432,9 @@ static const FkdTable k_tables[] = {
       "reachable in normal play.",
       V2(NULL, 0, NULL, 0xBE, 0x13, 0, "Missions", 0, NULL, NULL) },
     { "mission_count", "Mission counts", 0x8015AFFCu, 1, 3, { 0, 0, 0 }, 0, 0, k_mission_count, 1, k_one_group, -1,
-      "Read-only: how many missions each story has (22, 21, 10). The mission arrays have exactly that many records, one story's "
-      "right after the other's, and each story has that many mission scripts on the disc: a larger count would read the next "
-      "story's missions, a smaller one cuts the story short. Shown for reference.",
+      "How many missions each story has (22, 21, 10). Not editable: the mission arrays have exactly that many records, one story's "
+      "right after the other's, and each story has that many mission scripts on the disc, so a larger count would read the next "
+      "story's missions and a smaller one cuts the story short. Shown for reference.",
       V2(NULL, 0, NULL, 0, 0, 0, "Missions", 1, NULL, NULL) },
 };
 

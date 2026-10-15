@@ -1233,7 +1233,9 @@ void DataTab::draw_table(Context& ctx, const FkdTable* t)
         float w = f->width == 0 ? 260.0f : std::max(62.0f, ImGui::CalcTextSize(f->label).x + 16.0f);
 
         if (f->en != FKD_EN_NONE && f->width != 0) {
-            w = std::max(w, f->en == FKD_EN_TRAIT_KIND ? 230.0f : (f->en == FKD_EN_LIGHT_FLAGS || f->en == FKD_EN_PLACE_FLAGS ? 210.0f : 130.0f));
+            w = std::max(w, f->en == FKD_EN_TRAIT_KIND || f->en == FKD_EN_LIGHT_FLAGS || f->en == FKD_EN_PLACE_FLAGS
+                                ? 250.0f
+                                : (f->en == FKD_EN_UNIT_MASK || f->en == FKD_EN_PLACE_FLAGS_F || f->en == FKD_EN_MONSTER ? 200.0f : 130.0f));
         }
         if (f->width == 4) {
             w = std::max(w, f->type == FKD_T_RGBA ? 118.0f : (f->type == FKD_T_HEX ? 96.0f : 84.0f));
@@ -1512,8 +1514,17 @@ void DataTab::draw_table(Context& ctx, const FkdTable* t)
     if (edit_row >= 0 && !edit_err.empty()) {
         ImGui::TextColored(kError, "%s", edit_err.c_str());
     } else {
-        ImGui::TextDisabled("%zu of %d rows. Click a value to edit it (Enter keeps it, Up/Down/Tab move on, Esc cancels); right click: revert. Ctrl+F finds.",
-                            rows.size(), t->rows);
+        int all_rows = 0;
+
+        for (int r = 0; r < t->rows; r++) {
+            all_rows += fkd_row_exists(t, r);
+        }
+        if (t->readonly) {
+            ImGui::TextDisabled("%zu of %d rows. Read-only: shown for reference.", rows.size(), all_rows);
+        } else {
+            ImGui::TextDisabled("%zu of %d rows. Click a value to edit it (Enter keeps it, Up/Down/Tab move on, Esc cancels); right click: revert. Ctrl+F finds.%s",
+                                rows.size(), all_rows, composite_ids(t) ? " Filter by id: 3 or 3.1." : "");
+        }
     }
 }
 
