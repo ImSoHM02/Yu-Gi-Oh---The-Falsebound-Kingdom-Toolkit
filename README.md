@@ -148,9 +148,19 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
 * **Check** (below the editor): the text is assembled and checked after every change; the list shows errors, warnings and notes, and a click
   on a message selects its line. **Build** runs the check with unreachable code included. A script with errors cannot be saved as `.lsc` or
   added to the patch.
-* **Insert command...** lists every opcode by group with its meaning and a template of its arguments; **Find...** looks up message texts,
-  monsters, marshals and skill cards by text or id (a double click writes a message id into the `msg=` of the selected line); monsters,
-  marshals and skill cards can also be typed as their name in quotes.
+* **Insert command...** lists every opcode by group with its meaning and a template of its arguments; **Look up names...** looks up the
+  game's message texts, monsters, marshals and skill cards by text or id (a double click writes a message id into the `msg=` of the
+  selected line); monsters, marshals and skill cards can also be typed as their name in quotes.
+* **Find (Ctrl+F)** searches the open script in the view you are in. Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the
+  previous one, Esc closes the bar; the counter says "3 of 17" or "No matches", the search wraps at the end with a note, every match is
+  marked and the current one is selected and scrolled to. The query starts with the selected text of the line being edited, or with up
+  to 8 selected bytes (as hex). In the **text** the search covers the lines as shown, comments included, so `Blue-Eyes` finds the lines
+  that name it in their comments; **Match case** and **Whole word** are off by default, and the matches follow every edit. In the
+  **bytes**, **Text** searches the Decoded column, the meaning of every header field and argument (`Monster Reborn` finds `0x0099`,
+  reward card 1) and the ASCII column; **Hex** searches byte values as a hex editor does (`1B 11 11`, spaces optional, `??` for any
+  byte), across rows. In **Both** the search runs in the pane used last (or the one picked with "in: text / bytes"), and the usual sync
+  selects the other side. **All scripts** lists the matches in all 56 scripts; a click opens that script at the match. **Ctrl+G** (Go to)
+  takes a hex offset (with or without `0x`) in the offset mode shown, file or disc image, and refuses one outside the file.
 * **Save text... / Open text...** write and read the text of the current script; **Save .lsc...** writes the built 16,688-byte file;
   **Revert** returns to the disc's version (**Undo** brings your edits back); **Changes...** lists the lines that differ from the disc's
   version.
@@ -249,6 +259,11 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     untouched), `openbytediff`, `exportbytes`, `exportchanges`, and the checks `expectbytesel:<a>-<b>|none` (the selected bytes, hex file
     offsets), `expectbyteline:<offset>:<line>` (0 = no line), `expecttip:<text>`, `expectcopy:<text>`, `expectbytechanges:<n>` (bytes that
     differ from the disc's file), `expectchangestext:<text>`, `expectlisting:<text>`, `expecttexttop:<line>`, `expectbytestop:<row>`.
+    Find: `findopen[:<query>]` (as Ctrl+F, with the prefill), `gotoopen` (Ctrl+G), `findquery:<text>`, `findmode:text|hex`,
+    `findpane:text|bytes`, `findcase:1|0`, `findword:1|0`, `findall:1|0`, `findnext`, `findprev`, `findclose` (Esc), `gotooffset:<hex>`,
+    `pickallhit:<i>`, and the checks `expectfind:<counter>` (`3 of 17`, `17 matches`, `No matches`), `expecthit:line:<n>|<a>-<b>` (the
+    current match), `expecthitat:...` (some match), `expectfindnote:<text>`, `expectfindquery:<text>`, `expectgotonote:<text>`,
+    `expectallhits:<n>`, `expectscript:<file>`.
 
 Example (open an image through the dialog hook, import onto monster 129, add it to the pending list, write an `.fkp`):
 
@@ -343,6 +358,18 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### Find and Go to in the Scripts tab (2026-10-15)
+
+Through the test hooks on y01 (122 actions, 0 failures): in the text, `Monster Reborn` gives 5 matches (the shop and reward comments)
+and wraps both ways with its note; `makhad` gives 3 matches, none with Match case, and 3 as `MAKHAD`; `flag` 36 matches, 18 as a whole
+word; `give` goes from 5 to 6 matches when a `give` line is inserted with the bar open and back to 5 after Revert; `Silver Fang` lands on
+a line that names it only in its comment. In the bytes, Text mode: `Monster Reborn` from the `.reward` line lands on `0x0099`; Hex mode:
+`1B 11 11` (and `1B1111`) is one match at `0x0099`-`0x009B`, `00 23 00 ??` gives 5 matches (y01's 5 `give` lines), a pattern across the
+rows `0x90`/`0xA0` is found, half a byte is refused. A 3-byte selection fills the query as hex. Go to `0x12E0` (and `12e0`) lands on
+slot 283 in file offsets and `0x56FFB780` in disc-image offsets; `0x4130`, `zz` and a file offset in disc-image mode are refused. In Both,
+a match in the bytes selects its text line and a match in the text selects its bytes. All scripts: `Polymerization` lists 16 matches and
+the first opens y06 at its line. The real keys (Ctrl+F, Ctrl+G, F3, Enter, Esc) and clicks were not pressed by a person.
 
 ### The Bytes view of the Scripts tab (2026-10-15)
 

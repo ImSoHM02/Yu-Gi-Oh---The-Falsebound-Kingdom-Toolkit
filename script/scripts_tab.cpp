@@ -12,6 +12,7 @@
 #include "tk_tab.h"
 
 #include <imgui.h>
+#include <imgui_internal.h> /* ImGuiInputTextState: the selection of the line being edited (Find's prefill) */
 
 #include <algorithm>
 #include <cctype>
@@ -149,6 +150,7 @@ struct Line {
     int slot = -1;
     uint8_t diag = 0; /* 0 none, 1 warning, 2 error */
     uint8_t diff = 0; /* 1 = not in the original */
+    std::string disp; /* the text as drawn (the segments joined): what Find searches */
 };
 
 struct Snapshot {
@@ -187,6 +189,14 @@ const ImU32 TX_CHANGED = IM_COL32(255, 215, 70, 255);
 const ImU32 LN_CHANGED = IM_COL32(240, 70, 60, 255);
 const ImU32 BG_SELECT = IM_COL32(255, 255, 255, 46);
 const ImU32 LN_SELECT = IM_COL32(255, 255, 255, 200);
+const ImU32 COL_HIT = IM_COL32(230, 160, 40, 70);      /* a Find match */
+const ImU32 COL_HIT_CUR = IM_COL32(255, 190, 40, 165); /* the current match */
+
+/* A Find match: a part of a text line (line, col, len in the line as drawn) or bytes of the file (off, blen). */
+struct FindHit {
+    int line = -1, col = 0, len = 0;
+    int off = -1, blen = 0;
+};
 
 enum { CAT_STORY, CAT_FLOW, CAT_GIVE, CAT_UNIT, CAT_BATTLE, CAT_COND, CAT_COUNT };
 const char* const cat_names[CAT_COUNT] = { "Story and screen", "Flow, flags and sound", "Give and remove", "Units and map", "Battles", "Conditions (if_...)" };
@@ -393,6 +403,47 @@ private:
     std::string listing_text(const Script& s) const;
     std::string changes_text(const Script& s) const;
     void export_text(Context& ctx, const char* what, const std::string& file_name, std::function<std::string()> make);
+
+    /* Find (Ctrl+F) and Go to offset (Ctrl+G): inside the open script, in the pane in use (the text, or the bytes) */
+    enum { FIND_BYTES_TEXT = 0, FIND_BYTES_HEX };
+    bool find_open = false, find_focus = false, goto_focus = false, find_input_active = false, goto_input_active = false;
+    char find_q[160] = {};
+    char goto_q[40] = {};
+    bool find_case = false, find_word = false, find_all = false;
+    int find_mode = FIND_BYTES_TEXT;  /* how the Bytes pane is searched */
+    int find_pane = 0;                /* the pane used last in Both: 0 text, 1 bytes */
+    int find_hits_pane = -1;          /* the pane `hits` belong to */
+    std::vector<FindHit> hits;
+    int hit_cur = -1;
+    std::string hits_key, hits_query_key, find_note, find_error, goto_note;
+    bool goto_bad = false;
+    std::map<int, std::vector<int>> line_hits; /* text line -> its hits */
+    std::vector<uint8_t> byte_hit;             /* per byte: 0, 1 match, 2 current match */
+    std::string edit_sel_text;                 /* selected text in the line being edited */
+    struct AllHit {
+        int script;
+        FindHit h;
+        std::string text;
+    };
+    std::vector<AllHit> all_hits;
+    std::string all_key;
+    bool all_truncated = false;
+
+    int find_pane_now() const { return view_mode == VIEW_TEXT ? 0 : view_mode == VIEW_BYTES ? 1 : find_pane; }
+    void open_find_bar(bool go_to);
+    void set_find_query(const std::string& q);
+    ImGuiID find_input_id = 0;
+    void find_in(const std::string& hay, std::vector<std::pair<size_t, size_t>>& out) const;
+    void text_hits_of(Script& s, std::vector<FindHit>& out);
+    bool byte_hits_of(const uint8_t* bytes, const FksByteMap* m, std::vector<FindHit>& out, std::string& err) const;
+    void update_hits();
+    void show_hit(Context& ctx, int i);
+    void find_step(Context& ctx, int dir);
+    bool goto_offset(Context& ctx, const std::string& text);
+    void update_all_hits(Context& ctx);
+    void pick_all_hit(Context& ctx, size_t i);
+    void find_keys(Context& ctx);
+    void draw_find_bar(Context& ctx);
 
     /* test hooks */
     int expect_lines = -1;
@@ -765,6 +816,10 @@ void ScriptsTab::recolor(Line& l)
     }
     if (show_raw && !l.raw.empty()) {
         add("  ;~ " + l.raw, COL_RAW);
+    }
+    l.disp.clear();
+    for (const Seg& g : l.segs) {
+        l.disp += g.text;
     }
 }
 
@@ -1665,12 +1720,20 @@ void ScriptsTab::draw_toolbar(Context& ctx)
         ImGui::OpenPopup("##insert");
     }
     draw_insert_menu(ctx);
-    place("Find...");
-    if (ImGui::Button("Find...")) {
+    place("Find (Ctrl+F)");
+    if (ImGui::Button("Find (Ctrl+F)")) {
+        open_find_bar(false);
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Search this script (text, or bytes in the Bytes view). Enter / F3 next, Shift+Enter / Shift+F3 previous, Esc closes;\n"
+                          "Ctrl+G goes to an offset");
+    }
+    place("Look up names...");
+    if (ImGui::Button("Look up names...")) {
         open_finder = true;
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Look up message texts, monsters, marshals and skill cards by text or id");
+        ImGui::SetTooltip("Look up message texts, monsters, marshals and skill cards of the game by text or id (not only those in this script)");
     }
     place("Changes...");
     if (ImGui::Button("Changes...")) {
@@ -1726,6 +1789,9 @@ void ScriptsTab::draw_editor(Context& ctx, float width, float height)
         return;
     }
     ImGui::BeginChild("##editor", ImVec2(width, height), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+    if (ImGui::IsWindowFocused()) {
+        find_pane = 0; /* Find searches the pane that was used last */
+    }
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 1.0f));
     const float rh = ImGui::GetFrameHeightWithSpacing();
@@ -1863,6 +1929,27 @@ void ScriptsTab::draw_editor(Context& ctx, float width, float height)
                     dl->AddRectFilled(ImVec2(p0.x, p0.y), ImVec2(p0.x + 4.0f, p0.y + sel_h), IM_COL32(90, 200, 120, 255));
                 }
                 x = p0.x + gutter_w + 6.0f;
+                /* Find: every match on the line, the current one stronger */
+                if (find_open && find_hits_pane == 0) {
+                    auto it = line_hits.find(i);
+
+                    if (it != line_hits.end()) {
+                        for (int k : it->second) {
+                            const FindHit& h = hits[(size_t)k];
+                            const char* t = l.disp.c_str();
+
+                            if ((size_t)(h.col + h.len) > l.disp.size()) {
+                                continue;
+                            }
+                            float x0 = x + ImGui::CalcTextSize(t, t + h.col).x, x1 = x + ImGui::CalcTextSize(t, t + h.col + h.len).x;
+
+                            dl->AddRectFilled(ImVec2(x0, p0.y), ImVec2(x1, p0.y + sel_h), k == hit_cur ? COL_HIT_CUR : COL_HIT);
+                            if (k == hit_cur) {
+                                dl->AddRect(ImVec2(x0, p0.y), ImVec2(x1, p0.y + sel_h), IM_COL32(255, 230, 120, 255));
+                            }
+                        }
+                    }
+                }
                 for (const Seg& g : l.segs) {
                     dl->AddText(ImVec2(x, ty), g.col, g.text.c_str());
                     float w = ImGui::CalcTextSize(g.text.c_str()).x;
@@ -1888,6 +1975,18 @@ void ScriptsTab::draw_editor(Context& ctx, float width, float height)
                 }
                 bool enter = ImGui::InputText("##edit", edit_buf, sizeof(edit_buf), ImGuiInputTextFlags_EnterReturnsTrue);
                 bool active = ImGui::IsItemActive();
+
+                /* the selected part of the line being edited: Ctrl+F starts with it */
+                edit_sel_text.clear();
+                if (ImGuiInputTextState* st = ImGui::GetInputTextState(ImGui::GetItemID())) {
+                    if (st->HasSelection()) {
+                        int a = std::min(st->GetSelectionStart(), st->GetSelectionEnd()), b = std::max(st->GetSelectionStart(), st->GetSelectionEnd());
+
+                        if (a >= 0 && b <= st->TextLen) {
+                            edit_sel_text.assign(st->TextA.Data + a, (size_t)(b - a));
+                        }
+                    }
+                }
 
                 if (enter) {
                     end_edit(ctx, true);
@@ -2352,6 +2451,9 @@ void ScriptsTab::draw_bytes(Context& ctx, float width, float height)
     }
     ImGui::BeginChild("##bytes", ImVec2(width, std::max(80.0f, height - (ImGui::GetCursorScreenPos().y - top_y))), ImGuiChildFlags_Borders,
                       ImGuiWindowFlags_HorizontalScrollbar);
+    if (ImGui::IsWindowFocused()) {
+        find_pane = 1;
+    }
     dl = ImGui::GetWindowDrawList();
     const int rows = (int)FKS_LSC_SIZE / 16;
     const float view_h = ImGui::GetWindowHeight();
@@ -2459,6 +2561,11 @@ void ScriptsTab::draw_bytes(Context& ctx, float width, float height)
                     tx = TX_CHANGED;
                     dl->AddLine(ImVec2(c0.x + 2.0f, c1.y - 1.0f), ImVec2(c1.x - 2.0f, c1.y - 1.0f), LN_CHANGED, 2.0f);
                 }
+                const uint8_t hit = find_open && find_hits_pane == 1 && byte_hit.size() == FKS_LSC_SIZE ? byte_hit[o] : 0;
+
+                if (hit != 0) {
+                    dl->AddRectFilled(c0, c1, hit == 2 ? COL_HIT_CUR : COL_HIT);
+                }
                 if ((int)o >= sel_a && (int)o <= sel_b) {
                     dl->AddRectFilled(c0, c1, BG_SELECT);
                 }
@@ -2468,6 +2575,9 @@ void ScriptsTab::draw_bytes(Context& ctx, float width, float height)
                 char ch[2] = { (char)(view[o] >= 0x20 && view[o] < 0x7F ? view[o] : '.'), 0 };
                 ImVec2 a0(p.x + x_asc + cw * (float)k, p.y);
 
+                if (hit != 0) {
+                    dl->AddRectFilled(a0, ImVec2(a0.x + cw, p.y + rh - 1.0f), hit == 2 ? COL_HIT_CUR : COL_HIT);
+                }
                 if ((int)o >= sel_a && (int)o <= sel_b) {
                     dl->AddRectFilled(a0, ImVec2(a0.x + cw, p.y + rh - 1.0f), BG_SELECT);
                 }
@@ -2674,6 +2784,752 @@ void ScriptsTab::draw_bytediff_popup(Context& ctx)
     ImGui::EndPopup();
 }
 
+/* ---- Find (Ctrl+F) and Go to offset (Ctrl+G) ------------------------------------------------------------------------------- */
+
+static bool is_word_char(char c)
+{
+    return std::isalnum((unsigned char)c) || c == '_';
+}
+
+void ScriptsTab::find_in(const std::string& hay_in, std::vector<std::pair<size_t, size_t>>& out) const
+{
+    std::string needle = find_q;
+
+    if (needle.empty()) {
+        return;
+    }
+    std::string hay = find_case ? hay_in : lower(hay_in);
+
+    if (!find_case) {
+        needle = lower(needle);
+    }
+    size_t pos = 0;
+
+    while ((pos = hay.find(needle, pos)) != std::string::npos) {
+        bool ok = true;
+
+        if (find_word) {
+            ok = (pos == 0 || !is_word_char(hay[pos - 1])) && (pos + needle.size() >= hay.size() || !is_word_char(hay[pos + needle.size()]));
+        }
+        if (ok) {
+            out.emplace_back(pos, needle.size());
+            pos += needle.size();
+        } else {
+            pos++;
+        }
+    }
+}
+
+void ScriptsTab::text_hits_of(Script& s, std::vector<FindHit>& out)
+{
+    for (size_t i = 0; i < s.lines.size(); i++) {
+        Line& l = s.lines[i];
+        std::vector<std::pair<size_t, size_t>> m;
+
+        if (l.seg_version != label_version) {
+            recolor(l);
+        }
+        find_in(l.disp, m);
+        for (const auto& p : m) {
+            FindHit h;
+
+            h.line = (int)i;
+            h.col = (int)p.first;
+            h.len = (int)p.second;
+            out.push_back(h);
+        }
+    }
+}
+
+/* Hex mode: byte values with optional spaces, "??" for any byte. Text mode: what the Decoded column says of a command, what each header
+ * field and argument means (as the hover text), and the ASCII column read as one string (a match may run across rows). */
+bool ScriptsTab::byte_hits_of(const uint8_t* bytes, const FksByteMap* m, std::vector<FindHit>& out, std::string& err) const
+{
+    if (find_q[0] == '\0') {
+        return true;
+    }
+    if (find_mode == FIND_BYTES_HEX) {
+        std::string d;
+        std::vector<int> pat;
+
+        for (const char* c = find_q; *c; c++) {
+            if (*c == ' ' || *c == '\t' || *c == ',') {
+                continue;
+            }
+            if (*c == '0' && (c[1] == 'x' || c[1] == 'X') && d.size() % 2 == 0) {
+                c++;
+                continue;
+            }
+            d.push_back(*c);
+        }
+        if (d.size() % 2 != 0) {
+            err = "hex: write whole bytes (two digits each, ?? for any byte)";
+            return false;
+        }
+        for (size_t k = 0; k < d.size(); k += 2) {
+            if (d[k] == '?' && d[k + 1] == '?') {
+                pat.push_back(-1);
+            } else if (std::isxdigit((unsigned char)d[k]) && std::isxdigit((unsigned char)d[k + 1])) {
+                pat.push_back((int)std::strtol(d.substr(k, 2).c_str(), nullptr, 16));
+            } else {
+                err = "hex: \"" + d.substr(k, 2) + "\" is not a byte (use 00..FF or ??)";
+                return false;
+            }
+        }
+        if (pat.empty()) {
+            return true;
+        }
+        for (size_t o = 0; o + pat.size() <= FKS_LSC_SIZE;) {
+            size_t k = 0;
+
+            while (k < pat.size() && (pat[k] < 0 || pat[k] == bytes[o + k])) {
+                k++;
+            }
+            if (k == pat.size()) {
+                FindHit h;
+
+                h.off = (int)o;
+                h.blen = (int)pat.size();
+                out.push_back(h);
+                o += pat.size();
+            } else {
+                o++;
+            }
+        }
+        return true;
+    }
+    std::vector<std::pair<size_t, size_t>> mm;
+    std::vector<uint8_t> slot_hit(FKS_CMD_COUNT, 0);
+
+    /* commands, as the Decoded column shows them: one match per command */
+    for (int s = 0; s < (int)FKS_CMD_COUNT; s++) {
+        unsigned o = FKS_CMD_BASE + (unsigned)s * FKS_REC;
+        const FksUnit& u = m->unit[m->of[o]];
+
+        if (u.slot != s || u.role == FKS_BYTE_EMPTY) {
+            continue;
+        }
+        FksBuf t = {};
+
+        fks_slot_text(bytes, m, s, &t);
+        mm.clear();
+        find_in(t.p != nullptr ? std::string(t.p, t.n) : std::string(), mm);
+        fks_buf_free(&t);
+        if (!mm.empty()) {
+            unsigned e = o;
+
+            while (e < FKS_LSC_SIZE && e < o + 32 && m->unit[m->of[e]].slot == s) {
+                e++;
+            }
+            FindHit h;
+
+            h.off = (int)o;
+            h.blen = (int)(e - o);
+            out.push_back(h);
+            slot_hit[(size_t)s] = 1;
+        }
+    }
+    /* header fields and arguments with their meaning ("reward card 1 = 0x1B (Monster Reborn)") */
+    for (int ui = 0; ui < m->n_units; ui++) {
+        const FksUnit& u = m->unit[ui];
+
+        if (u.role != FKS_BYTE_HEADER && u.role != FKS_BYTE_ARG) {
+            continue;
+        }
+        if (u.role == FKS_BYTE_ARG && u.slot >= 0 && slot_hit[(size_t)u.slot]) {
+            continue;
+        }
+        FksBuf lb = {}, vb = {};
+
+        fks_unit_label(bytes, m, ui, &lb);
+        fks_unit_value(bytes, m, ui, names, &vb);
+        std::string label = lb.p != nullptr ? std::string(lb.p, lb.n) : std::string();
+
+        if (u.role == FKS_BYTE_ARG && label.find(": ") != std::string::npos) {
+            label = label.substr(label.find(": ") + 2);
+        }
+        mm.clear();
+        find_in(label + " = " + (vb.p != nullptr ? std::string(vb.p, vb.n) : std::string()), mm);
+        fks_buf_free(&lb);
+        fks_buf_free(&vb);
+        if (!mm.empty()) {
+            FindHit h;
+
+            h.off = u.start;
+            h.blen = u.len;
+            out.push_back(h);
+        }
+    }
+    /* the ASCII column */
+    {
+        std::string asc(FKS_LSC_SIZE, '.');
+
+        for (size_t o = 0; o < FKS_LSC_SIZE; o++) {
+            if (bytes[o] >= 0x20 && bytes[o] < 0x7F) {
+                asc[o] = (char)bytes[o];
+            }
+        }
+        mm.clear();
+        find_in(asc, mm);
+        for (const auto& p : mm) {
+            FindHit h;
+
+            h.off = (int)p.first;
+            h.blen = (int)p.second;
+            out.push_back(h);
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const FindHit& a, const FindHit& b) { return a.off != b.off ? a.off < b.off : a.blen > b.blen; });
+    out.erase(std::unique(out.begin(), out.end(), [](const FindHit& a, const FindHit& b) { return a.off == b.off && a.blen == b.blen; }), out.end());
+    return true;
+}
+
+void ScriptsTab::update_hits()
+{
+    Script* s = current();
+    int pane = find_pane_now();
+    char key[256];
+
+    std::snprintf(key, sizeof(key), "%d|%d|%d|%d|%d|%d|%d|%d|", cur, pane, find_mode, find_case ? 1 : 0, find_word ? 1 : 0, label_version, show_raw ? 1 : 0,
+                  view_built ? 1 : 0);
+    std::string k = std::string(key) + find_q;
+
+    if (k == hits_key) {
+        return;
+    }
+    hits_key = k;
+    /* after an edit the current match stays where it was; a new query or option starts without one */
+    std::snprintf(key, sizeof(key), "%d|%d|%d|%d|%d|", cur, pane, find_mode, find_case ? 1 : 0, find_word ? 1 : 0);
+    std::string qk = std::string(key) + find_q;
+    int was_line = -1, was_off = -1;
+
+    if (qk != hits_query_key) {
+        hits_query_key = qk;
+        hit_cur = -1;
+    }
+    if (hit_cur >= 0 && hit_cur < (int)hits.size()) {
+        was_line = hits[(size_t)hit_cur].line;
+        was_off = hits[(size_t)hit_cur].off;
+    }
+    hits.clear();
+    find_error.clear();
+    find_hits_pane = pane;
+    if (s != nullptr) {
+        if (pane == 0) {
+            text_hits_of(*s, hits);
+        } else if (bmap && view.size() == FKS_LSC_SIZE) {
+            byte_hits_of(view.data(), bmap.get(), hits, find_error);
+        }
+    }
+    hit_cur = -1;
+    if (was_line >= 0 || was_off >= 0) {
+        for (size_t i = 0; i < hits.size(); i++) {
+            if ((pane == 0 && hits[i].line >= was_line) || (pane == 1 && hits[i].off >= was_off)) {
+                hit_cur = (int)i;
+                break;
+            }
+        }
+    }
+    line_hits.clear();
+    byte_hit.assign(FKS_LSC_SIZE, 0);
+    for (size_t i = 0; i < hits.size(); i++) {
+        if (hits[i].line >= 0) {
+            line_hits[hits[i].line].push_back((int)i);
+        }
+        for (int b = 0; b < hits[i].blen; b++) {
+            if (hits[i].off + b < (int)FKS_LSC_SIZE) {
+                byte_hit[(size_t)(hits[i].off + b)] = (int)i == hit_cur ? 2 : std::max<uint8_t>(byte_hit[(size_t)(hits[i].off + b)], 1);
+            }
+        }
+    }
+}
+
+void ScriptsTab::show_hit(Context& ctx, int i)
+{
+    Script* s = current();
+
+    if (s == nullptr || i < 0 || i >= (int)hits.size()) {
+        return;
+    }
+    if (hit_cur >= 0 && hit_cur < (int)hits.size() && byte_hit.size() == FKS_LSC_SIZE) {
+        for (int b = 0; b < hits[(size_t)hit_cur].blen; b++) {
+            byte_hit[(size_t)(hits[(size_t)hit_cur].off + b)] = 1;
+        }
+    }
+    hit_cur = i;
+    const FindHit& h = hits[(size_t)i];
+
+    if (h.line >= 0) {
+        s->sel = h.line;
+        scroll_to = h.line;
+        /* Both: the Bytes view takes the line's bytes (draw_bytes, synced_sel) */
+    } else {
+        for (int b = 0; b < h.blen && byte_hit.size() == FKS_LSC_SIZE; b++) {
+            byte_hit[(size_t)(h.off + b)] = 2;
+        }
+        sel_a = h.off;
+        sel_b = h.off + h.blen - 1;
+        sel_anchor = sel_a;
+        byte_scroll_row = h.off / 16;
+        int line = byte_line.size() == FKS_LSC_SIZE ? byte_line[(size_t)h.off] : -1;
+
+        if (line >= 0) {
+            s->sel = line;
+            synced_sel = line; /* keep the bytes of the match selected, not the whole line's */
+            scroll_to = line;
+        }
+    }
+    (void)ctx;
+}
+
+void ScriptsTab::find_step(Context& ctx, int dir)
+{
+    Script* s = current();
+
+    update_hits();
+    find_note.clear();
+    if (s == nullptr || hits.empty()) {
+        return;
+    }
+    const int pane = find_hits_pane;
+    int n = (int)hits.size(), next = -1;
+    bool at_current = hit_cur >= 0 && hit_cur < n &&
+                      ((pane == 0 && hits[(size_t)hit_cur].line == s->sel) || (pane == 1 && hits[(size_t)hit_cur].off == sel_a));
+
+    if (at_current) {
+        next = hit_cur + dir;
+    } else {
+        /* from the cursor: the selected line, or the first selected byte */
+        int pos = pane == 0 ? s->sel : sel_a;
+
+        if (dir > 0) {
+            for (int i = 0; i < n && next < 0; i++) {
+                if ((pane == 0 ? hits[(size_t)i].line : hits[(size_t)i].off) >= std::max(pos, 0)) {
+                    next = i;
+                }
+            }
+            if (next < 0) {
+                next = n;
+            }
+        } else {
+            for (int i = n - 1; i >= 0 && next < 0; i--) {
+                if ((pane == 0 ? hits[(size_t)i].line : hits[(size_t)i].off) <= (pos < 0 ? 1 << 30 : pos)) {
+                    next = i;
+                }
+            }
+        }
+    }
+    if (next >= n) {
+        next = 0;
+        find_note = "Reached the end: wrapped to the first match";
+    } else if (next < 0) {
+        next = n - 1;
+        find_note = "Reached the start: wrapped to the last match";
+    }
+    show_hit(ctx, next);
+}
+
+bool ScriptsTab::goto_offset(Context& ctx, const std::string& text)
+{
+    Script* s = current();
+    std::string t;
+
+    goto_bad = true;
+    for (char c : text) {
+        if (c != ' ' && c != '\t') {
+            t.push_back(c);
+        }
+    }
+    if (t.size() > 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'X')) {
+        t = t.substr(2);
+    } else if (!t.empty() && (t.back() == 'h' || t.back() == 'H')) {
+        t.pop_back();
+    }
+    if (s == nullptr) {
+        goto_note = "no script";
+        return false;
+    }
+    if (t.empty() || t.size() > 12 || t.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) {
+        goto_note = "Go to: \"" + text + "\" is not a hex offset";
+        return false;
+    }
+    long long v = (long long)std::strtoull(t.c_str(), nullptr, 16);
+    bool iso = iso_offsets && s->iso_off >= 0;
+    long long off = iso ? v - s->iso_off : v;
+    char b[160];
+
+    if (off < 0 || off >= (long long)FKS_LSC_SIZE) {
+        if (iso) {
+            std::snprintf(b, sizeof(b), "Go to: 0x%llX is outside %s, which is 0x%08llX-0x%08llX in the disc image", (unsigned long long)v, s->file.c_str(),
+                          (unsigned long long)s->iso_off, (unsigned long long)(s->iso_off + FKS_LSC_SIZE - 1));
+        } else {
+            std::snprintf(b, sizeof(b), "Go to: 0x%llX is outside %s (0x0000-0x%04X)", (unsigned long long)v, s->file.c_str(), FKS_LSC_SIZE - 1);
+        }
+        goto_note = b;
+        return false;
+    }
+    goto_bad = false;
+    sel_a = sel_b = sel_anchor = (int)off;
+    byte_scroll_row = (int)off / 16;
+    int line = byte_line.size() == FKS_LSC_SIZE ? byte_line[(size_t)off] : -1;
+
+    if (line >= 0) {
+        s->sel = line;
+        synced_sel = line;
+        scroll_to = line;
+    }
+    std::string tip = byte_tooltip((int)off);
+
+    goto_note = "Went to " + tip.substr(0, tip.find('\n'));
+    ctx.log(Level::Info, "Scripts: %s", goto_note.c_str());
+    return true;
+}
+
+void ScriptsTab::update_all_hits(Context& ctx)
+{
+    const int pane = find_pane_now();
+    char key[160];
+
+    std::snprintf(key, sizeof(key), "%d|%d|%d|%d|%d|%d|%d|", cur, pane, find_mode, find_case ? 1 : 0, find_word ? 1 : 0, label_version, show_raw ? 1 : 0);
+    std::string k = std::string(key) + find_q;
+
+    if (k == all_key) {
+        return;
+    }
+    all_key = k;
+    all_hits.clear();
+    all_truncated = false;
+    if (find_q[0] == '\0') {
+        return;
+    }
+    const size_t cap = 2000;
+
+    for (size_t si = 0; si < scripts.size() && !all_truncated; si++) {
+        Script& sc = scripts[si];
+        std::vector<FindHit> hs;
+
+        if (pane == 0) {
+            load_script(ctx, sc);
+            text_hits_of(sc, hs);
+            for (const FindHit& h : hs) {
+                std::string t = sc.lines[(size_t)h.line].disp;
+
+                if (t.size() > 140) {
+                    t = t.substr(0, 137) + "...";
+                }
+                all_hits.push_back(AllHit{ (int)si, h, sc.file + "  line " + std::to_string(h.line + 1) + ":  " + t });
+                if (all_hits.size() >= cap) {
+                    all_truncated = true;
+                    break;
+                }
+            }
+            continue;
+        }
+        /* the bytes: the open script's build; another script's text when it was edited, else the disc's file */
+        std::vector<uint8_t> bytes;
+
+        if ((int)si == cur && view.size() == FKS_LSC_SIZE) {
+            bytes = view;
+        } else {
+            load_script(ctx, sc);
+            bytes = sc.orig;
+            if (sc.modified) {
+                std::string text = text_of(sc);
+                std::vector<uint8_t> img2(FKS_LSC_SIZE);
+                FksDiag d = {};
+
+                if (fks_assemble(text.data(), text.size(), names, img2.data(), nullptr, &d)) {
+                    bytes = img2;
+                }
+                fks_diag_free(&d);
+            }
+        }
+        if (bytes.size() != FKS_LSC_SIZE) {
+            continue;
+        }
+        FksByteMap* m = new FksByteMap();
+
+        std::memset(m, 0, sizeof(*m));
+        fks_bytemap_build(bytes.data(), m);
+        std::string err;
+
+        byte_hits_of(bytes.data(), m, hs, err);
+        for (const FindHit& h : hs) {
+            FksBuf t = {};
+            char b[32];
+
+            fks_byte_tooltip(bytes.data(), m, (unsigned)h.off, names, sc.file.c_str(), -1, &t);
+            std::string line = t.p != nullptr ? std::string(t.p, t.n) : std::string();
+
+            fks_buf_free(&t);
+            line = line.substr(0, line.find('\n'));
+            if (line.find(": ") != std::string::npos) {
+                line = line.substr(line.find(": ") + 2);
+            }
+            std::snprintf(b, sizeof(b), "  0x%04X:  ", h.off);
+            all_hits.push_back(AllHit{ (int)si, h, sc.file + b + line });
+            if (all_hits.size() >= cap) {
+                all_truncated = true;
+                break;
+            }
+        }
+        fks_bytemap_free(m);
+        delete m;
+    }
+}
+
+void ScriptsTab::pick_all_hit(Context& ctx, size_t i)
+{
+    if (i >= all_hits.size()) {
+        return;
+    }
+    AllHit a = all_hits[i];
+
+    if (a.script != cur) {
+        select_script(ctx, a.script);
+    }
+    update_hits();
+    for (size_t k = 0; k < hits.size(); k++) {
+        if (hits[k].line == a.h.line && hits[k].col == a.h.col && hits[k].off == a.h.off && hits[k].blen == a.h.blen) {
+            show_hit(ctx, (int)k);
+            return;
+        }
+    }
+}
+
+/* Sets the query from outside the input field (prefill, test hooks): an active field keeps its own copy, so it is told to reload. */
+void ScriptsTab::set_find_query(const std::string& q)
+{
+    std::snprintf(find_q, sizeof(find_q), "%s", q.c_str());
+    if (ImGuiInputTextState* st = ImGui::GetInputTextState(find_input_id)) {
+        st->ReloadUserBufAndMoveToEnd();
+    }
+}
+
+void ScriptsTab::open_find_bar(bool go_to)
+{
+    find_open = true;
+    if (go_to) {
+        goto_focus = true;
+        return;
+    }
+    find_focus = true;
+    /* start with the selection when it is short: the selected text of the line being edited, or a few selected bytes */
+    if (find_pane_now() == 0) {
+        if (edit_row >= 0 && !edit_sel_text.empty() && edit_sel_text.size() <= 60) {
+            set_find_query(edit_sel_text);
+        }
+    } else if (sel_a >= 0 && sel_b - sel_a < 8) {
+        find_mode = FIND_BYTES_HEX;
+        set_find_query(selection_hex());
+    }
+}
+
+std::string find_counter(int cur_hit, size_t n, const std::string& err, const char* q)
+{
+    if (!err.empty()) {
+        return err;
+    }
+    if (q[0] == '\0') {
+        return "";
+    }
+    if (n == 0) {
+        return "No matches";
+    }
+    if (cur_hit < 0) {
+        return std::to_string(n) + (n == 1 ? " match" : " matches");
+    }
+    return std::to_string(cur_hit + 1) + " of " + std::to_string(n);
+}
+
+void ScriptsTab::find_keys(Context& ctx)
+{
+    ImGuiIO& io = ImGui::GetIO();
+
+    if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) || ctx.dialog_open()) {
+        return;
+    }
+    if (io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
+        open_find_bar(false);
+    }
+    if (io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_G, false)) {
+        open_find_bar(true);
+    }
+    if (find_open && ImGui::IsKeyPressed(ImGuiKey_F3, true)) {
+        find_step(ctx, io.KeyShift ? -1 : 1);
+    }
+    if (find_open && (find_input_active || goto_input_active) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        find_open = false;
+    }
+}
+
+void ScriptsTab::draw_find_bar(Context& ctx)
+{
+    Script* s = current();
+
+    if (!find_open || s == nullptr) {
+        find_input_active = goto_input_active = false;
+        find_note.clear();
+        goto_note.clear();
+        return;
+    }
+    const int pane = find_pane_now();
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    bool first_item = true;
+    auto place = [&](float w) {
+        if (!first_item && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + w < right) {
+            ImGui::SameLine();
+        }
+        first_item = false;
+    };
+    auto check_w = [](const char* label) { return ImGui::CalcTextSize(label).x + ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x; };
+
+    update_hits();
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(40, 44, 58, 255));
+    ImGui::BeginGroup();
+    ImGui::AlignTextToFramePadding();
+    place(ImGui::CalcTextSize("Find:").x);
+    ImGui::TextUnformatted("Find:");
+    place(280.0f);
+    ImGui::SetNextItemWidth(280.0f);
+    if (find_focus) {
+        ImGui::SetKeyboardFocusHere();
+        find_focus = false;
+    }
+    const char* hint = pane == 1 && find_mode == FIND_BYTES_HEX ? "bytes, e.g. 1B 11 ?? (Enter: next)" : "text (Enter: next, Shift+Enter: previous)";
+
+    if (ImGui::InputTextWithHint("##findq", hint, find_q, sizeof(find_q), ImGuiInputTextFlags_EnterReturnsTrue)) {
+        find_step(ctx, ImGui::GetIO().KeyShift ? -1 : 1);
+        find_focus = true; /* keep typing */
+    }
+    find_input_active = ImGui::IsItemActive();
+    find_input_id = ImGui::GetItemID();
+    place(ImGui::GetFrameHeight() * 2.0f);
+    if (ImGui::ArrowButton("##prev", ImGuiDir_Up)) {
+        find_step(ctx, -1);
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Previous match (Shift+Enter, Shift+F3)");
+    }
+    ImGui::SameLine(0, 2.0f);
+    if (ImGui::ArrowButton("##next", ImGuiDir_Down)) {
+        find_step(ctx, 1);
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Next match (Enter, F3)");
+    }
+    std::string counter = find_counter(hit_cur, hits.size(), find_error, find_q);
+
+    place(std::max(90.0f, ImGui::CalcTextSize(counter.c_str()).x));
+    if (!find_error.empty()) {
+        ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.45f, 1), "%s", counter.c_str());
+    } else if (hits.empty() && find_q[0] != '\0') {
+        ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.45f, 1), "%s", counter.c_str());
+    } else {
+        ImGui::Text("%-12s", counter.c_str());
+    }
+    const bool hex = pane == 1 && find_mode == FIND_BYTES_HEX;
+
+    ImGui::BeginDisabled(hex);
+    place(check_w("Match case"));
+    ImGui::Checkbox("Match case", &find_case);
+    place(check_w("Whole word"));
+    ImGui::Checkbox("Whole word", &find_word);
+    ImGui::EndDisabled();
+    if (view_mode == VIEW_BOTH) {
+        place(ImGui::CalcTextSize("in:").x + check_w("text") + check_w("bytes") + 12.0f);
+        ImGui::Dummy(ImVec2(10.0f, 0));
+        ImGui::SameLine(0, 0);
+        ImGui::TextUnformatted("in:");
+        ImGui::SameLine();
+        ImGui::RadioButton("text##fp", &find_pane, 0);
+        ImGui::SameLine();
+        ImGui::RadioButton("bytes##fp", &find_pane, 1);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Find searches the pane you used last; pick it here");
+        }
+    }
+    if (pane == 1) {
+        place(ImGui::CalcTextSize("bytes as:").x + check_w("Text") + check_w("Hex") + 12.0f);
+        ImGui::Dummy(ImVec2(10.0f, 0));
+        ImGui::SameLine(0, 0);
+        ImGui::TextUnformatted("bytes as:");
+        ImGui::SameLine();
+        ImGui::RadioButton("Text##fm", &find_mode, FIND_BYTES_TEXT);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Search the Decoded column, the meaning of every header field and argument (\"Monster Reborn\"), and the ASCII column");
+        }
+        ImGui::SameLine();
+        ImGui::RadioButton("Hex##fm", &find_mode, FIND_BYTES_HEX);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Search byte values as a hex editor does: \"1B 11 11\" (spaces optional), ?? for any byte; matches may run across rows");
+        }
+    }
+    place(check_w("All scripts"));
+    ImGui::Checkbox("All scripts", &find_all);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("List the matches in all 56 scripts; a click opens the script at the match");
+    }
+    place(ImGui::CalcTextSize("Go to:").x + 130.0f + 12.0f);
+    ImGui::Dummy(ImVec2(10.0f, 0));
+    ImGui::SameLine(0, 0);
+    ImGui::TextUnformatted("Go to:");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(130.0f);
+    if (goto_focus) {
+        ImGui::SetKeyboardFocusHere();
+        goto_focus = false;
+    }
+    if (ImGui::InputTextWithHint("##goto", iso_offsets && s->iso_off >= 0 ? "disc offset (hex)" : "file offset (hex)", goto_q, sizeof(goto_q),
+                                 ImGuiInputTextFlags_EnterReturnsTrue)) {
+        goto_offset(ctx, goto_q);
+        goto_focus = goto_bad;
+    }
+    goto_input_active = ImGui::IsItemActive();
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Ctrl+G: go to an offset in hex (0x optional), %s, as a hex editor's Go to", iso_offsets ? "in the disc image" : "in the file");
+    }
+    place(ImGui::GetFrameHeight());
+    if (ImGui::Button("x##findclose")) {
+        find_open = false;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Close (Esc)");
+    }
+    if (!find_note.empty() || !goto_note.empty()) {
+        if (!find_note.empty()) {
+            ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.4f, 1), "%s", find_note.c_str());
+            if (!goto_note.empty()) {
+                ImGui::SameLine(0, 24.0f);
+            }
+        }
+        if (!goto_note.empty()) {
+            ImGui::TextColored(goto_bad ? ImVec4(0.95f, 0.45f, 0.45f, 1) : ImVec4(0.6f, 0.85f, 0.6f, 1), "%s", goto_note.c_str());
+        }
+    }
+    if (find_all) {
+        update_all_hits(ctx);
+        ImGui::Text("%zu match(es) in all scripts%s", all_hits.size(), all_truncated ? " (the first 2000)" : "");
+        ImGui::BeginChild("##allhits", ImVec2(0, 130.0f), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+        ImGuiListClipper clip;
+
+        clip.Begin((int)all_hits.size());
+        while (clip.Step()) {
+            for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) {
+                ImGui::PushID(i);
+                if (ImGui::Selectable(all_hits[(size_t)i].text.c_str(), false)) {
+                    pick_all_hit(ctx, (size_t)i);
+                }
+                ImGui::PopID();
+            }
+        }
+        clip.End();
+        ImGui::EndChild();
+    }
+    ImGui::EndGroup();
+    ImGui::PopStyleColor();
+}
+
 void ScriptsTab::draw_panel(Context& ctx)
 {
     if (!plain) {
@@ -2699,7 +3555,9 @@ void ScriptsTab::draw_panel(Context& ctx)
         ImGui::SameLine();
         ImGui::TextDisabled("%s", s->modified ? "(edited)" : "(as on the disc)");
         draw_toolbar(ctx);
+        find_keys(ctx);
         draw_view_bar(ctx);
+        draw_find_bar(ctx);
         float total = ImGui::GetContentRegionAvail().y;
         float dh = std::min(std::max(diag_h, 80.0f), total * 0.5f);
         float eh = std::max(120.0f, total - dh - 6.0f);
@@ -3066,6 +3924,120 @@ bool ScriptsTab::test_action(Context& ctx, const std::string& verb, const std::s
         ctx.log(Level::Info, "Scripts test: %s %d", verb == "expecttexttop" ? "top line" : "top row", have);
         if (have != std::atoi(arg.c_str())) {
             ctx.test_fail("scripts." + verb + ":" + arg + " but it is " + std::to_string(have));
+        }
+        return true;
+    }
+    /* ---- Find and Go to ---- */
+    if (verb == "findopen" || verb == "gotoopen") { /* as Ctrl+F (prefill from the selection) / Ctrl+G; findopen:<query> sets the query too */
+        open_find_bar(verb == "gotoopen");
+        if (verb == "findopen" && !arg.empty()) {
+            set_find_query(arg);
+        }
+        return true;
+    }
+    if (verb == "findquery") {
+        set_find_query(arg);
+        return true;
+    }
+    if (verb == "findmode") { /* text | hex (the Bytes pane) */
+        find_mode = arg == "hex" ? FIND_BYTES_HEX : FIND_BYTES_TEXT;
+        return true;
+    }
+    if (verb == "findpane") { /* text | bytes (Both view) */
+        find_pane = arg == "bytes" ? 1 : 0;
+        return true;
+    }
+    if (verb == "findcase" || verb == "findword" || verb == "findall") {
+        (verb == "findcase" ? find_case : verb == "findword" ? find_word : find_all) = arg != "0";
+        return true;
+    }
+    if (verb == "findnext" || verb == "findprev") {
+        find_step(ctx, verb == "findnext" ? 1 : -1);
+        ctx.log(Level::Info, "Scripts test: find %s: %s%s%s", find_q, find_counter(hit_cur, hits.size(), find_error, find_q).c_str(), find_note.empty() ? "" : "; ",
+                find_note.c_str());
+        return true;
+    }
+    if (verb == "findclose") { /* as Esc */
+        find_open = false;
+        return true;
+    }
+    if (verb == "expectfind") { /* the counter: "3 of 17", "17 matches", "No matches" */
+        update_hits();
+        std::string c = find_counter(hit_cur, hits.size(), find_error, find_q);
+
+        if (c != arg) {
+            ctx.test_fail("scripts.expectfind:" + arg + " but the counter says \"" + c + "\"");
+        }
+        return true;
+    }
+    if (verb == "expectfindnote" || verb == "expectfindquery" || verb == "expectgotonote") {
+        std::string have = verb == "expectfindnote" ? find_note : verb == "expectgotonote" ? goto_note : std::string(find_q);
+
+        if (verb == "expectfindquery" ? have != arg : have.find(arg) == std::string::npos) {
+            ctx.test_fail("scripts." + verb + ":" + arg + " but it is \"" + have + "\"");
+        }
+        return true;
+    }
+    if (verb == "expecthit") { /* the current match: "line:<n>" (text) or "<a>-<b>" (bytes, hex) */
+        update_hits();
+        std::string have = "none";
+        char b[48];
+
+        if (hit_cur >= 0 && hit_cur < (int)hits.size()) {
+            const FindHit& h = hits[(size_t)hit_cur];
+
+            if (h.line >= 0) {
+                std::snprintf(b, sizeof(b), "line:%d", h.line + 1);
+            } else {
+                std::snprintf(b, sizeof(b), "%04X-%04X", h.off, h.off + h.blen - 1);
+            }
+            have = b;
+        }
+        ctx.log(Level::Info, "Scripts test: current match %s", have.c_str());
+        if (have != arg) {
+            ctx.test_fail("scripts.expecthit:" + arg + " but it is " + have);
+        }
+        return true;
+    }
+    if (verb == "expecthitat") { /* some match covers this byte range "<a>-<b>" (bytes) or "line:<n>" */
+        update_hits();
+        bool found = false;
+        char b[48];
+
+        for (const FindHit& h : hits) {
+            if (h.line >= 0) {
+                std::snprintf(b, sizeof(b), "line:%d", h.line + 1);
+            } else {
+                std::snprintf(b, sizeof(b), "%04X-%04X", h.off, h.off + h.blen - 1);
+            }
+            found = found || arg == b;
+        }
+        if (!found) {
+            ctx.test_fail("scripts.expecthitat:" + arg + ": no such match");
+        }
+        return true;
+    }
+    if (verb == "gotooffset") { /* as typing into Go to and Enter */
+        std::snprintf(goto_q, sizeof(goto_q), "%s", arg.c_str());
+        goto_offset(ctx, arg);
+        ctx.log(Level::Info, "Scripts test: %s", goto_note.c_str());
+        return true;
+    }
+    if (verb == "expectallhits") {
+        update_all_hits(ctx);
+        if ((int)all_hits.size() != std::atoi(arg.c_str())) {
+            ctx.test_fail("scripts.expectallhits:" + arg + " but there are " + std::to_string(all_hits.size()));
+        }
+        return true;
+    }
+    if (verb == "pickallhit") {
+        update_all_hits(ctx);
+        pick_all_hit(ctx, (size_t)std::atoi(arg.c_str()));
+        return true;
+    }
+    if (verb == "expectscript") {
+        if (lower(s->file).rfind(lower(arg), 0) != 0) {
+            ctx.test_fail("scripts.expectscript:" + arg + " but the open script is " + s->file);
         }
         return true;
     }
