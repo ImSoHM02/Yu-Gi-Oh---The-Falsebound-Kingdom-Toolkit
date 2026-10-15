@@ -1,7 +1,8 @@
 /*
  * The Falsebound Kingdom Toolkit: the Patch tab (the disc patcher, fk_iso.h; fk_isotool is its command-line twin). Shows the open
  * disc (game id, SHA-1s, the file table), keeps the pending list of replacements (records from the Import tab, or any disc file or
- * archive record replaced by hand), and writes it as a patched copy of the image, a PC-port mod folder or an .fkp patch file; applies
+ * archive record replaced by hand), and writes it as a patched copy of the image or an .fkp patch file (the mod-folder output is behind
+ * FK_MOD_FOLDER_ENABLED, fk_iso.h: shown disabled for now); applies
  * .fkp files to the pending list or straight to an output; verifies a patched image against the open disc. Every write and check runs
  * as a background job with progress and cancel; the source image is only read.
  */
@@ -132,6 +133,7 @@ private:
     void write_iso(Context& ctx, const std::string& fkp = std::string());
     void write_iso_to(Context& ctx, const std::string& out, const std::string& fkp);
     void write_mod(Context& ctx, const std::string& fkp = std::string());
+    void mod_folder_button(Context& ctx, const char* label, int fkp_target);
     void write_fkp(Context& ctx);
     void apply_fkp(Context& ctx, int target); /* 0 pending list, 1 patched ISO, 2 mod folder */
     void verify(Context& ctx, const std::string& path = std::string());
@@ -324,13 +326,35 @@ void PatchTab::write_iso(Context& ctx, const std::string& fkp)
                          [this, fkp](Context& c, const std::string& out) { write_iso_to(c, out, fkp); });
 }
 
+/* A mod-folder button: disabled with "Not available yet" while FK_MOD_FOLDER_ENABLED is 0 (fk_iso.h). fkp_target 2 = apply an .fkp to a
+ * mod folder, otherwise the pending list. */
+void PatchTab::mod_folder_button(Context& ctx, const char* label, int fkp_target)
+{
+    ImGui::BeginDisabled(!FK_MOD_FOLDER_ENABLED);
+    if (ImGui::Button(label)) {
+        if (fkp_target == 2) {
+            apply_fkp(ctx, 2);
+        } else {
+            write_mod(ctx);
+        }
+    }
+    ImGui::EndDisabled();
+    if (!FK_MOD_FOLDER_ENABLED && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("Not available yet");
+    }
+}
+
 void PatchTab::write_mod(Context& ctx, const std::string& fkp)
 {
+    if (!FK_MOD_FOLDER_ENABLED) {
+        ctx.log(Level::Warn, "Mod folder: not available yet");
+        return;
+    }
     if (!usable(ctx, fkp.empty())) {
         return;
     }
     ctx.set_setting("patch_mod_name", mod_name);
-    ctx.folder_dialog("patch_mod_dir", "Mod folder (mods/<Name> of the PC port)", ctx.setting("patch_mod_dir"), [this, fkp](Context& c, const std::string& dir) {
+    ctx.folder_dialog("patch_mod_dir", "Mod folder", ctx.setting("patch_mod_dir"), [this, fkp](Context& c, const std::string& dir) {
         auto job = make_fkjob();
         std::string name = mod_label();
 
@@ -378,6 +402,10 @@ void PatchTab::write_fkp(Context& ctx)
 
 void PatchTab::apply_fkp(Context& ctx, int target)
 {
+    if (target == 2 && !FK_MOD_FOLDER_ENABLED) {
+        ctx.log(Level::Warn, "Mod folder: not available yet");
+        return;
+    }
     if (!usable(ctx, false)) {
         return;
     }
@@ -446,9 +474,7 @@ void PatchTab::toolbar(Context& ctx)
         write_iso(ctx);
     }
     ImGui::SameLine();
-    if (ImGui::Button("Write mod folder...")) {
-        write_mod(ctx);
-    }
+    mod_folder_button(ctx, "Write mod folder...", -1);
     ImGui::SameLine();
     if (ImGui::Button("Write .fkp...")) {
         write_fkp(ctx);
@@ -473,8 +499,11 @@ void PatchTab::tools_menu(Context& ctx)
     if (ImGui::MenuItem("Apply .fkp to a new patched image...", nullptr, false, plain)) {
         apply_fkp(ctx, 1);
     }
-    if (ImGui::MenuItem("Apply .fkp to a mod folder...", nullptr, false, plain)) {
+    if (ImGui::MenuItem("Apply .fkp to a mod folder...", nullptr, false, plain && FK_MOD_FOLDER_ENABLED)) {
         apply_fkp(ctx, 2);
+    }
+    if (!FK_MOD_FOLDER_ENABLED && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("Not available yet");
     }
     if (ImGui::MenuItem("Clear the pending list", nullptr, false, any)) {
         fk_job_clear(&ctx.pending());
@@ -499,7 +528,7 @@ void PatchTab::draw_panel(Context& ctx)
     ImGui::Text("Game id %s, %s", disc.game_id.c_str(), disc.retail ? "retail main.dol" : "NOT the retail main.dol");
     ImGui::Text("main.dol SHA-1 %s", disc.dol_sha1.c_str());
     if (!disc.image_sha1.empty()) {
-        ImGui::Text("Image SHA-1 %s%s", disc.image_sha1.c_str(), disc.image_sha1 == FK_REF_ISO_SHA1 ? " (the decomp's reference dump)" : "");
+        ImGui::Text("Image SHA-1 %s", disc.image_sha1.c_str());
     } else {
         ImGui::TextDisabled("Image SHA-1: computing in the background...");
     }
@@ -666,9 +695,7 @@ void PatchTab::draw_panel(Context& ctx)
         write_iso(ctx);
     }
     ImGui::SameLine();
-    if (ImGui::Button("PC-port mod folder...")) {
-        write_mod(ctx);
-    }
+    mod_folder_button(ctx, "Mod folder...", -1);
     ImGui::SameLine();
     if (ImGui::Button(".fkp patch file...")) {
         write_fkp(ctx);
@@ -686,9 +713,7 @@ void PatchTab::draw_panel(Context& ctx)
         apply_fkp(ctx, 1);
     }
     ImGui::SameLine();
-    if (ImGui::Button("... to a mod folder...")) {
-        apply_fkp(ctx, 2);
-    }
+    mod_folder_button(ctx, "... to a mod folder...", 2);
     if (ImGui::Button("Verify a patched image...")) {
         verify(ctx);
     }

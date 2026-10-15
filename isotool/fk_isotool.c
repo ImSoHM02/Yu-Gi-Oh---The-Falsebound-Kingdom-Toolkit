@@ -21,7 +21,7 @@ static void usage(void)
 {
     printf("fk_isotool info --disc <iso>\n"
            "fk_isotool patch --disc <iso> --out <new.iso> [--file <disc path>=<file>]... [--record <disc path>:<index>=<file>]... [--patch <mod.fkp>]...\n"
-           "                 [--mod-dir <mods/Name>] [--name <text>] [--no-iso]\n"
+           "                 [--name <text>]\n"
            "fk_isotool make-patch --disc <iso> --out <mod.fkp> [--file ...] [--record ...]\n"
            "fk_isotool verify --disc <iso> --patched <new.iso>\n"
            "The disc image is only read; the patched copy is a new file (never share it: it is the game).\n");
@@ -52,6 +52,10 @@ int main(int argc, char** argv)
             return 2;
         }
     }
+    if (mod_dir != NULL && !FK_MOD_FOLDER_ENABLED) {
+        fprintf(stderr, "--mod-dir: not available yet\n");
+        return 2;
+    }
     if (disc == NULL) {
         usage();
         return 2;
@@ -64,7 +68,7 @@ int main(int argc, char** argv)
 
         printf("GYFEA4, main.dol retail, %d files, FST at 0x%X (%u bytes), image %llu bytes\n", d.n_files, d.fst_off, d.fst_size, (unsigned long long)d.size);
         if (fk_disc_image_sha1(&d, hex, NULL, NULL)) {
-            printf("image SHA-1 %s%s\n", hex, strcmp(hex, FK_REF_ISO_SHA1) == 0 ? " (the decomp's reference dump)" : "");
+            printf("image SHA-1 %s\n", hex);
         }
         fk_disc_close(&d);
         return 0;
@@ -97,7 +101,7 @@ int main(int argc, char** argv)
     } else if (ok && strcmp(cmd, "patch") == 0) {
         if (!no_iso) {
             if (out == NULL) {
-                fprintf(stderr, "--out <new.iso> is needed (or --no-iso with --mod-dir)\n");
+                fprintf(stderr, "--out <new.iso> is needed\n");
                 ok = 0;
             } else {
                 ok = fk_write_patched(&d, &j, disc, out, NULL, NULL);

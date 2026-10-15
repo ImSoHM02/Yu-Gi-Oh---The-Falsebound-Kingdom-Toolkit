@@ -704,7 +704,7 @@ void App::Impl::install_disc(std::shared_ptr<Loaded> ld)
         s.done = [this, hex, path](Context&, bool ok, bool, const std::vector<std::pair<Level, std::string>>&) {
             if (ok && disc_open && disc_.path == path) {
                 disc_.image_sha1 = *hex;
-                log(Level::Info, "image SHA-1 %s%s", hex->c_str(), *hex == FK_REF_ISO_SHA1 ? " (the decomp's reference dump)" : "");
+                log(Level::Info, "image SHA-1 %s", hex->c_str());
             }
         };
         start_job(std::move(s));
@@ -1296,8 +1296,8 @@ void App::Impl::draw_about()
         ImGui::SetNextWindowSize(ImVec2(560, 0));
         if (ImGui::Begin("About the Falsebound Kingdom Toolkit", &show_about, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
             ImGui::TextWrapped("Falsebound Kingdom Toolkit (fk_toolkit): a model viewer and extractor, a model importer and a disc patcher for "
-                               "Yu-Gi-Oh! The Falsebound Kingdom (GameCube, USA, GYFEA4), built on the game's decompilation and its PC port "
-                               "(the game's own HSD library draws the models, through Aurora).");
+                               "Yu-Gi-Oh! The Falsebound Kingdom (GameCube, USA, GYFEA4). The models are drawn with the game's own model library "
+                               "(HSD) through Aurora.");
             ImGui::Spacing();
             ImGui::TextWrapped("It reads your own disc image and never writes to it. Exports, imported archives and patched images contain the "
                                "game's data: keep them private. Share .fkp patch files, which carry only your own changes.");
@@ -1315,12 +1315,11 @@ void App::Impl::draw_about()
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.4f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(ImVec2(620, 0));
         if (ImGui::Begin("Documentation", &show_docs, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
-            ImGui::TextWrapped("The documentation is in the toolkit's repository (port/toolkit in the PC port's checkout):");
+            ImGui::TextWrapped("The documentation comes with the toolkit:");
             ImGui::BulletText("README.md: what the toolkit is, how to start it, every tab, the command-line options and test hooks");
             ImGui::BulletText("IMPORT.md: importing a model from Blender (glTF), the archive writer, disc patches and .fkp files");
             ImGui::BulletText("isotool/fk_iso.h: the patcher library; fk_isotool: the command-line twin of the Patch tab");
             ImGui::BulletText("tk_tab.h: writing a new tab");
-            ImGui::TextWrapped("The PC port's mod folders are described in port/docs/mods.md of the port.");
             ImGui::Spacing();
             ImGui::TextDisabled("Settings file: %s", settings.file.empty() ? "(none)" : settings.file.c_str());
         }
@@ -1448,6 +1447,34 @@ bool App::Impl::run_test_action(const std::string& action)
     }
     if (verb == "log") {
         show_log = arg != "0";
+        return true;
+    }
+    if (verb == "window") { /* window:max | window:restore | window:full | window:windowed | window:WxH (through SDL, no OS input) */
+        SDL_Window* w = aurora_get_window();
+        int ww = 0, wh = 0;
+
+        if (arg == "max") {
+            SDL_MaximizeWindow(w);
+        } else if (arg == "restore") {
+            SDL_RestoreWindow(w);
+        } else if (arg == "full") {
+            SDL_SetWindowFullscreen(w, true);
+        } else if (arg == "windowed") {
+            SDL_SetWindowFullscreen(w, false);
+        } else if (std::sscanf(arg.c_str(), "%dx%d", &ww, &wh) == 2 && ww > 0 && wh > 0) {
+            SDL_RestoreWindow(w);
+            SDL_SetWindowSize(w, ww, wh);
+        } else {
+            return false;
+        }
+        test_wait = 30; /* let the resize reach the swap chain */
+        return true;
+    }
+    if (verb == "windowsize") { /* logs the window and framebuffer sizes and the viewport (for expect:) */
+        AuroraWindowSize ws = aurora_get_window_size();
+        ImGuiIO& io = ImGui::GetIO();
+
+        log(Level::Info, "[size] window %ux%u, framebuffer %ux%u (native %ux%u, scale %.2f), imgui %.0fx%.0f, viewport %.0f,%.0f %.0fx%.0f", ws.width, ws.height, ws.fb_width, ws.fb_height, ws.native_fb_width, ws.native_fb_height, ws.scale, io.DisplaySize.x, io.DisplaySize.y, vp_x, vp_y, vp_w, vp_h);
         return true;
     }
     if (verb == "about") {

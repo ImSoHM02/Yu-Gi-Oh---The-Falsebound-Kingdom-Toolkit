@@ -25,7 +25,11 @@ extern "C" {
 
 #define FK_DISC_SIZE 1459978240ull
 #define FK_DOL_SHA1 "1fad2150196a99221f9f52bf748eb25b17076825"
-#define FK_REF_ISO_SHA1 "4668698865061072a1d2dabf43ae04d2ad3b6ff1" /* the decomp's reference dump (docs/recon.md) */
+/* The mod-folder output (fk_write_mod; the Patch tab's "Mod folder..." and fk_isotool --mod-dir) is switched off for now: 0 shows it
+ * disabled ("Not available yet"), 1 switches it back on. The code behind it is kept and tested. */
+#ifndef FK_MOD_FOLDER_ENABLED
+#define FK_MOD_FOLDER_ENABLED 0
+#endif
 
 enum { FK_INFO = 0, FK_WARN = 1, FK_ERROR = 2 };
 
@@ -122,7 +126,7 @@ int fk_load_patch(FkDisc* d, FkJob* j, const char* path, const FkLog* log);
  * enough free space, or when the replacements overlap. Writes `<out>.partial` and renames it at the end, so a cancelled or
  * failed run leaves no image behind. An existing `out_path` (not the disc) is replaced. */
 int fk_write_patched(FkDisc* d, const FkJob* j, const char* disc_path, const char* out_path, FkProgress* pr, const FkLog* log);
-/* The same replacements as a PC-port mod folder: <mod_dir>/files/..., mod.ini (kept when present). */
+/* The same replacements as a mod folder: <mod_dir>/files/..., mod.ini (kept when present). Behind FK_MOD_FOLDER_ENABLED. */
 int fk_write_mod(const FkJob* j, const char* mod_dir, const char* name, const FkLog* log);
 /* Compares the file tables and every file's SHA-1, lists changed files and records, checks placement and overlaps.
  * Returns 1 when nothing is wrong; `*changed` (may be NULL) gets the number of changed files. */

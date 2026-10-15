@@ -1,25 +1,26 @@
 # Falsebound Kingdom Toolkit
 
 An all-in-one tool for Yu-Gi-Oh! The Falsebound Kingdom (GameCube, USA, `GYFEA4`): a model viewer and extractor, a model importer and
-a disc patcher in one window, with more tools to come as tabs. It is a separate program from the PC port (`yugioh_fk.exe` links none
-of it), built on the game's decompilation: the models are drawn by the game's own HSD library through Aurora, and archives are read with
-the port's converter.
+a disc patcher in one window, with more tools to come as tabs. The models are drawn by the game's own model library (HSD) through
+Aurora.
 
 * `fk_toolkit.exe`: the GUI (formerly `fk_modelview.exe`; every command-line option of the viewer still works, see below).
 * `fk_isotool.exe`: the Patch tab's command-line twin (`IMPORT.md`, "fk_isotool"). Both use the same patcher library,
   `isotool/fk_iso.c` (`fk_iso.h`).
 
 The toolkit reads your own disc image and never writes to it. Exports, imported archives and patched images contain the game's data:
-keep them private. `.fkp` patch files carry only your own changes and are the way to share a mod (`IMPORT.md`, "Sharing a model").
+keep them private. `.fkp` patch files carry only your own changes and are the way to share a change (`IMPORT.md`, "Sharing a
+model").
 
 ## Build
 
-    python port/tools/pcbuild.py --build-dir <dir> --aurora <aurora checkout> --dol <main.dol> configure
-    python port/tools/pcbuild.py --build-dir <dir> build fk_toolkit fk_isotool
+The toolkit builds as part of a parent CMake project that provides Aurora (a GameCube SDK reimplementation on SDL3 and WebGPU),
+the game-format converter and the game's model library (HSD); with that project configured:
 
-(`--dol` is only needed because the port's CMake file asks for it; the toolkit reads the DOL from the disc.) Windows, clang-cl, the same
-Aurora checkout as the port. The toolkit is its own git repository, checked out at `port/toolkit` of the port (ignored there); the port's
-CMake project builds it when it is present.
+    cmake --build <build dir> --target fk_toolkit fk_isotool
+
+Windows, clang-cl. `fk_isotool` is plain C with no Aurora (`isotool/fk_iso.c` and `isotool/fk_isotool.c`) and builds on its own with any
+C compiler.
 
 ## Starting it
 
@@ -33,7 +34,7 @@ checked first:
 * compressed images (RVZ...) open for viewing through nod; the Patch tab needs a plain image.
 
 After loading, the SHA-1 of the whole image is computed in the background (about 8 s; the status bar shows it, Cancel stops it) and the
-Patch tab shows it (and says when it is the decomp's reference dump). **File > Close ISO** and opening another image work without a
+Patch tab shows it. **File > Close ISO** and opening another image work without a
 restart: running jobs are cancelled first, the tabs free what they hold, and the pending patch list is emptied.
 
 `fk_toolkit --disc <iso>` opens the image at start (a wrong image ends the program with the reason, as before).
@@ -62,20 +63,19 @@ Everything the former `fk_modelview` window did:
 * **Catalogue.** `Model/MONSTER.MRG` by id with the name from the DOL's text bank (187 records, `0x00-0xBA`), `Model/SCENE.MRG` (24 event
   scene models), the scenery of the battle arenas (`BATTLEnn.MRG`, 20 pieces per arena) and map stages (`LOCALnn.MRG`), 601 model
   archives in all; and the TPL files of `Texture/*.MRG` (303 images: system, monster pictures, minimaps, event, effect, general, base).
-  The layouts are the game's (offset tables in the DOL, read from the disc's `main.dol` at the USA addresses; `docs/game-engine.md`
-  5.1 of the decomp); the same table the port's mod loader checks against the disc (`port/src/port_mods_layouts.c`). A group selector and
-  a filter (name or id) narrow the list.
-* **Viewer.** The archive is converted to host layout by the port's own converter (`dat_convert`, the descriptors generated from the
-  `DAT_*` annotations), HSD builds the joint tree exactly as `model.c` does (one root, the joint tree of each model set as a child), and
+  The layouts are the game's (offset tables in the DOL, read from the disc's `main.dol` at the USA addresses). A group selector and a
+  filter (name or id) narrow the list.
+* **Viewer.** The archive is converted to host layout (byte order and pointer size, from type descriptors of the game's structures),
+  HSD builds the joint tree exactly as the game does (one root, the joint tree of each model set as a child), and
   `HSD_JObjDispAll` draws it in the opaque and translucent passes through Aurora, with HSD's own materials and TEV. The camera orbits
   (left drag), pans (right or middle drag) and zooms (wheel) with the mouse over the view only. The viewer's own lights: an ambient light
   and one infinite light (sliders, optionally following the camera), not the lights of any game scene. Options: lit/flat, grid,
   translucent pass, background colour, field of view, follow-the-pose camera (also in the View menu).
 * **Animations.** The archive carries them: `ModelSetDesc.anim[set]`, `matanim[set]`, `shapeanim[set]` for up to nine sets (the game's
-  animation ids). The panel lists the sets with their frame counts (the longest frame of any of the three lists, as `fn_8009AF68`
+  animation ids). The panel lists the sets with their frame counts (the longest frame of any of the three lists, as the game
   measures them), plays one at 30 frames per second with a speed slider or scrubs it, and shows the rest pose of the file. What a set
-  *means* is up to the game (`model.c`: set 0 is the idle loop; sets 3 and 4 fall back to 1 and 0 when `MonsterDef.slot_mask` bits 1 and
-  0 are clear; sets 5 and 6 end in 4); the viewer does not name them. Camera and light animations of an archive are not played.
+  *means* is up to the game (set 0 is the idle loop; sets 3 and 4 fall back to 1 and 0 when the monster's table says the model has no own
+  ones; sets 5 and 6 end in 4); the viewer does not name them. Camera and light animations of an archive are not played.
 * **Texture files.** A TPL entry shows its images (any GX format, I4 to CMPR, C4/C8 palettes) in the view and exports them.
 * **Exports.** An "Export folder" field, Browse... (the native folder dialog) and Open folder; the buttons "glTF (this model)",
   "Textures (this model)", "Images of this texture file", "All monsters (glTF)" and "All textures (PNG)" (also in the Tools menu) write
@@ -99,7 +99,7 @@ whole workflow, what the importer does and what it refuses):
 4. **Import** runs the importer as a background job: its warnings and its refusal ("bone 'Bone.50' is not a joint of the donor", "the
    archive is 884491 bytes, over the record size 0x80000", a JSON error...) are shown in the tab and the log, with the summary (meshes,
    primitives, vertices, triangles, DObjs, PObjs, materials and textures reused or new, archive size). The result is loaded back through
-   the port's converter before it is accepted.
+   the converter before it is accepted.
 5. **Preview**: the view on the right shows the donor; **Original / Imported** switches between the disc's archive and the result, with
    the animation sets and the same view options as the Model Viewer.
 6. **Save .dat...** writes the archive (a save dialog; default `monster_NNN.dat`), **Add to patch** puts it in the Patch tab's pending
@@ -122,9 +122,9 @@ The disc patcher (`fk_iso.h`; `fk_isotool` does the same from the command line, 
     the free space of the output drive is checked first (the image needs about 1.46 GB); written as `<name>.partial` and renamed at the
     end, so a cancelled or failed write leaves nothing. Records are written in place and zero-filled to their stride; a whole file that
     fits its old size is written in place, a larger one is moved to the free area of the disc (`IMPORT.md`, "fk_isotool").
-  * **PC-port mod folder...**: the same replacements as `mods/<Name>/files/...` with a `mod.ini` (`port/docs/mods.md`).
+  * **Mod folder...**: shown disabled for now ("Not available yet"; `fk_isotool --mod-dir` says the same).
   * **.fkp patch file...**: only what is new (COPY ranges point into the receiver's own disc).
-* **.fkp patch files and checks**: apply an `.fkp` to the pending list, or straight to a new patched image or a mod folder (the source
+* **.fkp patch files and checks**: apply an `.fkp` to the pending list, or straight to a new patched image (the source
   and result SHA-1 of every entry are checked; a damaged patch or one made for another disc adds nothing); **Verify a patched image...**
   compares an image with the open disc (file tables, every file's SHA-1, changed records, placement and overlaps); after a write,
   "Verify the image just written" does it for the new image.
@@ -188,7 +188,7 @@ and is not changed.
 | `--arcdump <sel>` | joints, DObjs, PObjs, vertex formats and envelopes of an archive as the importer sees them |
 | `--test-ui <a,..>`, `--test-ui-file <f>` | test hooks (below) |
 
-The screenshot is the window as the compositor shows it (PrintWindow, the same capture as `yugioh_fk --shot`); a capture the compositor
+The screenshot is the window as the compositor shows it (PrintWindow); a capture the compositor
 has not updated yet is one flat colour and is repeated up to six times. Screenshots, exports and imports from the command line are the
 same as the former `fk_modelview` (checked pixel by pixel and byte by byte, "Verification").
 
@@ -225,17 +225,17 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `expectchanges:<n>`, `expectsel:<line>`, `expectslot:<line>:<slot>`, `expectidentical` (the built file is the disc's file byte for byte),
     `expectaddrefused`, `finder:<id>:<text>` (a message of the text bank contains the text).
 
-Example (open an image through the dialog hook, import onto monster 129, add it to the pending list, write a mod folder):
+Example (open an image through the dialog hook, import onto monster 129, add it to the pending list, write an `.fkp`):
 
     set TK_TEST_PICK_OPEN_ISO=F:\games\fbk.iso
-    set TK_TEST_PICK_PATCH_MOD_DIR=F:\scratch\mods\Green
-    fk_toolkit --no-reopen --user-dir F:\scratch\u --window-pos 2080,100 --test-ui "open,expect:opened,tab:import,import.gltf:F:/scratch/knight.gltf,import.donor:129,import.run,expect:Imported,import.addpatch,tab:patch,patch.writemod,patch.expectok:1"
+    set TK_TEST_PICK_PATCH_FKP_SAVE=F:\scratch\green.fkp
+    fk_toolkit --no-reopen --user-dir F:\scratch\u --test-ui "open,expect:opened,tab:import,import.gltf:F:/scratch/knight.gltf,import.donor:129,import.run,expect:Imported,import.addpatch,tab:patch,patch.writefkp,patch.expectok:1"
 
 ## Writing a tab
 
 The tab framework is `tk_tab.h` (read its comments first). A tab is one file and one registration line:
 
-    // port/toolkit/script/script_tab.cpp  (any folder directly under port/toolkit; CMake globs */*_tab.cpp)
+    // script/script_tab.cpp  (any folder directly under the toolkit's root; CMake globs */*_tab.cpp)
     #include "tk_tab.h"
     #include <imgui.h>
 
@@ -338,7 +338,7 @@ Driven by the test hooks only (no clicks, no native dialog opened), window on th
 ### The GUI (2026-10-15)
 
 Driven by the test hooks only (no clicks, no native dialog opened; the real clicks are left to the user), window on the second monitor,
-scratch user folders, the scripts in the port checkout's `build/tk_tests/` (not committed):
+scratch user folders (the test scripts are not committed):
 
 * Start screen with no disc; Open ISO through the dialog hook; Close ISO; reopening from Recent; opening an image while one is open (the
   first is closed, the pending list emptied); the last image reopened at the next start; `fk_modelview.ini` taken over.
@@ -351,16 +351,17 @@ scratch user folders, the scripts in the port checkout's `build/tk_tests/` (not 
 * Import: the tinted, scaled Robotic Knight (129) of `tools/gltf_edit_test.py` imported in the tab; the archive is byte for byte the
   former `fk_modelview --import` and the new `fk_toolkit --import` of the same glTF; preview original/imported; Save .dat; Add to patch;
   Show in Model Viewer and removing the override; refusals shown: a broken JSON file, a missing file, RGBA8 textures over the record size.
-* Patch: the `.fkp`, the patched image and the mod folder written by the tab are byte for byte those of the former and the new
-  `fk_isotool` (same replacement); verify of the tab's image: 178 identical, 1 changed (record 129); a cancelled image write leaves no
-  file and no `.partial`; the open image as the output is refused (the tab and `fk_isotool`); an output on a missing drive fails with
-  "cannot create"; a damaged `.fkp` adds nothing ("rebuilt wrongly (damaged patch)"); an `.fkp` applied to the list, straight to an image
-  (identical to the image from the list) and to a mod folder (identical files); a grown whole file (`J01.lsc` 16,688 -> 40,000 bytes)
-  moved to the free area plus a record, verified (177 identical, 2 changed); reorder and remove in the pending list; extracting an
-  original file.
+* Patch: the `.fkp` and the patched image written by the tab are byte for byte those of the former and the new `fk_isotool` (same
+  replacement); verify of the tab's image: 178 identical, 1 changed (record 129); a cancelled image write leaves no file and no
+  `.partial`; the open image as the output is refused (the tab and `fk_isotool`); an output on a missing drive fails with "cannot
+  create"; a damaged `.fkp` adds nothing ("rebuilt wrongly (damaged patch)"); an `.fkp` applied to the list and straight to an image
+  (identical to the image from the list); a grown whole file (`J01.lsc` 16,688 -> 40,000 bytes) moved to the free area plus a record,
+  verified (177 identical, 2 changed); reorder and remove in the pending list; extracting an original file. (The mod-folder output, now
+  shown disabled, was checked the same way before it was switched off.)
+* **Window sizes**: maximized, fullscreen, restored and dragged sizes from 700x500 to 1920x1080 in both 3D views (`window:` test action,
+  in-app captures).
 * The command-line modes: `--list`, `--info`, `--export-all` (3 monsters, 199 files), `--screenshot`, `--screenshot-dir`, `--import ...
   --screenshot` and `--override ... --screenshot` give the same files and pixel-identical captures as the former `fk_modelview`.
-* `yugioh_fk --selftest` of the same build: 0 failures (1,303 PASS lines).
 
 Not verified: real clicks (the user tests them), the native dialogs themselves (SDL3 `SDL_ShowOpenFileDialog`, `SDL_ShowSaveFileDialog`,
 `SDL_ShowOpenFolderDialog` parented to the window), high-DPI, an RVZ image, the free-space refusal on a full drive (only computed; the
@@ -388,8 +389,7 @@ page).
 
 ## The four unused God models
 
-`0xB1-0xB3` and `0xB7` (`docs/new-monsters.md` 1, `docs/game-engine.md` 4.2 of the decomp) are cut-scene models. Screenshots are kept
-outside the repo, in `%LOCALAPPDATA%/Temp/ps/reference/unused_content/god_models/`.
+`0xB1-0xB3` and `0xB7` are cut-scene models that nothing in the game shows.
 
 | Id | What it is | Archive |
 |---|---|---|
@@ -401,14 +401,15 @@ outside the repo, in `%LOCALAPPDATA%/Temp/ps/reference/unused_content/god_models
 The battle Gods and their second forms have four to five animation sets (idle, move, attack...). The three appearance models and the title
 models `0xB8-0xBA` have one long animation each. Nothing in the game starts them; the viewer is the only way to see them.
 
-## Notes for the port (found while building it)
+## Technical notes
 
 * HSD's camera sets the viewport with `GXSetViewportJitter(left, top, w, h, 0, 1, VIGetNextField())` for the interlaced render mode. With
   field 0 Aurora's version shifts the top by -0.5 and nothing is drawn under the native viewport policy; the toolkit's VI shim returns 1.
-* The toolkit compiles three of the port's files as they are (`gx_chan.c` for the SDK's per-component channel colour semantics,
-  `sdk_os.c`, `sdk_gx.c`) and carries a small glue file (`mv_glue.c`) with pass-through versions of the port's GX shims, the inert trace
-  hooks and a VI without retrace. HSD starts without a disc open (Aurora's `DVDInit` does nothing), so the GUI starts before an image is
-  chosen.
+* GX keeps the scissor box in 11-bit fields with an offset of 342, so no scissor edge can lie past pixel 1705. HSD's camera scissors to
+  its viewport; in a window wider or taller than that (maximized or fullscreen on a 1080p screen) the box wrapped and the 3D view stayed
+  empty. There the toolkit sets the render mode to the framebuffer divided by a whole factor and lets Aurora's stretch policy map those
+  units onto the framebuffer (`mv_model.c`); smaller windows use pixel coordinates as before.
+* HSD starts without a disc open (Aurora's `DVDInit` does nothing), so the GUI starts before an image is chosen.
 * HSD (model loading, posing, the glTF bake, the importer) runs on a worker thread during the toolkit's engine jobs while the main thread
   leaves it alone; exports and imports made that way are byte for byte those made on the main thread.
 * nod aborts the process (a Rust panic) on some malformed GameCube images (a valid header whose `main.dol` lies past the end of the file);
@@ -418,12 +419,12 @@ models `0xB8-0xBA` have one long animation each. Nothing in the game starts them
 
 * Animations in glTF beyond bone TRS: shape animations as morph targets, material and texture animations (`KHR_animation_pointer` or a
   texture-transform clip), the archive's camera and light animations as glTF cameras/lights.
-* Arenas as scenes: place each scenery piece with its `ModelPlacement` (`scene_def.h`) and export a whole arena or stage as one glTF with
+* Arenas as scenes: place each scenery piece with the game's placement lists and export a whole arena or stage as one glTF with
   the lights and fog.
 * A batch "export everything" (monsters, scenes, scenery, textures, pictures) with an index file (names, ids, card numbers, animation
   lengths).
 * Wireframe and normals views; per-scene lighting presets taken from the game's tables; a mask editor for the 256-bit PObj visibility mask
   the game uses to hide parts.
-* Name the animation sets once their uses are catalogued (the cue tables `docs/game-engine.md` 6.4 give the `anim` id of each cue).
+* Name the animation sets once their uses are catalogued (the game's cue tables give the animation id of each cue).
 * Model importer stage 2 (`IMPORT.md`), more tabs (the 51 event scripts, a block graph for the Scripts tab), drag and drop
-  of files onto the window, a texture atlas view, HD texture packs by texture hash (`port/docs/tool-ideas.md`).
+  of files onto the window, a texture atlas view, HD texture packs by texture hash.
