@@ -363,6 +363,7 @@ struct App::Impl : public Context {
     bool exiting = false;
     int exit_code = 0;
     std::string title_shown;
+    std::map<std::string, std::pair<bool, std::chrono::steady_clock::time_point>> exists_cache; /* recent images on the start screen */
 
     /* ---- Context ---- */
     bool has_disc() const override { return disc_open; }
@@ -1216,7 +1217,17 @@ void App::Impl::draw_start_screen(float x, float y, float w, float h)
         ImGui::BeginDisabled(loading);
         for (size_t i = 0; i < rec.size(); i++) {
             std::error_code ec;
-            bool there = fs::exists(u8path(rec[i]), ec);
+            bool there;
+            {
+                /* looked up at most every 3 s (a recent image on a slow or missing drive must not stall the frame) */
+                auto now = std::chrono::steady_clock::now();
+                auto it = exists_cache.find(rec[i]);
+
+                if (it == exists_cache.end() || now - it->second.second > std::chrono::seconds(3)) {
+                    exists_cache[rec[i]] = { fs::exists(u8path(rec[i]), ec), now };
+                }
+                there = exists_cache[rec[i]].first;
+            }
 
             ImGui::PushID((int)i);
             if (ImGui::Selectable(file_name_of(rec[i]).c_str(), false, there ? 0 : ImGuiSelectableFlags_Disabled)) {
