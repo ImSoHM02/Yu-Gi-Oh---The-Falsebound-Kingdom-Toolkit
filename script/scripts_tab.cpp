@@ -2,7 +2,8 @@
  * The Falsebound Kingdom Toolkit: the Scripts tab (mission script editor). Lists the 56 mission scripts of the open disc, shows one
  * as text (the disassembly of fks_core, SCRIPTS.md), lets you edit it line by line with colours, a slot gutter and label links, checks
  * it live (the assembler and validator of fks_core), builds the .lsc, saves text or file, and adds the built file to the Patch tab's
- * pending list as a replacement of the disc's script.
+ * pending list as a replacement of the disc's script. The Bytes view shows the build as a hex editor would (fks_bytes.c names every
+ * byte), side by side with the text if wanted, with the selection linked both ways and the changes against the disc's file.
  *
  * The editor is a list of lines (not one big text box): a click on a line edits that line, Enter keeps it, Up and Down move on,
  * Esc cancels. Everything runs on the main thread (a script is 16 KB; assembling and checking take well under a millisecond per

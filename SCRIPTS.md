@@ -18,6 +18,8 @@ The engine is plain C (`script/`, no Aurora); `fk_script` is the command line to
     fk_script check y01.lsc                                 check a built file (or a text file) again; --strict also lists unreachable code
     fk_isotool patch --disc <iso> --file y01.lsc=y01.lsc --out <new.iso>                    a patched disc copy (for an emulator or a console)
     fk_isotool make-patch --disc <iso> --file y01.lsc=y01.lsc --out y01.fkp                a small patch file that carries only what is new
+    fk_script hexdump <iso> --script y01 --annotate -o y01_bytes.txt                       the file as a hex editor shows it, every byte explained
+    fk_script bytediff <iso> y01.txt --script y01                                         the bytes an edit changes, with file and disc offsets
 
 `--iso` is only needed for names and message texts. A script dumped without it has numbers and no comments, and assembles the same.
 `fk_script dump <iso> --script all -o <dir>` writes all 56. `--no-raw` leaves out the original-bytes comments (below), `--no-comments` leaves out
@@ -170,6 +172,64 @@ copies that pattern.
 thought I'd lend you a hand!" appear, Yugi answers "Thanks!", and the window "Blue-Eyes White Dragon (Azrael) has joined your army!" shows. With
 the story test as written above (later playthrough only) and the same hook, a fresh game shows nothing: the map scene opens normally. Not played:
 base 2 actually captured, and a save with a cleared story.
+
+## The bytes (`fk_script hexdump`, `bytediff`, the Bytes view)
+
+The command names of the text format are this tool's own; the game reads only bytes. To explain a script or a mod to someone who uses a hex
+editor (HxD) or a disassembler instead, use the file's own numbers. They are given the way HxD shows them: hexadecimal, upper case, 0-based,
+16 bytes per row. "Offset in the file" is what HxD shows on the extracted `y01.lsc`; "offset in the disc image" (ISO offset) is what it
+shows on the whole image: **disc offset = file offset + where the file starts in the image** (`y01.lsc` starts at `0x56FFA4A0` of the USA
+image; `fk_script hexdump` prints it). Every script starts at a multiple of 16 in the image, so a row of the file is a row of the image too.
+A patched image can place an edited file elsewhere: ISO offsets are those of the image you opened.
+
+| Offset (hex) | Bytes | Content (text form) |
+|---|---|---|
+| `0000` | 1 | day sounds (`.header day_sounds`) |
+| `0001` | 1 | mission number (`mission`) |
+| `0002`-`0004` | 3 | start day, hour, minute (`start`) |
+| `0005`-`0007` | 3 | end day, hour, minute (`end`) |
+| `0008` | 1 | `h08` |
+| `0009`-`000F` | 7 | facility prices / 10 (`prices`) |
+| `0010` | 1 | `h10` |
+| `0011` + N * `11` | 17 | base N (`.node N`): owner, unk1, kind, facility a, facility b, value / 10, unk6, chance, 3 shop cards, 5 pad bytes, tag |
+| `0098` | 1 | the last byte of base 7: the gold a win pays / 10 (`.node 7 ... reward`) |
+| `0099`-`009B` | 3 | the three reward skill cards (`.reward skills`), FF = none |
+| `009C`-`00A1` | 2 each | win condition messages 1-3 (`.messages win`), 16-bit, FFFF = none |
+| `00A2`-`00A7` | 2 each | lose condition messages 1-3 (`.messages lose`) |
+| `00A8` + P * 8 | 8 | unit placement P (`.place P`): tag a, tag b, mode, base, x (s16), z (s16) |
+| `0128`, `012A` | 2 each | hub and map entry points (`.entry hub`, `map`): file offsets of a slot |
+| `012C`-`012F` | 4 | `tail` (always `00 00 00 5A`) |
+| `0130` + N * `10` | 16 | command slot N (N = 0 to 1023): byte +00 kind, +01 opcode, +02..+0F arguments |
+
+In a slot, byte +00 is the record kind: `00` a command (byte +01 is its opcode: 35 = `0x23` is `give`), `4C` a marker (byte +01 is always
+`6B` in the original files, the mode is the 16-bit value at +02), `FF` a section end (`skip`; the original files start it with five `FF`).
+16 zero bytes are an empty slot. Arguments are at the byte offsets of the opcode reference below ("Byte"); 16-bit values are big-endian
+(high byte first: message `0x0A64` is the bytes `0A 64`). A branch target or entry point is the **file offset of a slot**, `0x130 + slot *
+0x10` (slot 100 is `07 70`); `00 00` = carry on, `FF FF` = return. `enemy_squad` (41 = `0x29`) uses two slots: its second slot holds
+`lv2` at +00, the third monster at +01 and its skill cards at +02..+04. The other bytes of a slot are not read: the original files have leftovers of the authoring
+tool there (text such as `15commands`, float bit patterns), so leave them or write anything. In all 56 originals the base tag bytes are the
+base number + 1 (bases 0-6) and the placement tags are the side (0 player, 1 enemy) and the placement number; nothing reads them.
+
+**`fk_script hexdump <iso> --script y01`** prints the file as rows (`00000090  11 13 1B 00 00 00 00 00 78 1B 11 11 0A 64 FF FF  ....`).
+`--annotate` adds the layout at the top, the command of each slot after its row and one line per field under it (`+09  1B  reward card 1
+= 0x1B (Monster Reborn)`; `+NN` is the position in the row); runs of empty slots are folded into one line (`00001440  ... 0x2CF0 bytes of 00
+up to 0000412F: empty slots 305-1023`). `--iso-offsets` prints offsets in the disc image. A built `.lsc` or a text file works too (`--iso`
+for names and the disc offset, `--script` when the file name is not the script's). `-o` writes a file. The listing holds every byte of the
+file, so it can be shared with people who do not have the tool: the rows rebuild the file exactly (checked for all 56 scripts).
+
+**`fk_script bytediff <original> <new>`** lists the bytes that differ, one row per field (a whole slot when its command changed):
+
+    y01.lsc 0x0099 (ISO 0x56FFA539): 1B -> 2A  reward card 1: 0x1B (Monster Reborn) -> 0x2A (Polymerization)
+    y01.lsc 0x009A (ISO 0x56FFA53A): 11 -> 1B  reward card 2: 0x11 (Blue Medicine) -> 0x1B (Monster Reborn)
+    y01.lsc 0x009B (ISO 0x56FFA53B): 11 -> FF  reward card 3: 0x11 (Blue Medicine) -> 0xFF (none)
+
+`<original>` is a disc image (with `--script`), an `.lsc` or a text file; `<new>` an `.lsc` or a text file (assembled first). A change
+that inserts or deletes lines moves every later slot and every target behind it: the listing then says which original slots moved and by how
+much, and shows each rewritten slot with its old and new bytes. Applying such an edit in a hex editor means rewriting all of those slots;
+the assembler does it for you.
+
+The **Bytes view** of the Scripts tab (`README.md`) shows the same: the build of the text as rows, the fields in colour, the meaning of a
+byte on hover, the selection synced with the text, the changes against the disc's file, and the two exports.
 
 ## Checks (`fk_script build` and `check`)
 
