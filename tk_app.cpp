@@ -704,7 +704,7 @@ void App::Impl::install_disc(std::shared_ptr<Loaded> ld)
         s.done = [this, hex, path](Context&, bool ok, bool, const std::vector<std::pair<Level, std::string>>&) {
             if (ok && disc_open && disc_.path == path) {
                 disc_.image_sha1 = *hex;
-                log(Level::Info, "image SHA-1 %s%s", hex->c_str(), *hex == FK_REF_ISO_SHA1 ? " (the decomp's reference dump)" : "");
+                log(Level::Info, "image SHA-1 %s", hex->c_str());
             }
         };
         start_job(std::move(s));
@@ -1296,8 +1296,8 @@ void App::Impl::draw_about()
         ImGui::SetNextWindowSize(ImVec2(560, 0));
         if (ImGui::Begin("About the Falsebound Kingdom Toolkit", &show_about, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
             ImGui::TextWrapped("Falsebound Kingdom Toolkit (fk_toolkit): a model viewer and extractor, a model importer and a disc patcher for "
-                               "Yu-Gi-Oh! The Falsebound Kingdom (GameCube, USA, GYFEA4), built on the game's decompilation and its PC port "
-                               "(the game's own HSD library draws the models, through Aurora).");
+                               "Yu-Gi-Oh! The Falsebound Kingdom (GameCube, USA, GYFEA4). The models are drawn with the game's own model library "
+                               "(HSD) through Aurora.");
             ImGui::Spacing();
             ImGui::TextWrapped("It reads your own disc image and never writes to it. Exports, imported archives and patched images contain the "
                                "game's data: keep them private. Share .fkp patch files, which carry only your own changes.");
@@ -1315,12 +1315,11 @@ void App::Impl::draw_about()
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.4f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(ImVec2(620, 0));
         if (ImGui::Begin("Documentation", &show_docs, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
-            ImGui::TextWrapped("The documentation is in the toolkit's repository (port/toolkit in the PC port's checkout):");
+            ImGui::TextWrapped("The documentation comes with the toolkit:");
             ImGui::BulletText("README.md: what the toolkit is, how to start it, every tab, the command-line options and test hooks");
             ImGui::BulletText("IMPORT.md: importing a model from Blender (glTF), the archive writer, disc patches and .fkp files");
             ImGui::BulletText("isotool/fk_iso.h: the patcher library; fk_isotool: the command-line twin of the Patch tab");
             ImGui::BulletText("tk_tab.h: writing a new tab");
-            ImGui::TextWrapped("The PC port's mod folders are described in port/docs/mods.md of the port.");
             ImGui::Spacing();
             ImGui::TextDisabled("Settings file: %s", settings.file.empty() ? "(none)" : settings.file.c_str());
         }
