@@ -1450,6 +1450,34 @@ bool App::Impl::run_test_action(const std::string& action)
         show_log = arg != "0";
         return true;
     }
+    if (verb == "window") { /* window:max | window:restore | window:full | window:windowed | window:WxH (through SDL, no OS input) */
+        SDL_Window* w = aurora_get_window();
+        int ww = 0, wh = 0;
+
+        if (arg == "max") {
+            SDL_MaximizeWindow(w);
+        } else if (arg == "restore") {
+            SDL_RestoreWindow(w);
+        } else if (arg == "full") {
+            SDL_SetWindowFullscreen(w, true);
+        } else if (arg == "windowed") {
+            SDL_SetWindowFullscreen(w, false);
+        } else if (std::sscanf(arg.c_str(), "%dx%d", &ww, &wh) == 2 && ww > 0 && wh > 0) {
+            SDL_RestoreWindow(w);
+            SDL_SetWindowSize(w, ww, wh);
+        } else {
+            return false;
+        }
+        test_wait = 30; /* let the resize reach the swap chain */
+        return true;
+    }
+    if (verb == "windowsize") { /* logs the window and framebuffer sizes and the viewport (for expect:) */
+        AuroraWindowSize ws = aurora_get_window_size();
+        ImGuiIO& io = ImGui::GetIO();
+
+        log(Level::Info, "[size] window %ux%u, framebuffer %ux%u (native %ux%u, scale %.2f), imgui %.0fx%.0f, viewport %.0f,%.0f %.0fx%.0f", ws.width, ws.height, ws.fb_width, ws.fb_height, ws.native_fb_width, ws.native_fb_height, ws.scale, io.DisplaySize.x, io.DisplaySize.y, vp_x, vp_y, vp_w, vp_h);
+        return true;
+    }
     if (verb == "about") {
         show_about = arg != "0";
         return true;
