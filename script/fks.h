@@ -77,6 +77,8 @@ uint8_t* fks_disc_read_file(FksDisc* d, const char* path, size_t* size);
 int fks_disc_scripts(FksDisc* d, char names[][16], int max);
 /* main.dol as the disc carries it (owned by the disc, valid until it is closed). */
 const uint8_t* fks_disc_dol(FksDisc* d, size_t* size);
+/* Where a file of the disc starts in the image (byte offset), or -1 when it is missing. */
+long long fks_disc_file_offset(FksDisc* d, const char* path);
 
 typedef struct FksNames FksNames;
 
@@ -184,6 +186,84 @@ int fks_assemble(const char* text, size_t len, const FksNames* names, uint8_t ou
 
 /* Validates a built file the way the game reads it. `strict` also reports unreachable commands. Returns the number of errors. */
 int fks_check(const uint8_t* lsc, size_t size, const FksNames* names, int strict, const int* slot_line, FksDiag* d);
+
+/* ---- the bytes: what every byte of a script is (fks_bytes.c; the Bytes view, `fk_script hexdump` and `bytediff`) ---------- */
+
+typedef enum FksByteRole {
+    FKS_BYTE_HEADER = 0, /* a field of the header (0x000..0x12F) */
+    FKS_BYTE_KIND,       /* byte +0 of a record: 00 command, 4C marker, FF section end */
+    FKS_BYTE_OPCODE,     /* byte +1: the opcode of a command, or the fixed second byte of a marker (6B) or a section end (FF) */
+    FKS_BYTE_ARG,        /* an argument the game reads */
+    FKS_BYTE_UNUSED,     /* a byte of a used slot that the game does not read */
+    FKS_BYTE_EMPTY,      /* a slot that is all zero */
+    FKS_BYTE_UNKNOWN,    /* a record the opcode table does not know */
+    FKS_BYTE_ROLES
+} FksByteRole;
+
+/* A unit is one field (or one run of unread bytes, or one empty slot): the bytes that belong together. */
+typedef struct FksUnit {
+    uint16_t start;  /* first byte in the file */
+    uint8_t len;     /* 1..16 */
+    uint8_t role;    /* FksByteRole */
+    int16_t slot;    /* first slot of the record's command; -1 in the header */
+    int16_t field;   /* FKS_BYTE_ARG: index into the command's fields (marker: 0 = mode); FKS_BYTE_HEADER: header field; else -1 */
+    uint8_t part;    /* ordinal of the unit inside its record (or of the field in the header), for alternating colours */
+    uint8_t group;   /* header: 0 settings, 1..8 bases 0..7, 9 reward cards, 10 messages, 11..26 placements 0..15, 27 entry points */
+} FksUnit;
+
+typedef struct FksByteMap {
+    FksUnit* unit;
+    int n_units;
+    uint16_t of[FKS_LSC_SIZE]; /* unit of every byte */
+} FksByteMap;
+
+/* Builds the map of a file of FKS_LSC_SIZE bytes (frees the old units of `m` first; zero-initialise a new map). */
+void fks_bytemap_build(const uint8_t* lsc, FksByteMap* m);
+void fks_bytemap_free(FksByteMap* m);
+/* The unit's name: "reward card 1", "base 2 owner", "slot 276 give: argument 'mode'", "slot 276: opcode". */
+void fks_unit_label(const uint8_t* lsc, const FksByteMap* m, int u, FksBuf* out);
+/* Its value with its meaning: "0x1B (Monster Reborn)", "35 = 0x23 (give)", "0 (monster)", "not read by the game". */
+void fks_unit_value(const uint8_t* lsc, const FksByteMap* m, int u, const FksNames* n, FksBuf* out);
+/* A longer explanation of the unit (the argument's documentation, the header field's text form). */
+void fks_unit_doc(const uint8_t* lsc, const FksByteMap* m, int u, FksBuf* out);
+/* Hover text of byte `off`, one line then the explanation:
+ * "y01.lsc +0x1274 (ISO 0x...): slot 276, opcode 35 (give), argument 'mode' = 0 (monster)". iso_base < 0: no ISO offset. */
+void fks_byte_tooltip(const uint8_t* lsc, const FksByteMap* m, unsigned off, const FksNames* n, const char* file, long long iso_base, FksBuf* out);
+/* The command of a slot as short text ("give mode=monster id=0x01 level=5 popup=1"; targets as @slot, next, return). */
+void fks_slot_text(const uint8_t* lsc, const FksByteMap* m, int slot, FksBuf* out);
+
+/* hexdump: rows of 16 bytes like a hex editor (offset, bytes, ASCII). FKS_HEX_ANNOTATE adds the layout explanation, the command of
+ * each slot and one line per field (runs of empty slots are folded into one line). `iso_base` (< 0 = unknown) is where the file
+ * starts in the disc image; FKS_HEX_ISO prints offsets in the image instead of the file. */
+#define FKS_HEX_ANNOTATE 1u
+#define FKS_HEX_ISO 2u
+int fks_hexdump(const uint8_t* lsc, size_t size, const char* file, const FksNames* n, long long iso_base, unsigned flags, FksBuf* out);
+
+/* bytediff: the bytes that differ between two versions of a script, one row per field (or per slot when the record changed). */
+typedef struct FksByteChange {
+    unsigned off, len; /* bytes of the file (1..16) */
+    uint8_t old_b[16], new_b[16];
+    int changed;       /* bytes of the row that differ */
+    int slot;          /* slot of the row, -1 in the header */
+    int was_slot;      /* slot rows: the slot of the original the new command came from (-1: none, a new or rewritten command) */
+    int whole;         /* the row is a whole slot (the record changed kind or command) */
+    char what[112];    /* "reward card 1", "slot 276 give: argument 'id'", "slot 120" */
+    char old_v[200], new_v[200];
+} FksByteChange;
+
+typedef struct FksByteDiff {
+    FksByteChange* v;
+    int n, cap;
+    int bytes;          /* bytes that differ in all */
+    int moved_from, moved_to, moved_by; /* the longest run of commands that only moved: original slots from..to now at +by (by 0 = none) */
+    int moved_count;    /* commands of the original that sit at another slot now */
+} FksByteDiff;
+
+/* Compares `a` (the original) with `b` (the new file). */
+void fks_bytediff(const uint8_t* a, const uint8_t* b, const FksNames* n, FksByteDiff* d);
+void fks_bytediff_free(FksByteDiff* d);
+/* The change listing as text ("y01.lsc 0x0099 (ISO 0x...): 1B -> 2A  reward card 1: Monster Reborn -> Polymerization"). */
+void fks_bytediff_text(const FksByteDiff* d, const char* file, long long iso_base, FksBuf* out);
 
 #ifdef __cplusplus
 }

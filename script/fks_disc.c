@@ -269,6 +269,18 @@ uint8_t* fks_disc_read_file(FksDisc* d, const char* path, size_t* size)
     return NULL;
 }
 
+long long fks_disc_file_offset(FksDisc* d, const char* path)
+{
+    int i;
+
+    for (i = 0; i < d->n_files; i++) {
+        if (path_ieq(d->files[i].path, path)) {
+            return (long long)d->files[i].off;
+        }
+    }
+    return -1;
+}
+
 static int cmp_names(const void* a, const void* b)
 {
     const char* x = (const char*)a;

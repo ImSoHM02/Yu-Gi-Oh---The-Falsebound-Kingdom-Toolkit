@@ -19,7 +19,7 @@ set_target_properties(fk_isotool PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BI
 # ---- fk_script: mission script disassembler / assembler / validator (script/, SCRIPTS.md). Plain C, no Aurora. ----
 # fks_core is the engine (the Scripts tab, script/scripts_tab.cpp, links it); fk_script is the command line tool on top of it.
 add_library(fks_core STATIC
-  script/fks_util.c script/fks_ops.c script/fks_disc.c script/fks_dis.c script/fks_asm.c script/fks_check.c)
+  script/fks_util.c script/fks_ops.c script/fks_disc.c script/fks_dis.c script/fks_asm.c script/fks_check.c script/fks_bytes.c)
 target_include_directories(fks_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/script")
 set_target_properties(fks_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_executable(fk_script script/fk_script.c)

@@ -148,14 +148,44 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
 * **Check** (below the editor): the text is assembled and checked after every change; the list shows errors, warnings and notes, and a click
   on a message selects its line. **Build** runs the check with unreachable code included. A script with errors cannot be saved as `.lsc` or
   added to the patch.
-* **Insert command...** lists every opcode by group with its meaning and a template of its arguments; **Find...** looks up message texts,
-  monsters, marshals and skill cards by text or id (a double click writes a message id into the `msg=` of the selected line); monsters,
-  marshals and skill cards can also be typed as their name in quotes.
+* **Insert command...** lists every opcode by group with its meaning and a template of its arguments; **Look up names...** looks up the
+  game's message texts, monsters, marshals and skill cards by text or id (a double click writes a message id into the `msg=` of the
+  selected line); monsters, marshals and skill cards can also be typed as their name in quotes.
+* **Find (Ctrl+F)** searches the open script in the view you are in. Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the
+  previous one, Esc closes the bar; the counter says "3 of 17" or "No matches", the search wraps at the end with a note, every match is
+  marked and the current one is selected and scrolled to. The query starts with the selected text of the line being edited, or with up
+  to 8 selected bytes (as hex). In the **text** the search covers the lines as shown, comments included, so `Blue-Eyes` finds the lines
+  that name it in their comments; **Match case** and **Whole word** are off by default, and the matches follow every edit. In the
+  **bytes**, **Text** searches the Decoded column, the meaning of every header field and argument (`Monster Reborn` finds `0x0099`,
+  reward card 1) and the ASCII column; **Hex** searches byte values as a hex editor does (`1B 11 11`, spaces optional, `??` for any
+  byte), across rows. In **Both** the search runs in the pane used last (or the one picked with "in: text / bytes"), and the usual sync
+  selects the other side. **All scripts** lists the matches in all 56 scripts; a click opens that script at the match. **Ctrl+G** (Go to)
+  takes a hex offset (with or without `0x`) in the offset mode shown, file or disc image, and refuses one outside the file.
 * **Save text... / Open text...** write and read the text of the current script; **Save .lsc...** writes the built 16,688-byte file;
   **Revert** returns to the disc's version (**Undo** brings your edits back); **Changes...** lists the lines that differ from the disc's
   version.
 * **Add to patch** builds the script and puts it in the Patch tab's pending list as the replacement of the disc's file (`y01.lsc`...). The
   Patch tab then writes a patched image or an `.fkp` patch file, as for any other replacement.
+* **View: Text / Bytes / Both.** The command names of the text are the toolkit's; the game only sees bytes. **Bytes** shows the file as a
+  hex editor (HxD) shows it: an offset column, 16 bytes per row and an ASCII column, hex in upper case and 0-based, so the numbers match
+  HxD one to one. From 0x130 on every row is one command slot (slot N at 0x130 + N * 0x10), and a **Decoded** column names the command
+  of the row. **Offsets** switches between offsets in the file (HxD on the extracted `y01.lsc`) and in the opened disc image (HxD on the
+  whole image). Colours mark the header fields, each slot's kind byte, opcode byte and arguments; bytes the game does not read are grey,
+  empty slots dark, a line marks where a command starts; the legend explains them. Hovering a byte names it:
+  `y01.lsc +0x0234 (ISO 0x56FFA6D4): slot 16, opcode 35 (give), argument 'mode' = 2 (start_unit)`, with the argument's meaning, the
+  header field's text form, and the text line that made it. A click selects the byte's line in the text (and all its bytes), Shift+click
+  selects a range. **Both** puts the text and the bytes side by side: selecting a line selects its bytes and scrolls there, clicking a byte
+  selects its line, and with **follow scrolling** scrolling one side scrolls the other. The reward line maps to its 3 header bytes, an
+  `enemy_squad` line to its two slots.
+* The Bytes view always shows the build of the current text (it is rebuilt after every change); bytes that differ from the disc's file are
+  yellow and underlined. While the text does not assemble it shows the disc's bytes and says so. **Changes as bytes...** lists every change
+  as file offset, ISO offset, old and new bytes and meaning (`0x0099  0x56FFA539  1B -> 2A  reward card 1: 0x1B (Monster Reborn) -> 0x2A
+  (Polymerization)`); a row selects its bytes. Inserting or deleting lines moves every later slot: the list then says which commands moved
+  and shows each rewritten slot whole (old and new bytes with both decoded).
+* **Copy as hex** (`1B 11 11`) and **Copy offset** (in the current offset mode) put the selection on the clipboard. **Export listing...**
+  writes the whole script as an annotated listing (`y01_bytes.txt`, the same as `fk_script hexdump --annotate`) for people without the
+  toolkit: the layout explained at the top, then every row with the meaning of each slot and header field; **Export changes...** writes the
+  change list (`y01_byte_changes.txt`, as `fk_script bytediff`). Both ask for a folder and remember it.
 
 Settings: the last script and the last folder of the dialogs are remembered. The tab edits the scripts only; the text bank is the game's
 and is not changed.
@@ -205,7 +235,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
 * **Dialog answers**: `TK_TEST_PICK_<ID>=<path>` answers the dialog `<id>` (upper case) from another thread, as the dialog would;
   several answers for repeated dialogs are separated by `|` (the last one repeats); `cancel` answers like a cancelled dialog. During a test
   run a dialog without an answer is cancelled and logged, never opened. `MV_TEST_PICK` still answers the export folder dialog.
-  Dialog ids: `scripts_save_txt`, `scripts_save_lsc`, `scripts_open_txt`, `open_iso`, `export_dir`, `import_gltf`, `import_save_dat`, `patch_repl_file`, `patch_extract`, `patch_out_iso`,
+  Dialog ids: `scripts_save_txt`, `scripts_save_lsc`, `scripts_open_txt`, `scripts_export_dir`, `open_iso`, `export_dir`, `import_gltf`, `import_save_dat`, `patch_repl_file`, `patch_extract`, `patch_out_iso`,
   `patch_mod_dir`, `patch_fkp_save`, `patch_fkp_open`, `patch_verify_iso`.
 * **Actions** (`verb:arg`):
   * app: `open` (the Open ISO dialog) or `open:<path>`, `recent:<n>`, `close`, `tab:<id>`, `wait:<frames>`, `shot:<png>` (the
@@ -224,7 +254,17 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `beginedit:<line>`, `openfinder[:<text>]`, `opendiff`, `closepopups`, and the checks `expectok:1|0`, `expecterrors:<n>`,
     `expectwarnings:<n>`, `expectdiag:<text>`, `expecttext:<text>`, `expectnotext:<text>`, `expectlines:<n>`, `expectmodified:1|0`,
     `expectchanges:<n>`, `expectsel:<line>`, `expectslot:<line>:<slot>`, `expectidentical` (the built file is the disc's file byte for byte),
-    `expectaddrefused`, `finder:<id>:<text>` (a message of the text bank contains the text).
+    `expectaddrefused`, `finder:<id>:<text>` (a message of the text bank contains the text). The Bytes view: `view:text|bytes|both`,
+    `offsets:file|iso`, `clickbyte:<offset>[:shift]` (a click on a byte, offsets in hex), `hoverbyte:<offset>` (logs the hover text),
+    `scrolltext:<line>`, `scrollbytes:<row>` (a scroll as the user's), `copyhex`, `copyoffset` (a test run keeps the system clipboard
+    untouched), `openbytediff`, `exportbytes`, `exportchanges`, and the checks `expectbytesel:<a>-<b>|none` (the selected bytes, hex file
+    offsets), `expectbyteline:<offset>:<line>` (0 = no line), `expecttip:<text>`, `expectcopy:<text>`, `expectbytechanges:<n>` (bytes that
+    differ from the disc's file), `expectchangestext:<text>`, `expectlisting:<text>`, `expecttexttop:<line>`, `expectbytestop:<row>`.
+    Find: `findopen[:<query>]` (as Ctrl+F, with the prefill), `gotoopen` (Ctrl+G), `findquery:<text>`, `findmode:text|hex`,
+    `findpane:text|bytes`, `findcase:1|0`, `findword:1|0`, `findall:1|0`, `findnext`, `findprev`, `findclose` (Esc), `gotooffset:<hex>`,
+    `pickallhit:<i>`, and the checks `expectfind:<counter>` (`3 of 17`, `17 matches`, `No matches`), `expecthit:line:<n>|<a>-<b>` (the
+    current match), `expecthitat:...` (some match), `expectfindnote:<text>`, `expectfindquery:<text>`, `expectgotonote:<text>`,
+    `expectallhits:<n>`, `expectscript:<file>`.
 
 Example (open an image through the dialog hook, import onto monster 129, add it to the pending list, write an `.fkp`):
 
@@ -286,7 +326,7 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `tk_tab_import.cpp` | Import tab |
 | `tk_tab_patch.cpp` | Patch tab |
 | `script/scripts_tab.cpp`, `script/tk_tab.cmake` | Scripts tab (links `fks_core`) |
-| `script/fks_*.c/.h` | the script engine: opcode table, disassembler, assembler, validator, disc and text-bank reader (`fks_core`); `script/fk_script.c` is the command-line tool; `SCRIPTS.md` |
+| `script/fks_*.c/.h` | the script engine: opcode table, disassembler, assembler, validator, disc and text-bank reader, byte map, hex listing and byte changes (`fks_bytes.c`) (`fks_core`); `script/fk_script.c` is the command-line tool; `SCRIPTS.md` |
 | `tk_modelpane.cpp/.h` | a model in the view (camera, light, animation, view options), shared by the viewer and the import preview |
 | `tk_options.h` | the command-line options |
 | `isotool/fk_iso.c/.h` | the disc patcher library; `isotool/fk_isotool.c` its command-line front end |
@@ -430,6 +470,34 @@ matrix, as exported; at game frame 0 the toolkit's drawing matrix of joint 88 an
   model, 6 pixels differing (the same with an export made before the change, and with the previous toolkit); Dark Magician Girl 0.9997
   (as with the previous toolkit and export); Hercules Beetle (helper joints) 1.0000.
 * Not checked: other glTF readers than Blender, Blender's GUI, the shared-vertex PObj path (no archive has one).
+
+### Find and Go to in the Scripts tab (2026-10-15)
+
+Through the test hooks on y01 (122 actions, 0 failures): in the text, `Monster Reborn` gives 5 matches (the shop and reward comments)
+and wraps both ways with its note; `makhad` gives 3 matches, none with Match case, and 3 as `MAKHAD`; `flag` 36 matches, 18 as a whole
+word; `give` goes from 5 to 6 matches when a `give` line is inserted with the bar open and back to 5 after Revert; `Silver Fang` lands on
+a line that names it only in its comment. In the bytes, Text mode: `Monster Reborn` from the `.reward` line lands on `0x0099`; Hex mode:
+`1B 11 11` (and `1B1111`) is one match at `0x0099`-`0x009B`, `00 23 00 ??` gives 5 matches (y01's 5 `give` lines), a pattern across the
+rows `0x90`/`0xA0` is found, half a byte is refused. A 3-byte selection fills the query as hex. Go to `0x12E0` (and `12e0`) lands on
+slot 283 in file offsets and `0x56FFB780` in disc-image offsets; `0x4130`, `zz` and a file offset in disc-image mode are refused. In Both,
+a match in the bytes selects its text line and a match in the text selects its bytes. All scripts: `Polymerization` lists 16 matches and
+the first opens y06 at its line. The real keys (Ctrl+F, Ctrl+G, F3, Enter, Esc) and clicks were not pressed by a person.
+
+### The Bytes view of the Scripts tab (2026-10-15)
+
+* Listings: for all 56 scripts, `fk_script hexdump` plain, `--annotate` and `--annotate --iso-offsets` were parsed back into bytes (rows
+  and the folded empty-slot lines): 168 of 168 rebuild the disc's file byte for byte (SHA-1 equal). For the ISO-offset listings the image was
+  read at every row's offset: 9,604 rows of 9,604 equal. The tab's exported listing of `J05`, `S07`, `Y23`, `y01` is the same text as
+  `fk_script hexdump --annotate`.
+* Changes: y01's reward edited to `"Polymerization","Monster Reborn",none` gives exactly three rows, `0x0099`-`0x009B` (ISO `0x56FFA539`-
+  `0x56FFA53B`), `1B -> 2A`, `11 -> 1B`, `11 -> FF`; a `give` changed to Silver Fang gives its 4 changed bytes in 4 field rows; a line inserted
+  at slot 17 reports 288 moved commands (original slots 17-304 moved by +1), the two entry points and each rewritten slot.
+* Through the test hooks (window on the second monitor, scratch user folder, no clicks): the selection follows both ways for `.header`,
+  `.node`, `.reward`, `.messages`, `.place`, `.entry`, a one-slot command, `enemy_squad` (two slots) and a `.space` line; hover texts for a
+  header field, an argument, an opcode byte, an unread byte, the second slot of `enemy_squad` and an empty slot; copy as hex and copy offset
+  in both offset modes; scrolling either side of Both moves the other; both exports through the folder dialog hook. The earlier Scripts tab
+  flows (below) still pass, all 56 scripts still rebuild byte for byte through the tab, and `fk_script roundtrip` gives 56/56. The layout
+  was looked at in `shot:` captures. Real clicks, real scrolling and the native folder dialog were not exercised.
 
 ### The Scripts tab (2026-10-15)
 
