@@ -319,6 +319,7 @@ struct App::Impl : public Context {
     bool closing = false;
     std::string open_error; /* shown on the start screen */
     bool show_error_popup = false;
+    unsigned installs = 0, popup_installs = 0; /* discs installed so far / when the error popup opened */
 
     Settings settings;
     std::string user_dir_;
@@ -501,9 +502,12 @@ struct App::Impl : public Context {
 
 /* ---- disc --------------------------------------------------------------------------------------------------------------- */
 
-/* Opens the disc and builds everything a tab may need (no HSD: safe on a worker thread). */
+/* Opens the disc and builds everything a tab may need (no HSD: safe on a worker thread). A plain image (the GameCube disc magic at 0x1C)
+ * is checked by fk_iso first: game id, the bounds of main.dol and the file system table, the SHA-1 of main.dol; only then nod reads it
+ * (nod aborts the process on some malformed images). Anything else (RVZ, other compressed formats, junk) goes to nod directly. */
 static std::shared_ptr<Loaded> load_disc(const std::string& path, bool verify, Job* job)
 {
+    static const uint8_t magic[4] = { 0xC2, 0x33, 0x9F, 0x3D };
     auto ld = std::make_shared<Loaded>();
     char err[400] = "";
     Disc& d = ld->d;
@@ -511,57 +515,77 @@ static std::shared_ptr<Loaded> load_disc(const std::string& path, bool verify, J
     d.path = path;
     d.name = file_name_of(path);
     if (job != nullptr) {
-        job->progress(0.1, "reading the disc header and main.dol");
-    }
-    d.mv = mv_disc_open(path.c_str(), verify ? 1 : 0, err, sizeof(err));
-    if (d.mv == nullptr) {
-        ld->error = err[0] != '\0' ? err : "cannot open the disc image";
-        return ld;
-    }
-    if (err[0] != '\0') {
-        ld->warning = err;
-    }
-    if (job != nullptr) {
-        job->progress(0.4, "listing the model archives and texture files");
-    }
-    d.cat = mv_catalog_build(d.mv);
-    if (d.cat == nullptr || d.cat->n == 0) {
-        ld->error = "the disc has none of the archives of Yu-Gi-Oh! The Falsebound Kingdom";
-        free_disc(d);
-        return ld;
-    }
-    if (job != nullptr) {
-        job->progress(0.8, "reading the file system table");
+        job->progress(0.1, "checking the disc header and main.dol");
     }
     {
         FkDisc* fk = new FkDisc();
         std::string why;
-        FkLog quiet{};
+        FkLog first_error{};
 
-        quiet.fn = [](void* ctx, int level, const char* line) {
-            if (level >= FK_WARN && ((std::string*)ctx)->empty()) {
+        first_error.fn = [](void* ctx, int level, const char* line) {
+            if (level >= FK_ERROR && ((std::string*)ctx)->empty()) {
                 *(std::string*)ctx = line;
             }
         };
-        quiet.ctx = &why;
-        static const uint8_t magic[4] = { 0xC2, 0x33, 0x9F, 0x3D };
+        first_error.ctx = &why;
+        uint8_t head[0x20] = {};
+        {
+            std::ifstream f(u8path(path), std::ios::binary);
 
-        if (fk_disc_open(fk, path.c_str(), 0, &quiet) && std::memcmp(fk->boot + 0x1C, magic, 4) == 0) {
+            if (!f) {
+                ld->error = "cannot open the file";
+                delete fk;
+                return ld;
+            }
+            f.read((char*)head, sizeof(head));
+        }
+        if (std::memcmp(head + 0x1C, magic, 4) == 0) {
+            if (!fk_disc_open(fk, path.c_str(), verify ? 1 : 0, &first_error)) {
+                std::string w = why;
+                size_t c = w.find(": "); /* fk_iso starts its messages with the path */
+                ld->error = c != std::string::npos && w.compare(0, c, path) == 0 ? w.substr(c + 2) : w;
+                if (ld->error.empty()) {
+                    ld->error = "not a readable GameCube image";
+                }
+                delete fk;
+                return ld;
+            }
             d.iso = fk;
             d.game_id = fk->game_id;
             d.dol_sha1 = fk->dol_sha1;
             d.size = fk->size;
             d.retail = fk->is_retail != 0;
         } else {
-            /* a compressed image (RVZ...) that nod reads but the patcher cannot */
-            fk_disc_close(fk);
-            delete fk;
-            d.game_id = verify ? "GYFEA4" : "?";
-            d.dol_sha1 = verify ? FK_DOL_SHA1 : "";
-            d.retail = verify;
-            std::error_code ec;
-            d.size = (uint64_t)fs::file_size(u8path(path), ec);
+            delete fk; /* a compressed image (RVZ...) that nod reads but the patcher cannot */
         }
+    }
+    if (job != nullptr) {
+        job->progress(0.3, "opening the disc");
+    }
+    d.mv = mv_disc_open(path.c_str(), verify ? 1 : 0, err, sizeof(err));
+    if (d.mv == nullptr) {
+        ld->error = err[0] != ' ' ? err : "cannot open the disc image";
+        free_disc(d);
+        return ld;
+    }
+    if (err[0] != ' ') {
+        ld->warning = err;
+    }
+    if (d.iso == nullptr) {
+        d.game_id = verify ? "GYFEA4" : "?";
+        d.dol_sha1 = verify ? FK_DOL_SHA1 : "";
+        d.retail = verify;
+        std::error_code ec;
+        d.size = (uint64_t)fs::file_size(u8path(path), ec);
+    }
+    if (job != nullptr) {
+        job->progress(0.6, "listing the model archives and texture files");
+    }
+    d.cat = mv_catalog_build(d.mv);
+    if (d.cat == nullptr || d.cat->n == 0) {
+        ld->error = "the disc has none of the archives of Yu-Gi-Oh! The Falsebound Kingdom";
+        free_disc(d);
+        return ld;
     }
     if (job != nullptr) {
         job->progress(1.0, "done");
@@ -646,6 +670,7 @@ void App::Impl::install_disc(std::shared_ptr<Loaded> ld)
     disc_ = ld->d;
     ld->d = Disc(); /* ownership moved */
     disc_open = true;
+    installs++;
     remember_recent(disc_.path);
     log(Level::Info, "opened %s: %s, main.dol %s%s, %d catalogue entries%s", disc_.name.c_str(), disc_.game_id.c_str(),
         disc_.dol_sha1.empty() ? "(not read)" : disc_.dol_sha1.c_str(), disc_.retail ? " (retail)" : " (NOT the retail one)", disc_.cat->n,
@@ -1289,6 +1314,7 @@ void App::Impl::draw_error_popup()
 {
     if (show_error_popup) {
         ImGui::OpenPopup("Cannot open the disc");
+        popup_installs = installs;
         show_error_popup = false;
     }
     ImGuiIO& io = ImGui::GetIO();
@@ -1299,7 +1325,7 @@ void App::Impl::draw_error_popup()
         ImGui::Spacing();
         ImGui::TextWrapped("The toolkit needs Yu-Gi-Oh! The Falsebound Kingdom for the GameCube, USA version (game id GYFEA4), as a plain "
                            ".iso/.gcm image made from your own disc (patching needs a plain image; viewing also reads RVZ).");
-        if (ImGui::Button("OK", ImVec2(120, 0)) || testing_) {
+        if (ImGui::Button("OK", ImVec2(120, 0)) || installs != popup_installs) { /* a disc opened since: the message is old */
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
