@@ -27,6 +27,17 @@ target_link_libraries(fk_script PRIVATE fks_core)
 set_target_properties(fk_script PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 # ---- end fk_script ----
 
+# ---- fk_data: the game's tables and text bank in main.dol (data/, DATA.md). Plain C, no Aurora. ----
+# fkd_core is the engine (the Text & Data tab, data/data_tab.cpp, links it); fk_data is the command-line tool on top of it.
+add_library(fkd_core STATIC data/fkd_core.c data/fkd_tables.c data/fkd_toml.c)
+target_include_directories(fkd_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/data")
+target_link_libraries(fkd_core PUBLIC fk_iso)
+set_target_properties(fkd_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_executable(fk_data data/fk_data.c)
+target_link_libraries(fk_data PRIVATE fkd_core fk_iso)
+set_target_properties(fk_data PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+# ---- end fk_data ----
+
 if (AURORA_LIBS)
   add_library(mv_core STATIC
     mv_disc.c mv_catalog.c mv_scene.c mv_model.c mv_export.c

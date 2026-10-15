@@ -474,7 +474,13 @@ int fk_disc_open(FkDisc* d, const char* path, int check, const FkLog* log)
         free(dol);
     }
     d->is_retail = memcmp(d->boot, "GYFEA4", 6) == 0 && strcmp(d->dol_sha1, FK_DOL_SHA1) == 0;
-    if (check && !d->is_retail) {
+    snprintf(d->dol_file.path, sizeof(d->dol_file.path), "%s", FK_DOL_PATH);
+    d->dol_file.entry = -1;
+    d->dol_file.off = d->dol_off;
+    d->dol_file.size = d->dol_size;
+    if (check == 2 && !d->is_retail && memcmp(d->boot, "GYFEA4", 6) == 0 && d->dol_sha1[0] != '\0') {
+        logf_(log, FK_INFO, "%s: main.dol is not the retail one (SHA-1 %s): a patched copy", path, d->dol_sha1);
+    } else if (check && !d->is_retail) {
         if (d->dol_sha1[0] == '\0') {
             logf_(log, FK_ERROR, "%s: cannot read main.dol", path);
         } else {
@@ -516,6 +522,9 @@ const FkDiscFile* fk_disc_find(const FkDisc* d, const char* path)
 
     if (path[0] == '/') {
         path++;
+    }
+    if ((str_ieq(path, FK_DOL_PATH) || str_ieq(path, "main.dol")) && d->dol_size != 0) {
+        return &d->dol_file;
     }
     for (i = 0; i < d->n_files; i++) {
         if (str_ieq(d->files[i].path, path)) {
@@ -616,6 +625,16 @@ int fk_repl_check(const FkDisc* d, const char* path, int record, size_t size, ch
     if (df == NULL) {
         snprintf(why, why_size, "the disc has no file %s", path);
         return 0;
+    }
+    if (df->entry < 0) { /* main.dol: in place, never larger */
+        if (record >= 0) {
+            snprintf(why, why_size, "%s has no records; replace it whole", df->path);
+            return 0;
+        }
+        if (size > df->size) {
+            snprintf(why, why_size, "%s is written in place and cannot grow (%zu bytes, it has %u)", df->path, size, df->size);
+            return 0;
+        }
     }
     if (record >= 0) {
         uint32_t st = fk_record_stride(df->path);
@@ -1163,7 +1182,7 @@ int fk_write_patched(FkDisc* d, const FkJob* j, const char* disc_path, const cha
             free(fst);
             return 0;
         }
-        e = fst + (size_t)df->entry * 12;
+        e = df->entry >= 0 ? fst + (size_t)df->entry * 12 : NULL; /* NULL: main.dol, not in the file table */
         if (r->record >= 0) {
             uint32_t st = fk_record_stride(df->path);
 
@@ -1182,9 +1201,17 @@ int fk_write_patched(FkDisc* d, const FkJob* j, const char* disc_path, const cha
             sp[ns].n = r->size;
             sp[ns].len = df->size;
             ns++;
-            wbe32(e + 8, (uint32_t)r->size);
+            if (e != NULL) {
+                wbe32(e + 8, (uint32_t)r->size);
+            }
             logf_(log, FK_INFO, "%s: %zu bytes in place (was %u)", df->path, r->size, df->size);
         } else {
+            if (e == NULL) {
+                logf_(log, FK_ERROR, "%s cannot grow", df->path);
+                free(sp);
+                free(fst);
+                return 0;
+            }
             if (free_lo + r->size > free_hi) {
                 logf_(log, FK_ERROR, "%s: %zu bytes do not fit the free area of the disc (%llu bytes left)", df->path, r->size,
                       (unsigned long long)(free_hi > free_lo ? free_hi - free_lo : 0));
@@ -1317,6 +1344,10 @@ int fk_write_mod(const FkJob* j, const char* mod_dir, const char* name, const Fk
         const FkRepl* r = &j->r[i];
         char dir[1024];
 
+        if (str_ieq(r->path, FK_DOL_PATH)) {
+            logf_(log, FK_WARN, "%s is not written to a mod folder (only to a patched image or an .fkp file)", r->path);
+            continue;
+        }
         if (r->record >= 0) {
             snprintf(dir, sizeof(dir), "%s/files/%s", mod_dir, r->path);
             mkdirs(dir);
@@ -1436,6 +1467,32 @@ int fk_verify(FkDisc* a, FkDisc* b, int* changed_out, FkProgress* pr, const FkLo
                 free(p);
                 free(q);
             }
+        }
+    }
+    /* main.dol (not in the file table) */
+    if (a->dol_size != 0 || b->dol_size != 0) {
+        if (a->dol_size != b->dol_size || strcmp(a->dol_sha1, b->dol_sha1) != 0) {
+            uint8_t* p = (uint8_t*)malloc((size_t)a->dol_size + 1);
+            uint8_t* q = (uint8_t*)malloc((size_t)b->dol_size + 1);
+            uint32_t k, n = a->dol_size < b->dol_size ? a->dol_size : b->dol_size, diff = 0, runs = 0;
+
+            if (p != NULL && q != NULL && fk_disc_read(a, a->dol_off, p, a->dol_size) && fk_disc_read(b, b->dol_off, q, b->dol_size)) {
+                for (k = 0; k < n; k++) {
+                    if (p[k] != q[k]) {
+                        diff++;
+                        runs += k == 0 || p[k - 1] == q[k - 1];
+                    }
+                }
+            }
+            changed++;
+            logf_(log, FK_INFO, "changed: %-28s %9u -> %9u bytes at 0x%08X  sha1 %s (%u bytes differ in %u places)", FK_DOL_PATH, a->dol_size,
+                  b->dol_size, b->dol_off, b->dol_sha1, diff, runs);
+            if (a->dol_off != b->dol_off || a->dol_size != b->dol_size) {
+                logf_(log, FK_ERROR, "%s moved or changed size", FK_DOL_PATH);
+                bad++;
+            }
+            free(p);
+            free(q);
         }
     }
     /* files must not overlap */

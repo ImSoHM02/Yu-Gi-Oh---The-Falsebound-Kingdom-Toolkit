@@ -24,6 +24,7 @@ static void usage(void)
            "                 [--name <text>]\n"
            "fk_isotool make-patch --disc <iso> --out <mod.fkp> [--file ...] [--record ...]\n"
            "fk_isotool verify --disc <iso> --patched <new.iso>\n"
+           "main.dol is named " FK_DOL_PATH " (--file " FK_DOL_PATH "=main.dol replaces it in place; it cannot grow).\n"
            "The disc image is only read; the patched copy is a new file (never share it: it is the game).\n");
 }
 
@@ -76,7 +77,7 @@ int main(int argc, char** argv)
     if (strcmp(cmd, "verify") == 0) {
         FkDisc p;
 
-        if (patched == NULL || !fk_disc_open(&p, patched, 1, NULL)) {
+        if (patched == NULL || !fk_disc_open(&p, patched, 2, NULL)) {
             fk_disc_close(&d);
             return 1;
         }
