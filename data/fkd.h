@@ -78,20 +78,41 @@ typedef enum FkdEnum {
     FKD_EN_SKILL_EFFECT,
     FKD_EN_CARD_NUMBER, /* 9999 = none */
     FKD_EN_FLAG,        /* 0 / 1 */
+    FKD_EN_MONSTER,     /* monster id: its name */
+    FKD_EN_MARSHAL,     /* marshal index: its name; 0x39 and up = no unit */
+    FKD_EN_SKILL,       /* skill card id: its name; 0xFF = none */
+    FKD_EN_FOG_TYPE,    /* 0 none, 1 linear, 2 exp, 3 exp2, 4 reverse exp, 5 reverse exp2 */
+    FKD_EN_LIGHT_FLAGS, /* high nibble the light type, low bits diffuse / specular / alpha / shadow */
+    FKD_EN_UNIT_MASK,   /* bit n = the player's unit n */
+    FKD_EN_MODEL_ID,    /* scenery model id, 9999 = unused */
+    FKD_EN_PLACE_FLAGS, /* ModelPlacement byte 0x0E: visible / sometimes visible per time of day */
+    FKD_EN_PLACE_FLAGS_F, /* ModelPlacement byte 0x0F: fog and shadow per time of day */
+    FKD_EN_STORY,       /* 0 Yugi, 1 Seto, 2 Joey */
     FKD_EN_COUNT
 } FkdEnum;
+
+/* How a value is stored and shown. Every value is handled as its raw bits in an int32 (fkd_get / fkd_set); the type says how to
+ * read them. */
+typedef enum FkdType {
+    FKD_T_INT = 0, /* an integer (signed when sgn), shown in decimal */
+    FKD_T_HEX,     /* an integer shown in hex (masks, flag bytes) */
+    FKD_T_F32,     /* a 32-bit float (width 4) */
+    FKD_T_RGBA,    /* a GXColor, 4 bytes r g b a (width 4); shown as #RRGGBBAA, written to files as [r, g, b, a] */
+    FKD_T_LDESC    /* one 32-bit word of a light's description: a float or an integer depending on the light's type (the row's
+                      member "flags", high nibble); raw bits in files, a float literal there sets the float */
+} FkdType;
 
 typedef struct FkdField {
     const char* key;    /* member path, as in an exported file: "base_atk", "trait.1.kind"; text columns: "name" */
     const char* label;  /* column header */
     uint16_t off;       /* byte offset in the row (or in the ext table) */
-    uint8_t width;      /* 1 or 2 bytes (big-endian); 0 = a text column (a message of the text bank) */
+    uint8_t width;      /* 1, 2 or 4 bytes (big-endian); 0 = a text column (a message of the text bank) */
     uint8_t shift;      /* bit-field: value = (raw >> shift) & ((1 << bits) - 1) */
     uint8_t bits;       /* 8 * width for a whole value */
     uint8_t sgn;
     uint8_t en;         /* FkdEnum */
     uint8_t group;      /* column group (FkdTable.groups) */
-    int32_t min, max;   /* values the editor accepts (inside the bit width) */
+    int32_t min, max;   /* values the editor accepts (inside the bit width); not used for 4-byte values */
     int32_t special;    /* one more accepted value outside min..max (0xFFF "none" of fx_module), -1 = none */
     uint32_t ext_addr;  /* != 0: the member lives at ext_addr + row * ext_stride + off, not in the table */
     uint16_t ext_stride;
@@ -99,22 +120,32 @@ typedef struct FkdField {
     uint8_t text_mul, text_add;
     uint16_t text_rows; /* text column: exists for rows < text_rows (0 = every row) */
     const char* doc;    /* what the member does, as far as it is known */
+    uint8_t type;       /* FkdType */
 } FkdField;
 
 typedef struct FkdTable {
-    const char* key;        /* "monster" (export sections [monster.42]) */
+    const char* key;        /* "monster" (export sections [monster.42]); also the name of the view */
     const char* title;      /* "Monsters" */
     uint32_t addr;          /* the first row */
-    uint32_t stride;        /* bytes per row */
+    uint32_t stride;        /* bytes per row (when strides[0] is 0) */
     int rows;
-    int dims[2];            /* ids in the section name: rows = dims[0] (ndim 1) or dims[0] * dims[1] (ndim 2) */
-    int ndim;               /* 0: one section, the row is an index in the key ("level.5"); 1 or 2 */
+    int dims[3];            /* ids of a row: rows = dims[0] (ndim 1), dims[0] * dims[1] (ndim 2), dims[0] * dims[1] * dims[2] */
+    int ndim;               /* 0: one section, the row is an index in the key ("level.5"); 1 to 3 */
     int first;              /* ndim 0: the index of row 0 in the key (1 for the experience levels) */
     const FkdField* f;
     int nf;
     const char* const* groups; /* column group names */
     int name_text;          /* rows are named by message name_text + row (-1: by a formula, fkd_row_name) */
     const char* doc;
+    /* v2: tables that are views of a part of a larger record (the arena's placements, its lights...) */
+    const char* section;    /* NULL: the key; else the table name of the export section ("arena": [arena.3]) */
+    int nsec;               /* how many leading ids name the section (0: all of them) */
+    const char* prefix;     /* the member keys' prefix, a printf format of the remaining ids ("env.%d.light.%d.") */
+    uint32_t strides[3];    /* strides[0] != 0: row address = addr + sum(ids[k] * strides[k]) */
+    const char* category;   /* the view group the tab shows the table in */
+    int readonly;           /* shown, never edited, written or read from edits files; `doc` says why */
+    const uint32_t* seg_addr; /* != NULL: ids[0] picks the base address (missions: one array per story); strides[0] unused */
+    const uint8_t* seg_rows;  /* != NULL: rows whose ids[1] >= seg_rows[ids[0]] do not exist */
 } FkdTable;
 
 int fkd_table_count(void);
@@ -122,8 +153,14 @@ const FkdTable* fkd_table_at(int i);
 const FkdTable* fkd_table_find(const char* key);
 /* The field index of `key` in `t` (-1 when unknown). */
 int fkd_field_find(const FkdTable* t, const char* key);
-/* The range of a field as text: "0 to 4", "0 to 310, or 4095 (none)". */
+/* The range of a field as text: "0 to 4", "0 to 310, or 4095 (none)", "any finite number". */
 void fkd_field_range(const FkdField* f, char* out, size_t n);
+/* The ids of a row (ids[0] first; unused ones 0), and whether the row exists (the mission tables have fewer missions in some
+ * stories than the grid's width). */
+void fkd_row_ids(const FkdTable* t, int row, int ids[3]);
+int fkd_row_exists(const FkdTable* t, int row);
+/* The address of a field of a row in the game's memory (0 for a text column). */
+uint32_t fkd_field_addr(const FkdTable* t, int row, const FkdField* f);
 
 /* ---- the database: one main.dol, its original and the edits ----------------------------------------------------------- */
 
@@ -157,6 +194,16 @@ void fkd_revert(FkdDb* db, const FkdTable* t, int row, const FkdField* f);
 int fkd_field_message(const FkdTable* t, int row, const FkdField* f);
 /* The name of an enum value ("z112", "none", the game's description of a trait kind); "" when there is none. */
 void fkd_enum_name(const FkdDb* db, int en, int32_t value, char* out, size_t n);
+/* A value as the editor shows it and takes it back: "1500", "0x00F0", "-12.5", "#FF8020FF"; for a light description word, as the
+ * row's light type reads it. `orig` = 1 reads the original light type. */
+void fkd_format(const FkdDb* db, const FkdTable* t, int row, const FkdField* f, int32_t raw, char* out, size_t n);
+/* Reads a value typed into the editor (numbers, 0x.., floats, #RRGGBB[AA], "r g b a", the enum names fkd_enum_name gives for
+ * monsters, marshals, skills and "none"). Returns 1 and the raw bits, or 0 and the reason. The range is not checked here. */
+int fkd_parse(const FkdDb* db, const FkdTable* t, int row, const FkdField* f, const char* text, int64_t* raw, char* why, size_t n);
+/* What a light description word is for the row's light type ("ref_br", "cutoff", "a0"...; "unused"). */
+const char* fkd_ldesc_name(const FkdDb* db, const FkdTable* t, int row, const FkdField* f, int* is_float);
+/* A float value as files write it: "%.9g", with ".0" added to whole numbers. */
+void fkd_format_float(float v, char* out, size_t n);
 
 /* ---- text ------------------------------------------------------------------------------------------------------------------- */
 
@@ -224,7 +271,7 @@ int fkd_load_dol_edits(FkdDb* db, const uint8_t* other, size_t size, char* why, 
 /* The edits (or everything) as a TOML file: [monster.42] base_atk = 1500, [text] 183 = "...", [text.wide] for full-width text. */
 void fkd_export(const FkdDb* db, unsigned flags, const char* only_table, FkdBuf* out);
 /* Reads such a file and applies it. All or nothing: with an error nothing changes. Values equal to the original clear an edit.
- * Sections of tables this engine does not edit (arena, stage) are skipped with a warning. Returns the number of entries applied. */
+ * Read-only tables refuse entries. Returns the number of entries applied. */
 int fkd_import(FkdDb* db, const char* text, size_t len, FkdDiag* d);
 
 #ifdef __cplusplus

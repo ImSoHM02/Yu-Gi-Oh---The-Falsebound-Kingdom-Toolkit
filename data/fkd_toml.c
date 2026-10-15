@@ -17,6 +17,7 @@
 #include "fkd.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -95,6 +96,97 @@ static int message_value(const FkdDb* db, int id, int orig, FkdBuf* b, int* is_c
     return wide;
 }
 
+/* A value as the file writes it: integers in decimal (masks in hex), floats with a point, colours as [r, g, b, a], light description
+ * words as the light's type reads them (a float literal for a float, else the integer word). */
+static void file_value(const FkdDb* db, const FkdTable* t, int row, const FkdField* f, int32_t v, FkdBuf* out)
+{
+    uint32_t u = (uint32_t)v;
+    char tmp[64];
+    int is_float = 0;
+
+    switch (f->type) {
+    case FKD_T_F32:
+        fkd_format(db, t, row, f, v, tmp, sizeof(tmp)); /* a non-finite float (none in the game) would be written as its bits */
+        fkd_buf_puts(out, tmp);
+        break;
+    case FKD_T_RGBA:
+        fkd_buf_printf(out, "[%u, %u, %u, %u]", u >> 24, (u >> 16) & 0xFF, (u >> 8) & 0xFF, u & 0xFF);
+        break;
+    case FKD_T_HEX:
+        fkd_buf_printf(out, f->width == 1 ? "0x%02X" : (f->width == 2 ? "0x%04X" : "0x%08X"), u);
+        break;
+    case FKD_T_LDESC:
+        fkd_ldesc_name(db, t, row, f, &is_float);
+        if (is_float && (u & 0x7F800000u) != 0x7F800000u) {
+            fkd_format(db, t, row, f, v, tmp, sizeof(tmp));
+            fkd_buf_puts(out, tmp);
+        } else if (u < 0x10000u) {
+            fkd_buf_printf(out, "%u", u);
+        } else {
+            fkd_buf_printf(out, "0x%08X", u);
+        }
+        break;
+    default:
+        fkd_buf_printf(out, "%d", (int)v);
+        break;
+    }
+}
+
+static void export_value(const FkdDb* db, const FkdTable* t, int r, const FkdField* f, int comments, FkdBuf* out)
+{
+    char key[96], en[200], was[64];
+    int32_t v = fkd_get(db, t, r, f, 0), o = fkd_get(db, t, r, f, 1);
+
+    fkd_field_key(t, r, f, key, sizeof(key));
+    fkd_buf_printf(out, "%s = ", key);
+    file_value(db, t, r, f, v, out);
+    if (comments) {
+        fkd_enum_name(db, f->en, v, en, sizeof(en));
+        if (f->en == FKD_EN_TRAIT_KIND) {
+            en[0] = '\0'; /* the game's own sentence: not repeated in the file */
+        }
+        if (f->type == FKD_T_LDESC) {
+            int fl;
+            const char* nm = fkd_ldesc_name(db, t, r, f, &fl);
+
+            snprintf(en, sizeof(en), "%s", strcmp(nm, "unused") == 0 ? "" : nm);
+        }
+        if (f->type == FKD_T_INT) {
+            snprintf(was, sizeof(was), "%d", (int)o);
+        } else {
+            fkd_format(db, t, r, f, o, was, sizeof(was));
+        }
+        if (v != o && en[0] != '\0') {
+            fkd_buf_printf(out, "  # %s; was %s", en, was);
+        } else if (v != o) {
+            fkd_buf_printf(out, "  # was %s", was);
+        } else if (en[0] != '\0') {
+            fkd_buf_printf(out, "  # %s", en);
+        }
+    }
+    fkd_buf_puts(out, "\n");
+}
+
+static int table_selected(const FkdTable* t, const char* only)
+{
+    return only == NULL || only[0] == '\0' || strcmp(only, t->key) == 0 || (t->section != NULL && strcmp(only, t->section) == 0);
+}
+
+/* The comment of a shared section ("arena 3", "Yugi, mission 4: stage 5"). */
+static void section_comment(const FkdDb* db, const FkdTable* t, int row, char* out, size_t n)
+{
+    int ids[3];
+
+    fkd_row_ids(t, row, ids);
+    if (strcmp(t->section, "mission") == 0) {
+        const FkdTable* m = fkd_table_find("mission");
+
+        fkd_row_name(db, m, ids[0] * m->dims[1] + ids[1], out, n);
+    } else {
+        snprintf(out, n, "%s %d", t->section, ids[0]);
+    }
+}
+
 static void export_tables(const FkdDb* db, unsigned flags, const char* only, FkdBuf* out)
 {
     int ti;
@@ -104,13 +196,75 @@ static void export_tables(const FkdDb* db, unsigned flags, const char* only, Fkd
         const FkdTable* t = fkd_table_at(ti);
         int r, fi, section_open = 0;
 
-        if (only != NULL && only[0] != '\0' && strcmp(only, t->key) != 0) {
+        if (t->readonly || !table_selected(t, only)) {
+            continue;
+        }
+        if (t->section != NULL) {
+            /* tables that share a section ([arena.3] holds the placements, fog, lights and camera of arena 3): written once per
+             * section, every table of the group in turn; the leading ids name the section, so a section's rows are consecutive */
+            int tj, s, nsections = 1, k, first = -1;
+
+            for (tj = 0; tj < fkd_table_count(); tj++) {
+                const FkdTable* g = fkd_table_at(tj);
+
+                if (g->section != NULL && strcmp(g->section, t->section) == 0 && !g->readonly && table_selected(g, only)) {
+                    first = tj;
+                    break;
+                }
+            }
+            if (first != ti) {
+                continue; /* written with the group's first table */
+            }
+            for (k = 0; k < t->nsec; k++) {
+                nsections *= t->dims[k];
+            }
+            for (s = 0; s < nsections; s++) {
+                int header = 0;
+
+                for (tj = ti; tj < fkd_table_count(); tj++) {
+                    const FkdTable* g = fkd_table_at(tj);
+                    int per;
+
+                    if (g->section == NULL || strcmp(g->section, t->section) != 0 || g->readonly || !table_selected(g, only)) {
+                        continue;
+                    }
+                    per = g->rows / nsections;
+                    for (r = s * per; r < (s + 1) * per; r++) {
+                        if (!fkd_row_exists(g, r)) {
+                            continue;
+                        }
+                        for (fi = 0; fi < g->nf; fi++) {
+                            const FkdField* f = &g->f[fi];
+
+                            if (f->width == 0 || (!(flags & FKD_EXPORT_ALL) && !fkd_changed(db, g, r, f))) {
+                                continue;
+                            }
+                            if (!header) {
+                                char sec[64], name[160];
+
+                                fkd_row_section(g, r, sec, sizeof(sec));
+                                section_comment(db, g, r, name, sizeof(name));
+                                if (comments) {
+                                    fkd_buf_printf(out, "\n[%s]  # %s\n", sec, name);
+                                } else {
+                                    fkd_buf_printf(out, "\n[%s]\n", sec);
+                                }
+                                header = 1;
+                            }
+                            export_value(db, g, r, f, comments, out);
+                        }
+                    }
+                }
+            }
             continue;
         }
         for (r = 0; r < t->rows; r++) {
             int row_has = 0;
             char sec[64], name[160];
 
+            if (!fkd_row_exists(t, r)) {
+                continue;
+            }
             for (fi = 0; fi < t->nf; fi++) {
                 const FkdField* f = &t->f[fi];
 
@@ -133,27 +287,7 @@ static void export_tables(const FkdDb* db, unsigned flags, const char* only, Fkd
                     }
                 }
                 row_has = 1;
-                {
-                    char key[64], en[200];
-                    int32_t v = fkd_get(db, t, r, f, 0), o = fkd_get(db, t, r, f, 1);
-
-                    fkd_field_key(t, r, f, key, sizeof(key));
-                    fkd_buf_printf(out, "%s = %d", key, (int)v);
-                    if (comments) {
-                        fkd_enum_name(db, f->en, v, en, sizeof(en));
-                        if (f->en == FKD_EN_TRAIT_KIND) {
-                            en[0] = '\0'; /* the game's own sentence: not repeated in the file */
-                        }
-                        if (v != o && en[0] != '\0') {
-                            fkd_buf_printf(out, "  # %s; was %d", en, (int)o);
-                        } else if (v != o) {
-                            fkd_buf_printf(out, "  # was %d", (int)o);
-                        } else if (en[0] != '\0') {
-                            fkd_buf_printf(out, "  # %s", en);
-                        }
-                    }
-                    fkd_buf_puts(out, "\n");
-                }
+                export_value(db, t, r, f, comments, out);
             }
         }
     }
@@ -218,11 +352,12 @@ void fkd_export(const FkdDb* db, unsigned flags, const char* only_table, FkdBuf*
 
 /* ---- import: the reader ---------------------------------------------------------------------------------------------------- */
 
-typedef enum { V_INT, V_STR, V_ARRAY } VKind;
+typedef enum { V_INT, V_STR, V_ARRAY, V_FLOAT } VKind;
 
 typedef struct Val {
     VKind kind;
     long long i;
+    double f;
     char* s;
     struct Val* items;
     int n;
@@ -413,6 +548,25 @@ static int parse_value(Rd* r, Val* v)
             neg = *s == '-';
             s++;
         }
+        if (!(s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) && (strpbrk(s, ".eE") != NULL || strcmp(s, "inf") == 0 || strcmp(s, "nan") == 0)) {
+            /* a float: 1.5, -0.0, 1e3 (inf and nan are read, and refused where a value must be finite) */
+            double d;
+
+            if (strcmp(s, "inf") == 0) {
+                d = HUGE_VAL;
+            } else if (strcmp(s, "nan") == 0) {
+                d = NAN;
+            } else {
+                d = strtod(s, &end);
+                if (*end != '\0' || !(isdigit((unsigned char)s[0]) || s[0] == '.')) {
+                    snprintf(r->err, sizeof(r->err), "\"%s\" is not a number", tok);
+                    return 0;
+                }
+            }
+            v->kind = V_FLOAT;
+            v->f = neg ? -d : d;
+            return 1;
+        }
         if (*s == '\0' || !isdigit((unsigned char)*s)) {
             snprintf(r->err, sizeof(r->err), "\"%s\" is not a value (a number, a \"string\" or an [array])", tok);
             return 0;
@@ -435,6 +589,7 @@ typedef struct Op {
     int row;
     const FkdField* f;
     long long value;
+    int comp;         /* >= 0: only byte `comp` of a colour (0 red .. 3 alpha) */
     int msg;          /* text op: message id, else -1 */
     uint16_t* codes;
     int n;
@@ -457,6 +612,7 @@ static Op* op_new(Ops* o)
     }
     memset(&o->v[o->n], 0, sizeof(Op));
     o->v[o->n].msg = -1;
+    o->v[o->n].comp = -1;
     return &o->v[o->n++];
 }
 
@@ -535,9 +691,97 @@ static int is_wide_message(const FkdDb* db, int msg)
     return wide;
 }
 
+/* A file value for a typed member: integers for integer members (decimal or 0x..), a float or an integer for a float, [r, g, b, a],
+ * an integer word or "#RRGGBBAA" for a colour, the raw word or a float literal for a light description word. */
+static int typed_value(const FkdField* f, const Val* v, long long* out, char* why, size_t n)
+{
+    switch (f->type) {
+    case FKD_T_F32: {
+        float x;
+        uint32_t u;
+
+        if (v->kind == V_FLOAT) {
+            x = (float)v->f;
+        } else if (v->kind == V_INT) {
+            x = (float)v->i;
+        } else {
+            snprintf(why, n, "%s needs a number", f->key);
+            return 0;
+        }
+        memcpy(&u, &x, 4);
+        if ((u & 0x7F800000u) == 0x7F800000u) {
+            snprintf(why, n, "%s: not a finite 32-bit float", f->key);
+            return 0;
+        }
+        *out = (long long)u;
+        return 1;
+    }
+    case FKD_T_LDESC:
+        if (v->kind == V_FLOAT) {
+            float x = (float)v->f;
+            uint32_t u;
+
+            memcpy(&u, &x, 4);
+            *out = (long long)u;
+            return 1;
+        }
+        if (v->kind == V_INT) {
+            *out = v->i < 0 ? (long long)(uint32_t)(int32_t)v->i : v->i;
+            return 1;
+        }
+        snprintf(why, n, "%s needs a number (the raw 32-bit word, or a float literal such as 1.5)", f->key);
+        return 0;
+    case FKD_T_RGBA:
+        if (v->kind == V_ARRAY) {
+            uint32_t u = 0;
+            int k;
+
+            if (v->n != 4) {
+                snprintf(why, n, "%s needs four numbers [r, g, b, a]", f->key);
+                return 0;
+            }
+            for (k = 0; k < 4; k++) {
+                if (v->items[k].kind != V_INT || v->items[k].i < 0 || v->items[k].i > 255) {
+                    snprintf(why, n, "%s: [r, g, b, a] are integers from 0 to 255", f->key);
+                    return 0;
+                }
+                u = u << 8 | (uint32_t)v->items[k].i;
+            }
+            *out = (long long)u;
+            return 1;
+        }
+        if (v->kind == V_STR && v->s[0] == '#') {
+            size_t l = strlen(v->s + 1);
+            char* end;
+            unsigned long u = strtoul(v->s + 1, &end, 16);
+
+            if ((l != 6 && l != 8) || *end != '\0') {
+                snprintf(why, n, "%s: \"%s\" is not a colour (\"#RRGGBB\" or \"#RRGGBBAA\")", f->key, v->s);
+                return 0;
+            }
+            *out = (long long)(l == 6 ? ((uint32_t)u << 8 | 0xFF) : (uint32_t)u);
+            return 1;
+        }
+        if (v->kind == V_INT) {
+            *out = v->i;
+            return 1;
+        }
+        snprintf(why, n, "%s needs a colour: [r, g, b, a] or \"#RRGGBBAA\"", f->key);
+        return 0;
+    default:
+        if (v->kind != V_INT) {
+            snprintf(why, n, "%s needs an integer", f->key);
+            return 0;
+        }
+        *out = v->i;
+        return 1;
+    }
+}
+
 static int add_value(const FkdDb* db, Ops* ops, const FkdTable* t, int row, const FkdField* f, const Val* v, FkdDiag* d, int line, const char* key)
 {
     char why[300];
+    long long value;
     Op* op;
 
     if (f->width == 0) {
@@ -554,11 +798,11 @@ static int add_value(const FkdDb* db, Ops* ops, const FkdTable* t, int row, cons
         }
         return 1;
     }
-    if (v->kind != V_INT) {
-        fkd_diag(d, 2, line, "%s needs an integer", key);
+    if (!typed_value(f, v, &value, why, sizeof(why))) {
+        fkd_diag(d, 2, line, "%s", why);
         return 0;
     }
-    if (!fkd_check(t, f, v->i, why, sizeof(why))) {
+    if (!fkd_check(t, f, value, why, sizeof(why))) {
         fkd_diag(d, 2, line, "%s", why);
         return 0;
     }
@@ -566,7 +810,7 @@ static int add_value(const FkdDb* db, Ops* ops, const FkdTable* t, int row, cons
     op->t = t;
     op->row = row;
     op->f = f;
-    op->value = v->i;
+    op->value = value;
     op->line = line;
     return 1;
 }
@@ -587,6 +831,201 @@ static int parse_id(const char* s, long* out)
     return 1;
 }
 
+/* How `key` names members of `t`: 1 a member, 2 an array of consecutive members ("pos" for pos.0..2), 3 one byte of a colour
+ * ("color.2"), 0 none. */
+static int member_kind(const FkdTable* t, const char* key, int* fi, int* count, int* comp)
+{
+    size_t kl = strlen(key);
+    int k;
+
+    *fi = fkd_field_find(t, key);
+    if (*fi >= 0) {
+        return 1;
+    }
+    *count = 0;
+    for (k = 0; k < t->nf; k++) {
+        if (strncmp(t->f[k].key, key, kl) == 0 && t->f[k].key[kl] == '.' && t->f[k].width != 0) {
+            if (*count == 0) {
+                *fi = k;
+            }
+            (*count)++;
+        }
+    }
+    if (*count > 0) {
+        return 2;
+    }
+    {
+        const char* dot = strrchr(key, '.');
+
+        if (dot != NULL && dot[1] >= '0' && dot[1] <= '3' && dot[2] == '\0') {
+            char base[96];
+
+            snprintf(base, sizeof(base), "%.*s", (int)(dot - key), key);
+            k = fkd_field_find(t, base);
+            if (k >= 0 && t->f[k].type == FKD_T_RGBA) {
+                *fi = k;
+                *comp = dot[1] - '0';
+                return 3;
+            }
+        }
+    }
+    return 0;
+}
+
+static void list_members(const FkdTable* t, char* names, size_t size)
+{
+    size_t len = 0;
+    int k;
+
+    names[0] = '\0';
+    for (k = 0; k < t->nf && len + 40 < size; k++) {
+        len += (size_t)snprintf(names + len, size - len, "%s%s%s", k ? ", " : "", t->prefix != NULL ? t->prefix : "", t->f[k].key);
+    }
+}
+
+/* The entry `key = v` for row `row` of `t` (the key without the row's prefix). */
+static int resolve_member(const FkdDb* db, Ops* ops, const FkdTable* t, int row, const char* sec, const char* key, const char* full_key,
+                          const Val* v, FkdDiag* d, int line)
+{
+    int fi = -1, count = 0, comp = -1, k;
+    int kind = member_kind(t, key, &fi, &count, &comp);
+
+    if (kind == 1) {
+        return add_value(db, ops, t, row, &t->f[fi], v, d, line, full_key);
+    }
+    if (kind == 2) {
+        if (v->kind != V_ARRAY || v->n != count) {
+            fkd_diag(d, 2, line, "%s is %d values: give an array of %d, or set one (%s)", full_key, count, count, t->f[fi].key);
+            return 0;
+        }
+        for (k = 0; k < count; k++) {
+            if (!add_value(db, ops, t, row, &t->f[fi + k], &v->items[k], d, line, t->f[fi + k].key)) {
+                return 0;
+            }
+        }
+        return 1;
+    }
+    if (kind == 3) {
+        Op* op;
+
+        if (v->kind != V_INT || v->i < 0 || v->i > 255) {
+            fkd_diag(d, 2, line, "%s: a colour byte is an integer from 0 to 255", full_key);
+            return 0;
+        }
+        op = op_new(ops);
+        op->t = t;
+        op->row = row;
+        op->f = &t->f[fi];
+        op->value = v->i;
+        op->comp = comp;
+        op->line = line;
+        return 1;
+    }
+    {
+        char names[900];
+
+        list_members(t, names, sizeof(names));
+        fkd_diag(d, 2, line, "[%s] has no member \"%s\" (members: %s)", sec, full_key, names);
+        return 0;
+    }
+}
+
+/* Reads the ids a key prefix format holds ("env.%d.light.%d." against "env.1.light.2.color"); returns the rest of the key or NULL. */
+static const char* match_prefix(const char* fmt, const char* key, int* ids, int* nids)
+{
+    *nids = 0;
+    while (*fmt != '\0') {
+        if (fmt[0] == '%' && fmt[1] == 'd') {
+            char* end;
+            long v;
+
+            if (!isdigit((unsigned char)*key)) {
+                return NULL;
+            }
+            v = strtol(key, &end, 10);
+            if (*nids < 2) {
+                ids[(*nids)++] = (int)v;
+            }
+            key = end;
+            fmt += 2;
+            continue;
+        }
+        if (*fmt != *key) {
+            return NULL;
+        }
+        fmt++;
+        key++;
+    }
+    return key;
+}
+
+/* An entry of a section that several tables share ([arena.3]: placements, fog, lights, camera). */
+static int resolve_group(const FkdDb* db, Ops* ops, const char* name, char** part, int np, const char* sec, const char* key, const Val* v,
+                         FkdDiag* d, int line)
+{
+    const FkdTable* g0 = NULL;
+    long ids[3] = { 0, 0, 0 };
+    int ti, k;
+    char names[1200];
+    size_t len = 0;
+
+    for (ti = 0; ti < fkd_table_count(); ti++) {
+        const FkdTable* t = fkd_table_at(ti);
+
+        if (t->section != NULL && strcmp(t->section, name) == 0 && !t->readonly) {
+            g0 = t;
+            break;
+        }
+    }
+    if (np - 1 != g0->nsec) {
+        fkd_diag(d, 2, line, "[%s]: %s sections are named with %d id(s): [%s%s]", sec, name, g0->nsec, name, g0->nsec == 1 ? ".<id>" : ".<id>.<id>");
+        return 0;
+    }
+    for (k = 0; k < g0->nsec; k++) {
+        if (!parse_id(part[1 + k], &ids[k]) || ids[k] >= g0->dims[k]) {
+            fkd_diag(d, 2, line, "[%s]: \"%s\" is not an id of the %s table (0 to %d)", sec, part[1 + k], name, g0->dims[k] - 1);
+            return 0;
+        }
+    }
+    names[0] = '\0';
+    for (ti = 0; ti < fkd_table_count(); ti++) {
+        const FkdTable* t = fkd_table_at(ti);
+        int inner[2], ni, fi, count, comp, row, all[3];
+        const char* rest;
+
+        if (t->section == NULL || strcmp(t->section, name) != 0 || t->readonly) {
+            continue;
+        }
+        if (len + 60 < sizeof(names)) {
+            len += (size_t)snprintf(names + len, sizeof(names) - len, "%s%s<member of %s>", len ? ", " : "", t->prefix, t->key);
+        }
+        rest = match_prefix(t->prefix != NULL ? t->prefix : "", key, inner, &ni);
+        if (rest == NULL || ni != t->ndim - t->nsec || member_kind(t, rest, &fi, &count, &comp) == 0) {
+            continue;
+        }
+        all[0] = (int)ids[0];
+        all[1] = (int)ids[1];
+        all[2] = 0;
+        for (k = 0; k < ni; k++) {
+            int dim = t->nsec + k;
+
+            if (inner[k] < 0 || inner[k] >= t->dims[dim]) {
+                fkd_diag(d, 2, line, "[%s] %s: index %d is out of range (0 to %d)", sec, key, inner[k], t->dims[dim] - 1);
+                return 0;
+            }
+            all[dim] = inner[k];
+        }
+        row = t->ndim == 1 ? all[0] : (t->ndim == 2 ? all[0] * t->dims[1] + all[1] : (all[0] * t->dims[1] + all[1]) * t->dims[2] + all[2]);
+        if (!fkd_row_exists(t, row)) {
+            fkd_diag(d, 2, line, "[%s]: there is no such %s (the story has fewer)", sec, name);
+            return 0;
+        }
+        return resolve_member(db, ops, t, row, sec, rest, key, v, d, line);
+    }
+    fkd_diag(d, 2, line, "[%s] has no member \"%s\" (members: %s)", sec, key, names);
+    return 0;
+}
+
 /* An entry `key = v` of section `sec`. */
 static int resolve(const FkdDb* db, Ops* ops, const char* sec, const char* key, const Val* v, FkdDiag* d, int line)
 {
@@ -595,8 +1034,8 @@ static int resolve(const FkdDb* db, Ops* ops, const char* sec, const char* key, 
     int np = 0;
     char* p;
     const FkdTable* t;
-    long ids[2] = { 0, 0 };
-    int row = 0, fi, k;
+    long ids[3] = { 0, 0, 0 };
+    int row = 0, k, ti;
 
     snprintf(sbuf, sizeof(sbuf), "%s", sec);
     for (p = sbuf; np < 4;) {
@@ -625,15 +1064,38 @@ static int resolve(const FkdDb* db, Ops* ops, const char* sec, const char* key, 
         }
         return 1;
     }
+    for (ti = 0; ti < fkd_table_count(); ti++) {
+        const FkdTable* g = fkd_table_at(ti);
+
+        if (g->section != NULL && strcmp(g->section, part[0]) == 0 && !g->readonly) {
+            return resolve_group(db, ops, part[0], part, np, sec, key, v, d, line);
+        }
+    }
     t = fkd_table_find(part[0]);
     if (t == NULL) {
-        fkd_diag(d, 2, line, "unknown table [%s] (tables: monster, skill, marshal, growth, exp, marshal_growth, affinity, affinity_thresholds, text)",
-                 sec);
+        char names[600];
+        size_t len = 0;
+
+        names[0] = '\0';
+        for (ti = 0; ti < fkd_table_count() && len + 40 < sizeof(names); ti++) {
+            const FkdTable* g = fkd_table_at(ti);
+            const char* nm = g->section != NULL ? g->section : g->key;
+
+            if (g->readonly || strstr(names, nm) != NULL) {
+                continue;
+            }
+            len += (size_t)snprintf(names + len, sizeof(names) - len, "%s, ", nm);
+        }
+        fkd_diag(d, 2, line, "unknown table [%s] (tables: %stext)", sec, names);
+        return 0;
+    }
+    if (t->readonly) {
+        fkd_diag(d, 2, line, "[%s]: the %s table is read-only (%s)", sec, t->key, t->title);
         return 0;
     }
     if (np - 1 != t->ndim) {
         fkd_diag(d, 2, line, "[%s]: the %s table is named with %d id(s): [%s%s]", sec, t->key, t->ndim, t->key,
-                 t->ndim == 0 ? "" : (t->ndim == 1 ? ".<id>" : ".<id>.<id>"));
+                 t->ndim == 0 ? "" : (t->ndim == 1 ? ".<id>" : (t->ndim == 2 ? ".<id>.<id>" : ".<id>.<id>.<id>")));
         return 0;
     }
     for (k = 0; k < t->ndim; k++) {
@@ -642,7 +1104,8 @@ static int resolve(const FkdDb* db, Ops* ops, const char* sec, const char* key, 
             return 0;
         }
     }
-    row = t->ndim == 2 ? (int)(ids[0] * t->dims[1] + ids[1]) : (int)ids[0];
+    row = t->ndim == 3 ? (int)((ids[0] * t->dims[1] + ids[1]) * t->dims[2] + ids[2])
+                       : (t->ndim == 2 ? (int)(ids[0] * t->dims[1] + ids[1]) : (int)ids[0]);
     if (t->ndim == 0) {
         /* the row is in the key: level.5, or level = [all rows] */
         const FkdField* f = &t->f[0];
@@ -667,48 +1130,11 @@ static int resolve(const FkdDb* db, Ops* ops, const char* sec, const char* key, 
         }
         return add_value(db, ops, t, (int)(idx - t->first), f, v, d, line, key);
     }
-    fi = fkd_field_find(t, key);
-    if (fi >= 0) {
-        if (v->kind == V_ARRAY && t->f[fi].width == 0) {
-            return add_value(db, ops, t, row, &t->f[fi], v, d, line, key); /* glyph codes */
-        }
-        return add_value(db, ops, t, row, &t->f[fi], v, d, line, key);
+    if (!fkd_row_exists(t, row)) {
+        fkd_diag(d, 2, line, "[%s]: no such row of %s", sec, t->key);
+        return 0;
     }
-    {
-        /* an array for the members "key.0", "key.1"... (or "key.0.0", ... in order) */
-        size_t kl = strlen(key);
-        int first = -1, count = 0;
-
-        for (k = 0; k < t->nf; k++) {
-            if (strncmp(t->f[k].key, key, kl) == 0 && t->f[k].key[kl] == '.' && t->f[k].width != 0) {
-                if (first < 0) {
-                    first = k;
-                }
-                count++;
-            }
-        }
-        if (count == 0) {
-            char names[600];
-            size_t len = 0;
-
-            names[0] = '\0';
-            for (k = 0; k < t->nf && len + 40 < sizeof(names); k++) {
-                len += (size_t)snprintf(names + len, sizeof(names) - len, "%s%s", k ? ", " : "", t->f[k].key);
-            }
-            fkd_diag(d, 2, line, "[%s] has no member \"%s\" (members: %s)", sec, key, names);
-            return 0;
-        }
-        if (v->kind != V_ARRAY || v->n != count) {
-            fkd_diag(d, 2, line, "%s is %d values: give an array of %d, or set one (%s)", key, count, count, t->f[first].key);
-            return 0;
-        }
-        for (k = 0; k < count; k++) {
-            if (!add_value(db, ops, t, row, &t->f[first + k], &v->items[k], d, line, t->f[first + k].key)) {
-                return 0;
-            }
-        }
-        return 1;
-    }
+    return resolve_member(db, ops, t, row, sec, key, key, v, d, line);
 }
 
 int fkd_import(FkdDb* db, const char* text, size_t len, FkdDiag* d)
@@ -716,7 +1142,7 @@ int fkd_import(FkdDb* db, const char* text, size_t len, FkdDiag* d)
     Rd r;
     Ops ops = { 0 };
     char sec[128] = "";
-    int skip_section = 0, applied = 0, k;
+    int applied = 0, k;
 
     r.p = text;
     r.end = text + len;
@@ -756,17 +1182,6 @@ int fkd_import(FkdDb* db, const char* text, size_t len, FkdDiag* d)
             }
             memcpy(sec, s, n);
             sec[n] = '\0';
-            skip_section = 0;
-            {
-                char first[40];
-                size_t fl = strcspn(sec, ".");
-
-                snprintf(first, sizeof(first), "%.*s", (int)(fl < 39 ? fl : 39), sec);
-                if (strcmp(first, "arena") == 0 || strcmp(first, "stage") == 0) {
-                    skip_section = 1;
-                    fkd_diag(d, 1, r.line, "[%s] skipped: the arena and stage tables are not edited by this version", sec);
-                }
-            }
             skip_ws(&r, 0);
             if (r.p < r.end && *r.p == '#') {
                 while (r.p < r.end && *r.p != '\n') {
@@ -806,12 +1221,10 @@ int fkd_import(FkdDb* db, const char* text, size_t len, FkdDiag* d)
                 val_free(&v);
                 break;
             }
-            if (!skip_section) {
-                if (sec[0] == '\0') {
-                    fkd_diag(d, 2, line, "%s is outside any [section]", key);
-                } else {
-                    resolve(db, &ops, sec, key, &v, d, line);
-                }
+            if (sec[0] == '\0') {
+                fkd_diag(d, 2, line, "%s is outside any [section]", key);
+            } else {
+                resolve(db, &ops, sec, key, &v, d, line);
             }
             val_free(&v);
         }
@@ -823,6 +1236,17 @@ int fkd_import(FkdDb* db, const char* text, size_t len, FkdDiag* d)
 
             if (o->msg >= 0) {
                 if (fkd_text_set_codes(db, o->msg, o->codes, o->n, why, sizeof(why))) {
+                    applied++;
+                } else {
+                    fkd_diag(d, 2, o->line, "%s", why);
+                }
+            } else if (o->comp >= 0) {
+                /* one byte of a colour: the colour as it is now with that byte replaced */
+                uint32_t c = (uint32_t)fkd_get(db, o->t, o->row, o->f, 0);
+                int sh = 8 * (3 - o->comp);
+
+                c = (c & ~(0xFFu << sh)) | ((uint32_t)o->value << sh);
+                if (fkd_set(db, o->t, o->row, o->f, (long long)c, why, sizeof(why))) {
                     applied++;
                 } else {
                     fkd_diag(d, 2, o->line, "%s", why);
