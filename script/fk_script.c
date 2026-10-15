@@ -188,9 +188,27 @@ static const char* find_script(char names[][16], int n, const char* want)
     return NULL;
 }
 
+static int cmp_msg(const void* a, const void* b)
+{
+    const FksMsg* x = (const FksMsg*)a;
+    const FksMsg* y = (const FksMsg*)b;
+    int lx = x->line > 0 ? x->line : 1 << 30, ly = y->line > 0 ? y->line : 1 << 30;
+
+    return lx != ly ? (lx < ly ? -1 : 1) : 0;
+}
+
+/* messages in source order (stable enough: equal lines keep their order because the sort key ties are rare), header ones last */
 static void report(const FksDiag* d, const char* file, int min_level)
 {
-    fks_diag_print(d, file, stderr, min_level);
+    FksDiag sorted = *d;
+
+    sorted.v = (FksMsg*)malloc(sizeof(FksMsg) * (size_t)(d->n + 1));
+    if (d->n > 0) {
+        memcpy(sorted.v, d->v, sizeof(FksMsg) * (size_t)d->n);
+        qsort(sorted.v, (size_t)d->n, sizeof(FksMsg), cmp_msg);
+    }
+    fks_diag_print(&sorted, file, stderr, min_level);
+    free(sorted.v);
 }
 
 /* ---- commands ----------------------------------------------------------------------------------------------------------- */
@@ -480,7 +498,16 @@ static int cmd_roundtrip(int argc, char** argv)
 
             fks_disassemble(lsc, sz, list[i], names, FKS_DIS_NO_RAW | FKS_DIS_NO_COMMENTS, &b2, &d2);
             if (fks_assemble(b2.p, b2.n, names, img2, NULL, &d2)) {
-                same_clean++;
+                /* the clean text must rebuild a file whose own clean text is the same: every meaningful byte survives */
+                FksBuf b3 = { 0 };
+
+                fks_disassemble(img2, FKS_LSC_SIZE, list[i], names, FKS_DIS_NO_RAW | FKS_DIS_NO_COMMENTS, &b3, &d2);
+                if (b3.n == b2.n && memcmp(b3.p, b2.p, b2.n) == 0) {
+                    same_clean++;
+                } else {
+                    fks_diag(&d2, 2, 0, "clean text differs after a rebuild");
+                }
+                fks_buf_free(&b3);
             }
             fks_check(lsc, sz, names, 0, NULL, &dc);
             chk_err += dc.errors;

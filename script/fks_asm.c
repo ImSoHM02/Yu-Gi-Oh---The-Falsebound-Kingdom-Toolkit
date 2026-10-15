@@ -29,8 +29,10 @@ typedef struct Line {
 
 typedef struct Val {
     int is_label;
+    int is_name; /* a quoted name whose kind (monster, marshal, skill card) depends on another argument */
     int num;
     char lab[48];
+    char name[96];
 } Val;
 
 typedef enum ItemType { IT_CMD, IT_MARKER, IT_SKIP, IT_RAW } ItemType;
@@ -99,6 +101,18 @@ static int lex_line(Asm* a, const char* s, size_t n, Line* L, int lineno)
         } else if (s[k] == ';' && !in_q) {
             code_end = k;
             break;
+        }
+    }
+    {
+        size_t t = 0;
+
+        while (t < code_end && isspace((unsigned char)s[t])) {
+            t++;
+        }
+        if (t == code_end) {
+            code_end = n; /* a comment-only line: nothing to take the original bytes for */
+            i = n;
+            goto lexed;
         }
     }
     if (code_end < n) {
@@ -226,6 +240,7 @@ static int lex_line(Asm* a, const char* s, size_t n, Line* L, int lineno)
         }
         i = j;
     }
+lexed:
     return 1;
 }
 
@@ -350,6 +365,18 @@ static int parse_field(Asm* a, int line, const FksField* f, const char* s, Val* 
 
     memset(v, 0, sizeof(*v));
     if (s[0] == '"') {
+        if (f->sem != SEM_MONSTER && f->sem != SEM_MARSHAL && f->sem != SEM_SKILL && f->sem == SEM_NUM) {
+            size_t n = strlen(s);
+
+            if (n < 2 || s[n - 1] != '"' || n - 2 >= sizeof(v->name)) {
+                ERR(a, line, "bad quoted name %s", s);
+                return 0;
+            }
+            memcpy(v->name, s + 1, n - 2);
+            v->name[n - 2] = '\0';
+            v->is_name = 1;
+            return 1;
+        }
         return parse_name_value(a, line, f, s, v);
     }
     if (fks_sym_find(f->syms, s, &sym)) {
@@ -759,6 +786,63 @@ static void add_label(Asm* a, const char* name, int slot, int line)
     a->n_labels++;
 }
 
+
+/* Quoted names in an argument that holds a monster, marshal or skill card id depending on another argument. */
+static void resolve_names(Asm* a, int line, Item* it)
+{
+    const FksOp* op = it->op;
+    int k;
+
+    for (k = 0; k < op->nf; k++) {
+        const FksField* f = &op->f[k];
+        int sem = -1, sel = -1, j;
+        char q[100];
+        int id;
+
+        if (!it->v[k].is_name) {
+            continue;
+        }
+        for (j = 0; j < op->nf; j++) {
+            if (strcmp(op->f[j].name, op->op == 35 ? "mode" : op->op == 60 ? "side" : "kind") == 0) {
+                sel = it->v[j].num;
+            }
+        }
+        switch (op->op) {
+        case 35:
+            sem = sel == 0 ? SEM_MONSTER : sel == 1 ? SEM_SKILL : -1;
+            break;
+        case 36:
+        case 43:
+            sem = sel == 0 ? SEM_MARSHAL : sel > 0 ? SEM_MONSTER : -1;
+            break;
+        case 22:
+            sem = strcmp(f->name, "face") == 0 ? (sel == 0 ? SEM_MARSHAL : sel == 1 ? SEM_MONSTER : -1) : -1;
+            break;
+        case 60:
+            sem = sel == 0 ? SEM_MARSHAL : -1;
+            break;
+        default:
+            break;
+        }
+        if (sem < 0) {
+            ERR(a, line, "%s: a name does not fit here (it needs mode/kind to name a monster, marshal or skill card)", f->name);
+            continue;
+        }
+        if (a->names == NULL) {
+            ERR(a, line, "\"%s\": names need the game's text bank; pass --iso <disc> (or write the number)", it->v[k].name);
+            continue;
+        }
+        snprintf(q, sizeof(q), "%s", it->v[k].name);
+        id = fks_name_lookup(a->names, sem, q);
+        if (id < 0) {
+            ERR(a, line, id == -2 ? "\"%s\" matches more than one entry; use the number" : "no %s named \"%s\"", id == -2 ? q : (sem == SEM_MONSTER ? "monster" : sem == SEM_MARSHAL ? "marshal" : "skill card"), q);
+            continue;
+        }
+        it->v[k].num = id;
+        it->v[k].is_name = 0;
+    }
+}
+
 static void cmd_line(Asm* a, const Line* L, int line)
 {
     const FksOp* op;
@@ -878,6 +962,7 @@ static void cmd_line(Asm* a, const Line* L, int line)
             }
         }
     }
+    resolve_names(a, line, it);
     memcpy(it->raw, L->raw, sizeof(it->raw));
     it->nraw = L->nraw;
 }
@@ -1025,14 +1110,28 @@ int fks_assemble(const char* text, size_t len, const FksNames* names, uint8_t ou
     if (!a.seen_header) {
         WARN(&a, 0, "no .header: its bytes stay zero");
     }
-    for (i = 0; i < FKS_NODE_COUNT; i++) {
-        if (!(a.seen_nodes & (1 << i))) {
-            WARN(&a, 0, "no .node %d: its bytes stay zero", i);
+    {
+        char list[96];
+        int n, first;
+
+        for (n = 0, first = -1, i = 0, list[0] = '\0'; i < FKS_NODE_COUNT; i++) {
+            if (!(a.seen_nodes & (1 << i))) {
+                n++;
+                first = first < 0 ? i : first;
+                snprintf(list + strlen(list), sizeof(list) - strlen(list), "%s%d", list[0] ? "," : "", i);
+            }
         }
-    }
-    for (i = 0; i < FKS_PLACE_COUNT; i++) {
-        if (!(a.seen_places & (1 << i))) {
-            WARN(&a, 0, "no .place %d: its bytes stay zero", i);
+        if (n > 0) {
+            WARN(&a, 0, "no .node line for base%s %s: its bytes stay zero", n > 1 ? "s" : "", list);
+        }
+        for (n = 0, i = 0, list[0] = '\0'; i < FKS_PLACE_COUNT; i++) {
+            if (!(a.seen_places & (1 << i))) {
+                n++;
+                snprintf(list + strlen(list), sizeof(list) - strlen(list), "%s%d", list[0] ? "," : "", i);
+            }
+        }
+        if (n > 0) {
+            WARN(&a, 0, "no .place line for placement%s %s: its bytes stay zero", n > 1 ? "s" : "", list);
         }
     }
     /* entry points */

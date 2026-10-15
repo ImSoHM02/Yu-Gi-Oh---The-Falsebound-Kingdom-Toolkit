@@ -161,6 +161,24 @@ static void check_op(Chk* c, int slot, const FksOp* op, const int* v)
             slot_msg(c, 1, slot, "enemy_squad: marshal 0x%02X does not exist", v[1]);
         }
         break;
+    case 54:
+        if (v[5] == 0) {
+            slot_msg(c, 1, slot, "if_unit_near taken=next: the game advances once per matching unit and still runs not_taken afterwards; give `taken` a target");
+        }
+        break;
+    case 61:
+        if (v[2] == 0) {
+            slot_msg(c, 1, slot, "if_marshal_has taken=next: the game ignores the test and always runs not_taken; give `taken` a target");
+        } else if (v[3] != 0) {
+            slot_msg(c, 1, slot, "if_marshal_has with both targets: when the test is true the game calls taken and then also not_taken");
+        } else {
+            int ts = fks_off_to_slot((unsigned)v[2]);
+
+            if (ts >= 0 && c->sc.type[ts] != REC_MARKER) {
+                slot_msg(c, 1, slot, "if_marshal_has skips the first command of its taken block (the game steps past it after the call): start that block with a marker");
+            }
+        }
+        break;
     case 42:
         if (v[2] >= 10) {
             slot_msg(c, 2, slot, "unit_from_formation: formation %d does not exist (0..9)", v[2]);
@@ -326,6 +344,111 @@ static void flow_run(Chk* c, Flow* f, int map_slot, const char* what, uint8_t* h
         }
         if (!f->changed) {
             break;
+        }
+    }
+}
+
+
+/* ---- call depth ---------------------------------------------------------------------------------------------------------- */
+
+/* The return stack has four entries (HubScript.stack); a fifth push writes into the script flags. Walks the blocks with the number of
+ * calls open and reports a call made with four open, and a return with none open. */
+#define MAX_DEPTH 4
+
+static void depth_walk(Chk* c, int start, uint8_t* reported_over, uint8_t* reported_ret)
+{
+    static uint8_t visited[FKS_CMD_COUNT][MAX_DEPTH + 2];
+    static int stack[FKS_CMD_COUNT * (MAX_DEPTH + 2)][2];
+    int sp = 0;
+
+    stack[sp][0] = start;
+    stack[sp][1] = 0;
+    sp++;
+    while (sp > 0) {
+        int s, depth;
+
+        sp--;
+        s = stack[sp][0];
+        depth = stack[sp][1];
+        while (s >= 0 && s < (int)FKS_CMD_COUNT && !visited[s][depth]) {
+            const uint8_t* r = c->lsc + FKS_SLOT_OFF(s);
+            int t = c->sc.type[s];
+
+            visited[s][depth] = 1;
+            if (t == REC_MARKER) {
+                s++;
+                continue;
+            }
+            if (t == REC_CMD) {
+                const FksOp* op = fks_op_by_code(r[1]);
+                int k, nxt = s + op->records, cont = 0;
+
+                switch (op->flow) {
+                case FLOW_NEXT:
+                    s = nxt;
+                    continue;
+                case FLOW_GOTO: {
+                    int slot = 0;
+                    const char* why = "";
+
+                    if (target_ok(c, fks_field_get(&op->f[0], r), &slot, &why)) {
+                        s = slot;
+                        continue;
+                    }
+                    s = -1;
+                    continue;
+                }
+                case FLOW_COND:
+                    for (k = 0; k < op->nf; k++) {
+                        const FksField* fl = &op->f[k];
+                        int v, slot = 0;
+                        const char* why = "";
+
+                        if (fl->sem != SEM_TARGET) {
+                            continue;
+                        }
+                        v = fks_field_get(fl, r);
+                        if (v == (int)TARGET_NEXT) {
+                            cont = 1;
+                        } else if (v == (int)TARGET_RETURN) {
+                            if (depth == 0 && !reported_ret[s]) {
+                                slot_msg(c, 1, s, "%s=return with no call open: the game returns to a stale address", fl->name);
+                                reported_ret[s] = 1;
+                            }
+                        } else if (target_ok(c, v, &slot, &why)) {
+                            cont = 1;
+                            if (depth >= MAX_DEPTH) {
+                                if (!reported_over[s]) {
+                                    slot_msg(c, 2, s, "call nesting too deep: %d calls are already open and the return stack holds %d (the next one overwrites the script flags)", depth, MAX_DEPTH);
+                                    reported_over[s] = 1;
+                                }
+                            } else if (sp < (int)(sizeof(stack) / sizeof(stack[0]))) {
+                                stack[sp][0] = slot;
+                                stack[sp][1] = depth + 1;
+                                sp++;
+                            }
+                        }
+                    }
+                    if (cont) {
+                        s = nxt;
+                        continue;
+                    }
+                    s = -1;
+                    continue;
+                case FLOW_RETURN:
+                case FLOW_RETURN_ALL:
+                    if (depth == 0 && !reported_ret[s]) {
+                        slot_msg(c, 1, s, "%s with no call open: the game returns to a stale address", op->name);
+                        reported_ret[s] = 1;
+                    }
+                    s = -1;
+                    continue;
+                default:
+                    s = -1;
+                    continue;
+                }
+            }
+            break; /* skip, unknown record: the walk of this block ends */
         }
     }
 }
@@ -497,6 +620,20 @@ int fks_check(const uint8_t* lsc, size_t size, const FksNames* names, int strict
         flow_run(&c, mapf, map_slot, "map part", hung);
     }
 
+    {
+        static uint8_t over[FKS_CMD_COUNT], ret[FKS_CMD_COUNT];
+
+        memset(over, 0, sizeof(over));
+        memset(ret, 0, sizeof(ret));
+        if (map_slot >= 3) {
+            for (i = 0; i < (int)FKS_CMD_COUNT; i++) {
+                if (hubf->reach[i][2] && c.sc.type[i] == REC_SKIP) {
+                    depth_walk(&c, i + 1, over, ret);
+                }
+            }
+            depth_walk(&c, map_slot - 3, over, ret);
+        }
+    }
     memset(seen, 0, sizeof(seen));
     for (i = 0; i < (int)FKS_CMD_COUNT; i++) {
         for (k = 0; k < MODES; k++) {

@@ -429,7 +429,7 @@ int fks_disassemble(const uint8_t* lsc, size_t size, const char* name, const Fks
     fks_buf_puts(out, "; One line = one 16-byte command slot. Branch targets are labels (L<slot>). The assembler places lines in order, so inserting\n");
     fks_buf_puts(out, "; or deleting lines is fine: every jump, call and entry point is a label. SCRIPTS.md describes every line.\n");
     if (!(flags & FKS_DIS_NO_RAW)) {
-        fks_buf_puts(out, "; ';~ ...' at the end of a line holds the bytes the game ignores in that slot, kept so that an unchanged script rebuilds\n");
+        fks_buf_puts(out, "; A trailing semicolon-tilde comment holds the bytes the game ignores in that slot, kept so that an unchanged script rebuilds\n");
         fks_buf_puts(out, "; byte for byte. Leave them, or delete them (the bytes then become zero).\n");
     }
     fks_buf_putc(out, '\n');
