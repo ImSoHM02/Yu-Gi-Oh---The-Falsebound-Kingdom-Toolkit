@@ -1037,6 +1037,22 @@ static int plan_inplace(const FkdDb* db, uint32_t* start)
             ng++;
         }
     }
+    {
+        /* the end of the region past the last original message (none in the retail bank; a bank written in order with shorter text
+         * has some) */
+        uint32_t end = 0;
+
+        for (m = 0; m < FKD_TEXT_MESSAGES; m++) {
+            if (db->ostart[m] + (uint32_t)db->omsg[m].n > end) {
+                end = db->ostart[m] + (uint32_t)db->omsg[m].n;
+            }
+        }
+        if (end < FKD_TEXT_BLOB_UNITS) {
+            gaps[ng].at = end;
+            gaps[ng].n = FKD_TEXT_BLOB_UNITS - end;
+            ng++;
+        }
+    }
     qsort(gaps, (size_t)ng, sizeof(Gap), cmp_gap);
     /* neighbouring gaps join (two edited messages one after the other) */
     {
