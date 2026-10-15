@@ -302,22 +302,77 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   joints get a copy of the tree they show. Node `extras` carry the HSD flags and a `hidden` mark (hidden joints' meshes are not exported).
 * **Meshes**: every PObj is one primitive (display list decoded: quads, triangles, strips and fans to triangle lists; vertices
   de-duplicated by their raw record) with `POSITION` (min/max), `NORMAL`, `TEXCOORD_0`, `COLOR_0` where the material takes the vertex
-  colour. Rigid PObjs hang off their joint's node. Envelope PObjs are skinned: `JOINTS_0`/`WEIGHTS_0` (the four heaviest, renormalised;
-  `dropped_weights` counts envelopes with more), one skin whose joints are all the nodes, and the inverse bind matrices of the file (joints
-  without one get the inverse of their rest matrix). Vertices that HSD skins with the joint's own matrix (first weight 1 on the skeleton
-  root) are moved into the space the inverse bind matrix expects; the extra matrix HSD applies to a DObj on a non-root joint is baked at
-  the rest pose (55 of the 187 monsters have such DObjs; an animation that moves that joint relative to the skeleton is not reproduced).
+  colour. Rigid PObjs hang off their joint's node: the game draws them with that joint's matrix and nothing else (Dark Magician's and Dark
+  Magician Girl's staffs, Robotic Knight's pieces). Envelope PObjs are skinned: `JOINTS_0`/`WEIGHTS_0` (the four heaviest, renormalised;
+  `dropped_weights` counts envelopes with more), one skin whose joints are all the nodes, and the inverse bind matrices of the file. A
+  joint without one (a rigid piece's joint, for instance) gets the inverse of its bind-pose matrix: its rest-pose place relative to its
+  parent's bind pose, so that the bind pose (the armature's rest in Blender's Edit Mode) holds the whole model together, staffs in the hands.
+  Vertices that the game skins with the joint's own matrix (first weight 1 on the skeleton root) are moved into the space the inverse bind
+  matrix expects.
+* **DObjs on a joint other than the skeleton root** (57 archives, 55 of them monsters): the game multiplies their skin matrices by
+  `inverse(skeleton joint) * that joint`. The positions are exported with that matrix at the rest pose. Where an animation moves the joint
+  relative to its skeleton joint (only Hercules Beetle, 104: the DObjs on joints 45 and 53, by a stretch of up to 18%), those vertices are
+  skinned to **helper joints**: a pair per (joint, DObj joint), `joint_N_dobj_M_stretch` (a child of `joint_N`; rotation and non-uniform
+  scale) and `joint_N_dobj_M` (its child; a rotation; the skin joint), both the identity at rest and in the bind pose, animated so that
+  their product is the change of that matrix (a stretch along turned axes, which one node cannot hold). Cost for 104: 4 nodes and 37
+  channels. The node `extras` say `helper_of` and `dobj_joint`; the Import tab treats a helper as its joint `N`.
+* **Shared-vertex PObjs** (a rigid PObj whose second matrix is another joint's) are counted in the log and exported rigid; the game's
+  archives have none.
 * **Materials**: base colour factor from the material's diffuse colour and alpha, the first UV texture layer as `baseColorTexture` with
   its wrap modes, `BLEND` for the translucent render flag, `MASK` for alpha cut-out joints, `doubleSided` unless the PObj culls back
   faces. The other TEV layers (toon, shadow, reflection, extra textures), texture transforms and the render flags are in the material's
   `extras`, not applied.
 * **Animations** (default on, `--no-anim` off): every animation set as one clip, baked at `--fps` samples per second from HSD's matrices
-  after `HSD_JObjAnimAll` (translation, rotation, scale per joint; joints that never change get no channel). Shape animations (morph
-  targets), material and texture animations and the archive's camera and light animations are not exported.
+  after `HSD_JObjAnimAll` (translation, rotation, scale per joint). A joint gets a channel whenever the clip differs from the node's own
+  value (the rest pose) at any sample, also when the clip holds it at one value all through: the animation sets pose many joints away
+  from the file's rest pose without moving them (186 of the 187 monsters have such joints; the export log counts them as "held
+  channels"). The log's "anim error" is the largest difference, over every clip, sample and node, between the node's world matrix as a
+  glTF reader composes it and the game's matrix (model units; 0.0054 at most over the 601 archives, in a Ra about 1,300 units across). Shape
+  animations (morph targets), material and texture animations and the archive's camera and light animations are not exported.
 * **Textures**: PNG, 8-bit RGBA, real compression; I4/I8 decode as grey with alpha = intensity (as the GPU), palettes and CMPR are
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### Held animation channels, bind pose of rigid pieces, helper joints (2026-10-15)
+
+A Blender test found Dark Magician's and Dark Magician Girl's staffs turned about 90 degrees and their hat tips bent. Cause: a joint got an
+animation channel only when its value changed within the clip, so a joint the clip held at one value other than the rest pose kept its
+rest pose in every glTF reader (the staff joint 88's rotation, the hat tips). The staffs are plain rigid PObjs drawn with their joint's
+matrix, as exported; at game frame 0 the toolkit's drawing matrix of joint 88 and the glTF's composed node matrix now agree (row 1
+`0.7305 0.5550 0.2465`, translation `-1.231 16.363 2.905`; before, the glTF gave `0.8489 0.3157 0.2867`).
+
+* **Blender 5.1.1** (headless, factory settings, default importer options), silhouette against the toolkit's own screenshot from the same
+  camera, animation set 0 game frames 0 and 20, before and after: Dark Magician 0.875 / 0.872 -> 0.983 / 0.984 (set 3 frame 15: 0.983 ->
+  0.984), Dark Magician Girl 0.700 / 0.701 -> 0.982 / 0.982 (set 3 frame 15: 0.975 -> 0.984), Blue-Eyes 0.938 / 0.926 -> 0.952 / 0.945,
+  Dark Witch 0.897 / 0.902 -> 0.914 / 0.970, Gate Guardian 0.989 / 0.989 unchanged, Summoned Skull 0.970 / 0.950 -> 0.971 / 0.952,
+  Kuriboh 0.995 / 0.991 -> 0.995 / 0.995, Obelisk 0.939 / 0.938 -> 0.941 / 0.939, Alpha the Magnet Warrior 0.9907 -> 0.9903 at frame 20
+  (about 40 edge pixels; its frame-0 capture was incomplete), Hercules Beetle 0.986 / 0.986 -> 0.986 / 0.987. Spot checks with the
+  follow camera (silhouettes aligned, since the printed camera is not the capture's): Gaia the Dragon Champion 0.22 / 0.14 -> 0.94 /
+  0.94, Rocket Warrior 0.36 / 0.39 -> 0.94 / 0.93, Stuffed Animal 0.96 / 0.94 -> 0.994 / 0.994, Jellyfish 0.60 / 0.74 -> 0.985 / 0.987,
+  Invitation to a Dark Sleep 0.78 / 0.81 -> 0.994 / 0.994, Black Luster Soldier 0.51 / 0.51 -> 0.969 / 0.969, Moisture Creature 0.970 ->
+  0.978 (frame 20); with the fixed camera: Gamma the Magnet Warrior 0.32 / 0.31 -> 0.988 / 0.989, Armored Zombie 0.940 / 0.950 -> 0.985 /
+  0.988. What is left is edge antialiasing and the parts the game does not draw at that frame (Dark Witch's skirt at frame 0).
+* **The spec against the game's matrices**: every export compares, for every clip, sample and node (helpers included), the node's world
+  matrix as a glTF reader composes it with the game's matrix ("anim error" in the log): at most 0.0054 model units over the 601
+  archives. Blender's evaluated meshes against a numpy skinning by the spec: Dark Magician set 0 frame 20 0.00006, Dark Magician Girl set 3
+  frame 15 0.012 (model size 24), Hercules Beetle set 1 frame 10 0.14 (model size 43) in two parts that use no helper joint (0.67 before;
+  probably Blender's handling of bones under scaled parents), the helper-skinned parts exact.
+* **Bind pose** (Blender's armature rest, which is what the inverse bind matrices describe): the staffs now sit at the hands of Dark
+  Magician and Dark Magician Girl, and Blender shows Dark Magician Girl in one T pose (before: the staffs floated above the heads and
+  Blender showed her arms raised, with the joints that have no inverse bind matrix of their own at their rest pose).
+* **How many models changed**: posed by the spec at set 0 frame 20, 74 of the 187 monsters move by more than 0.1% of their size between
+  the old and the new export; in 40 the skinned mesh and in 11 a rigid part moves by more than 1% (up to 38% of the size: Armored Zombie,
+  Gaia, Rocket Warrior, Stuffed Animal, Jellyfish, Dark Magician Girl, Invitation to a Dark Sleep, Black Luster Soldier...). The
+  clips: 902 instead of 704 (198 sets hold one pose; the old rule wrote no clip for them). Helper joints: Hercules Beetle only.
+* All 187 monsters, 24 event scenes and 390 scenery pieces export without failure and pass the structural check (`pygltflib`: accessors,
+  bounds, indices, skin joints and inverse bind matrix count, weights summing to 1, no cycles, images, samplers); the files are smaller
+  (monsters 302 -> 250 MB: channels whose values only had rounding noise are no longer written). The archive writer round trip is still
+  601 of 601. The Model Viewer panel's export (test hooks) writes the same files as `--export-all`.
+* **Import tab**: the new export of Dark Magician re-imported onto monster 24, drawn at set 0 frame 20: silhouette 1.0000 against the disc's
+  model, 6 pixels differing (the same with an export made before the change, and with the previous toolkit); Dark Magician Girl 0.9997
+  (as with the previous toolkit and export); Hercules Beetle (helper joints) 1.0000.
+* Not checked: other glTF readers than Blender, Blender's GUI, the shared-vertex PObj path (no archive has one).
 
 ### The Scripts tab (2026-10-15)
 

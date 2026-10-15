@@ -141,7 +141,13 @@ typedef struct MvExportStats {
     float skin_bind_error;    /* max |jointWorld * inverseBind - I| of the joints a vertex uses, in the rest pose */
     int rest_differs;         /* nodes whose HSD rest matrix is not the plain translation/rotation/scale of the file (IK joints, classical scaling): exported from HSD's matrices */
     int bind_pose_mismatch;   /* skinned primitives whose joints are not at their bind pose in the file's rest pose */
-    int right_matrix_prims;   /* envelope pobjs under a joint that is not the skeleton root: the matrix HSD adds is baked at the rest pose */
+    int right_matrix_prims;   /* envelope pobjs under a joint that is not the skeleton root: HSD multiplies their skin matrices by a
+                               * matrix of that joint (baked at the rest pose; helper joints carry its change in animations) */
+    int right_moving_dobjs;   /* joints of such DObjs that an animation moves relative to their skeleton joint */
+    int helper_joints;        /* helper joints written for them (named joint_<i>_dobj_<M>) */
+    int anim_const_channels;  /* channels that hold one value all through a clip, a value other than the node's rest pose */
+    float anim_error;         /* max |glTF node world - HSD's matrix| over every clip, frame and node (helpers included) */
+    int shared_vtx_prims;     /* shared-vertex PObjs (POBJ_SKIN with a second joint), exported as rigid on the DObj's joint */
     int anim_clips;           /* animation clips written */
 } MvExportStats;
 

@@ -560,11 +560,11 @@ static int decode_pobj(Build* b, const HSD_PObjDesc* po, int node, int material,
     int n_env = 0;
 
     float right[16];
-    int have_right = 0;
+    int have_right = 0, right_case = 0, right_x = -1;
 
     /* An envelope DObj on a joint that is not the skeleton root: HSD multiplies the skin matrix by right = inverse(skeleton) * joint
-     * (displayfunc.c _HSD_mkEnvelopeModelNodeMtx). It is constant only while the joint keeps its place relative to the skeleton, so it is
-     * baked at the rest pose (an animation that moves that joint relative to its skeleton is not reproduced). */
+     * (displayfunc.c _HSD_mkEnvelopeModelNodeMtx). The positions get right at the rest pose; when an animation moves the joint relative
+     * to its skeleton the exporter adds helper joints that carry the change (mv_export.c, MvPrim.right_case). */
     if (env && !(sc->nodes[node].flags & JOBJ_SKELETON_ROOT)) {
         int x = node;
 
@@ -576,14 +576,18 @@ static int decode_pobj(Build* b, const HSD_PObjDesc* po, int node, int material,
 
             if (x == node) {
                 invert_affine(sc->nodes[node].ibm4, right);
+                right_case = 1;
             } else if (sc->nodes[x].flags & JOBJ_SKELETON_ROOT) {
                 invert_affine(sc->nodes[x].world, xi);
                 mul44(xi, sc->nodes[node].world, right);
+                right_case = 2;
             } else {
                 mul44(sc->nodes[x].world, sc->nodes[x].ibm4, nm);
                 invert_affine(nm, xi);
                 mul44(xi, sc->nodes[node].world, right);
+                right_case = 3;
             }
+            right_x = x;
             have_right = 1;
         }
     }
@@ -886,6 +890,8 @@ static int decode_pobj(Build* b, const HSD_PObjDesc* po, int node, int material,
     out->weights = out->skinned ? vs.weights : NULL;
     out->idx = tri;
     out->bad_vertices = bad;
+    out->right_case = out->skinned ? right_case : 0;
+    out->right_x = out->skinned ? right_x : -1;
     if (out->nrm == NULL) {
         free(vs.nrm);
     }
@@ -963,6 +969,8 @@ static void walk_dobjs(Build* b)
                     sc->n_envelope_pobjs++;
                 } else if (type == POBJ_SHAPEANIM) {
                     sc->n_shape_pobjs++;
+                } else if (po->u.joint != NULL) {
+                    sc->n_shared_pobjs++; /* POBJ_SKIN with a second joint: drawn with two matrices (pobj.c SetupSharedVtxModelMtx) */
                 }
                 if (n->hidden) {
                     sc->n_hidden_pobjs++;
@@ -1137,6 +1145,41 @@ static void rt_walk(RtCtx* c, const HSD_JObj* j, int* idx, int parent, int dup_r
     }
 }
 
+void mv_decompose(const float* m, float* t, float* q, float* s)
+{
+    decompose(m, t, q, s);
+}
+
+void mv_scene_chain(const MvScene* sc, const float* trs, float* world_out)
+{
+    int i;
+
+    for (i = 0; i < sc->n_nodes; i++) {
+        const float* v = trs + (size_t)i * 10;
+        float x = v[3], y = v[4], z = v[5], w = v[6], l[16];
+
+        l[0] = (1 - 2 * (y * y + z * z)) * v[7];
+        l[1] = (2 * (x * y + z * w)) * v[7];
+        l[2] = (2 * (x * z - y * w)) * v[7];
+        l[4] = (2 * (x * y - z * w)) * v[8];
+        l[5] = (1 - 2 * (x * x + z * z)) * v[8];
+        l[6] = (2 * (y * z + x * w)) * v[8];
+        l[8] = (2 * (x * z + y * w)) * v[9];
+        l[9] = (2 * (y * z - x * w)) * v[9];
+        l[10] = (1 - 2 * (x * x + y * y)) * v[9];
+        l[3] = l[7] = l[11] = 0.0f;
+        l[12] = v[0];
+        l[13] = v[1];
+        l[14] = v[2];
+        l[15] = 1.0f;
+        if (sc->nodes[i].parent >= 0) {
+            mul44(world_out + (size_t)sc->nodes[i].parent * 16, l, world_out + (size_t)i * 16);
+        } else {
+            memcpy(world_out + (size_t)i * 16, l, sizeof(l));
+        }
+    }
+}
+
 void mv_scene_pose(const MvScene* sc, const HSD_JObj* first, float* trs_out, float* world_out)
 {
     RtCtx c;
@@ -1209,6 +1252,17 @@ MvScene* mv_scene_build(const SceneData* sd, const HSD_JObj* runtime_first)
                 }
                 n->ibm4[c * 4 + 3] = c == 3 ? 1.0f : 0.0f;
             }
+        } else if (n->parent >= 0) {
+            /* A joint without an inverse bind matrix (a rigid piece's joint, a helper) has no bind pose of its own: it keeps its rest-pose
+             * place relative to its parent's bind pose, so that the bind pose (what glTF tools show as the armature's rest) holds the
+             * whole model together. Parents come first, so the parent's ibm4 is final. */
+            float pb[16], pinv[16], local[16], bind[16];
+
+            invert_affine(sc->nodes[n->parent].ibm4, pb);
+            invert_affine(sc->nodes[n->parent].world, pinv);
+            mul44(pinv, n->world, local);
+            mul44(pb, local, bind);
+            invert_affine(bind, n->ibm4);
         } else {
             invert_affine(n->world, n->ibm4);
         }
