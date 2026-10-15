@@ -1,0 +1,5 @@
+# AI assistant files (local only, not part of the project)
+/.claude/
+CLAUDE.md
+CLAUDE.local.md
+.mcp.json
