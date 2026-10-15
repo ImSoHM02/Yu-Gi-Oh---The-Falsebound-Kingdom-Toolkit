@@ -14,8 +14,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <aurora/aurora.h>
 #include <dolphin/gx.h>
 #include <dolphin/gx/GXAurora.h>
+#include <dolphin/vi.h>
 #include <game/model.h>
 #include <sysdolphin/baselib/aobj.h>
 #include <sysdolphin/baselib/cobj.h>
@@ -632,26 +634,86 @@ static void orbit_eye(const MvView* v, Vec3* eye, Vec3* target)
     eye->z = target->z + v->dist * cp * cosf(v->yaw);
 }
 
+/*
+ * Large windows. GX keeps the scissor box in 11-bit register fields with an offset of 342 (GXSetScissor), so no scissor edge can lie
+ * past pixel 1705; HSD's camera sets the scissor to its viewport, and with Aurora's native viewport policy (GX coordinates are
+ * framebuffer pixels) a viewport reaching further (a maximized or fullscreen window 1920 pixels wide) wraps the right or bottom edge
+ * below the left or top one: the scissor is empty and nothing of the model is drawn (the view stays the clear colour).
+ *
+ * While the framebuffer fits, nothing changes (native policy, pixel coordinates). When it does not, GX coordinates become logical
+ * units: the render mode is set to the framebuffer divided by the smallest whole factor that brings it under the limit, and Aurora's
+ * stretch policy maps those units back onto the framebuffer (viewport and scissor alike). The camera's viewport is then given in
+ * those units (rounded to whole units, at most half a factor of a pixel off).
+ */
+#define MV_GX_COORD_MAX 1700 /* 2047 - 342, with a margin */
+
+static int g_logical_k = 1;           /* 1 = native pixel coordinates */
+static uint32_t g_logical_w, g_logical_h;
+
+static float logical_scale(void)
+{
+    AuroraWindowSize ws = aurora_get_window_size();
+    uint32_t fw = ws.fb_width, fh = ws.fb_height, big = fw > fh ? fw : fh;
+    int k = big > MV_GX_COORD_MAX ? (int)((big + MV_GX_COORD_MAX - 1) / MV_GX_COORD_MAX) : 1;
+
+    if (fw == 0 || fh == 0) {
+        return 1.0f;
+    }
+    if (k == 1) {
+        if (g_logical_k != 1) {
+            GXRenderModeObj mode = GXNtsc480IntDf;
+
+            VIConfigure(&mode);
+            AuroraSetViewportPolicy(AURORA_VIEWPORT_NATIVE);
+            g_logical_k = 1;
+            g_logical_w = g_logical_h = 0;
+        }
+        return 1.0f;
+    }
+    if (k != g_logical_k || fw / (uint32_t)k != g_logical_w || fh / (uint32_t)k != g_logical_h) {
+        GXRenderModeObj mode = GXNtsc480IntDf;
+
+        g_logical_w = fw / (uint32_t)k;
+        g_logical_h = fh / (uint32_t)k;
+        mode.fbWidth = (u16)g_logical_w;
+        mode.efbHeight = (u16)g_logical_h;
+        mode.xfbHeight = (u16)g_logical_h;
+        VIConfigure(&mode);
+        AuroraSetViewportPolicy(AURORA_VIEWPORT_STRETCH);
+        g_logical_k = k;
+    }
+    return (float)g_logical_w / (float)fw;
+}
+
 static int setup_camera(const MvView* v)
 {
     Vec3 eye, target;
     HSD_RectS16 vp;
     float aspect = v->vp_h > 0 ? (float)v->vp_w / (float)v->vp_h : 1.0f;
     float radius = v->dist;
+    float s;
 
     if (!g_gfx_ready || v->vp_w <= 0 || v->vp_h <= 0) {
         return 0;
     }
+    s = logical_scale();
     orbit_eye(v, &eye, &target);
     HSD_CObjSetEyePosition(g_cobj, &eye);
     HSD_CObjSetInterest(g_cobj, &target);
     HSD_CObjSetPerspective(g_cobj, v->fov_deg, aspect);
     HSD_CObjSetNear(g_cobj, radius > 20.0f ? radius * 0.01f : 0.2f);
     HSD_CObjSetFar(g_cobj, radius * 200.0f + 1000.0f);
-    vp.xmin = (s16)v->vp_x;
-    vp.xmax = (s16)(v->vp_x + v->vp_w);
-    vp.ymin = (s16)v->vp_y;
-    vp.ymax = (s16)(v->vp_y + v->vp_h);
+    if (s == 1.0f) {
+        vp.xmin = (s16)v->vp_x;
+        vp.xmax = (s16)(v->vp_x + v->vp_w);
+        vp.ymin = (s16)v->vp_y;
+        vp.ymax = (s16)(v->vp_y + v->vp_h);
+    } else {
+        vp.xmin = (s16)floorf((float)v->vp_x * s + 0.5f);
+        vp.xmax = (s16)floorf((float)(v->vp_x + v->vp_w) * s + 0.5f);
+        vp.ymin = (s16)floorf((float)v->vp_y * s + 0.5f);
+        vp.ymax = (s16)floorf((float)(v->vp_y + v->vp_h) * s + 0.5f);
+    }
     HSD_CObjSetViewport(g_cobj, &vp);
     HSD_CObjSetScissorx4(g_cobj, (u16)vp.xmin, (u16)vp.xmax, (u16)vp.ymin, (u16)vp.ymax);
     return 1;
