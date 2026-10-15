@@ -85,13 +85,96 @@ static void local_matrix(const float s[3], const float e[3], const float t[3], f
     m[15] = 1.0f;
 }
 
-static void invert_affine(const float* m, float* r) /* column-major 4x4, affine */
+/* Pseudo-inverse of the 3x3 part (column-major 4x4 in, out): sum over the eigenvectors v of A^T A with eigenvalue l > tol of
+ * v v^T A^T / l. For a joint scaled to 0 along an axis (models hide parts that way), whose matrix has no inverse. */
+static void pinv_affine(const float* m, float* r)
+{
+    double a[3][3], t[3][3], v[3][3], l[3], mx = 0;
+    int i, j, k, p, q, sweep;
+
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 3; j++) {
+            a[i][j] = m[j * 4 + i];
+            v[i][j] = i == j;
+        }
+    }
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 3; j++) {
+            t[i][j] = a[0][i] * a[0][j] + a[1][i] * a[1][j] + a[2][i] * a[2][j];
+        }
+    }
+    for (sweep = 0; sweep < 30; sweep++) {
+        for (p = 0; p < 2; p++) {
+            for (q = p + 1; q < 3; q++) {
+                double th, c, s;
+
+                if (fabs(t[p][q]) < 1e-30) {
+                    continue;
+                }
+                th = 0.5 * atan2(2.0 * t[p][q], t[q][q] - t[p][p]);
+                c = cos(th);
+                s = sin(th);
+                for (k = 0; k < 3; k++) {
+                    double kp = t[k][p], kq = t[k][q];
+
+                    t[k][p] = c * kp - s * kq;
+                    t[k][q] = s * kp + c * kq;
+                }
+                for (k = 0; k < 3; k++) {
+                    double pk = t[p][k], qk = t[q][k];
+
+                    t[p][k] = c * pk - s * qk;
+                    t[q][k] = s * pk + c * qk;
+                }
+                for (k = 0; k < 3; k++) {
+                    double kp = v[k][p], kq = v[k][q];
+
+                    v[k][p] = c * kp - s * kq;
+                    v[k][q] = s * kp + c * kq;
+                }
+            }
+        }
+    }
+    for (i = 0; i < 3; i++) {
+        l[i] = t[i][i];
+        if (l[i] > mx) {
+            mx = l[i];
+        }
+    }
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 3; j++) {
+            double acc = 0;
+
+            for (k = 0; k < 3; k++) {
+                if (l[k] > 1e-8 * mx) { /* singular values below 1e-4 of the largest count as 0 */
+                    /* (v_k v_k^T A^T)[i][j] / l_k */
+                    acc += v[i][k] * (v[0][k] * a[j][0] + v[1][k] * a[j][1] + v[2][k] * a[j][2]) / l[k];
+                }
+            }
+            r[j * 4 + i] = (float)acc;
+        }
+    }
+    r[3] = r[7] = r[11] = 0.0f;
+    r[12] = -(r[0] * m[12] + r[4] * m[13] + r[8] * m[14]);
+    r[13] = -(r[1] * m[12] + r[5] * m[13] + r[9] * m[14]);
+    r[14] = -(r[2] * m[12] + r[6] * m[13] + r[10] * m[14]);
+    r[15] = 1.0f;
+}
+
+static void invert_affine(const float* m, float* r) /* column-major 4x4, affine; a singular matrix gets its pseudo-inverse */
 {
     float a = m[0], b = m[4], c = m[8], d = m[1], e = m[5], f = m[9], g = m[2], h = m[6], i = m[10];
     float det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
-    float id = fabsf(det) > 1e-20f ? 1.0f / det : 0.0f;
+    float n0 = a * a + d * d + g * g, n1 = b * b + e * e + h * h, n2 = c * c + f * f + i * i;
+    float nm = n0 > n1 ? (n0 > n2 ? n0 : n2) : (n1 > n2 ? n1 : n2);
+    float id;
     float t[3] = { m[12], m[13], m[14] };
 
+    if (fabsf(det) <= 1e-4f * nm * sqrtf(nm)) { /* nearly singular: an axis scaled to (almost) 0 */
+        pinv_affine(m, r);
+        return;
+    }
+    id = 1.0f / det;
     r[0] = (e * i - f * h) * id;
     r[4] = (c * h - b * i) * id;
     r[8] = (b * f - c * e) * id;
@@ -1054,6 +1137,44 @@ static void decompose(const float* m, float* t, float* q, float* sc3)
     sc3[0] = sx;
     sc3[1] = sy;
     sc3[2] = sz;
+    {
+        /* An axis scaled to (almost) 0 (models hide parts that way) has no direction of its own: it is completed from the other two
+         * (x = y cross z, y = z cross x, z = x cross y) so that the rotation stays a rotation; its scale stays 0. */
+        float mx = fmaxf(fabsf(sx), fmaxf(sy, sz)), eps = 1e-5f * mx;
+        int zx = fabsf(sx) <= eps, zy = sy <= eps, zz = sz <= eps;
+
+        if (zx + zy + zz == 1) {
+            float *a, *b, *c, x, y, z, l;
+
+            if (zx) {
+                c = c0, a = c1, b = c2;
+            } else if (zy) {
+                c = c1, a = c2, b = c0;
+            } else {
+                c = c2, a = c0, b = c1;
+            }
+            x = a[1] * b[2] - a[2] * b[1];
+            y = a[2] * b[0] - a[0] * b[2];
+            z = a[0] * b[1] - a[1] * b[0];
+            l = sqrtf(x * x + y * y + z * z);
+            if (l > 0) {
+                c[0] = x / l;
+                c[1] = y / l;
+                c[2] = z / l;
+            }
+            sx = fabsf(sx); /* the completed basis is right-handed: no reflection to carry */
+            sc3[0] = zx ? 0.0f : sx;
+            sc3[1] = zy ? 0.0f : sy;
+            sc3[2] = zz ? 0.0f : sz;
+            if (zx) {
+                sx = 1.0f;
+            } else if (zy) {
+                sy = 1.0f;
+            } else {
+                sz = 1.0f;
+            }
+        }
+    }
     if (fabsf(sx) < 1e-12f) sx = 1e-12f;
     if (fabsf(sy) < 1e-12f) sy = 1e-12f;
     if (fabsf(sz) < 1e-12f) sz = 1e-12f;
@@ -1098,51 +1219,59 @@ typedef struct RtCtx {
     float* trs;   /* n_nodes * 10 (translation 3, quaternion 4, scale 3), written */
 } RtCtx;
 
-static void rt_walk(RtCtx* c, const HSD_JObj* j, int* idx, int parent, int dup_root)
+/* world_out gets HSD's own matrices as drawn (jobj.c HSD_JObjDispAll: a copy shown by an instance joint is drawn with
+ * instance.mtx * inverse(target.mtx) in front of its own matrices, `pre` here); the local matrix (inverse(parent world) * world, a
+ * pseudo-inverse for a parent scaled to 0) is decomposed into trs_out, which loses a shear the local matrix may hold. */
+static void rt_walk(RtCtx* c, const HSD_JObj* j, int* idx, int parent, int dup_root, const float* pre)
 {
     for (; j != NULL; j = dup_root ? NULL : j->next) {
         int i = (*idx)++;
         const MvNode* n;
-        float local[16], pw[16], pinv[16], w[16];
+        float local[16], pw[16], pinv[16], w[16], pre_new[16];
+        float* world;
 
         if (i >= c->sc->n_nodes) {
             return;
         }
         n = &c->sc->nodes[i];
+        world = c->world + (size_t)i * 16;
         if (parent >= 0) {
             memcpy(pw, c->world + (size_t)parent * 16, sizeof(pw));
         } else {
             memset(pw, 0, sizeof(pw));
             pw[0] = pw[5] = pw[10] = pw[15] = 1.0f;
         }
+        HSD_JObjSetupMatrix((HSD_JObj*)j);
+        mtx34_to_44(j->mtx, w);
         if (dup_root) {
-            memset(local, 0, sizeof(local));
-            local[0] = local[5] = local[10] = local[15] = 1.0f;
-        } else if (n->dup) {
-            float a[16], b[16], ainv[16];
+            /* the target tree's root takes the instance's place: drawn with instance.mtx * inverse(target.mtx) * target.mtx */
+            float inv[16];
 
-            HSD_JObjSetupMatrix((HSD_JObj*)j);
-            HSD_JObjSetupMatrix(j->parent);
-            mtx34_to_44(j->parent->mtx, a);
-            mtx34_to_44(j->mtx, b);
-            invert_affine(a, ainv);
-            mul44(ainv, b, local);
+            invert_affine(w, inv);
+            mul44(pw, inv, pre_new);
+            memcpy(world, pw, sizeof(pw));
+            pre = pre_new;
+        } else if (n->dup && pre != NULL) {
+            mul44(pre, w, world);
         } else {
-            HSD_JObjSetupMatrix((HSD_JObj*)j);
-            mtx34_to_44(j->mtx, w);
-            invert_affine(pw, pinv);
-            mul44(pinv, w, local);
+            memcpy(world, w, sizeof(w));
         }
-        mul44(pw, local, c->world + (size_t)i * 16);
+        invert_affine(pw, pinv);
+        mul44(pinv, world, local);
         decompose(local, c->trs + (size_t)i * 10, c->trs + (size_t)i * 10 + 3, c->trs + (size_t)i * 10 + 7);
         if (j->flags & JOBJ_INSTANCE) {
             if (*idx < c->sc->n_nodes && c->sc->nodes[*idx].dup_root && c->sc->nodes[*idx].parent == i) {
-                rt_walk(c, j->child, idx, i, 1);
+                rt_walk(c, j->child, idx, i, 1, pre);
             }
         } else {
-            rt_walk(c, j->child, idx, i, 0);
+            rt_walk(c, j->child, idx, i, 0, pre);
         }
     }
+}
+
+void mv_affine_inverse(const float* m, float* r)
+{
+    invert_affine(m, r);
 }
 
 void mv_decompose(const float* m, float* t, float* q, float* s)
@@ -1188,7 +1317,7 @@ void mv_scene_pose(const MvScene* sc, const HSD_JObj* first, float* trs_out, flo
     c.sc = sc;
     c.world = world_out;
     c.trs = trs_out;
-    rt_walk(&c, first, &idx, -1, 0);
+    rt_walk(&c, first, &idx, -1, 0, NULL);
 }
 
 MvScene* mv_scene_build(const SceneData* sd, const HSD_JObj* runtime_first)
@@ -1241,31 +1370,74 @@ MvScene* mv_scene_build(const SceneData* sd, const HSD_JObj* runtime_first)
         free(world);
         free(trs);
     }
-    for (i = 0; i < sc->n_nodes; i++) {
-        MvNode* n = &sc->nodes[i];
-        int r, c;
+    /* Inverse bind matrices. The file's envelope matrices are relative to the skeleton root's own space (bind space: an envelope DObj sits
+     * on the skeleton root, and joint.mtx * envelopemtx maps bind-space positions to the world), so a skeleton root without a matrix of its
+     * own has the identity as its bind pose, its ancestors without one sit above it by their rest-pose local matrices, and every other
+     * joint without one keeps its rest-pose place relative to its parent's bind pose. The bind pose (what glTF tools show as the
+     * armature's rest) then holds the whole model together, near the origin at the skeleton's own scale. */
+    {
+        unsigned char* done = (unsigned char*)calloc((size_t)(sc->n_nodes > 0 ? sc->n_nodes : 1), 1);
 
-        if (n->has_ibm) {
-            for (c = 0; c < 4; c++) {
-                for (r = 0; r < 3; r++) {
-                    n->ibm4[c * 4 + r] = n->ibm[r * 4 + c];
+        for (i = 0; i < sc->n_nodes; i++) {
+            MvNode* n = &sc->nodes[i];
+            int r, c;
+
+            if (n->has_ibm) {
+                for (c = 0; c < 4; c++) {
+                    for (r = 0; r < 3; r++) {
+                        n->ibm4[c * 4 + r] = n->ibm[r * 4 + c];
+                    }
+                    n->ibm4[c * 4 + 3] = c == 3 ? 1.0f : 0.0f;
                 }
-                n->ibm4[c * 4 + 3] = c == 3 ? 1.0f : 0.0f;
+                done[i] = 1;
             }
-        } else if (n->parent >= 0) {
-            /* A joint without an inverse bind matrix (a rigid piece's joint, a helper) has no bind pose of its own: it keeps its rest-pose
-             * place relative to its parent's bind pose, so that the bind pose (what glTF tools show as the armature's rest) holds the
-             * whole model together. Parents come first, so the parent's ibm4 is final. */
-            float pb[16], pinv[16], local[16], bind[16];
-
-            invert_affine(sc->nodes[n->parent].ibm4, pb);
-            invert_affine(sc->nodes[n->parent].world, pinv);
-            mul44(pinv, n->world, local);
-            mul44(pb, local, bind);
-            invert_affine(bind, n->ibm4);
-        } else {
-            invert_affine(n->world, n->ibm4);
         }
+        for (i = 0; i < sc->n_nodes; i++) {
+            MvNode* n = &sc->nodes[i];
+            int x = i;
+
+            if (done[i] || !(n->flags & JOBJ_SKELETON_ROOT) || n->dup) {
+                continue;
+            }
+            memset(n->ibm4, 0, sizeof(n->ibm4));
+            n->ibm4[0] = n->ibm4[5] = n->ibm4[10] = n->ibm4[15] = 1.0f;
+            done[i] = 1;
+            /* the ancestors: bind(parent) = bind(child) * inverse(rest local(child)) */
+            while (sc->nodes[x].parent >= 0 && !done[sc->nodes[x].parent]) {
+                MvNode* pn = &sc->nodes[sc->nodes[x].parent];
+                float pinv[16], local[16], linv[16], cb[16], bind[16];
+
+                invert_affine(pn->world, pinv);
+                mul44(pinv, sc->nodes[x].world, local);
+                invert_affine(local, linv);
+                invert_affine(sc->nodes[x].ibm4, cb);
+                mul44(cb, linv, bind);
+                invert_affine(bind, pn->ibm4);
+                done[sc->nodes[x].parent] = 1;
+                x = sc->nodes[x].parent;
+            }
+        }
+        for (i = 0; i < sc->n_nodes; i++) {
+            MvNode* n = &sc->nodes[i];
+
+            if (done[i]) {
+                continue;
+            }
+            if (n->parent >= 0) {
+                /* rest-pose place relative to the parent's bind pose (parents come first, so the parent's ibm4 is final) */
+                float pb[16], pinv[16], local[16], bind[16];
+
+                invert_affine(sc->nodes[n->parent].ibm4, pb);
+                invert_affine(sc->nodes[n->parent].world, pinv);
+                mul44(pinv, n->world, local);
+                mul44(pb, local, bind);
+                invert_affine(bind, n->ibm4);
+            } else {
+                invert_affine(n->world, n->ibm4);
+            }
+            done[i] = 1;
+        }
+        free(done);
     }
     walk_dobjs(&b);
     free((void*)b.mat_key);

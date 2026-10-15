@@ -519,7 +519,8 @@ static float* read_acc(const Gltf* g, int ai, int* count, int* ncomp, char* err,
 }
 
 /* donor joint number from a node name "joint_N", -1 otherwise. The exporter's helper joints "joint_N_dobj_M" and "joint_N_dobj_M_stretch"
- * (they carry the matrix HSD adds for a DObj on joint M, and sit on joint N in the bind pose) count as joint N. */
+ * (they carry the matrix the game adds for a DObj on joint M, and sit on joint N in the bind pose) and the outer node "joint_N_stretch" of
+ * a joint written as two nodes count as joint N. */
 static int joint_of_name(const char* name)
 {
     int v, d, len = 0;
@@ -532,6 +533,13 @@ static int joint_of_name(const char* name)
         return v;
     }
     if (sscanf(name, "joint_%d_dobj_%d%n", &v, &d, &len) == 2 && (name[len] == '\0' || strcmp(name + len, "_stretch") == 0)) {
+        return v;
+    }
+    if (sscanf(name, "joint_%d%n", &v, &len) == 1 &&
+        (strcmp(name + len, "_stretch") == 0 || strcmp(name + len, "_bind") == 0 || strcmp(name + len, "_bind_stretch") == 0)) {
+        return v;
+    }
+    if (sscanf(name, "joint_%d_dobj_%d%n", &v, &d, &len) == 2 && (strcmp(name + len, "_bind") == 0 || strcmp(name + len, "_bind_stretch") == 0)) {
         return v;
     }
     return -1;
@@ -1237,6 +1245,10 @@ static int import_node(Imp* m, int gi)
                         break;
                     }
                 }
+            }
+            /* the export straightens a bind matrix that holds a scale (its extras say so): the file's joint frame is then the donor's */
+            if (mj_get(mj_get(mj_at(mj_get(m->g.j, "nodes"), anc), "extras"), "ibm_straightened") != NULL) {
+                have = 0;
             }
             if (have) {
                 inv44(ibm_g, bf);
@@ -2267,8 +2279,17 @@ uint8_t* mv_import_gltf(MvModel* donor, const char* gltf_path, const MvImportOpt
 
             for (q = 0; ibms != NULL && nc == 16 && q < mj_len(js) && q < cnt; q++) {
                 int gn = mj_int(mj_at(js, q), -1);
-                int jn = joint_of_name(mj_str(mj_get(mj_at(mj_get(m.g.j, "nodes"), gn), "name"), ""));
+                const char* nm = mj_str(mj_get(mj_at(mj_get(m.g.j, "nodes"), gn), "name"), "");
+                int jn = -1;
+                char tail;
 
+                if (sscanf(nm, "joint_%d%c", &jn, &tail) != 1) {
+                    jn = -1; /* only the joint's own node, not a helper or the outer node of a split joint */
+                }
+
+                if (mj_get(mj_get(mj_at(mj_get(m.g.j, "nodes"), gn), "extras"), "ibm_straightened") != NULL) {
+                    jn = -1; /* straightened by the export: the donor's own bind stays */
+                }
                 if (jn >= 0 && jn < m.w.n_nodes && !sc->nodes[jn].has_ibm) {
                     inv44(ibms + (size_t)q * 16, m.bind[jn]);
                 }

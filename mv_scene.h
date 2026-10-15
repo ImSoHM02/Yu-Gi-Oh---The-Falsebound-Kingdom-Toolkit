@@ -26,7 +26,9 @@ typedef struct MvNode {
     float ibm[12];    /* HSD_Joint.mtx (3x4 row-major): the inverse bind matrix of envelope models */
     float world[16];  /* rest-pose world matrix, column-major 4x4 */
     float ibm4[16];   /* the inverse bind matrix glTF gets (column-major 4x4): the file's, or for a joint without one the inverse of its
-                       * bind-pose world (its parent's bind-pose world times its rest-pose local matrix; for a root, its rest world) */
+                       * bind-pose world: the identity for a skeleton root (bind space is its own space), its ancestors above it by their
+                       * rest-pose local matrices, any other joint its parent's bind-pose world times its rest-pose local matrix (for a root
+                       * outside a skeleton, its rest world) */
     int hidden;       /* JOBJ_HIDDEN in the file */
     int instance;     /* JOBJ_INSTANCE: its child pointer is another tree; the exporter gives it a copy of that tree as its only child */
     int dup;          /* the node belongs to such a copy */
@@ -113,6 +115,9 @@ void mv_scene_pose(const MvScene* sc, const HSD_JObj* first, float* trs_out, flo
 /* World matrices (column-major 4x4, n_nodes * 16) of the node chain from per-node translation, rotation and scale (n_nodes * 10,
  * the layout of mv_scene_pose), the way a glTF reader composes them. Parents come before their children in the scene's order. */
 void mv_scene_chain(const MvScene* sc, const float* trs, float* world_out);
+
+/* Inverse of an affine column-major 4x4 matrix; a singular one (a joint scaled to 0 along an axis) gets its pseudo-inverse. */
+void mv_affine_inverse(const float* m, float* r);
 
 /* Translation, rotation (x y z w) and scale of an affine column-major 4x4 matrix (a negative determinant goes into scale x). */
 void mv_decompose(const float* m, float* t, float* q, float* s);
