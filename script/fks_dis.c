@@ -316,10 +316,16 @@ static void emit_cmd(FksBuf* out, Dis* d, int slot, const FksOp* op)
     for (k = 0; k < op->nf; k++) {
         v[k] = fks_field_get(&op->f[k], rec);
     }
-    fks_buf_printf(&line, "    %-18s", op->name);
-    for (k = 0; k < op->nf; k++) {
-        fks_buf_printf(&line, " %s=", op->f[k].name);
-        put_value(&line, d, &op->f[k], v[k]);
+    if (op->op == 63 && v[0] == v[1] && v[0] != (int)TARGET_NEXT && v[0] != (int)TARGET_RETURN) {
+        /* both outcomes call the same block: an unconditional call (SCRIPTS.md) */
+        fks_buf_printf(&line, "    %-18s target=", "call");
+        put_value(&line, d, &op->f[0], v[0]);
+    } else {
+        fks_buf_printf(&line, "    %-18s", op->name);
+        for (k = 0; k < op->nf; k++) {
+            fks_buf_printf(&line, " %s=", op->f[k].name);
+            put_value(&line, d, &op->f[k], v[k]);
+        }
     }
     while (line.n > 0 && line.p[line.n - 1] == ' ') {
         line.p[--line.n] = '\0';

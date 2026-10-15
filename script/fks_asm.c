@@ -65,6 +65,7 @@ typedef struct Asm {
     Val entry[2];
     int entry_line;
     int tail_set;
+    int entry_set[2];
 } Asm;
 
 static int ieq(const char* a, const char* b)
@@ -735,6 +736,7 @@ static void dir_entry(Asm* a, const Line* L, int line)
     for (i = 0; i < 2; i++) {
         if ((t = find_tok(L, i == 0 ? "hub" : "map"))) {
             parse_field(a, line, &f, t->val, &a->entry[i]);
+            a->entry_set[i] = 1;
         }
     }
     if ((t = find_tok(L, "tail")) && get_list(a, line, t, 4, 1, NULL, SEM_NUM, v, 1)) {
@@ -908,6 +910,28 @@ static void cmd_line(Asm* a, const Line* L, int line)
         if (it != NULL) {
             memcpy(it->bytes, b, 16);
         }
+        return;
+    }
+    if (ieq(L->head, "call")) {
+        /* an unconditional call: opcode 63 with the same target for both outcomes */
+        const Tok* t = find_tok(L, "target");
+        FksField f = { "target", 0, 2, 0, SEM_TARGET, ROLE_TAKEN, NULL, "" };
+
+        op = fks_op_by_code(63);
+        if (L->ntok != 1 || t == NULL) {
+            ERR(a, line, "call needs exactly target=<label>");
+            return;
+        }
+        it = new_item(a, line, 1, IT_CMD);
+        if (it == NULL) {
+            return;
+        }
+        it->op = op;
+        if (parse_field(a, line, &f, t->val, &it->v[0])) {
+            it->v[1] = it->v[0];
+        }
+        memcpy(it->raw, L->raw, sizeof(it->raw));
+        it->nraw = L->nraw;
         return;
     }
     op = fks_op_by_name(L->head);
@@ -1142,7 +1166,7 @@ int fks_assemble(const char* text, size_t len, const FksNames* names, uint8_t ou
             if (i == 1) WARN(&a, 0, "no .entry: the script has no start");
             break;
         }
-        if (a.entry[i].is_label || a.entry[i].num != 0 || i == 1) {
+        if (a.entry_set[i]) {
             if (resolve(&a, a.entry_line, &a.entry[i], &off)) {
                 set_be16(&a, FKS_OFF_ENTRY_A + 2u * (unsigned)i, off);
             }

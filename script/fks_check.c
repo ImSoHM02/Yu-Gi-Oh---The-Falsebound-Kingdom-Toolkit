@@ -87,7 +87,7 @@ static void check_value(Chk* c, int slot, const FksOp* op, const FksField* f, in
         break;
     case SEM_FLAG:
         if (v >= 16) {
-            slot_msg(c, 2, slot, "%s: script flag %d does not exist (0..15); the write would hit the entry points", f->name, v);
+            slot_msg(c, 2, slot, "%s: script flag %d does not exist (0..15); it would overwrite the interpreter's own state", f->name, v);
         }
         break;
     case SEM_UNIT:
@@ -578,7 +578,7 @@ int fks_check(const uint8_t* lsc, size_t size, const FksNames* names, int strict
                         continue;
                     }
                     if (!target_ok(&c, v[k], &slot, &why)) {
-                        slot_msg(&c, 2, i, "%s: target 0x%04X %s", op->f[k].name, v[k], why);
+                        slot_msg(&c, 2, i, "%s=0x%04X %s", op->f[k].name, v[k], why);
                     } else if (slot == i) {
                         slot_msg(&c, 1, i, "%s: points at its own slot (an endless loop%s)", op->f[k].name, op->flow == FLOW_COND ? ", or a call into itself" : "");
                     }
