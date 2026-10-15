@@ -549,9 +549,6 @@ void ViewerTab::browse(Context& ctx)
             set_msg("Folder refused: " + why + ".");
         }
     });
-    if (!ctx.dialog_open() && pending != ACT_NONE) {
-        pending = ACT_NONE;
-    }
 }
 
 void ViewerTab::start_batch(Context& ctx, bool gltf, const std::string& dir, std::vector<int> items, bool cli)
@@ -922,6 +919,10 @@ void ViewerTab::render(Context& ctx, int x, int y, int w, int h)
 
 void ViewerTab::frame(Context& ctx)
 {
+    if (pending != ACT_NONE && !ctx.dialog_open()) { /* the folder dialog closed without a folder */
+        pending = ACT_NONE;
+        set_msg("No folder chosen: nothing was exported.");
+    }
     if (!shots_running || ctx.engine_busy()) {
         return;
     }
