@@ -274,6 +274,10 @@ void fkd_export(const FkdDb* db, unsigned flags, const char* only_table, FkdBuf*
  * Read-only tables refuse entries. Returns the number of entries applied. */
 int fkd_import(FkdDb* db, const char* text, size_t len, FkdDiag* d);
 
+/* The table, row and member a section and key of an edits file name ("arena.3", "env.1.light.2.color"; "exp", "level.5").
+ * Returns 1, or 0 and the reason. */
+int fkd_locate(const char* sec, const char* key, const FkdTable** t, int* row, const FkdField** f, char* why, size_t n);
+
 #ifdef __cplusplus
 }
 #endif

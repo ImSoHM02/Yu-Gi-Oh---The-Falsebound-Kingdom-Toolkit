@@ -1264,3 +1264,81 @@ int fkd_import(FkdDb* db, const char* text, size_t len, FkdDiag* d)
     free(ops.v);
     return d->errors == 0 ? applied : 0;
 }
+
+int fkd_locate(const char* sec, const char* key, const FkdTable** tp, int* rowp, const FkdField** fp, char* why, size_t n)
+{
+    char sbuf[128];
+    char* part[4];
+    int np = 0, ti, k;
+    char* p;
+    long ids[3] = { 0, 0, 0 };
+
+    snprintf(sbuf, sizeof(sbuf), "%s", sec);
+    for (p = sbuf; np < 4;) {
+        char* dot = strchr(p, '.');
+
+        part[np++] = p;
+        if (dot == NULL) {
+            break;
+        }
+        *dot = '\0';
+        p = dot + 1;
+    }
+    for (ti = 0; ti < fkd_table_count(); ti++) {
+        const FkdTable* t = fkd_table_at(ti);
+        const char* name = t->section != NULL ? t->section : t->key;
+        int nsec = t->section != NULL ? t->nsec : t->ndim, inner[2] = { 0, 0 }, ni = 0, fi, count, comp = -1, all[3] = { 0, 0, 0 }, row;
+        const char* rest = key;
+
+        if (strcmp(name, part[0]) != 0 || np - 1 != nsec) {
+            continue;
+        }
+        for (k = 0; k < nsec; k++) {
+            if (!parse_id(part[1 + k], &ids[k]) || ids[k] >= t->dims[k]) {
+                snprintf(why, n, "[%s]: \"%s\" is not an id (0 to %d)", sec, part[1 + k], t->dims[k] - 1);
+                return 0;
+            }
+            all[k] = (int)ids[k];
+        }
+        if (t->ndim == 0) {
+            size_t fl = strlen(t->f[0].key);
+            long idx;
+
+            if (strncmp(key, t->f[0].key, fl) != 0 || key[fl] != '.' || !parse_id(key + fl + 1, &idx) || idx < t->first ||
+                idx >= t->first + t->rows) {
+                continue;
+            }
+            *tp = t;
+            *rowp = (int)(idx - t->first);
+            *fp = &t->f[0];
+            return 1;
+        }
+        if (t->prefix != NULL) {
+            rest = match_prefix(t->prefix, key, inner, &ni);
+            if (rest == NULL || ni != t->ndim - nsec) {
+                continue;
+            }
+        }
+        if (member_kind(t, rest, &fi, &count, &comp) != 1) {
+            continue;
+        }
+        for (k = 0; k < ni; k++) {
+            if (inner[k] < 0 || inner[k] >= t->dims[nsec + k]) {
+                snprintf(why, n, "%s: index %d is out of range", key, inner[k]);
+                return 0;
+            }
+            all[nsec + k] = inner[k];
+        }
+        row = t->ndim == 1 ? all[0] : (t->ndim == 2 ? all[0] * t->dims[1] + all[1] : (all[0] * t->dims[1] + all[1]) * t->dims[2] + all[2]);
+        if (!fkd_row_exists(t, row)) {
+            snprintf(why, n, "[%s]: no such row", sec);
+            return 0;
+        }
+        *tp = t;
+        *rowp = row;
+        *fp = &t->f[fi];
+        return 1;
+    }
+    snprintf(why, n, "[%s] %s: no such member", sec, key);
+    return 0;
+}
