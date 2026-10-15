@@ -35,12 +35,17 @@ typedef struct HField {
     const char* doc;
 } HField;
 
-static HField hf[160];
+static HField hf[240]; /* 229 fields: 17 settings, 8 x 13 base, 3 reward cards, 6 messages, 16 x 6 placement, 3 entry */
 static int n_hf;
 
 static void hadd(unsigned off, unsigned len, int kind, int group, const char* text, const char* doc, const char* fmt, ...)
 {
-    HField* f = &hf[n_hf++];
+    HField* f;
+
+    if (n_hf >= (int)(sizeof(hf) / sizeof(hf[0]))) {
+        return;
+    }
+    f = &hf[n_hf++];
     va_list ap;
 
     f->off = (uint16_t)off;
