@@ -449,7 +449,7 @@ void PatchTab::verify(Context& ctx, const std::string& path)
             FkDisc p{};
             int changed = 0;
 
-            if (!fk_disc_open(&p, patched.c_str(), 1, j.fk_log())) {
+            if (!fk_disc_open(&p, patched.c_str(), 2, j.fk_log())) {
                 return false;
             }
             bool ok = fk_verify(&d, &p, &changed, j.fk_progress(), j.fk_log()) != 0;

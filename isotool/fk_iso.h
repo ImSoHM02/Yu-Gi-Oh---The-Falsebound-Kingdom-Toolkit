@@ -25,6 +25,9 @@ extern "C" {
 
 #define FK_DISC_SIZE 1459978240ull
 #define FK_DOL_SHA1 "1fad2150196a99221f9f52bf748eb25b17076825"
+/* main.dol is not a file of the disc's file system table; replacements name it by this path (or plain "main.dol"). It is written in
+ * place and cannot grow: the Text & Data tab and fk_data change values inside it and never move a section. */
+#define FK_DOL_PATH "&&systemdata/main.dol"
 /* The mod-folder output (fk_write_mod; the Patch tab's "Mod folder..." and fk_isotool --mod-dir) is switched off for now: 0 shows it
  * disabled ("Not available yet"), 1 switches it back on. The code behind it is kept and tested. */
 #ifndef FK_MOD_FOLDER_ENABLED
@@ -63,14 +66,16 @@ typedef struct FkDisc {
     char game_id[7];
     char dol_sha1[41]; /* filled when the disc was opened with `check` */
     int is_retail;     /* game id GYFEA4 and the retail main.dol */
+    FkDiscFile dol_file; /* main.dol as a pseudo file (FK_DOL_PATH, entry -1): what fk_disc_find returns for it */
 } FkDisc;
 
 /* Opens a plain image. `check` = 1 refuses anything but GYFEA4 with the retail main.dol (the reason is logged as an error).
+ * `check` = 2 is for a patched copy: GYFEA4 is required, a main.dol that is not the retail one is accepted (an info line says so).
  * With check = 0 a wrong disc opens with a warning. */
 int fk_disc_open(FkDisc* d, const char* path, int check, const FkLog* log);
 void fk_disc_close(FkDisc* d);
 int fk_disc_read(FkDisc* d, uint64_t off, void* dst, size_t n);
-const FkDiscFile* fk_disc_find(const FkDisc* d, const char* path); /* case-insensitive, '\\' = '/' */
+const FkDiscFile* fk_disc_find(const FkDisc* d, const char* path); /* case-insensitive, '\\' = '/'; FK_DOL_PATH = main.dol */
 /* SHA-1 of the whole image (about 1.4 GB: seconds), lower-case hex. */
 int fk_disc_image_sha1(FkDisc* d, char hex[41], FkProgress* pr, const FkLog* log);
 /* Bytes of a file of the disc (malloc'd) or of one record of it (record >= 0: the whole stride). NULL on failure. */

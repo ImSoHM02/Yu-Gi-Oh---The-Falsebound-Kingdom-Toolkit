@@ -1,0 +1,1196 @@
+/*
+ * fkd: the database (one main.dol, its original and the edits), values, the text bank and the output (fkd.h, DATA.md).
+ */
+#define _CRT_SECURE_NO_WARNINGS
+#include "fkd.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "isotool/fk_iso.h" /* fk_sha1_hex */
+
+/* ---- buffers and diagnostics -------------------------------------------------------------------------------------------- */
+
+void fkd_buf_free(FkdBuf* b)
+{
+    free(b->p);
+    b->p = NULL;
+    b->n = b->cap = 0;
+}
+
+static void buf_reserve(FkdBuf* b, size_t more)
+{
+    if (b->n + more + 1 > b->cap) {
+        size_t c = b->cap ? b->cap : 256;
+
+        while (c < b->n + more + 1) {
+            c *= 2;
+        }
+        b->p = (char*)realloc(b->p, c);
+        if (b->p == NULL) {
+            abort();
+        }
+        b->cap = c;
+    }
+}
+
+void fkd_buf_puts(FkdBuf* b, const char* s)
+{
+    size_t l = strlen(s);
+
+    buf_reserve(b, l);
+    memcpy(b->p + b->n, s, l);
+    b->n += l;
+    b->p[b->n] = '\0';
+}
+
+void fkd_buf_printf(FkdBuf* b, const char* fmt, ...)
+{
+    va_list ap;
+    int need;
+
+    va_start(ap, fmt);
+    need = vsnprintf(NULL, 0, fmt, ap);
+    va_end(ap);
+    if (need <= 0) {
+        buf_reserve(b, 0);
+        return;
+    }
+    buf_reserve(b, (size_t)need);
+    va_start(ap, fmt);
+    vsnprintf(b->p + b->n, (size_t)need + 1, fmt, ap);
+    va_end(ap);
+    b->n += (size_t)need;
+}
+
+static void buf_putc(FkdBuf* b, char c)
+{
+    buf_reserve(b, 1);
+    b->p[b->n++] = c;
+    b->p[b->n] = '\0';
+}
+
+void fkd_diag_free(FkdDiag* d)
+{
+    free(d->v);
+    memset(d, 0, sizeof(*d));
+}
+
+void fkd_diag(FkdDiag* d, int level, int line, const char* fmt, ...)
+{
+    va_list ap;
+    FkdMsg* m;
+
+    if (d == NULL) {
+        return;
+    }
+    if (d->n == d->cap) {
+        d->cap = d->cap ? d->cap * 2 : 32;
+        d->v = (FkdMsg*)realloc(d->v, (size_t)d->cap * sizeof(FkdMsg));
+        if (d->v == NULL) {
+            abort();
+        }
+    }
+    m = &d->v[d->n++];
+    m->line = line;
+    m->level = level;
+    va_start(ap, fmt);
+    vsnprintf(m->text, sizeof(m->text), fmt, ap);
+    va_end(ap);
+    if (level >= 2) {
+        d->errors++;
+    } else if (level == 1) {
+        d->warnings++;
+    }
+}
+
+/* ---- the DOL ------------------------------------------------------------------------------------------------------------- */
+
+static uint32_t be32(const uint8_t* p)
+{
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+static uint16_t be16(const uint8_t* p)
+{
+    return (uint16_t)(p[0] << 8 | p[1]);
+}
+
+static void wbe32(uint8_t* p, uint32_t v)
+{
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)v;
+}
+
+static void wbe16(uint8_t* p, uint16_t v)
+{
+    p[0] = (uint8_t)(v >> 8);
+    p[1] = (uint8_t)v;
+}
+
+/* The section table of the USA main.dol (offsets, load addresses, sizes; then bss address, bss size, entry point). */
+static const uint32_t k_dol_header[57] = {
+    0x100, 0x2620, 0, 0, 0, 0, 0, 0xE7760, 0xE79C0, 0xE7CE0, 0xE7D00, 0xE7D20, 0x17E540, 0x18B280, 0x18B6E0, 0, 0, 0,
+    0x80003100, 0x80005BA0, 0, 0, 0, 0, 0, 0x80005620, 0x80005880, 0x800EACE0, 0x800EAD00, 0x800EAD20, 0x80181540, 0x802845E0, 0x80285140, 0, 0, 0,
+    0x2520, 0xE5140, 0, 0, 0, 0, 0, 0x260, 0x320, 0x20, 0x20, 0x96820, 0xCD40, 0x460, 0xB20, 0, 0, 0,
+    0x8018E280, 0xF79F8, 0x80003140,
+};
+
+static long dol_off(const uint8_t* dol, size_t size, uint32_t addr, size_t len)
+{
+    int i;
+
+    for (i = 0; i < 18; i++) {
+        uint32_t off = be32(dol + i * 4), a = be32(dol + 0x48 + i * 4), s = be32(dol + 0x90 + i * 4);
+
+        if (s != 0 && addr >= a && (uint64_t)addr + len <= (uint64_t)a + s && (size_t)off + (addr - a) + len <= size) {
+            return (long)(off + (addr - a));
+        }
+    }
+    return -1;
+}
+
+typedef struct Msg {
+    uint16_t* c; /* codes, bit 15 cleared */
+    int n;
+} Msg;
+
+struct FkdDb {
+    uint8_t* orig;
+    uint8_t* cur;
+    size_t size;
+    int retail;
+    Msg omsg[FKD_TEXT_MESSAGES];
+    Msg nmsg[FKD_TEXT_MESSAGES]; /* edited text; c == NULL: unchanged */
+    uint16_t nl, half_base, full_base; /* the newline glyph, the half-width (with 0x2000) and full-width ASCII bases */
+};
+
+static int layout_ok(const uint8_t* dol, size_t size)
+{
+    int i;
+
+    if (size != FKD_DOL_SIZE) {
+        return 0;
+    }
+    for (i = 0; i < 57; i++) {
+        if (be32(dol + i * 4) != k_dol_header[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Decodes the bank of a DOL. Returns 1, or 0 and the reason. */
+static int decode_bank(const uint8_t* dol, size_t size, Msg* out, char* why, size_t why_size)
+{
+    long io = dol_off(dol, size, FKD_TEXT_INDEX_ADDR, 4u * FKD_TEXT_MESSAGES);
+    long bo = dol_off(dol, size, FKD_TEXT_BLOB_ADDR, 2u * FKD_TEXT_BLOB_UNITS);
+    int m;
+
+    if (io < 0 || bo < 0) {
+        snprintf(why, why_size, "the text bank is not inside main.dol's sections");
+        return 0;
+    }
+    for (m = 0; m < FKD_TEXT_MESSAGES; m++) {
+        uint32_t p = be32(dol + io + 4 * m), k;
+        int n = 0;
+
+        for (k = p;; k++) {
+            uint16_t u;
+
+            if (k >= FKD_TEXT_BLOB_UNITS) {
+                snprintf(why, why_size, "message %d runs past the end of the text region", m);
+                return 0;
+            }
+            u = be16(dol + bo + 2 * k);
+            if (u & 0x4000) {
+                snprintf(why, why_size, "message %d uses a reference node (not written by this tool, not in the retail game)", m);
+                return 0;
+            }
+            n++;
+            if (u & 0x8000) {
+                break;
+            }
+            if (n > 4096) {
+                snprintf(why, why_size, "message %d has no end", m);
+                return 0;
+            }
+        }
+        out[m].n = n;
+        out[m].c = (uint16_t*)malloc((size_t)n * sizeof(uint16_t));
+        if (out[m].c == NULL) {
+            abort();
+        }
+        for (k = 0; k < (uint32_t)n; k++) {
+            out[m].c[k] = (uint16_t)(be16(dol + bo + 2 * (p + k)) & 0x3FFF);
+        }
+    }
+    return 1;
+}
+
+static void free_msgs(Msg* v)
+{
+    int m;
+
+    for (m = 0; m < FKD_TEXT_MESSAGES; m++) {
+        free(v[m].c);
+        v[m].c = NULL;
+        v[m].n = 0;
+    }
+}
+
+FkdDb* fkd_db_open(const uint8_t* dol, size_t size, char* err, size_t err_size)
+{
+    FkdDb* db;
+    char hex[41];
+
+    if (size < 0x100 || !layout_ok(dol, size)) {
+        snprintf(err, err_size, "this main.dol does not have the section layout of Yu-Gi-Oh! The Falsebound Kingdom (USA, GYFEA4)");
+        return NULL;
+    }
+    db = (FkdDb*)calloc(1, sizeof(*db));
+    if (db == NULL) {
+        abort();
+    }
+    db->size = size;
+    db->orig = (uint8_t*)malloc(size);
+    db->cur = (uint8_t*)malloc(size);
+    if (db->orig == NULL || db->cur == NULL) {
+        abort();
+    }
+    memcpy(db->orig, dol, size);
+    memcpy(db->cur, dol, size);
+    fk_sha1_hex(dol, size, hex);
+    db->retail = strcmp(hex, FK_DOL_SHA1) == 0;
+    if (!decode_bank(dol, size, db->omsg, err, err_size)) {
+        fkd_db_free(db);
+        return NULL;
+    }
+    if (db->omsg[0].n < 1 || db->omsg[2].n < 95 || db->omsg[3].n < 95) {
+        snprintf(err, err_size, "the control messages 0 to 3 of the text bank are not as the game needs them");
+        fkd_db_free(db);
+        return NULL;
+    }
+    db->nl = (uint16_t)(db->omsg[0].c[0] & 0x1FFF);
+    db->half_base = (uint16_t)((db->omsg[2].c[0] & 0x1FFF) | 0x2000);
+    db->full_base = (uint16_t)(db->omsg[3].c[0] & 0x1FFF);
+    return db;
+}
+
+void fkd_db_free(FkdDb* db)
+{
+    if (db == NULL) {
+        return;
+    }
+    free_msgs(db->omsg);
+    free_msgs(db->nmsg);
+    free(db->orig);
+    free(db->cur);
+    free(db);
+}
+
+int fkd_db_retail(const FkdDb* db)
+{
+    return db->retail;
+}
+
+const uint8_t* fkd_db_orig(const FkdDb* db, size_t* size)
+{
+    *size = db->size;
+    return db->orig;
+}
+
+const uint8_t* fkd_db_at(const FkdDb* db, uint32_t addr, size_t len)
+{
+    long o = dol_off(db->orig, db->size, addr, len);
+
+    return o < 0 ? NULL : db->orig + o;
+}
+
+/* ---- values --------------------------------------------------------------------------------------------------------------- */
+
+static uint32_t field_addr(const FkdTable* t, int row, const FkdField* f)
+{
+    if (f->ext_addr != 0) {
+        return f->ext_addr + (uint32_t)row * f->ext_stride + f->off;
+    }
+    return t->addr + (uint32_t)row * t->stride + f->off;
+}
+
+static uint8_t* field_ptr(const FkdDb* db, const uint8_t* dol, const FkdTable* t, int row, const FkdField* f)
+{
+    long o = dol_off(db->orig, db->size, field_addr(t, row, f), f->width);
+
+    return o < 0 ? NULL : (uint8_t*)dol + o;
+}
+
+static int32_t read_value(const uint8_t* p, const FkdField* f)
+{
+    uint32_t raw = f->width == 2 ? be16(p) : p[0];
+    uint32_t mask = f->bits >= 32 ? 0xFFFFFFFFu : ((1u << f->bits) - 1u);
+    uint32_t v = (raw >> f->shift) & mask;
+
+    if (f->sgn && f->bits < 32 && (v & (1u << (f->bits - 1)))) {
+        return (int32_t)(v | ~mask);
+    }
+    return (int32_t)v;
+}
+
+static void write_value(uint8_t* p, const FkdField* f, int32_t value)
+{
+    uint32_t raw = f->width == 2 ? be16(p) : p[0];
+    uint32_t mask = ((1u << f->bits) - 1u) << f->shift;
+
+    raw = (raw & ~mask) | (((uint32_t)value << f->shift) & mask);
+    if (f->width == 2) {
+        wbe16(p, (uint16_t)raw);
+    } else {
+        p[0] = (uint8_t)raw;
+    }
+}
+
+int32_t fkd_get(const FkdDb* db, const FkdTable* t, int row, const FkdField* f, int orig)
+{
+    const uint8_t* p;
+
+    if (f->width == 0 || row < 0 || row >= t->rows) {
+        return 0;
+    }
+    p = field_ptr(db, orig ? db->orig : db->cur, t, row, f);
+    return p != NULL ? read_value(p, f) : 0;
+}
+
+int fkd_check(const FkdTable* t, const FkdField* f, int64_t value, char* why, size_t n)
+{
+    char r[80];
+
+    (void)t;
+    if (f->width == 0) {
+        snprintf(why, n, "%s is a text, not a number", f->key);
+        return 0;
+    }
+    if ((value >= f->min && value <= f->max) || (f->special >= 0 && value == f->special)) {
+        return 1;
+    }
+    fkd_field_range(f, r, sizeof(r));
+    snprintf(why, n, "%s = %lld is out of range (%s)", f->key, (long long)value, r);
+    return 0;
+}
+
+int fkd_set(FkdDb* db, const FkdTable* t, int row, const FkdField* f, int64_t value, char* why, size_t n)
+{
+    uint8_t* p;
+
+    if (row < 0 || row >= t->rows) {
+        snprintf(why, n, "%s has no row %d", t->key, row);
+        return 0;
+    }
+    if (!fkd_check(t, f, value, why, n)) {
+        return 0;
+    }
+    p = field_ptr(db, db->cur, t, row, f);
+    if (p == NULL) {
+        snprintf(why, n, "%s is outside main.dol", f->key);
+        return 0;
+    }
+    write_value(p, f, (int32_t)value);
+    return 1;
+}
+
+int fkd_changed(const FkdDb* db, const FkdTable* t, int row, const FkdField* f)
+{
+    if (f->width == 0) {
+        int m = fkd_field_message(t, row, f);
+
+        return m >= 0 && fkd_text_changed(db, m);
+    }
+    return fkd_get(db, t, row, f, 0) != fkd_get(db, t, row, f, 1);
+}
+
+void fkd_revert(FkdDb* db, const FkdTable* t, int row, const FkdField* f)
+{
+    if (f->width == 0) {
+        int m = fkd_field_message(t, row, f);
+
+        if (m >= 0) {
+            fkd_text_revert(db, m);
+        }
+        return;
+    }
+    {
+        uint8_t* p = field_ptr(db, db->cur, t, row, f);
+
+        if (p != NULL) {
+            write_value(p, f, fkd_get(db, t, row, f, 1));
+        }
+    }
+}
+
+int fkd_field_message(const FkdTable* t, int row, const FkdField* f)
+{
+    int m;
+
+    if (f->width != 0 || row < 0 || row >= t->rows || (f->text_rows != 0 && row >= f->text_rows)) {
+        return -1;
+    }
+    m = f->text_base + row * f->text_mul + f->text_add;
+    return m < FKD_TEXT_MESSAGES ? m : -1;
+}
+
+void fkd_row_section(const FkdTable* t, int row, char* out, size_t n)
+{
+    if (t->ndim == 0) {
+        snprintf(out, n, "%s", t->key);
+    } else if (t->ndim == 1) {
+        snprintf(out, n, "%s.%d", t->key, row);
+    } else {
+        snprintf(out, n, "%s.%d.%d", t->key, row / t->dims[1], row % t->dims[1]);
+    }
+}
+
+void fkd_field_key(const FkdTable* t, int row, const FkdField* f, char* out, size_t n)
+{
+    if (t->ndim == 0) {
+        snprintf(out, n, "%s.%d", f->key, row + t->first);
+    } else {
+        snprintf(out, n, "%s", f->key);
+    }
+}
+
+static void plain_text(const FkdDb* db, int id, char* out, size_t n)
+{
+    FkdBuf b = { 0 };
+    int wide = 0;
+    size_t i, o = 0;
+
+    out[0] = '\0';
+    if (id < 0 || id >= FKD_TEXT_MESSAGES || n == 0) {
+        return;
+    }
+    fkd_text_get(db, id, 0, &b, &wide);
+    for (i = 0; b.p != NULL && i < b.n && o + 1 < n; i++) {
+        out[o++] = b.p[i] == '\n' ? ' ' : b.p[i];
+    }
+    out[o] = '\0';
+    fkd_buf_free(&b);
+}
+
+void fkd_row_name(const FkdDb* db, const FkdTable* t, int row, char* out, size_t n)
+{
+    static const char* const stat_names[3] = { "stat A (ATK/DEF)", "stat B (HP)", "stat C (energy)" };
+
+    if (t->name_text >= 0) {
+        plain_text(db, t->name_text + row, out, n);
+    } else if (strcmp(t->key, "growth") == 0) {
+        int g = row % 20;
+
+        snprintf(out, n, "class %d, levels %d-%d", row / 20, g * 5 + 1, g * 5 + 5);
+    } else if (strcmp(t->key, "exp") == 0) {
+        snprintf(out, n, "level %d", row + 1);
+    } else if (strcmp(t->key, "marshal_growth") == 0) {
+        snprintf(out, n, "class %d", row);
+    } else if (strcmp(t->key, "affinity") == 0) {
+        snprintf(out, n, "%s, value %d", stat_names[(row / 11) % 3], row % 11);
+    } else if (strcmp(t->key, "affinity_thresholds") == 0) {
+        snprintf(out, n, "bucket %d", row);
+    } else {
+        snprintf(out, n, "%d", row);
+    }
+}
+
+void fkd_enum_name(const FkdDb* db, int en, int32_t v, char* out, size_t n)
+{
+    out[0] = '\0';
+    switch (en) {
+    case FKD_EN_FX_MODULE:
+        if (v == 0xFFF) {
+            snprintf(out, n, "none");
+        } else {
+            snprintf(out, n, "z%03d", (int)v);
+        }
+        break;
+    case FKD_EN_CARD_NUMBER:
+        if (v == 9999) {
+            snprintf(out, n, "none");
+        }
+        break;
+    case FKD_EN_FLAG:
+        snprintf(out, n, "%s", v ? "yes" : "no");
+        break;
+    case FKD_EN_TRAIT_KIND:
+        if (v >= 0 && 0x7FE + v <= 0x818) {
+            char t[200];
+
+            plain_text(db, 0x7FE + v, t, sizeof(t));
+            snprintf(out, n, "%s", t);
+        }
+        break;
+    case FKD_EN_PAS_KIND:
+        if (v == 0) {
+            snprintf(out, n, "status effect on hit");
+        } else if (v >= 1 && v <= 7) {
+            snprintf(out, n, "attack bonus against icon class %d", (int)v - 1);
+        } else if (v == 8) {
+            snprintf(out, n, "raises the target's initiative value");
+        } else if (v == 9) {
+            snprintf(out, n, "may drain energy");
+        }
+        break;
+    case FKD_EN_TARGET_MODE:
+        if (v == 0) {
+            snprintf(out, n, "one monster");
+        } else if (v == 1) {
+            snprintf(out, n, "all three");
+        } else if (v == 2) {
+            snprintf(out, n, "one fallen monster (revive)");
+        } else if (v >= 9 && v <= 11) {
+            snprintf(out, n, "only certain monsters");
+        }
+        break;
+    case FKD_EN_SKILL_CATEGORY:
+        if (v == 0) {
+            snprintf(out, n, "permanent stat card");
+        } else if (v >= 5 && v <= 9) {
+            snprintf(out, n, "attack card");
+        } else {
+            snprintf(out, n, "usable card");
+        }
+        break;
+    case FKD_EN_SKILL_EFFECT:
+        if (v == 0) {
+            snprintf(out, n, "heal %%");
+        } else if (v == 1) {
+            snprintf(out, n, "revive");
+        } else if (v == 3) {
+            snprintf(out, n, "status related");
+        } else if (v == 6) {
+            snprintf(out, n, "combination");
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+/* ---- text ------------------------------------------------------------------------------------------------------------------- */
+
+static const Msg* msg_of(const FkdDb* db, int id, int orig)
+{
+    if (!orig && db->nmsg[id].c != NULL) {
+        return &db->nmsg[id];
+    }
+    return &db->omsg[id];
+}
+
+int fkd_text_codes(const FkdDb* db, int id, int orig, uint16_t* out, int max)
+{
+    const Msg* m;
+    int i;
+
+    if (id < 0 || id >= FKD_TEXT_MESSAGES) {
+        return 0;
+    }
+    m = msg_of(db, id, orig);
+    for (i = 0; i < m->n && i < max; i++) {
+        out[i] = m->c[i];
+    }
+    return m->n;
+}
+
+static int is_half(const FkdDb* db, uint16_t c)
+{
+    return c >= db->half_base && c < db->half_base + 95;
+}
+
+static int is_full(const FkdDb* db, uint16_t c)
+{
+    return c >= db->full_base && c < db->full_base + 95;
+}
+
+void fkd_codes_to_text(const FkdDb* db, const uint16_t* codes, int n, FkdBuf* out, int* wide)
+{
+    int i, half = 0, full = 0, w;
+
+    for (i = 0; i < n; i++) {
+        half += is_half(db, codes[i]);
+        full += is_full(db, codes[i]);
+    }
+    w = full > 0 && half == 0;
+    if (wide != NULL) {
+        *wide = w;
+    }
+    buf_reserve(out, 0);
+    for (i = 0; i < n; i++) {
+        uint16_t c = codes[i];
+        int ch = -1;
+
+        if (c == db->nl) {
+            buf_putc(out, '\n');
+            continue;
+        }
+        if (!w && is_half(db, c)) {
+            ch = 0x20 + (c - db->half_base);
+        } else if (w && is_full(db, c)) {
+            ch = 0x20 + (c - db->full_base);
+        }
+        if (ch == '[') {
+            fkd_buf_puts(out, "[[");
+        } else if (ch >= 0) {
+            buf_putc(out, (char)ch);
+        } else {
+            fkd_buf_printf(out, "[%u]", (unsigned)c);
+        }
+    }
+}
+
+int fkd_text_get(const FkdDb* db, int id, int orig, FkdBuf* out, int* wide)
+{
+    const Msg* m;
+
+    if (id < 0 || id >= FKD_TEXT_MESSAGES) {
+        return 0;
+    }
+    m = msg_of(db, id, orig);
+    fkd_codes_to_text(db, m->c, m->n, out, wide);
+    return 1;
+}
+
+static int glyph_ok(const FkdDb* db, unsigned c)
+{
+    (void)db;
+    return c < 0x4000 && (c & 0x1FFF) < 200; /* two font pages of 10 x 10 cells; bit 0x2000 = half-width */
+}
+
+int fkd_text_to_codes(const FkdDb* db, const char* s, int wide, uint16_t* out, int max, char* why, size_t why_size)
+{
+    int n = 0;
+    size_t i, len = strlen(s);
+
+    for (i = 0; i < len;) {
+        unsigned char ch = (unsigned char)s[i];
+        unsigned code;
+
+        if (ch == '\r') {
+            i++;
+            continue;
+        }
+        if (ch == '\n') {
+            code = db->nl;
+            i++;
+        } else if (ch == '[' && i + 1 < len && s[i + 1] == '[') {
+            code = (unsigned)((wide ? db->full_base : db->half_base) + ('[' - 0x20));
+            i += 2;
+        } else if (ch == '[') {
+            size_t j = i + 1;
+            char* end;
+            unsigned long v;
+
+            while (j < len && s[j] != ']' && j - i < 12) {
+                j++;
+            }
+            if (j >= len || s[j] != ']') {
+                snprintf(why, why_size, "'[' at position %zu has no ']': write a glyph code as [n] (for example [100], the line break) or a '[' as [[",
+                         i + 1);
+                return -1;
+            }
+            {
+                char num[16];
+
+                memcpy(num, s + i + 1, j - i - 1);
+                num[j - i - 1] = '\0';
+                v = strtoul(num, &end, 0);
+                if (num[0] == '\0' || *end != '\0') {
+                    snprintf(why, why_size, "[%s] at position %zu is not a glyph code (a number in brackets, for example [100])", num, i + 1);
+                    return -1;
+                }
+            }
+            if (!glyph_ok(db, (unsigned)v)) {
+                snprintf(why, why_size, "[%lu] at position %zu is not a glyph of the game's font (cells 0 to 199, plus 8192 for half-width)", v, i + 1);
+                return -1;
+            }
+            code = (unsigned)v;
+            i = j + 1;
+        } else if (ch >= 0x20 && ch <= 0x7E) {
+            code = (unsigned)((wide ? db->full_base : db->half_base) + (ch - 0x20));
+            i++;
+        } else if (ch == '\t') {
+            snprintf(why, why_size, "a tab at position %zu: the game has no tab glyph", i + 1);
+            return -1;
+        } else {
+            snprintf(why, why_size, "the character at position %zu (byte 0x%02X) is not in the game's font: plain ASCII, line breaks and [n] glyph codes only", i + 1,
+                     ch);
+            return -1;
+        }
+        if (n >= max) {
+            snprintf(why, why_size, "the text is longer than %d glyphs", max);
+            return -1;
+        }
+        out[n++] = (uint16_t)code;
+    }
+    return n;
+}
+
+int fkd_text_set_codes(FkdDb* db, int id, const uint16_t* codes, int n, char* why, size_t why_size)
+{
+    int i;
+
+    if (id < 0 || id >= FKD_TEXT_MESSAGES) {
+        snprintf(why, why_size, "there is no message %d (0 to %d)", id, FKD_TEXT_MESSAGES - 1);
+        return 0;
+    }
+    if (id < FKD_TEXT_FIRST_EDITABLE) {
+        snprintf(why, why_size, "messages 0 to 3 are the game's newline, space and glyph sets: they cannot be edited");
+        return 0;
+    }
+    if (n <= 0) {
+        snprintf(why, why_size, "message %d: a message needs at least one glyph (a space will do)", id);
+        return 0;
+    }
+    if (n > FKD_TEXT_MAX_GLYPHS) {
+        snprintf(why, why_size, "message %d: %d glyphs, at most %d", id, n, FKD_TEXT_MAX_GLYPHS);
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        if (!glyph_ok(db, codes[i])) {
+            snprintf(why, why_size, "message %d: glyph %u is not in the game's font", id, (unsigned)codes[i]);
+            return 0;
+        }
+    }
+    free(db->nmsg[id].c);
+    db->nmsg[id].c = NULL;
+    db->nmsg[id].n = 0;
+    if (n == db->omsg[id].n && memcmp(codes, db->omsg[id].c, (size_t)n * sizeof(uint16_t)) == 0) {
+        return 1; /* the original again */
+    }
+    db->nmsg[id].c = (uint16_t*)malloc((size_t)n * sizeof(uint16_t));
+    if (db->nmsg[id].c == NULL) {
+        abort();
+    }
+    memcpy(db->nmsg[id].c, codes, (size_t)n * sizeof(uint16_t));
+    db->nmsg[id].n = n;
+    return 1;
+}
+
+int fkd_text_set(FkdDb* db, int id, const char* text, int wide, char* why, size_t why_size)
+{
+    uint16_t codes[FKD_TEXT_MAX_GLYPHS + 1];
+    int n = fkd_text_to_codes(db, text, wide, codes, FKD_TEXT_MAX_GLYPHS + 1, why, why_size);
+
+    if (n < 0) {
+        return 0;
+    }
+    if (n > FKD_TEXT_MAX_GLYPHS) {
+        snprintf(why, why_size, "message %d: more than %d glyphs", id, FKD_TEXT_MAX_GLYPHS);
+        return 0;
+    }
+    return fkd_text_set_codes(db, id, codes, n, why, why_size);
+}
+
+int fkd_text_changed(const FkdDb* db, int id)
+{
+    return id >= 0 && id < FKD_TEXT_MESSAGES && db->nmsg[id].c != NULL;
+}
+
+void fkd_text_revert(FkdDb* db, int id)
+{
+    if (id >= 0 && id < FKD_TEXT_MESSAGES) {
+        free(db->nmsg[id].c);
+        db->nmsg[id].c = NULL;
+        db->nmsg[id].n = 0;
+    }
+}
+
+void fkd_text_metrics(const FkdDb* db, const uint16_t* codes, int n, int* width, int* lines)
+{
+    int i, w = 0, best = 0, l = 1;
+
+    for (i = 0; i < n; i++) {
+        if (codes[i] == db->nl) {
+            l++;
+            w = 0;
+            continue;
+        }
+        w += (codes[i] & 0x2000) ? 12 : 24;
+        if (w > best) {
+            best = w;
+        }
+    }
+    *width = best;
+    *lines = l;
+}
+
+/* The blocks of messages the game addresses by a formula (docs: "Text ids"). */
+typedef struct Block {
+    int first, count, per; /* `per` messages per element */
+    const char* what;
+} Block;
+
+static const Block k_blocks[] = {
+    { 0xB7, 0xBB, 1, "monster %d name" },
+    { 0x172, 0x39, 1, "marshal %d name" },
+    { 0x1AB, 0xBB, 1, "monster %d special attack 1 name" },
+    { 0x266, 0xBB, 1, "monster %d special attack 2 name" },
+    { 0x321, 0xBB * 3, 3, "monster %d trait %d name" },
+    { 0x552, 0x3D, 1, "skill card %d name" },
+    { 0x690, 0xB7, 1, "monster %d special attack 1 text" },
+    { 0x747, 0xB7, 1, "monster %d special attack 2 text" },
+    { 0x7FE, 27, 1, "description of trait kind %d" },
+};
+
+void fkd_text_role(const FkdDb* db, int id, char* out, size_t n)
+{
+    size_t i;
+
+    (void)db;
+    out[0] = '\0';
+    if (id >= 0 && id < 4) {
+        static const char* const ctl[4] = { "the newline glyph", "the space glyph", "the half-width ASCII glyphs", "the full-width ASCII glyphs" };
+
+        snprintf(out, n, "%s (not editable)", ctl[id]);
+        return;
+    }
+    for (i = 0; i < sizeof(k_blocks) / sizeof(k_blocks[0]); i++) {
+        const Block* b = &k_blocks[i];
+
+        if (id >= b->first && id < b->first + b->count) {
+            int k = id - b->first;
+
+            if (b->per == 3) {
+                snprintf(out, n, b->what, k / 3, k % 3);
+            } else {
+                snprintf(out, n, b->what, k);
+            }
+            return;
+        }
+    }
+    if (id >= 0x35 && id <= 0x40) {
+        snprintf(out, n, "battle command menu");
+    }
+}
+
+void fkd_text_advice(const FkdDb* db, int id, const uint16_t* codes, int n, char* out, size_t size)
+{
+    size_t i;
+    int k, w, l, ow = 0, ol = 0, longest = 0;
+
+    out[0] = '\0';
+    for (i = 0; i < sizeof(k_blocks) / sizeof(k_blocks[0]); i++) {
+        const Block* b = &k_blocks[i];
+
+        if (id >= b->first && id < b->first + b->count) {
+            for (k = b->first; k < b->first + b->count; k++) {
+                if (db->omsg[k].n > longest) {
+                    longest = db->omsg[k].n;
+                }
+            }
+            if (n > longest) {
+                snprintf(out, size, "longer than any original of its kind (%d glyphs, the longest has %d): the game's windows were laid out for "
+                                    "the originals and may cut it or run over",
+                         n, longest);
+                return;
+            }
+            break;
+        }
+    }
+    fkd_text_metrics(db, codes, n, &w, &l);
+    fkd_text_metrics(db, db->omsg[id].c, db->omsg[id].n, &ow, &ol);
+    if (l > ol && l > 1) {
+        snprintf(out, size, "%d lines, the original has %d: a window may not have room for them", l, ol);
+    } else if (w > ow && w > 480) {
+        snprintf(out, size, "a line is %d pixels wide (the original's widest is %d): it may run past its window", w, ow);
+    }
+}
+
+/* ---- budget and layout -------------------------------------------------------------------------------------------------- */
+
+/* qsort has no context argument: the database being sorted (the engine is used from one thread at a time) */
+static const FkdDb* g_sort_db;
+
+static int cmp_rev(const void* a, const void* b)
+{
+    int x = *(const int*)a, y = *(const int*)b;
+    const Msg* mx = msg_of(g_sort_db, x, 0);
+    const Msg* my = msg_of(g_sort_db, y, 0);
+    int i = mx->n - 1, j = my->n - 1;
+
+    while (i >= 0 && j >= 0) {
+        if (mx->c[i] != my->c[j]) {
+            return mx->c[i] < my->c[j] ? -1 : 1;
+        }
+        i--;
+        j--;
+    }
+    if (i < 0 && j < 0) {
+        return x < y ? -1 : (x > y ? 1 : 0);
+    }
+    return i < 0 ? -1 : 1;
+}
+
+/* Is a (the codes) an ending of b? */
+static int is_suffix(const Msg* a, const Msg* b)
+{
+    return a->n <= b->n && memcmp(a->c, b->c + (b->n - a->n), (size_t)a->n * sizeof(uint16_t)) == 0;
+}
+
+/* Sharing: host[m] = the message whose stored codes m points into, at offset off[m]. Returns the codes stored. */
+static uint32_t plan_shared(const FkdDb* db, int* host, int* off)
+{
+    int order[FKD_TEXT_MESSAGES];
+    int m, p;
+    uint32_t total = 0;
+
+    for (m = 0; m < FKD_TEXT_MESSAGES; m++) {
+        order[m] = m;
+    }
+    g_sort_db = db;
+    qsort(order, FKD_TEXT_MESSAGES, sizeof(int), cmp_rev);
+    g_sort_db = NULL;
+    for (p = FKD_TEXT_MESSAGES - 1; p >= 0; p--) {
+        int a = order[p];
+
+        if (p + 1 < FKD_TEXT_MESSAGES && is_suffix(msg_of(db, a, 0), msg_of(db, order[p + 1], 0))) {
+            int b = order[p + 1];
+
+            host[a] = host[b];
+            off[a] = off[b] + (msg_of(db, b, 0)->n - msg_of(db, a, 0)->n);
+        } else {
+            host[a] = a;
+            off[a] = 0;
+            total += (uint32_t)msg_of(db, a, 0)->n;
+        }
+    }
+    return total;
+}
+
+void fkd_text_budget(const FkdDb* db, FkdBudget* b)
+{
+    int m;
+    int* host = (int*)malloc(2 * FKD_TEXT_MESSAGES * sizeof(int));
+
+    if (host == NULL) {
+        abort();
+    }
+    memset(b, 0, sizeof(*b));
+    b->capacity = FKD_TEXT_BLOB_UNITS;
+    for (m = 0; m < FKD_TEXT_MESSAGES; m++) {
+        b->used += (uint32_t)msg_of(db, m, 0)->n;
+        b->changed += db->nmsg[m].c != NULL;
+    }
+    b->shared = plan_shared(db, host, host + FKD_TEXT_MESSAGES);
+    free(host);
+    b->fits = b->used <= b->capacity ? 1 : (b->shared <= b->capacity ? 2 : 0);
+}
+
+uint8_t* fkd_build(const FkdDb* db, size_t* size, char* why, size_t why_size)
+{
+    uint8_t* out = (uint8_t*)malloc(db->size);
+    FkdBudget bud;
+    long io, bo;
+    int m;
+
+    if (out == NULL) {
+        abort();
+    }
+    memcpy(out, db->cur, db->size);
+    *size = db->size;
+    fkd_text_budget(db, &bud);
+    if (bud.changed == 0) {
+        return out; /* the text region as it was */
+    }
+    if (bud.fits == 0) {
+        snprintf(why, why_size, "the text does not fit: %u glyph codes (%u bytes) with repeated text shared, the region holds %u (%u bytes); shorten the edits by "
+                                "%u bytes",
+                 bud.shared, bud.shared * 2, bud.capacity, bud.capacity * 2, (bud.shared - bud.capacity) * 2);
+        free(out);
+        return NULL;
+    }
+    io = dol_off(db->orig, db->size, FKD_TEXT_INDEX_ADDR, 4u * FKD_TEXT_MESSAGES);
+    bo = dol_off(db->orig, db->size, FKD_TEXT_BLOB_ADDR, 2u * FKD_TEXT_BLOB_UNITS);
+    memset(out + bo, 0, 2u * FKD_TEXT_BLOB_UNITS);
+    if (bud.fits == 1) {
+        uint32_t pos = 0;
+
+        for (m = 0; m < FKD_TEXT_MESSAGES; m++) {
+            const Msg* g = msg_of(db, m, 0);
+            int k;
+
+            wbe32(out + io + 4 * m, pos);
+            for (k = 0; k < g->n; k++) {
+                wbe16(out + bo + 2 * (pos + (uint32_t)k), (uint16_t)(g->c[k] | (k == g->n - 1 ? 0x8000 : 0)));
+            }
+            pos += (uint32_t)g->n;
+        }
+    } else {
+        int* host = (int*)malloc(2 * FKD_TEXT_MESSAGES * sizeof(int));
+        int* off;
+        uint32_t* at = (uint32_t*)malloc(FKD_TEXT_MESSAGES * sizeof(uint32_t));
+        uint32_t pos = 0;
+
+        if (host == NULL || at == NULL) {
+            abort();
+        }
+        off = host + FKD_TEXT_MESSAGES;
+        plan_shared(db, host, off);
+        for (m = 0; m < FKD_TEXT_MESSAGES; m++) {
+            at[m] = 0xFFFFFFFFu;
+        }
+        for (m = 0; m < FKD_TEXT_MESSAGES; m++) {
+            int h = host[m];
+
+            if (at[h] == 0xFFFFFFFFu) {
+                const Msg* g = msg_of(db, h, 0);
+                int k;
+
+                at[h] = pos;
+                for (k = 0; k < g->n; k++) {
+                    wbe16(out + bo + 2 * (pos + (uint32_t)k), (uint16_t)(g->c[k] | (k == g->n - 1 ? 0x8000 : 0)));
+                }
+                pos += (uint32_t)g->n;
+            }
+            wbe32(out + io + 4 * m, at[h] + (uint32_t)off[m]);
+        }
+        free(host);
+        free(at);
+    }
+    return out;
+}
+
+/* ---- changes ------------------------------------------------------------------------------------------------------------ */
+
+int fkd_changes(const FkdDb* db, FkdChange** out)
+{
+    int ti, n = 0, cap = 64;
+    FkdChange* v = (FkdChange*)malloc((size_t)cap * sizeof(FkdChange));
+
+    if (v == NULL) {
+        abort();
+    }
+    for (ti = 0; ti < fkd_table_count(); ti++) {
+        const FkdTable* t = fkd_table_at(ti);
+        int r, fi;
+
+        for (r = 0; r < t->rows; r++) {
+            for (fi = 0; fi < t->nf; fi++) {
+                const FkdField* f = &t->f[fi];
+
+                if (f->width == 0 || !fkd_changed(db, t, r, f)) {
+                    continue;
+                }
+                if (n == cap) {
+                    cap *= 2;
+                    v = (FkdChange*)realloc(v, (size_t)cap * sizeof(FkdChange));
+                    if (v == NULL) {
+                        abort();
+                    }
+                }
+                v[n].t = t;
+                v[n].row = r;
+                v[n].f = f;
+                v[n].msg = -1;
+                v[n].old_v = fkd_get(db, t, r, f, 1);
+                v[n].new_v = fkd_get(db, t, r, f, 0);
+                n++;
+            }
+        }
+    }
+    for (ti = 0; ti < FKD_TEXT_MESSAGES; ti++) {
+        if (db->nmsg[ti].c == NULL) {
+            continue;
+        }
+        if (n == cap) {
+            cap *= 2;
+            v = (FkdChange*)realloc(v, (size_t)cap * sizeof(FkdChange));
+            if (v == NULL) {
+                abort();
+            }
+        }
+        memset(&v[n], 0, sizeof(v[n]));
+        v[n].msg = ti;
+        v[n].row = -1;
+        n++;
+    }
+    *out = v;
+    return n;
+}
+
+int fkd_change_count(const FkdDb* db)
+{
+    FkdChange* v = NULL;
+    int n = fkd_changes(db, &v);
+
+    free(v);
+    return n;
+}
+
+void fkd_revert_all(FkdDb* db)
+{
+    memcpy(db->cur, db->orig, db->size);
+    free_msgs(db->nmsg);
+}
+
+int fkd_load_dol_edits(FkdDb* db, const uint8_t* other, size_t size, char* why, size_t why_size)
+{
+    Msg* om = (Msg*)calloc(FKD_TEXT_MESSAGES, sizeof(Msg));
+    int ti, m, count = 0;
+
+    if (!layout_ok(other, size)) {
+        snprintf(why, why_size, "that main.dol does not have the section layout of the USA game");
+        free(om);
+        return -1;
+    }
+    if (om == NULL) {
+        abort();
+    }
+    if (!decode_bank(other, size, om, why, why_size)) {
+        free_msgs(om);
+        free(om);
+        return -1;
+    }
+    for (ti = 0; ti < fkd_table_count(); ti++) {
+        const FkdTable* t = fkd_table_at(ti);
+        int r, fi;
+
+        for (r = 0; r < t->rows; r++) {
+            for (fi = 0; fi < t->nf; fi++) {
+                const FkdField* f = &t->f[fi];
+                const uint8_t* q;
+                uint8_t* p;
+
+                if (f->width == 0) {
+                    continue;
+                }
+                q = field_ptr(db, other, t, r, f);
+                p = field_ptr(db, db->cur, t, r, f);
+                if (q != NULL && p != NULL && read_value(q, f) != read_value(p, f)) {
+                    write_value(p, f, read_value(q, f));
+                }
+            }
+        }
+    }
+    for (m = 0; m < FKD_TEXT_MESSAGES; m++) {
+        const Msg* cur = msg_of(db, m, 0);
+
+        if (om[m].n != cur->n || memcmp(om[m].c, cur->c, (size_t)om[m].n * sizeof(uint16_t)) != 0) {
+            char w2[200];
+
+            if (m < FKD_TEXT_FIRST_EDITABLE || !fkd_text_set_codes(db, m, om[m].c, om[m].n, w2, sizeof(w2))) {
+                /* control messages and impossible texts are taken as they are */
+                free(db->nmsg[m].c);
+                db->nmsg[m].c = (uint16_t*)malloc((size_t)om[m].n * sizeof(uint16_t));
+                if (db->nmsg[m].c == NULL) {
+                    abort();
+                }
+                memcpy(db->nmsg[m].c, om[m].c, (size_t)om[m].n * sizeof(uint16_t));
+                db->nmsg[m].n = om[m].n;
+            }
+        }
+    }
+    free_msgs(om);
+    free(om);
+    count = fkd_change_count(db);
+    return count;
+}
