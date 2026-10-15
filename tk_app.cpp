@@ -14,6 +14,7 @@
 
 #include <SDL3/SDL_dialog.h>
 #include <SDL3/SDL_error.h>
+#include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_video.h>
 
 #ifdef _WIN32
@@ -884,19 +885,25 @@ void App::Impl::show_dialog(int kind, const char* id, const char* title, const s
         dlg_filters.push_back({ dlg_filter_store[i * 2].c_str(), dlg_filter_store[i * 2 + 1].c_str() });
     }
     dlg_start = start;
-    const char* loc = dlg_start.empty() ? nullptr : dlg_start.c_str();
-    (void)title; /* SDL 3.2's simple dialog functions take no title */
-    switch (kind) {
-    case 0:
-        SDL_ShowOpenFileDialog(on_dialog, nullptr, aurora_get_window(), dlg_filters.empty() ? nullptr : dlg_filters.data(), (int)dlg_filters.size(), loc, false);
-        break;
-    case 1:
-        SDL_ShowSaveFileDialog(on_dialog, nullptr, aurora_get_window(), dlg_filters.empty() ? nullptr : dlg_filters.data(), (int)dlg_filters.size(), loc);
-        break;
-    default:
-        SDL_ShowOpenFolderDialog(on_dialog, nullptr, aurora_get_window(), loc, false);
-        break;
+    /* SDL_ShowOpenFileDialog / SDL_ShowSaveFileDialog / SDL_ShowOpenFolderDialog with a title: the same call through its properties.
+     * Parented to the toolkit's window; SDL copies the properties, the filters stay alive in dlg_filters until the answer. */
+    SDL_PropertiesID props = SDL_CreateProperties();
+
+    SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, aurora_get_window());
+    if (!dlg_filters.empty()) {
+        SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, dlg_filters.data());
+        SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, (Sint64)dlg_filters.size());
     }
+    if (!dlg_start.empty()) {
+        SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_LOCATION_STRING, dlg_start.c_str());
+    }
+    SDL_SetBooleanProperty(props, SDL_PROP_FILE_DIALOG_MANY_BOOLEAN, false);
+    if (title != nullptr && title[0] != '\0') {
+        SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, title);
+    }
+    SDL_ShowFileDialogWithProperties(kind == 0 ? SDL_FILEDIALOG_OPENFILE : kind == 1 ? SDL_FILEDIALOG_SAVEFILE : SDL_FILEDIALOG_OPENFOLDER, on_dialog,
+                                     nullptr, props);
+    SDL_DestroyProperties(props);
 }
 
 void App::Impl::poll_dialog()
