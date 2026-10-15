@@ -33,6 +33,7 @@
 #include "mv_hsdarc.h"
 #include "tk_app.h"
 #include "tk_options.h"
+#include "tk_viewer.h"
 
 extern "C" void port_attach_console(void); /* src/win_console.c (its header has no extern "C") */
 
@@ -122,6 +123,8 @@ void usage()
                 "                               --screenshot the result is drawn; --tex-format cmpr|rgb5a3|rgba8, --keep-matanim\n"
                 "  --override <id>=<file.dat>   show this archive for monster <id> instead of the disc's (repeatable)\n"
                 "  --arcdump <sel>              print the joints, DObjs, PObjs and vertex formats of an archive\n"
+                "  --dump-joints <sel,..|all> --dump-out <dir> [--dump-step N]   test option: every joint's matrix as drawn, at the rest\n"
+                "                               pose and every Nth frame of every animation set, one binary file per model (README.md)\n"
                 "  --no-verify                  accept a disc that is not the USA GYFEA4\n"
                 "  --no-reopen                  do not reopen the last ISO at start\n");
 }
@@ -271,6 +274,60 @@ int run_no_window(const tk::Options& o)
 
 /* --import on the command line (needs HSD up: the donor's rest pose comes from the game's own joint tree). Returns -1 to go on to
  * the window (a screenshot or export of the result was asked for), else the exit code. */
+/* --dump-joints: the joint matrices of models as drawn, for checking exports against the game's own matrices (README.md). */
+int run_cli_dump_joints(const tk::Options& o, MvDisc* disc, MvCatalog* cat)
+{
+    std::vector<int> entries;
+    int failed = 0;
+
+    if (o.dump_joints == "all") {
+        for (int i = 0; i < cat->n; i++) {
+            if (cat->e[i].group == 0) {
+                entries.push_back(i);
+            }
+        }
+    } else {
+        size_t p = 0;
+
+        while (p < o.dump_joints.size()) {
+            size_t q = o.dump_joints.find(',', p);
+            std::string sel = o.dump_joints.substr(p, q == std::string::npos ? std::string::npos : q - p);
+            int e = find_entry(cat, sel);
+
+            if (e < 0) {
+                std::fprintf(stderr, "fk_toolkit: --dump-joints: no entry %s\n", sel.c_str());
+                return 1;
+            }
+            entries.push_back(e);
+            p = q == std::string::npos ? o.dump_joints.size() : q + 1;
+        }
+    }
+    mv_mkdir(o.dump_out.empty() ? "." : o.dump_out.c_str());
+    for (int e : entries) {
+        char err2[400] = "", base[64], path[700];
+        MvModel* m = mv_model_load(disc, &cat->e[e], err2, sizeof(err2));
+        int rec;
+
+        if (m == nullptr) {
+            std::printf("FAIL %s: %s\n", cat->e[e].label, err2);
+            failed++;
+            continue;
+        }
+        tk::entry_base(cat->e[e], base, sizeof(base));
+        std::snprintf(path, sizeof(path), "%s/joints_%s.bin", o.dump_out.empty() ? "." : o.dump_out.c_str(), base);
+        rec = mv_model_dump_joints(m, path, o.dump_step);
+        if (rec < 0) {
+            std::printf("FAIL %s: cannot write %s\n", cat->e[e].label, path);
+            failed++;
+        } else {
+            std::printf("OK   %s: %d records -> %s\n", cat->e[e].label, rec, path);
+        }
+        mv_model_free(m);
+    }
+    std::printf("dump: %d ok, %d failed\n", (int)entries.size() - failed, failed);
+    return failed ? 1 : 0;
+}
+
 int run_cli_import(tk::Options& o, MvDisc* disc, MvCatalog* cat)
 {
     int e = find_entry(cat, "monster:" + (o.import_donor.empty() ? std::string("0") : o.import_donor));
@@ -388,6 +445,9 @@ int main(int argc, char* argv[])
         else if (s == "--info" && i + 1 < argc) o.info_ids = argv[++i];
         else if (s == "--roundtrip" && i + 1 < argc) o.roundtrip = argv[++i];
         else if (s == "--arcdump" && i + 1 < argc) o.arcdump = argv[++i];
+        else if (s == "--dump-joints" && i + 1 < argc) o.dump_joints = argv[++i];
+        else if (s == "--dump-out" && i + 1 < argc) o.dump_out = argv[++i];
+        else if (s == "--dump-step" && i + 1 < argc) o.dump_step = std::max(1, std::atoi(argv[++i]));
         else if (s == "--import" && i + 1 < argc) o.import_gltf = argv[++i];
         else if (s == "--donor" && i + 1 < argc) o.import_donor = argv[++i];
         else if (s == "--import-out" && i + 1 < argc) o.import_out = argv[++i];
@@ -412,7 +472,7 @@ int main(int argc, char* argv[])
         }
     }
     const bool cli_window = !o.import_gltf.empty() || !o.export_all.empty() || !o.export_textures_dir.empty() || !o.screenshot.empty() ||
-                            !o.shot_dir.empty();
+                            !o.shot_dir.empty() || !o.dump_joints.empty();
     if (cli_window && o.disc.empty()) {
         std::fprintf(stderr, "fk_toolkit: pass --disc <GYFEA4 image> (or set YUGIOH_DISC). --help lists the options.\n");
         return 2;
@@ -471,6 +531,13 @@ int main(int argc, char* argv[])
                 return 1;
             }
             mv_model_set_override(cat->e[e].path, cat->e[e].offset, bytes.data(), bytes.size());
+        }
+        if (!o.dump_joints.empty()) {
+            int rc = run_cli_dump_joints(o, tk::App::preloaded_mv(pre), cat);
+
+            pre.reset();
+            aurora_shutdown();
+            return rc;
         }
         if (!o.import_gltf.empty()) {
             int rc = run_cli_import(o, tk::App::preloaded_mv(pre), cat);

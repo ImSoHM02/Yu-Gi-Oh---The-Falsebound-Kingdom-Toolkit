@@ -16,6 +16,7 @@
 
 #include <aurora/aurora.h>
 #include <dolphin/gx.h>
+#include <dolphin/mtx.h>
 #include <dolphin/gx/GXAurora.h>
 #include <dolphin/vi.h>
 #include <game/model.h>
@@ -547,6 +548,124 @@ int mv_model_pose_bounds(MvModel* m, float bmin[3], float bmax[3])
 
 /* ---- baking for export ------------------------------------------------------------------------------------------------ */
 
+/* ---- joint matrices as drawn (test option --dump-joints) ---------------------------------------------------------------------
+
+   Independent of the scene builder and the exporter: walks the runtime tree the way HSD_JObjDispAll draws it and writes each joint's
+   matrix after HSD_JObjSetupMatrix. A copy shown by an instance joint gets instance.mtx * inverse(target.mtx) in front of its own
+   matrices (jobj.c JObjMakeInstanceMtx). The order is the scene's node order (joint_N of the glTF export). */
+
+typedef struct DumpWalk {
+    float* out;   /* n * 12, row-major 3x4 */
+    int n, idx;
+} DumpWalk;
+
+static void m34_mul(const float a[12], const float b[12], float r[12]) /* r = a * b (3x4 affine) */
+{
+    float t[12];
+    int i, j;
+
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 4; j++) {
+            t[i * 4 + j] = a[i * 4 + 0] * b[0 * 4 + j] + a[i * 4 + 1] * b[1 * 4 + j] + a[i * 4 + 2] * b[2 * 4 + j] + (j == 3 ? a[i * 4 + 3] : 0.0f);
+        }
+    }
+    memcpy(r, t, sizeof(t));
+}
+
+static void dump_walk(DumpWalk* w, HSD_JObj* j, const float pre[12], int depth, int single)
+{
+    for (; j != NULL; j = single ? NULL : j->next) {
+        float mtx[12], world[12];
+        int i = w->idx++, r, c;
+
+        if (i >= w->n) {
+            return;
+        }
+        HSD_JObjSetupMatrix(j);
+        for (r = 0; r < 3; r++) {
+            for (c = 0; c < 4; c++) {
+                mtx[r * 4 + c] = j->mtx[r][c];
+            }
+        }
+        m34_mul(pre, mtx, world);
+        memcpy(w->out + (size_t)i * 12, world, sizeof(world));
+        if (!(j->flags & JOBJ_INSTANCE)) {
+            dump_walk(w, j->child, pre, depth, 0);
+        } else if (j->child != NULL && !(j->flags & JOBJ_HIDDEN) && depth < 8) {
+            Mtx inv;
+            float tm[12], p2[12];
+
+            HSD_JObjSetupMatrix(j->child);
+            PSMTXInverse(j->child->mtx, inv);
+            for (r = 0; r < 3; r++) {
+                for (c = 0; c < 4; c++) {
+                    tm[r * 4 + c] = inv[r][c];
+                }
+            }
+            m34_mul(mtx, tm, p2);
+            m34_mul(pre, p2, p2);
+            dump_walk(w, j->child, p2, depth + 1, 1);
+        }
+    }
+}
+
+static int dump_record(MvModel* m, FILE* f, int set, int frame, float* buf)
+{
+    static const float ident[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
+    DumpWalk w;
+    int32_t hd[2] = { set, frame };
+
+    w.out = buf;
+    w.n = m->sc->n_nodes;
+    w.idx = 0;
+    memset(buf, 0, (size_t)w.n * 12 * sizeof(float));
+    dump_walk(&w, m->root->child, ident, 0, 0);
+    return fwrite(hd, sizeof(hd), 1, f) == 1 && fwrite(buf, sizeof(float) * 12, (size_t)w.n, f) == (size_t)w.n;
+}
+
+int mv_model_dump_joints(MvModel* m, const char* path, int step)
+{
+    FILE* f;
+    int n = m->sc->n_nodes, set, records = 0, ok = 1;
+    float* buf = (float*)malloc((size_t)(n > 0 ? n : 1) * 12 * sizeof(float));
+    uint32_t hd[4] = { 0x314A4B46u /* "FKJ1" */, (uint32_t)n, 0, 0 };
+
+    if (step < 1) {
+        step = 1;
+    }
+    if ((m->root == NULL && !mv_model_build(m)) || (f = fopen(path, "wb")) == NULL) {
+        free(buf);
+        return -1;
+    }
+    fwrite(hd, sizeof(hd), 1, f);
+    mv_model_build(m); /* the rest pose: set -1 */
+    ok &= dump_record(m, f, -1, 0, buf);
+    records++;
+    for (set = 0; set < MV_MAX_SETS; set++) {
+        int fr, last = (int)ceilf((float)m->anim_len[set]);
+
+        if (m->anim_len[set] <= 0) {
+            continue;
+        }
+        m->cur_set = -2;
+        for (fr = 0; fr <= last; fr += step) {
+            mv_model_pose(m, set, (float)fr > (float)m->anim_len[set] ? (float)m->anim_len[set] : (float)fr);
+            if (m->cur_set != set) {
+                break;
+            }
+            ok &= dump_record(m, f, set, fr, buf);
+            records++;
+        }
+    }
+    hd[2] = (uint32_t)records;
+    fseek(f, 0, SEEK_SET);
+    fwrite(hd, sizeof(hd), 1, f);
+    ok &= fclose(f) == 0;
+    free(buf);
+    mv_model_build(m);
+    return ok ? records : -1;
+}
+
 MvAnimClip* mv_model_bake(MvModel* m, int fps, int* n_clips)
 {
     MvAnimClip* clips = NULL;
@@ -573,6 +692,7 @@ MvAnimClip* mv_model_bake(MvModel* m, int fps, int* n_clips)
         c->n_frames = frames;
         c->fps = (float)fps;
         c->trs = (float*)calloc((size_t)frames * (size_t)nodes, 10 * sizeof(float));
+        c->world = (float*)calloc((size_t)frames * (size_t)nodes, 16 * sizeof(float));
         m->cur_set = -2;
         for (s = 0; s < frames; s++) {
             float game_frame = (float)s * 30.0f / (float)fps;
@@ -586,7 +706,7 @@ MvAnimClip* mv_model_bake(MvModel* m, int fps, int* n_clips)
                 break;
             }
             (void)idx;
-            mv_scene_pose(m->sc, m->root->child, c->trs + (size_t)s * (size_t)nodes * 10, world);
+            mv_scene_pose(m->sc, m->root->child, c->trs + (size_t)s * (size_t)nodes * 10, c->world + (size_t)s * (size_t)nodes * 16);
         }
         /* keep quaternions on one side of the sphere from sample to sample (glTF interpolates linearly in the sign it is given) */
         for (i = 0; i < nodes; i++) {
@@ -616,6 +736,7 @@ void mv_anim_clips_free(MvAnimClip* c, int n)
 
     for (i = 0; c != NULL && i < n; i++) {
         free(c[i].trs);
+        free(c[i].world);
     }
     free(c);
 }

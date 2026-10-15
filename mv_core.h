@@ -99,6 +99,11 @@ int mv_gfx_init(void);
 int mv_model_build(MvModel* m);
 /* Poses the model: animation set `set` (-1 = none, the rest pose of the file) at `frame`. */
 void mv_model_pose(MvModel* m, int set, float frame);
+/* Test option --dump-joints: writes every joint's matrix as the model is drawn (after the animation and HSD_JObjSetupMatrix, instance
+ * copies included), in the scene's node order, at the rest pose and at every `step`-th game frame of every animation set. File: u32
+ * "FKJ1", u32 nodes, u32 records, u32 0; per record i32 set (-1 rest), i32 game frame, nodes * 12 floats (row-major 3x4). Returns the
+ * number of records, -1 on failure. */
+int mv_model_dump_joints(MvModel* m, const char* path, int step);
 /* Box around the joints of the current pose (their world positions; cheap, used by the follow camera). 0 when there is no pose yet. */
 int mv_model_pose_bounds(MvModel* m, float bmin[3], float bmax[3]);
 /* Draws the model with the view's camera. Call between aurora_begin_frame and aurora_end_frame. */
@@ -141,7 +146,18 @@ typedef struct MvExportStats {
     float skin_bind_error;    /* max |jointWorld * inverseBind - I| of the joints a vertex uses, in the rest pose */
     int rest_differs;         /* nodes whose HSD rest matrix is not the plain translation/rotation/scale of the file (IK joints, classical scaling): exported from HSD's matrices */
     int bind_pose_mismatch;   /* skinned primitives whose joints are not at their bind pose in the file's rest pose */
-    int right_matrix_prims;   /* envelope pobjs under a joint that is not the skeleton root: the matrix HSD adds is baked at the rest pose */
+    int right_matrix_prims;   /* envelope pobjs under a joint that is not the skeleton root: HSD multiplies their skin matrices by a
+                               * matrix of that joint (baked at the rest pose; helper joints carry its change in animations) */
+    int right_moving_dobjs;   /* joints of such DObjs that an animation moves relative to their skeleton joint */
+    int helper_joints;        /* helper joints written for them (named joint_<i>_dobj_<M>) */
+    int bind_helpers;         /* weighted joints whose bind matrix holds a scale: their vertices are bound to joint_<N>_bind */
+    int straightened_binds;   /* nodes whose inverse bind matrix held a scale and was written straightened (rotation only) */
+    int split_joints;         /* joints whose local matrix one node cannot hold (a stretch along turned axes, a parent scaled to 0):
+                               * written as joint_<N>_stretch + joint_<N> */
+    int anim_const_channels;  /* channels that hold one value all through a clip, a value other than the node's rest pose */
+    int nonfinite_samples;    /* node samples where the game's own matrix is not finite (left out of anim_error) */
+    float anim_error;         /* max |glTF node world - HSD's matrix| over every clip, frame and node (helpers included) */
+    int shared_vtx_prims;     /* shared-vertex PObjs (POBJ_SKIN with a second joint), exported as rigid on the DObj's joint */
     int anim_clips;           /* animation clips written */
 } MvExportStats;
 

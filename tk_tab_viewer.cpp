@@ -228,9 +228,21 @@ void export_item(Job& j, MvDisc* disc, const MvEntry& e, bool gltf, const std::s
         if (mv_export_gltf(m, dir.c_str(), base, &eo, &st, err2, sizeof(err2)) == 0) {
             char line[400];
 
-            std::snprintf(line, sizeof(line), "OK   %s: %d nodes, %d prims, %d tris, %d tex, %d skinned, %d clips, pose offset %.2f, %d IK/scaled%s%s", e.label, st.nodes,
-                          st.prims, st.tris, st.textures, st.skinned_prims, st.anim_clips, st.skin_bind_error, st.rest_differs,
-                          st.shape_prims_skipped ? " [shape anims skipped]" : "", st.right_matrix_prims ? " [non-root envelope]" : "");
+            char extra[120] = "";
+
+            if (st.right_matrix_prims) {
+                std::snprintf(extra, sizeof(extra), " [non-root envelope: %d moving, %d helper joints]", st.right_moving_dobjs, st.helper_joints);
+            }
+            std::snprintf(line, sizeof(line), "OK   %s: %d nodes, %d prims, %d tris, %d tex, %d skinned, %d clips, pose offset %.2f, %d IK/scaled, %d held channels, "
+                          "%d split joints, %d bind helpers, anim error %.4f%s%s", e.label, st.nodes, st.prims, st.tris, st.textures, st.skinned_prims,
+                          st.anim_clips, st.skin_bind_error, st.rest_differs, st.anim_const_channels, st.split_joints, st.bind_helpers, st.anim_error,
+                          st.shape_prims_skipped ? " [shape anims skipped]" : "", extra);
+            if (st.nonfinite_samples) {
+                std::snprintf(line + std::strlen(line), sizeof(line) - std::strlen(line), " [%d joint samples not finite in the game]", st.nonfinite_samples);
+            }
+            if (st.shared_vtx_prims) {
+                std::snprintf(line + std::strlen(line), sizeof(line) - std::strlen(line), " [%d shared-vertex PObjs drawn rigid]", st.shared_vtx_prims);
+            }
             j.log(Level::Info, line);
             b.ok++;
         } else {

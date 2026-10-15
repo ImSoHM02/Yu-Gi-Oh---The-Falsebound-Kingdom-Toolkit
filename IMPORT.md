@@ -79,7 +79,13 @@ archives (`Texture/PICTURE.MRG`, `MINIMAP.MRG`, `GENERAL.MRG`, `BASE.MRG`, `sd_i
   space, weighted vertices in bind space (positions of the glTF skinned mesh are bind-space positions); weights are rounded to 1/20 and
   every distinct weighting is one envelope; at most 10 envelopes per PObj (GX has ten position matrices), so a mesh is split into PObjs
   greedily in triangle order. Rigid glTF meshes (on a `joint_N` node or under one) become weight-1 envelopes on that joint; the frame of
-  the file's joint is mapped onto the donor's through the bind pose both describe (the skin's inverse bind matrix of that joint).
+  the file's joint is mapped onto the donor's through the bind pose both describe (the skin's inverse bind matrix of that joint). A
+  donor joint that has no inverse bind matrix of its own takes the one the glTF's skin gives it (so older exports, which put
+  such joints at their rest pose, import the same as newer ones). The export's helper joints `joint_N_dobj_M` and
+  `joint_N_dobj_M_stretch` count as `joint_N` (in the bind pose they sit on it), and so do `joint_N_stretch`, the extra parent node of
+  a joint the export writes as two nodes, and the bind helpers `joint_N_bind` / `joint_N_bind_stretch` (vertices of a joint whose bind
+  matrix holds a scale are bound to them; the vertex positions are the same bind-space positions). A joint whose node says
+  `ibm_straightened` keeps the donor's own bind: the export wrote its inverse bind matrix without the scale.
 * **Rigid donors** (no skeleton root, e.g. Robotic Knight: pieces hung on joints): each triangle must follow one joint at weight 1;
   the triangles of a joint become rigid PObjs in DObjs on that joint.
 * **Geometry**: triangles (glTF modes 4, 5, 6) to GX triangle strips (greedy, winding kept) plus one `GX_TRIANGLES` command for the

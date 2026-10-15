@@ -25,6 +25,7 @@ typedef struct MvAnimClip {
     int n_frames;     /* samples */
     float fps;        /* samples per second of game time */
     float* trs;       /* n_frames * n_nodes * 10 */
+    float* world;     /* n_frames * n_nodes * 16: the game's matrices of the nodes as drawn (column-major 4x4) */
 } MvAnimClip;
 
 /* Samples the animation sets of the model with the game's HSD animation code (needs mv_gfx_init). Returns the clips (free with

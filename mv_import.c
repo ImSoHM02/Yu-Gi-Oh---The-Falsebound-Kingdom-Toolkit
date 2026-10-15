@@ -518,16 +518,31 @@ static float* read_acc(const Gltf* g, int ai, int* count, int* ncomp, char* err,
     return out;
 }
 
-/* donor joint number from a node name "joint_N", -1 otherwise */
+/* donor joint number from a node name "joint_N", -1 otherwise. The exporter's helper joints "joint_N_dobj_M" and "joint_N_dobj_M_stretch"
+ * (they carry the matrix the game adds for a DObj on joint M, and sit on joint N in the bind pose) and the outer node "joint_N_stretch" of
+ * a joint written as two nodes count as joint N. */
 static int joint_of_name(const char* name)
 {
-    int v;
+    int v, d, len = 0;
     char tail;
 
-    if (name == NULL || sscanf(name, "joint_%d%c", &v, &tail) != 1) {
+    if (name == NULL) {
         return -1;
     }
-    return v;
+    if (sscanf(name, "joint_%d%c", &v, &tail) == 1) {
+        return v;
+    }
+    if (sscanf(name, "joint_%d_dobj_%d%n", &v, &d, &len) == 2 && (name[len] == '\0' || strcmp(name + len, "_stretch") == 0)) {
+        return v;
+    }
+    if (sscanf(name, "joint_%d%n", &v, &len) == 1 &&
+        (strcmp(name + len, "_stretch") == 0 || strcmp(name + len, "_bind") == 0 || strcmp(name + len, "_bind_stretch") == 0)) {
+        return v;
+    }
+    if (sscanf(name, "joint_%d_dobj_%d%n", &v, &d, &len) == 2 && (strcmp(name + len, "_bind") == 0 || strcmp(name + len, "_bind_stretch") == 0)) {
+        return v;
+    }
+    return -1;
 }
 
 /* ---- output model ------------------------------------------------------------------------------------------------------- */
@@ -639,7 +654,7 @@ typedef struct Imp {
     int owner;         /* node that gets the DObjs */
     int rigid;         /* the donor has no skeleton root: every triangle hangs off one joint as a rigid PObj */
     int owner_set;
-    float (*bind)[16]; /* per donor node: the HSD bind world (inverse of the file's inverse bind matrix, else the rest world) */
+    float (*bind)[16]; /* per donor node: the bind world (inverse of the inverse bind matrix; see where it is filled) */
     int* img_block;    /* glTF image -> ImageDesc block made for it (-1) */
     Pool pool[5];      /* the vertex arrays being filled (positions, normals, uv0, uv1, colours) */
     int group_blk[5];
@@ -1230,6 +1245,10 @@ static int import_node(Imp* m, int gi)
                         break;
                     }
                 }
+            }
+            /* the export straightens a bind matrix that holds a scale (its extras say so): the file's joint frame is then the donor's */
+            if (mj_get(mj_get(mj_at(mj_get(m->g.j, "nodes"), anc), "extras"), "ibm_straightened") != NULL) {
+                have = 0;
             }
             if (have) {
                 inv44(ibm_g, bf);
@@ -2237,18 +2256,46 @@ uint8_t* mv_import_gltf(MvModel* donor, const char* gltf_path, const MvImportOpt
         logf_(rep, "the donor is not skinned (no skeleton root): each triangle must follow a single joint at weight 1");
     }
     m.owner_set = m.w.nodes[m.owner].set;
-    /* bind world of every joint: inverse of the file's inverse bind matrix, else the rest world */
+    /* bind world of every joint: the inverse of its inverse bind matrix (the file's; for a joint without one, the exporter's: its rest
+     * place relative to its parent's bind pose, mv_scene.h MvNode.ibm4) */
     m.bind = (float(*)[16])malloc(((size_t)m.w.n_nodes + 1) * sizeof(float[16]));
     for (i = 0; i < m.w.n_nodes; i++) {
-        if (sc->nodes[i].has_ibm) {
-            inv44(sc->nodes[i].ibm4, m.bind[i]);
-        } else {
-            memcpy(m.bind[i], sc->nodes[i].world, sizeof(m.bind[i]));
-        }
+        inv44(sc->nodes[i].ibm4, m.bind[i]);
     }
 
     if (!gltf_open(&m.g, gltf_path, err, err_size)) {
         goto done;
+    }
+    /* A joint without an inverse bind matrix in the donor has no bind pose of its own: the glTF's skin says where it put that joint
+     * (exports made before 2026-10-16 used the rest pose there), and the vertices bound to it are taken in that frame. */
+    {
+        const MjVal* skins = mj_get(m.g.j, "skins");
+        int s, q;
+
+        for (s = 0; s < mj_len(skins); s++) {
+            const MjVal* js = mj_get(mj_at(skins, s), "joints");
+            int ai = mj_int(mj_get(mj_at(skins, s), "inverseBindMatrices"), -1), cnt = 0, nc = 0;
+            float* ibms = ai >= 0 ? read_acc(&m.g, ai, &cnt, &nc, err, err_size) : NULL;
+
+            for (q = 0; ibms != NULL && nc == 16 && q < mj_len(js) && q < cnt; q++) {
+                int gn = mj_int(mj_at(js, q), -1);
+                const char* nm = mj_str(mj_get(mj_at(mj_get(m.g.j, "nodes"), gn), "name"), "");
+                int jn = -1;
+                char tail;
+
+                if (sscanf(nm, "joint_%d%c", &jn, &tail) != 1) {
+                    jn = -1; /* only the joint's own node, not a helper or the outer node of a split joint */
+                }
+
+                if (mj_get(mj_get(mj_at(mj_get(m.g.j, "nodes"), gn), "extras"), "ibm_straightened") != NULL) {
+                    jn = -1; /* straightened by the export: the donor's own bind stays */
+                }
+                if (jn >= 0 && jn < m.w.n_nodes && !sc->nodes[jn].has_ibm) {
+                    inv44(ibms + (size_t)q * 16, m.bind[jn]);
+                }
+            }
+            free(ibms);
+        }
     }
     /* materials: glTF material -> OutMat */
     {
