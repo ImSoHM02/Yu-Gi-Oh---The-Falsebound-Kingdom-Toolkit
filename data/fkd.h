@@ -17,8 +17,9 @@
  * Text: a message is edited as a string in the toolkit's notation (printable ASCII, a line break for the game's newline glyph,
  * `[n]` for any glyph code n, `[[` for a literal '['), plus a "wide" flag: the game has two ASCII glyph sets, half-width (12 pixels,
  * what almost every message uses) and full-width (24 pixels, 39 headings). The output repacks the blob in message order inside its
- * own region and rewrites the start table; when the edited text no longer fits, identical messages and messages that end another
- * message are stored once and shared (the game reads every message through the start table, so two entries may point at the same
+ * own region and rewrites the start table: when it can, every unedited message stays where it is and an edited one goes into its own
+ * place or into room that shorter edits freed (small patches); else the messages are repacked in order; when the edited text no
+ * longer fits that way, identical messages and messages that end another message are stored once and shared (the game reads every message through the start table, so two entries may point at the same
  * codes). Anything that still does not fit is refused.
  */
 #ifndef FKD_H
@@ -185,6 +186,8 @@ typedef struct FkdBudget {
     uint32_t shared;    /* codes with identical messages and message endings stored once */
     int fits;           /* 1: fits as it is, 2: fits with sharing, 0: does not fit */
     int changed;        /* edited messages */
+    int layout;         /* what fkd_build writes: 0 every unedited message stays where it is (edited ones in their own place or in
+                           room freed by shorter ones), 1 the messages repacked in order, 2 repacked with sharing; -1 does not fit */
 } FkdBudget;
 
 void fkd_text_budget(const FkdDb* db, FkdBudget* b);

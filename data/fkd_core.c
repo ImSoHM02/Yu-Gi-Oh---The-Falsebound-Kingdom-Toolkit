@@ -166,6 +166,8 @@ struct FkdDb {
     int retail;
     Msg omsg[FKD_TEXT_MESSAGES];
     Msg nmsg[FKD_TEXT_MESSAGES]; /* edited text; c == NULL: unchanged */
+    uint32_t ostart[FKD_TEXT_MESSAGES]; /* where each original message starts in the blob (u16 units) */
+    int oshared;                        /* the original layout has messages that overlap (then nothing is edited in place) */
     uint16_t nl, half_base, full_base; /* the newline glyph, the half-width (with 0x2000) and full-width ASCII bases */
 };
 
@@ -185,7 +187,7 @@ static int layout_ok(const uint8_t* dol, size_t size)
 }
 
 /* Decodes the bank of a DOL. Returns 1, or 0 and the reason. */
-static int decode_bank(const uint8_t* dol, size_t size, Msg* out, char* why, size_t why_size)
+static int decode_bank(const uint8_t* dol, size_t size, Msg* out, uint32_t* starts, char* why, size_t why_size)
 {
     long io = dol_off(dol, size, FKD_TEXT_INDEX_ADDR, 4u * FKD_TEXT_MESSAGES);
     long bo = dol_off(dol, size, FKD_TEXT_BLOB_ADDR, 2u * FKD_TEXT_BLOB_UNITS);
@@ -221,6 +223,9 @@ static int decode_bank(const uint8_t* dol, size_t size, Msg* out, char* why, siz
             }
         }
         out[m].n = n;
+        if (starts != NULL) {
+            starts[m] = p;
+        }
         out[m].c = (uint16_t*)malloc((size_t)n * sizeof(uint16_t));
         if (out[m].c == NULL) {
             abort();
@@ -266,7 +271,7 @@ FkdDb* fkd_db_open(const uint8_t* dol, size_t size, char* err, size_t err_size)
     memcpy(db->cur, dol, size);
     fk_sha1_hex(dol, size, hex);
     db->retail = strcmp(hex, FK_DOL_SHA1) == 0;
-    if (!decode_bank(dol, size, db->omsg, err, err_size)) {
+    if (!decode_bank(dol, size, db->omsg, db->ostart, err, err_size)) {
         fkd_db_free(db);
         return NULL;
     }
@@ -274,6 +279,27 @@ FkdDb* fkd_db_open(const uint8_t* dol, size_t size, char* err, size_t err_size)
         snprintf(err, err_size, "the control messages 0 to 3 of the text bank are not as the game needs them");
         fkd_db_free(db);
         return NULL;
+    }
+    {
+        /* does any message overlap another one (a bank written with sharing)? */
+        uint32_t* end_at = (uint32_t*)calloc(FKD_TEXT_BLOB_UNITS, sizeof(uint32_t));
+        int m;
+
+        if (end_at == NULL) {
+            abort();
+        }
+        for (m = 0; m < FKD_TEXT_MESSAGES && !db->oshared; m++) {
+            uint32_t k;
+
+            for (k = db->ostart[m]; k < db->ostart[m] + (uint32_t)db->omsg[m].n; k++) {
+                if (end_at[k] != 0) {
+                    db->oshared = 1;
+                    break;
+                }
+                end_at[k] = 1;
+            }
+        }
+        free(end_at);
     }
     db->nl = (uint16_t)(db->omsg[0].c[0] & 0x1FFF);
     db->half_base = (uint16_t)((db->omsg[2].c[0] & 0x1FFF) | 0x2000);
@@ -966,6 +992,86 @@ static uint32_t plan_shared(const FkdDb* db, int* host, int* off)
     return total;
 }
 
+typedef struct Gap {
+    uint32_t at, n;
+} Gap;
+
+static int cmp_gap(const void* a, const void* b)
+{
+    const Gap* x = (const Gap*)a;
+    const Gap* y = (const Gap*)b;
+
+    return x->at < y->at ? -1 : (x->at > y->at ? 1 : 0);
+}
+
+/* Every unedited message where it is; an edited one in its own place when it fits there, else in the first gap (the freed ends of
+ * shorter edits, the old places of longer ones) that holds it. Fills start[] and returns 1, or 0 when some message finds no room. */
+static int plan_inplace(const FkdDb* db, uint32_t* start)
+{
+    Gap* gaps;
+    int m, ng = 0, ok = 1;
+
+    if (db->oshared) {
+        return 0;
+    }
+    gaps = (Gap*)malloc(sizeof(Gap) * (FKD_TEXT_MESSAGES + 1));
+    if (gaps == NULL) {
+        abort();
+    }
+    for (m = 0; m < FKD_TEXT_MESSAGES; m++) {
+        int on = db->omsg[m].n;
+
+        start[m] = db->ostart[m];
+        if (db->nmsg[m].c == NULL) {
+            continue;
+        }
+        if (db->nmsg[m].n <= on) {
+            if (db->nmsg[m].n < on) {
+                gaps[ng].at = db->ostart[m] + (uint32_t)db->nmsg[m].n;
+                gaps[ng].n = (uint32_t)(on - db->nmsg[m].n);
+                ng++;
+            }
+        } else {
+            gaps[ng].at = db->ostart[m];
+            gaps[ng].n = (uint32_t)on;
+            ng++;
+        }
+    }
+    qsort(gaps, (size_t)ng, sizeof(Gap), cmp_gap);
+    /* neighbouring gaps join (two edited messages one after the other) */
+    {
+        int i, o = 0;
+
+        for (i = 0; i < ng; i++) {
+            if (o > 0 && gaps[o - 1].at + gaps[o - 1].n == gaps[i].at) {
+                gaps[o - 1].n += gaps[i].n;
+            } else {
+                gaps[o++] = gaps[i];
+            }
+        }
+        ng = o;
+    }
+    for (m = 0; m < FKD_TEXT_MESSAGES && ok; m++) {
+        int g;
+
+        if (db->nmsg[m].c == NULL || db->nmsg[m].n <= db->omsg[m].n) {
+            continue;
+        }
+        ok = 0;
+        for (g = 0; g < ng; g++) {
+            if (gaps[g].n >= (uint32_t)db->nmsg[m].n) {
+                start[m] = gaps[g].at;
+                gaps[g].at += (uint32_t)db->nmsg[m].n;
+                gaps[g].n -= (uint32_t)db->nmsg[m].n;
+                ok = 1;
+                break;
+            }
+        }
+    }
+    free(gaps);
+    return ok;
+}
+
 void fkd_text_budget(const FkdDb* db, FkdBudget* b)
 {
     int m;
@@ -983,6 +1089,20 @@ void fkd_text_budget(const FkdDb* db, FkdBudget* b)
     b->shared = plan_shared(db, host, host + FKD_TEXT_MESSAGES);
     free(host);
     b->fits = b->used <= b->capacity ? 1 : (b->shared <= b->capacity ? 2 : 0);
+    b->layout = b->fits == 0 ? -1 : (b->fits == 2 ? 2 : 1);
+    if (b->changed == 0) {
+        b->layout = 0;
+    } else if (b->fits == 1) {
+        uint32_t* st = (uint32_t*)malloc(FKD_TEXT_MESSAGES * sizeof(uint32_t));
+
+        if (st == NULL) {
+            abort();
+        }
+        if (plan_inplace(db, st)) {
+            b->layout = 0;
+        }
+        free(st);
+    }
 }
 
 uint8_t* fkd_build(const FkdDb* db, size_t* size, char* why, size_t why_size)
@@ -1010,6 +1130,34 @@ uint8_t* fkd_build(const FkdDb* db, size_t* size, char* why, size_t why_size)
     }
     io = dol_off(db->orig, db->size, FKD_TEXT_INDEX_ADDR, 4u * FKD_TEXT_MESSAGES);
     bo = dol_off(db->orig, db->size, FKD_TEXT_BLOB_ADDR, 2u * FKD_TEXT_BLOB_UNITS);
+    if (bud.layout == 0) {
+        uint32_t* st = (uint32_t*)malloc(FKD_TEXT_MESSAGES * sizeof(uint32_t));
+
+        if (st == NULL) {
+            abort();
+        }
+        plan_inplace(db, st);
+        /* the old places of the edited messages are cleared first, then every edited message is written at its new start */
+        for (m = 0; m < FKD_TEXT_MESSAGES; m++) {
+            if (db->nmsg[m].c != NULL) {
+                memset(out + bo + 2 * db->ostart[m], 0, 2u * (uint32_t)db->omsg[m].n);
+            }
+        }
+        for (m = 0; m < FKD_TEXT_MESSAGES; m++) {
+            const Msg* g = &db->nmsg[m];
+            int k;
+
+            if (g->c == NULL) {
+                continue;
+            }
+            wbe32(out + io + 4 * m, st[m]);
+            for (k = 0; k < g->n; k++) {
+                wbe16(out + bo + 2 * (st[m] + (uint32_t)k), (uint16_t)(g->c[k] | (k == g->n - 1 ? 0x8000 : 0)));
+            }
+        }
+        free(st);
+        return out;
+    }
     memset(out + bo, 0, 2u * FKD_TEXT_BLOB_UNITS);
     if (bud.fits == 1) {
         uint32_t pos = 0;
@@ -1145,7 +1293,7 @@ int fkd_load_dol_edits(FkdDb* db, const uint8_t* other, size_t size, char* why, 
     if (om == NULL) {
         abort();
     }
-    if (!decode_bank(other, size, om, why, why_size)) {
+    if (!decode_bank(other, size, om, NULL, why, why_size)) {
         free_msgs(om);
         free(om);
         return -1;

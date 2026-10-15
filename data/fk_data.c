@@ -138,7 +138,8 @@ static void print_budget(const FkdDb* db)
     fkd_text_budget(db, &b);
     printf("text: %d message(s) edited; %u of %u bytes in message order", b.changed, b.used * 2, b.capacity * 2);
     if (b.fits == 1) {
-        printf(" (%d bytes free)\n", (int)(b.capacity - b.used) * 2);
+        printf(" (%d bytes free); %s\n", (int)(b.capacity - b.used) * 2,
+               b.layout == 0 ? "unedited messages stay where they are" : "the messages are repacked in order");
     } else if (b.fits == 2) {
         printf(": too long in order; with repeated text shared %u bytes, fits (%u free)\n", b.shared * 2, (b.capacity - b.shared) * 2);
     } else {
@@ -343,12 +344,12 @@ static int cmd_roundtrip(FkdDb* db, const char* path)
     fkd_db_free(fresh);
     fkd_buf_free(&all);
     fkd_diag_free(&d);
-    /* 4. both layouts of the text: a shorter message (in order), then 30 messages made 200 glyphs long (needs sharing); each build is
-     * read back and every message must be what was set */
+    /* 4. the three layouts of the text: a shorter message (in place), a longer one beside a shorter one (repacked in order), then
+     * 30 messages made 200 glyphs long (needs sharing); each build is read back and every message must be what was set */
     {
         int pass, fail = 0;
 
-        for (pass = 0; pass < 2 && !fail; pass++) {
+        for (pass = 0; pass < 3 && !fail; pass++) {
             FkdDb* e = open_db(path, 1);
             FkdDb* back;
             FkdBudget bud;
@@ -359,6 +360,14 @@ static int cmd_roundtrip(FkdDb* db, const char* path)
             }
             if (pass == 0) {
                 fkd_text_set(e, 0xB7, "Test", 0, why, sizeof(why));
+                fkd_text_set(e, 0xB8, "A longer name, still in place", 0, why, sizeof(why));
+                fkd_text_set(e, 0xB9, "Short", 0, why, sizeof(why));
+                fkd_text_set(e, 0xBA, "Shorter", 0, why, sizeof(why));
+            } else if (pass == 1) {
+                fkd_text_set(e, 0xB7, "Test", 0, why, sizeof(why));
+                fkd_text_set(e, 0x805, "x", 0, why, sizeof(why));
+                fkd_text_set(e, 0x806, "x", 0, why, sizeof(why));
+                fkd_text_set(e, 0xB8, "A name that is longer than every gap the other edits leave, 70 glyphs.", 0, why, sizeof(why));
             } else {
                 char longtext[220];
 
@@ -387,11 +396,19 @@ static int cmd_roundtrip(FkdDb* db, const char* path)
                     }
                 }
                 if (!fail) {
-                    printf("text layout %s: %d messages read back exactly (%u of %u bytes used%s)\n", pass == 0 ? "in order" : "shared", FKD_TEXT_MESSAGES,
-                           (bud.fits == 1 ? bud.used : bud.shared) * 2, bud.capacity * 2, bud.fits == 2 ? ", repeated text shared" : "");
+                    size_t on2 = 0;
+                    const uint8_t* o2 = fkd_db_orig(e, &on2);
+                    size_t diff = 0, q;
+
+                    for (q = 0; q < n; q++) {
+                        diff += built[q] != o2[q];
+                    }
+                    printf("text layout %s: %d messages read back exactly (%u of %u bytes used%s; %zu bytes of main.dol differ)\n",
+                           pass == 0 ? "in place" : (pass == 1 ? "in order" : "shared"), FKD_TEXT_MESSAGES, (bud.fits == 1 ? bud.used : bud.shared) * 2,
+                           bud.capacity * 2, bud.fits == 2 ? ", repeated text shared" : "", diff);
                 }
-                if (bud.fits != pass + 1) {
-                    printf("FAIL: layout %d chose fits = %d\n", pass, bud.fits);
+                if (bud.layout != pass) {
+                    printf("FAIL: pass %d chose layout %d\n", pass, bud.layout);
                     fail = 1;
                 }
             }
