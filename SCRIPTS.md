@@ -4,8 +4,8 @@ The game's missions are small programs. Each of the 56 mission files (`y01..y23`
 exactly 0x4130 bytes) holds a header, eight bases, sixteen starting units and 1,024 command slots of 16 bytes. The commands run dialogues, give
 monsters, move the camera, spawn enemy squads, start battles and test what has happened. `fk_script` turns a mission file into text you can read
 and edit, builds the text back into a file, and checks that the game can run the result. Nothing in it needs the game to run, and the edited file
-goes into a PC mod folder or a disc copy with `fk_isotool`. Everything here comes from the game's own interpreters (`fn_8002066C` for the map,
-`fn_8002E738` for the story hub; `docs/game-engine.md` 3.3).
+goes into a patched disc copy or an `.fkp` patch with `fk_isotool` or the Patch tab. Everything here comes from reading the game's own script
+interpreters (the map scene's and the story hub's).
 
 The engine is plain C (`script/`, no Aurora); `fk_script` is the command line tool, `fks_core` the library the Scripts tab of the toolkit links.
 
@@ -16,14 +16,22 @@ The engine is plain C (`script/`, no Aurora); `fk_script` is the command line to
     ... edit y01.txt ...
     fk_script build y01.txt -o y01.lsc --iso <iso>          assemble and check; the file is only written when there are no errors
     fk_script check y01.lsc                                 check a built file (or a text file) again; --strict also lists unreachable code
-    fk_isotool patch --disc <iso> --file y01.lsc=y01.lsc --no-iso --mod-dir <game folder>/mods/MyMission      a PC port mod
-    fk_isotool patch --disc <iso> --file y01.lsc=y01.lsc --out <new.iso>                                       a patched disc copy (Dolphin)
+    fk_isotool patch --disc <iso> --file y01.lsc=y01.lsc --out <new.iso>                    a patched disc copy (for an emulator or a console)
+    fk_isotool make-patch --disc <iso> --file y01.lsc=y01.lsc --out y01.fkp                a small patch file that carries only what is new
 
 `--iso` is only needed for names and message texts. A script dumped without it has numbers and no comments, and assembles the same.
 `fk_script dump <iso> --script all -o <dir>` writes all 56. `--no-raw` leaves out the original-bytes comments (below), `--no-comments` leaves out
 slot numbers, names and message texts. `fk_script roundtrip <iso>` dumps and rebuilds every script on the disc and compares the bytes (56 of 56
-identical). Game data stays yours: do not commit or share the dumps (they contain the game's message texts); share the built `.lsc` as a mod or an
-`.fkp` patch made with `fk_isotool make-patch`.
+identical). Game data stays yours: do not share the dumps (they contain the game's message texts); share an `.fkp` patch made with
+`fk_isotool make-patch` instead of a patched disc.
+
+## The Scripts tab
+
+`fk_toolkit` has a **Scripts** tab that does all of the above in a window: a list of the 56 scripts (story, map, first win condition), the
+disassembly as an editor (colours, line and slot numbers in the gutter, click a line to edit it, click a label to jump to it), a live check with a
+clickable message list, an insert menu built from the opcode table, a finder for message texts and names, Build, Save text, Save .lsc, Revert, Undo
+and a list of the changes against the disc's version. **Add to patch** puts the built file in the Patch tab's list, which writes a patched image
+or an `.fkp` file. The toolkit's `README.md` ("Scripts tab") describes it.
 
 ## The text format
 
@@ -149,16 +157,15 @@ copies that pattern.
 
    `if_story_cleared` (opcode 63) is true when any of the three stories has been completed on the save (`GameData.story_clear`); its two targets
    are the usual `taken` (yes) and `not_taken` (no). A first playthrough therefore returns at the second line. The two messages are borrowed from
-   mission 5 (Mako joins Yugi); `msg=` takes any id of the game's text bank, and new wording needs a message nothing else uses, given text through a PC
-   mod's `[text]` table (the PC port's `mods.md`). The portrait of a speaker only shows when its model has been loaded with `load_model` (and the
+   mission 5 (Mako joins Yugi); `msg=` takes any id of the game's text bank (the tools read the text bank and do not change it, so a script reuses
+   the game's existing lines). The portrait of a speaker only shows when its model has been loaded with `load_model` (and the
    loader waited for with `wait frames=0`); the hub intro of y01 does that for Shimon and Yugi, the example does it for Mako.
 
 3. `fk_script build y01.txt -o y01.lsc --iso <iso> --strict` reports 0 errors and 0 warnings (the new block uses 13 slots).
-4. Put the file in a mod: `fk_isotool patch --disc <iso> --file y01.lsc=y01.lsc --no-iso --mod-dir <game folder>/mods/Recruit`, start the PC port,
-   NEW GAME, STORY with a save in which one story is cleared, take base 2.
+4. Put the file in a patched disc copy: `fk_isotool patch --disc <iso> --file y01.lsc=y01.lsc --out recruit.iso` (or add it to the Patch tab's
+   list from the Scripts tab), start it, choose NEW GAME and STORY with a save in which one story is cleared, take base 2.
 
-**Tested.** The same edit with the test changed to what can be reached from a fresh game was played on the PC port (a build of this branch,
-`story_input.py` into mission 1's map scene): with the hook on base 1 (the player's own headquarters, true at once) and the story test inverted
+**Tested.** The same edit with the test changed to what can be reached from a fresh game was run in the game (into mission 1's map scene): with the hook on base 1 (the player's own headquarters, true at once) and the story test inverted
 (`taken=return not_taken=next`), the event fires at the first loop pass: the briefing closes, Mako's portrait and "I heard you were fighting, so I
 thought I'd lend you a hand!" appear, Yugi answers "Thanks!", and the window "Blue-Eyes White Dragon (Azrael) has joined your army!" shows. With
 the story test as written above (later playthrough only) and the same hook, a fresh game shows nothing: the map scene opens normally. Not played:
@@ -177,7 +184,7 @@ Errors stop the build (the game would hang, crash or read outside its data); war
 | a fifth nested call (the stack holds four) | error |
 | entry point not a command, or the map entry in the first three slots | error |
 | monster, marshal or skill id outside its table; percent above 100; hour or minute out of range; end time not after the start time; `give` with level 0 or above 99 | warning |
-| `fade_*` with 0 frames (a division by zero; the PC port guards it) | warning |
+| `fade_*` with 0 frames (a division by zero in the game) | warning |
 | `dialogue kind` above 1 (the game reads an uninitialised portrait group) | warning |
 | `return` or `return_all` with no call open | warning |
 | `if_marshal_has` and `if_unit_near` with the quirks of "Conditions that misbehave" below | warning |
@@ -199,7 +206,7 @@ Most conditions are `if the test holds call taken, else call not_taken` (0 = car
 ## Notes on what is certain
 
 Every opcode and argument below comes from the two interpreters; the argument names are mine. **Certain** (read from the code, several also
-seen working in the PC port): `event`, `fade_*`, `set_flag`, `goto`, `return`, `return_all`, `wait`, `dialogue` (window slot, portrait group and
+seen working in the game): `event`, `fade_*`, `set_flag`, `goto`, `return`, `return_all`, `wait`, `dialogue` (window slot, portrait group and
 face), `give`/`remove` (all three modes), `load_model`, `map_windows`, `enemy_squad`, `end_mission`, `sound`, `popup`, `camera_*`, and all
 conditions (their tests and their targets). **Read but not understood in full**: `dialogue slot` (0 is the lower window, 1 and 2 the upper ones, seen
 on screen for 0 and 2), `enemy_ai kind`/`state`/`target` (kinds 0 and 1 in the originals; the game's unit AI state), `unit_place` (modes and the
@@ -744,4 +751,3 @@ copy the HP of the three monsters of one unit to another (capped at their maximu
 | `from_unit` | 3 |  |
 | `to_side` | 4 | names: player=0, enemy=1, base=2 |
 | `to_unit` | 5 |  |
-

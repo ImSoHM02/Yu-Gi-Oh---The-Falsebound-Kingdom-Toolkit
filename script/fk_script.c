@@ -8,7 +8,7 @@
  *   fk_script roundtrip <iso> [--script y01]
  *   fk_script ops       [--markdown]
  *
- * An edited script goes into a disc copy or a PC-port mod with fk_isotool:
+ * An edited script goes into a patched disc copy (or an .fkp patch) with fk_isotool or the Patch tab of fk_toolkit:
  *   fk_isotool patch --disc <iso> --out <new.iso> --file y01.lsc=<built file>
  * See SCRIPTS.md.
  */
@@ -599,7 +599,7 @@ int main(int argc, char** argv)
                 "  fk_script check     <file.lsc|file.txt> [--iso <iso>] [--strict]\n"
                 "  fk_script roundtrip <iso> [--script y01]\n"
                 "  fk_script ops       [--markdown]\n"
-                "Put a built script into a disc copy or a PC mod with: fk_isotool patch --disc <iso> --out <new.iso> --file y01.lsc=<built file>\n");
+                "Put a built script into a patched disc copy with: fk_isotool patch --disc <iso> --out <new.iso> --file y01.lsc=<built file>\n");
         return 2;
     }
     if (strcmp(argv[1], "list") == 0) return cmd_list(argc, argv);

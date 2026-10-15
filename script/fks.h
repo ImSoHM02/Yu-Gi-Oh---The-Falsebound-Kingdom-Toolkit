@@ -85,6 +85,8 @@ FksNames* fks_names_from_dol(const uint8_t* dol, size_t size);
 void fks_names_free(FksNames* n);
 /* Message `id` as ASCII text ("[nnn]" for a glyph that is not ASCII); returns 0 for a bad id. */
 int fks_msg_text(const FksNames* n, int id, char* out, size_t out_size);
+/* Bytes of the DOL at a GameCube address (NULL when the range is not inside a section): the mission tables, for example. */
+const uint8_t* fks_names_dol_at(const FksNames* n, uint32_t addr, size_t len);
 const char* fks_monster_name(const FksNames* n, int id); /* NULL when out of range */
 const char* fks_marshal_name(const FksNames* n, int id);
 const char* fks_skill_name(const FksNames* n, int id);

@@ -455,6 +455,11 @@ void fks_names_free(FksNames* n)
     }
 }
 
+const uint8_t* fks_names_dol_at(const FksNames* n, uint32_t addr, size_t len)
+{
+    return n != NULL ? dol_at(n, addr, len) : NULL;
+}
+
 const char* fks_monster_name(const FksNames* n, int id)
 {
     return n != NULL && id >= 0 && id < FKS_MONSTER_TABLE ? n->monster[id] : NULL;

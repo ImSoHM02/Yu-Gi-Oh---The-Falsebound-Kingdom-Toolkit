@@ -43,7 +43,7 @@ restart: running jobs are cancelled first, the tabs free what they hold, and the
 * **Menu bar.** File (Open ISO... `Ctrl+O`, Recent, Close ISO, Exit), View (the log window, the panel width, the current tab's view
   options), Tools (switch tabs, the current tab's tools, open the settings folder), Help (About, where the documentation is).
 * **Toolbar row.** Open ISO / Close ISO, then the current tab's common actions.
-* **Tabs.** Model Viewer, Import, Patch (and every tab that registers itself, see "Writing a tab").
+* **Tabs.** Model Viewer, Import, Patch, Scripts (and every tab that registers itself, see "Writing a tab").
 * **Status bar.** Every running job with its progress bar and a Cancel button, and the last log line (click it for the log window).
   Nothing blocks the window: loading, exports, imports, image writes and checks run on worker threads. While a job that uses the
   game's HSD library runs (an export or an import), the 3D view pauses and says so.
@@ -131,6 +131,35 @@ The disc patcher (`fk_iso.h`; `fk_isotool` does the same from the command line, 
 * **Report**: the lines of the last job, green when it worked, red with the reason when it did not. Every job has progress and Cancel in
   the status bar.
 
+## Scripts tab
+
+The mission script editor (`SCRIPTS.md` is the reference for the text format, every opcode and the worked example; `fk_script` is its
+command-line twin). The 56 mission scripts (`y01..y23`, `s01..s22`, `j01..j11`) are the programs that run the game's missions: dialogues,
+gifts of monsters, enemy squads, battles and the tests that tell when something happens. The tab needs a plain image (the Patch tab's rule).
+
+* **Script list** (left): file, story, map number and the first win condition of each script, with a filter and a story switch. A script
+  you have edited carries a `*`. Edits are kept while you look at other scripts and are dropped when the disc is closed (save the text first).
+* **Editor** (right): the disassembly, one line per 16-byte command slot, with colours (directives, labels, commands, conditions, numbers,
+  names, comments) and a gutter with the line number, the slot number the line will have in the file and a bar for problems (red errors,
+  yellow warnings) and for lines that differ from the disc's version (green). Click a line to edit it: Enter keeps the edit, Up and Down
+  keep it and move to the next or previous line, Esc cancels, Ctrl+Enter keeps it and opens a new line below. A right click on a line
+  offers Insert line below, Duplicate, Delete and Insert command. Every label in a jump or call is a link: click it to jump there, **Back**
+  returns. Names in comments and message texts come from the disc's text bank.
+* **Check** (below the editor): the text is assembled and checked after every change; the list shows errors, warnings and notes, and a click
+  on a message selects its line. **Build** runs the check with unreachable code included. A script with errors cannot be saved as `.lsc` or
+  added to the patch.
+* **Insert command...** lists every opcode by group with its meaning and a template of its arguments; **Find...** looks up message texts,
+  monsters, marshals and skill cards by text or id (a double click writes a message id into the `msg=` of the selected line); monsters,
+  marshals and skill cards can also be typed as their name in quotes.
+* **Save text... / Open text...** write and read the text of the current script; **Save .lsc...** writes the built 16,688-byte file;
+  **Revert** returns to the disc's version (**Undo** brings your edits back); **Changes...** lists the lines that differ from the disc's
+  version.
+* **Add to patch** builds the script and puts it in the Patch tab's pending list as the replacement of the disc's file (`y01.lsc`...). The
+  Patch tab then writes a patched image or an `.fkp` patch file, as for any other replacement.
+
+Settings: the last script and the last folder of the dialogs are remembered. The tab edits the scripts only; the text bank is the game's
+and is not changed.
+
 ## Command line
 
 `fk_toolkit [--disc <iso>] [options]`; with no options the GUI starts on the start screen. The options of the former `fk_modelview`:
@@ -175,7 +204,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
 * **Dialog answers**: `TK_TEST_PICK_<ID>=<path>` answers the dialog `<id>` (upper case) from another thread, as the dialog would;
   several answers for repeated dialogs are separated by `|` (the last one repeats); `cancel` answers like a cancelled dialog. During a test
   run a dialog without an answer is cancelled and logged, never opened. `MV_TEST_PICK` still answers the export folder dialog.
-  Dialog ids: `open_iso`, `export_dir`, `import_gltf`, `import_save_dat`, `patch_repl_file`, `patch_extract`, `patch_out_iso`,
+  Dialog ids: `scripts_save_txt`, `scripts_save_lsc`, `scripts_open_txt`, `open_iso`, `export_dir`, `import_gltf`, `import_save_dat`, `patch_repl_file`, `patch_extract`, `patch_out_iso`,
   `patch_mod_dir`, `patch_fkp_save`, `patch_fkp_open`, `patch_verify_iso`.
 * **Actions** (`verb:arg`):
   * app: `open` (the Open ISO dialog) or `open:<path>`, `recent:<n>`, `close`, `tab:<id>`, `wait:<frames>`, `shot:<png>` (the
@@ -188,7 +217,13 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `preview:original|imported`, `expectpreview:original|imported`, `save`, `addpatch`, `showviewer`, `unoverride`;
   * Patch (`patch.`): `addfile:<disc path>`, `addrecord:<disc path>:<index>`, `extract:<disc path>[:<index>]`, `remove:<i>`, `up:<i>`,
     `down:<i>`, `clear`, `expectpending:<n>`, `name:<mod name>`, `writeiso`, `writemod`, `writefkp`, `applyfkp`, `applyfkpiso`,
-    `applyfkpmod`, `verify[:<image>]`, `verifylast`, `expectok:1|0`.
+    `applyfkpmod`, `verify[:<image>]`, `verifylast`, `expectok:1|0`;
+  * Scripts (`scripts.`): `select:<file>` (`y01`), `loadtext[:<path>]`, `savetxt`, `savelsc`, `addpatch`, `build`, `revert`, `undo`, `redo`,
+    `edit:<line>:<text>`, `editsel:<text>`, `insert:<after line>:<text>`, `delete:<line>`, `find:<text>`, `goto:<label>`, `insertcmd:<command>`,
+    `beginedit:<line>`, `openfinder[:<text>]`, `opendiff`, `closepopups`, and the checks `expectok:1|0`, `expecterrors:<n>`,
+    `expectwarnings:<n>`, `expectdiag:<text>`, `expecttext:<text>`, `expectnotext:<text>`, `expectlines:<n>`, `expectmodified:1|0`,
+    `expectchanges:<n>`, `expectsel:<line>`, `expectslot:<line>:<slot>`, `expectidentical` (the built file is the disc's file byte for byte),
+    `expectaddrefused`, `finder:<id>:<text>` (a message of the text bank contains the text).
 
 Example (open an image through the dialog hook, import onto monster 129, add it to the pending list, write a mod folder):
 
@@ -249,6 +284,8 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `tk_tab_viewer.cpp`, `tk_viewer.h` | Model Viewer tab |
 | `tk_tab_import.cpp` | Import tab |
 | `tk_tab_patch.cpp` | Patch tab |
+| `script/scripts_tab.cpp`, `script/tk_tab.cmake` | Scripts tab (links `fks_core`) |
+| `script/fks_*.c/.h` | the script engine: opcode table, disassembler, assembler, validator, disc and text-bank reader (`fks_core`); `script/fk_script.c` is the command-line tool; `SCRIPTS.md` |
 | `tk_modelpane.cpp/.h` | a model in the view (camera, light, animation, view options), shared by the viewer and the import preview |
 | `tk_options.h` | the command-line options |
 | `isotool/fk_iso.c/.h` | the disc patcher library; `isotool/fk_isotool.c` its command-line front end |
@@ -281,6 +318,22 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### The Scripts tab (2026-10-15)
+
+Driven by the test hooks only (no clicks, no native dialog opened), window on the second monitor, a scratch user folder:
+
+* All 56 scripts of the disc selected one after the other: each rebuilds from its editor text to the disc's file byte for byte
+  (`scripts.expectidentical`), unedited.
+* The recruitment example of `SCRIPTS.md` loaded as text into `y01`, built (0 errors, 0 warnings), saved through the dialog hook as
+  `.lsc` (byte for byte the file `fk_script build` makes from the same text) and added to the Patch tab's list, from which an `.fkp` was
+  written.
+* Edits through the hooks: a command inserted from the opcode table, a bad message id (error shown with its line, Add to patch refused),
+  an unknown label, a script flag out of range, Undo and Redo, Revert (no differences from the disc afterwards), Save text and Open text
+  round trip, the message finder.
+* The layout was looked at in `shot:` captures of the toolkit's own window (list, editor with colours, gutter and error bars, the editing
+  line, the finder and the changes list). The real mouse and keyboard in the editor (click to edit, Up and Down, the right-click menu) and the
+  native file dialogs were not exercised.
 
 ### The GUI (2026-10-15)
 
@@ -372,5 +425,5 @@ models `0xB8-0xBA` have one long animation each. Nothing in the game starts them
 * Wireframe and normals views; per-scene lighting presets taken from the game's tables; a mask editor for the 256-bit PObj visibility mask
   the game uses to hide parts.
 * Name the animation sets once their uses are catalogued (the cue tables `docs/game-engine.md` 6.4 give the `anim` id of each cue).
-* Model importer stage 2 (`IMPORT.md`), new tabs (the Scripts tab is being built: mission-script disassembler and assembler), drag and drop
+* Model importer stage 2 (`IMPORT.md`), more tabs (the 51 event scripts, a block graph for the Scripts tab), drag and drop
   of files onto the window, a texture atlas view, HD texture packs by texture hash (`port/docs/tool-ideas.md`).

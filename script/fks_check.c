@@ -122,7 +122,7 @@ static void check_value(Chk* c, int slot, const FksOp* op, const FksField* f, in
         break;
     case SEM_FRAMES:
         if (v == 0 && (op->op == 13 || op->op == 14)) {
-            slot_msg(c, 1, slot, "%s: 0 frames divides by zero in the game (the PC port guards it)", f->name);
+            slot_msg(c, 1, slot, "%s: 0 frames divides by zero in the game", f->name);
         }
         break;
     default:
