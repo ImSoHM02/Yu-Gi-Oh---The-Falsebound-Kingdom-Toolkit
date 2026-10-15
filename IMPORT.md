@@ -167,12 +167,15 @@ importer (10 were); models whose glTF has several skins; a real edited mesh with
 * Records of the fixed-stride archives are written in place and zero-filled to their stride (MONSTER.MRG 0x80000). A whole file that
   fits its old size is written in place (FST size updated); a larger one goes to the free area between the file system table and the
   first file (about 870 MB on the retail layout, which packs the files at the end of the disc) and its FST entry is updated. Nothing else
-  moves; FST, boot block, apploader and DOL are untouched.
+  moves; FST, boot block and apploader are untouched.
+* `main.dol` is named `&&systemdata/main.dol` (or `main.dol`): `--file &&systemdata/main.dol=main.dol` replaces it in place; it cannot
+  grow. The Text & Data tab and `fk_data` (`DATA.md`) make such a `main.dol`; nothing else changes it.
 * The output image is refused when it is the disc image itself under any spelling or link (same volume and file id), and when its drive
   has less free space than the image needs; it is written as `<out>.partial` and renamed at the end, so a failed or cancelled write
   leaves nothing (since the toolkit, 2026-10-15). An `.fkp` whose entries do not all rebuild adds nothing.
 * `--mod-dir` is not available yet (it says so and exits with status 2).
-* `verify` compares the file tables and every file's SHA-1, lists changed files and records, and checks placement and overlaps.
+* `verify` compares the file tables and every file's SHA-1 and `main.dol`, lists changed files and records, and checks placement and
+  overlaps. The patched image may carry a `main.dol` that is not the retail one (it says so).
 
 ### Sharing a model (the patched image is never shared)
 

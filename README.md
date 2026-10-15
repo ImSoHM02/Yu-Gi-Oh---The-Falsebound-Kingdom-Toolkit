@@ -1,12 +1,14 @@
 # Falsebound Kingdom Toolkit
 
-An all-in-one tool for Yu-Gi-Oh! The Falsebound Kingdom (GameCube, USA, `GYFEA4`): a model viewer and extractor, a model importer and
-a disc patcher in one window, with more tools to come as tabs. The models are drawn by the game's own model library (HSD) through
+An all-in-one tool for Yu-Gi-Oh! The Falsebound Kingdom (GameCube, USA, `GYFEA4`): a model viewer and extractor, a model importer, a
+disc patcher, a mission script editor and an editor of the game's tables and text in one window, with more tools to come as tabs. The models are drawn by the game's own model library (HSD) through
 Aurora.
 
 * `fk_toolkit.exe`: the GUI (formerly `fk_modelview.exe`; every command-line option of the viewer still works, see below).
 * `fk_isotool.exe`: the Patch tab's command-line twin (`IMPORT.md`, "fk_isotool"). Both use the same patcher library,
   `isotool/fk_iso.c` (`fk_iso.h`).
+* `fk_script.exe`: the Scripts tab's command-line twin (`SCRIPTS.md`).
+* `fk_data.exe`: the Text & Data tab's command-line twin (`DATA.md`).
 
 The toolkit reads your own disc image and never writes to it. Exports, imported archives and patched images contain the game's data:
 keep them private. `.fkp` patch files carry only your own changes and are the way to share a change (`IMPORT.md`, "Sharing a
@@ -44,7 +46,7 @@ restart: running jobs are cancelled first, the tabs free what they hold, and the
 * **Menu bar.** File (Open ISO... `Ctrl+O`, Recent, Close ISO, Exit), View (the log window, the panel width, the current tab's view
   options), Tools (switch tabs, the current tab's tools, open the settings folder), Help (About, where the documentation is).
 * **Toolbar row.** Open ISO / Close ISO, then the current tab's common actions.
-* **Tabs.** Model Viewer, Import, Patch, Scripts (and every tab that registers itself, see "Writing a tab").
+* **Tabs.** Model Viewer, Import, Patch, Scripts, Text & Data (and every tab that registers itself, see "Writing a tab").
 * **Status bar.** Every running job with its progress bar and a Cancel button, and the last log line (click it for the log window).
   Nothing blocks the window: loading, exports, imports, image writes and checks run on worker threads. While a job that uses the
   game's HSD library runs (an export or an import), the 3D view pauses and says so.
@@ -114,8 +116,9 @@ The disc patcher (`fk_iso.h`; `fk_isotool` does the same from the command line, 
   browsable, filterable table of the 179 files with sizes and offsets. Select a file to **Replace file...** or **Save original...**; for
   the archives with fixed-size records (`Model/MONSTER.MRG` 0x80000, `Texture/PICTURE.MRG` and `MINIMAP.MRG` 0x1240, `GENERAL.MRG` and
   `BASE.MRG` 0x1840, `sd_intr/SECTL.MRG` 0x100) pick a record and **Replace record...** / **Save record...**.
-* **Pending replacements**: what the outputs will contain: records from the Import tab and files or records replaced here by hand, with
-  their size and where they came from; move them up or down, remove one, or clear the list. Each addition is checked against the disc
+* **Pending replacements**: what the outputs will contain: records from the Import tab, scripts from the Scripts tab, `main.dol` from
+  the Text & Data tab (named `&&systemdata/main.dol`: it is written in place and never grows) and files or records replaced here by
+  hand, with their size and where they came from; move them up or down, remove one, or clear the list. Each addition is checked against the disc
   (the file exists, the record exists and the data fits it); a later replacement of the same target replaces the earlier one.
 * **Outputs** (a mod name is used for `mod.ini`):
   * **Patched ISO...**: a new image (save dialog). Never the open image (any spelling or link of it is refused), never over the source;
@@ -190,6 +193,40 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
 Settings: the last script and the last folder of the dialogs are remembered. The tab edits the scripts only; the text bank is the game's
 and is not changed.
 
+## Text & Data tab
+
+The editor of the game's tables and text (`DATA.md` is the reference: every table and member, the text notation, the edits file and the
+budget; `fk_data` is the command-line twin). Monsters, skill cards, marshals, the growth and experience tables, the affinity tables and
+all 4,791 messages live in `main.dol`; the tab edits a copy of it, and **Add to patch** puts the result in the Patch tab's list. It
+needs a plain image.
+
+* **View**: one of the tables (Monsters, Skill cards, Marshals, Monster growth, Experience, Marshal growth, Affinity bonus, Affinity
+  thresholds) or **Text**. The view is remembered.
+* **Tables** are grids: the id and the row's name (from the game's text) stay on the left, one column per member with its name, enums
+  with their meaning (`75 (z075)`, `4095 (none)`, a trait kind with the game's own description), the monsters' and cards' texts as
+  columns too. **Filter rows** takes a name or an id; **Edited rows only**; **Columns** turns groups of columns on and off. Hovering a
+  header or a value explains the member, its range and the original value.
+* **Editing**: click a value. Enter keeps it, Up and Down keep it and edit the value above or below, Tab and Shift+Tab the next or
+  previous column, Esc cancels. Numbers are decimal or `0x..`; enum names work too (`none`, `z075`, `yes`). A value outside the member's
+  range is refused with the reason and the field stays open. Edited values are yellow; a right click offers Revert this value, Revert
+  the row, Copy the value and, for a text, Go to the message.
+* **Text**: every message with its id, what it is ("monster 42 name") and its text in the notation (`[100]` is the line break, `[n]` a
+  glyph code, `[[` a bracket; `DATA.md`, "The text"); a filter (text, id or what it is) and **Edited only**. Below the list, the
+  selected message in a multi-line editor (Enter makes a line break; the edit is kept when you leave the box or press Ctrl+Enter),
+  **Full-width glyphs**, **Revert message**, the glyph count, bytes, lines and widest line, and a note when a name or text is longer than
+  the game's windows were made for. Messages 0 to 3 are locked.
+* **Find (Ctrl+F)** searches the view you are in (names and values as shown in the grid, or the messages): Enter or F3 next, Shift+Enter
+  or Shift+F3 previous, Esc closes; "3 of 17", Match case; the match is selected and scrolled to.
+* **Toolbar**: **Add to patch**, **Patch tab**, **Export edits...** (only your changes, as a TOML file to share), **Import edits...** (all
+  or nothing: a file with errors changes nothing, and the errors are listed with their lines), **Changes (N)...** (every change, old and
+  new, a click goes there, Revert per change), **Undo** / **Redo** (also Ctrl+Z / Ctrl+Y outside a text field), **Revert all**. Tools >
+  "Text & Data: dump every table and message..." writes everything (for your own use).
+* **Budget line**: how many of the text region's 358,720 bytes the messages take, and how many are free with repeated text shared
+  (`DATA.md`, "The budget"); yellow when the edits only fit with sharing, red when they do not fit at all (Add to patch is refused
+  then). After a change it says when the Patch tab holds an older version of `main.dol`.
+
+Settings: the view and the folder of the dialogs are remembered. Edits live until the disc is closed (export them to keep them).
+
 ## Command line
 
 `fk_toolkit [--disc <iso>] [options]`; with no options the GUI starts on the start screen. The options of the former `fk_modelview`:
@@ -235,7 +272,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
 * **Dialog answers**: `TK_TEST_PICK_<ID>=<path>` answers the dialog `<id>` (upper case) from another thread, as the dialog would;
   several answers for repeated dialogs are separated by `|` (the last one repeats); `cancel` answers like a cancelled dialog. During a test
   run a dialog without an answer is cancelled and logged, never opened. `MV_TEST_PICK` still answers the export folder dialog.
-  Dialog ids: `scripts_save_txt`, `scripts_save_lsc`, `scripts_open_txt`, `scripts_export_dir`, `open_iso`, `export_dir`, `import_gltf`, `import_save_dat`, `patch_repl_file`, `patch_extract`, `patch_out_iso`,
+  Dialog ids: `data_export`, `data_import`, `data_dump`, `scripts_save_txt`, `scripts_save_lsc`, `scripts_open_txt`, `scripts_export_dir`, `open_iso`, `export_dir`, `import_gltf`, `import_save_dat`, `patch_repl_file`, `patch_extract`, `patch_out_iso`,
   `patch_mod_dir`, `patch_fkp_save`, `patch_fkp_open`, `patch_verify_iso`.
 * **Actions** (`verb:arg`):
   * app: `open` (the Open ISO dialog) or `open:<path>`, `recent:<n>`, `close`, `tab:<id>`, `wait:<frames>`, `shot:<png>` (the
@@ -265,6 +302,16 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `pickallhit:<i>`, and the checks `expectfind:<counter>` (`3 of 17`, `17 matches`, `No matches`), `expecthit:line:<n>|<a>-<b>` (the
     current match), `expecthitat:...` (some match), `expectfindnote:<text>`, `expectfindquery:<text>`, `expectgotonote:<text>`,
     `expectallhits:<n>`, `expectscript:<file>`.
+  * Text & Data (`data.`): `view:<table>|text`, `set:<section>:<key>=<value>` (`set:monster.0:base_atk=3500`, `set:exp:level.2=60`,
+    `set:monster.0:name=...`; as typed into a cell), `edit:<row>:<key>=<value>` (through the cell editor of the current table),
+    `canceledit`, `revert:<section>:<key>`, `text:<id>=<notation>`, `textwide:<id>=<notation>`, `selecttext:<id>`, `edittext:<text>`
+    (the editor of the selected message, `\n` for a line break, then as if the box was left), `edittextwide:<text>`, `reverttext:<id>`,
+    `revertall`, `undo`, `redo`, `addpatch`, `export[:<path>]`, `import[:<path>]`, `dump[:<path>]`, `filter:<text>`, `editedonly:1|0`,
+    `columns:<group>=1|0`, `opendiff`, `closepopups`, `gotochange:<n>`, the find actions `findopen[:<query>]`, `findquery:<text>`,
+    `findcase:1|0`, `findnext`, `findprev`, `findclose`, and the checks `expectvalue:<section>:<key>=<value>`,
+    `expectorig:<section>:<key>=<value>`, `expecttext:<id>=<text>` (line breaks as `[100]`), `expectchanges:<n>`, `expectfits:0|1|2`,
+    `expectrefused:<text>` (the last refusal contains the text), `expectaddrefused`, `expectstale:1|0`, `expectrows:<n>`,
+    `expectediting:1|0`, `expectfind:<counter>`, `expecthit:<row>:<key>|<row>:name|<id>`, `expectsel:...`.
 
 Example (open an image through the dialog hook, import onto monster 129, add it to the pending list, write an `.fkp`):
 
@@ -326,6 +373,8 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `tk_tab_import.cpp` | Import tab |
 | `tk_tab_patch.cpp` | Patch tab |
 | `script/scripts_tab.cpp`, `script/tk_tab.cmake` | Scripts tab (links `fks_core`) |
+| `data/data_tab.cpp`, `data/tk_tab.cmake` | Text & Data tab (links `fkd_core`) |
+| `data/fkd*.c/.h` | the data engine: table descriptors (`fkd_tables.c`), values, text bank, layouts and output (`fkd_core.c`), the edits file (`fkd_toml.c`) (`fkd_core`); `data/fk_data.c` is the command-line tool; `DATA.md` |
 | `script/fks_*.c/.h` | the script engine: opcode table, disassembler, assembler, validator, disc and text-bank reader, byte map, hex listing and byte changes (`fks_bytes.c`) (`fks_core`); `script/fk_script.c` is the command-line tool; `SCRIPTS.md` |
 | `tk_modelpane.cpp/.h` | a model in the view (camera, light, animation, view options), shared by the viewer and the import preview |
 | `tk_options.h` | the command-line options |
@@ -396,6 +445,17 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### The Text & Data tab and fk_data (2026-10-16)
+
+See `DATA.md`, "Tested": `fk_data roundtrip` (every message through the notation, every original value inside its range, a dump of
+everything re-applied to a byte-identical `main.dol`, the three text layouts read back); every value equal to an independent typed copy
+of the tables (11,579 members, 4,787 messages); a patched image with a monster's attack and name, a skill card's value and a dialogue
+line edited passes `fk_isotool verify` and reads back exactly those four changes; the tab's `.fkp` and image equal `fk_data`'s; a
+patched image run in Dolphin shows the edited title and battle words from a bank written with sharing. The tab through its test hooks:
+three flows (values and refusals, names, undo and redo, find, filter, changes, export and import, wide text, the dump, text that does not
+fit, Add to patch, the Patch tab's `.fkp`, image and verify of a `main.dol` replacement), 0 failures; the Scripts tab's flows (Find,
+the Bytes view) still pass and `fk_script roundtrip` gives 56/56. Real clicks and keys were left to the user.
 
 ### Every joint through every animation (2026-10-15)
 

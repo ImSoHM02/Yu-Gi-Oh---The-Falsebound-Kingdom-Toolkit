@@ -1180,8 +1180,16 @@ void DataTab::draw_table(Context& ctx, const FkdTable* t)
         ImGui::SameLine();
         ImGui::TextUnformatted("  Columns:");
         for (size_t g = 0; g < v.groups_on.size(); g++) {
-            bool on = v.groups_on[g];
+            bool on = v.groups_on[g], any = false;
 
+            for (int fi = 0; fi < t->nf; fi++) {
+                const FkdField* f = &t->f[fi];
+
+                any = any || (f->group == g && !(f->width == 0 && t->name_text >= 0 && f->text_base == (uint16_t)t->name_text && f->text_mul == 1));
+            }
+            if (!any) {
+                continue; /* a group with only the name column */
+            }
             ImGui::SameLine();
             if (ImGui::Checkbox(t->groups[g], &on)) {
                 v.groups_on[g] = on;

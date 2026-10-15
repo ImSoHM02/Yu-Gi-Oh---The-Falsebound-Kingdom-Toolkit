@@ -138,8 +138,8 @@ static void print_budget(const FkdDb* db)
     fkd_text_budget(db, &b);
     printf("text: %d message(s) edited; %u of %u bytes in message order", b.changed, b.used * 2, b.capacity * 2);
     if (b.fits == 1) {
-        printf(" (%d bytes free); %s\n", (int)(b.capacity - b.used) * 2,
-               b.layout == 0 ? "unedited messages stay where they are" : "the messages are repacked in order");
+        printf(" (%d bytes free, %d with repeated text shared); %s\n", (int)(b.capacity - b.used) * 2, (int)(b.capacity - b.shared) * 2,
+               b.changed == 0 ? "nothing to write" : (b.layout == 0 ? "unedited messages stay where they are" : "the messages are repacked in order"));
     } else if (b.fits == 2) {
         printf(": too long in order; with repeated text shared %u bytes, fits (%u free)\n", b.shared * 2, (b.capacity - b.shared) * 2);
     } else {
