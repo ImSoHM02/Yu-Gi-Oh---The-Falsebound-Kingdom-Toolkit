@@ -28,3 +28,13 @@ endif ()
 # fk_isotool: the disc patcher (IMPORT.md), plain C, no Aurora.
 add_executable(fk_isotool isotool/fk_isotool.c)
 set_target_properties(fk_isotool PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+# ---- fk_script: mission script disassembler / assembler / validator (script/, SCRIPTS.md). Plain C, no Aurora. ----
+# fks_core is the engine (the toolkit's Scripts tab links it); fk_script is the command line tool on top of it.
+add_library(fks_core STATIC
+  script/fks_util.c script/fks_ops.c script/fks_disc.c script/fks_dis.c script/fks_asm.c script/fks_check.c)
+target_include_directories(fks_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/script")
+add_executable(fk_script script/fk_script.c)
+target_link_libraries(fk_script PRIVATE fks_core)
+set_target_properties(fk_script PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+# ---- end fk_script ----
