@@ -1965,6 +1965,19 @@ bool ScriptsTab::ed_complete(const std::vector<Line>& lines, Pos caret, bool exp
                         target = sem == SEM_TARGET;
                     }
                 }
+                /* give / remove: what `id` names follows the line's mode / kind */
+                if (key == "id" && (head == "give" || head == "remove")) {
+                    std::string b = lower(body);
+                    const char* k = head == "give" ? "mode=" : "kind=";
+                    size_t at = b.find(k);
+                    std::string v = at == std::string::npos ? std::string() : b.substr(at + 5, b.find(' ', at) == std::string::npos ? std::string::npos : b.find(' ', at) - at - 5);
+
+                    if (head == "give") {
+                        sem = v == "monster" || v == "0" ? SEM_MONSTER : v == "skill" || v == "1" ? SEM_SKILL : sem;
+                    } else {
+                        sem = v == "marshal" || v == "0" ? SEM_MARSHAL : !v.empty() ? SEM_MONSTER : sem;
+                    }
+                }
             } else {
                 std::string h = lower(head);
 

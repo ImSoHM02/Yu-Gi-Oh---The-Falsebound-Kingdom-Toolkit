@@ -56,8 +56,8 @@ struct EdState {
     float want_x = -1;  /* the column Up/Down keep (pixels), -1 = the caret's own */
 };
 
-/* How an edit groups in the undo history: a run of typed characters (or of deletions) is one step. */
-enum class EditKind { Type, Delete, Other };
+/* How an edit groups in the undo history: a run of typed characters (or of Backspaces, or of Deletes) is one step. */
+enum class EditKind { Type, Delete, DeleteForward, Other };
 
 /* A completion item: `label` is shown, `insert` replaces the typed prefix, `detail` is shown greyed beside it. */
 struct CompItem {

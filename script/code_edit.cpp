@@ -552,7 +552,7 @@ void CodeEdit::del(bool word)
     Pos t = word ? word_right(c) : c.col < len ? Pos{ c.line, next_col(c.line, c.col) } : c.line + 1 < nlines() ? Pos{ c.line + 1, 0 } : c;
 
     if (t != c) {
-        replace_range(c, t, std::string(), EditKind::Delete);
+        replace_range(c, t, std::string(), EditKind::DeleteForward);
     }
 }
 
@@ -651,7 +651,7 @@ void CodeEdit::indent(bool outdent)
         }
         touched(i);
         for (Pos* p : { &st->caret, &st->anchor }) {
-            if (p->line == i) {
+            if (p->line == i && !(delta > 0 && p->col == 0)) { /* a selection from a line's start keeps the whole line */
                 p->col = std::max(0, p->col + delta);
             }
         }
