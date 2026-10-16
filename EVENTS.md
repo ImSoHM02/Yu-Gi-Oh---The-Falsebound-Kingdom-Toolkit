@@ -14,6 +14,8 @@ text, check the text the way the game reads it, and build it back into `main.dol
     fk_event check     <iso|main.dol|events.txt> [--iso <iso>]
     fk_event roundtrip <iso|main.dol>                    dump, build, compare (with and without comments)
     fk_event block     <iso|main.dol> -o block.bin
+    fk_event build     events.txt -o main.dol --iso <iso> --extend    the same with "More cut-scene numbers" allowed (a code patch)
+    fk_event patch     <iso|main.dol>                    the code patch: state, room and its 15 instructions
     fk_event ops       [--markdown]                      the command table (the reference below is its output)
     fk_event fuzz      <iso|main.dol> [count] [seed]     damaged copies of the block: each must round-trip and go through the check
 
@@ -28,7 +30,7 @@ has errors is never built. The image is only read.
 | `0x8017AFE8` | the commands, a block of **24,784 bytes** (0x60D0). Offsets in the table and in `jump`, `call` and `mark` count from here |
 | `0x801810B8` | the id table: 51 big-endian 32-bit ids, one per script 0..50 (script -1 has none) |
 
-The id table follows the commands at once, so the block cannot grow. The retail scripts take 24,780 bytes (5,909 commands); the last 4
+The id table follows the commands at once, so the block cannot grow in place ("More cut-scene numbers" below moves it). The retail scripts take 24,780 bytes (5,909 commands); the last 4
 bytes are zero padding. The scripts lie one after the other in number order, and three of them (35-37, the endings) share one
 subroutine at offset 0x5947 that sets up the credits windows.
 
@@ -73,10 +75,11 @@ target is a label, and the offset table is rebuilt from the `.script` lines.
 numbers (`mode=button`, `win=all`, `face=none`, `msg=none`, `kind=general`). Targets are labels or raw offsets. Arguments that may be left
 out: `wait arg` (0), `talk face` (`none`), `effect b` and `c` (0), `picture index` (0), `anim dir` (1).
 
-**Directives.** `.script N group=G number=M` starts script N (-1..50; `id=` gives the whole id instead; script -1 has none) and sets its
+**Directives.** `.script N group=G number=M` starts script N (-1..50, up to 254 with `.extend`; `id=` gives the whole id instead; script -1 has none) and sets its
 id. Every script -1..50 must appear exactly once; the order of the `.script` lines is the order of the bytes. `.script N at=0xOFF` points a
 script at an offset instead of the next command (the dump writes it only for a damaged block). `.bytes 12 34 ..` puts raw bytes (the dump
-writes them for bytes that are not a command the game reaches).
+writes them for bytes that are not a command the game reaches). `.extend` allows the code patch "More cut-scene numbers" (the dump
+of a patched image writes it).
 
 ## How a script runs
 
@@ -125,24 +128,103 @@ The block is full: 24,780 of 24,784 bytes, and the id table right after it. What
 * **Grow by shortening others.** The offsets are worked out again on every build, so bytes freed in one script are room in any other.
 * **New cut-scenes.** All 52 scripts are in use (51 by id or number, one by number only), so a new scene takes the place of an existing
   one: rewrite a script and, if a mission should start it under its own id, give its `.script` line a new `group`/`number`. There is no
-  free script number: more scripts need a change to the game's code (below).
+  free script number: more scripts need a change to the game's code (the next point).
 
-**What would take a code change** (not done by the toolkit): the commands are addressed by 16-bit offsets from 0x8017AFE8, so a block of
-up to 64 KB could live elsewhere, and more than 51 ids need a longer id table. The game reads the three tables in two functions only:
+* **More room and new numbers with a code patch.** "More cut-scene numbers" (below) moves the whole block to a bigger place and
+  lets it have new scripts: 44,944 bytes for the cut-scenes instead of 24,784, and up to 255 scripts.
 
-| Address | Instruction | What it does |
-|---|---|---|
-| 0x800D34F8 / 0x800D3508 | `lis r4,0x8018` / `addi r4,r4,-0x5080` | the offset table (script start) |
-| 0x800D3510 / 0x800D3518 | `lis r3,0x8018` / `addi r0,r3,-0x5018` | the commands (script start) |
-| 0x800D2110 / 0x800D211C, 0x800D2138 / 0x800D2148, 0x800D2074 / 0x800D2084 | `lis` / `addi ...,-0x5018` | the commands (`call`, `jump`, `mark`) |
-| 0x800D34D0 | `cmpwi r29,51` | script number limit (start by number) |
-| 0x800D3794 / 0x800D37A4 | `lis r4,0x8018` / `addi r4,r4,0x10B8` | the id table (start by id) |
-| 0x800D37A0 | `li r0,17` | the id search runs 17 times, 3 ids each (51) |
-| 0x800D37E4 | `cmpwi r5,51` | "not found" when the search reached 51 |
+## More cut-scene numbers (a code patch)
 
-A longer id table placed at the end of the command block (inside the same 64 KB, so every `lis` stays 0x8018) would need only the two
-`cmpwi`, the `li` (count / 3) and the two `addi` of the tables changed; the 3D pass still reads the god ids from the old table at
-0x801810B8, which must keep the first 51 ids. Nothing of this has been tried on a console.
+An option, **off by default**, in the Cut-scenes tab (Room... or New cut-scene...: "Allow new cut-scene numbers (patches main.dol
+code)") and in `fk_event` (`build --extend`, or a `.extend` line in the text). It **changes the game's code**: 15 instructions of the
+cut-scene player. It is written only while the block needs it (more than 51 scripts, or more than 24,784 bytes of commands); a block
+that fits the game's own tables again goes back to them with the game's own instructions (see "Undo").
+
+**Why it is needed.** The three tables are back to back and full, and the id table cannot grow where it is: the bytes after it are the
+player's other data. Two things had to be found: room for more commands, and a longer id table. Removing every `mark` and the old offset
+table's 104 bytes would give about 250 bytes, which does not even hold the larger tables for one new script (the 3D pass needs the old id
+table to stay, so a longer one is a copy of it plus the new ids). The room comes from the text bank instead: it has 4,791 messages in a
+region of 358,720 bytes, and storing identical messages and endings of other messages once (the Text & Data tab's "shared" layout, which
+the game reads like any other) frees 44,944 bytes at the end of that region. The patch puts the cut-scenes there. Nothing new is loaded
+into memory and no area the game or the system could use is taken: the region is the game's own read-only text data.
+
+**The area.** It ends where the text region ends (`0x80148EBC`, the font follows) and starts as low as it needs; the text bank keeps
+everything below it.
+
+| Offset | What |
+|---|---|
+| +0x00 | `FKEV`, version 1, 0, the number of scripts with an id (u16), the command bytes (u32), the size of the area (u32) |
+| +0x10 | the id table: 3 x ceil(n / 3) ids (the game searches 3 ids per round); the last ones are `0xFFFFFFFF`, which no mission can name (and a hit there would be past n, which plays nothing anyway) |
+| then | the offset table: n + 1 entries (entry 0 script -1), padded to 4 bytes |
+| then | the commands (offsets count from here), padded to 4 bytes |
+
+The old id table at `0x801810B8` keeps the first 51 ids (the 3D pass picks the six god scenes' lights from it by script number; past
+script 50 it reads the player's other data, which holds no god id: the build checks that). The old offset table and commands stay as
+they were and are not read.
+
+**The instructions** (all D-form: only the 16-bit immediate changes). The patched words are those of a block of 52 scripts and 24,904
+bytes of commands (area `0x80142C20..0x80148EBC`); `fk_event patch <image>` and the Room window list them for any block.
+
+| Address | Game's word | Game's instruction | Patched (52 scripts) | What it does |
+|---|---|---|---|---|
+| 0x800D2074 | 3CC08018 | `lis r6,0x8018` | 3CC08014 `lis r6,0x8014` | `mark`: command base, high half |
+| 0x800D2084 | 38C6AFE8 | `addi r6,r6,-0x5018` | 38C62D74 `addi r6,r6,0x2D74` | `mark`: command base, low half |
+| 0x800D2110 | 3CA08018 | `lis r5,0x8018` | 3CA08014 `lis r5,0x8014` | `call`: command base, high half |
+| 0x800D211C | 3805AFE8 | `addi r0,r5,-0x5018` | 38052D74 `addi r0,r5,0x2D74` | `call`: command base, low half |
+| 0x800D2138 | 3CA08018 | `lis r5,0x8018` | 3CA08014 `lis r5,0x8014` | `jump`: command base, high half |
+| 0x800D2148 | 3865AFE8 | `addi r3,r5,-0x5018` | 38652D74 `addi r3,r5,0x2D74` | `jump`: command base, low half |
+| 0x800D34D0 | 2C1D0033 | `cmpwi r29,51` | 2C1D0034 `cmpwi r29,52` | start by number: a number at or past the count plays nothing |
+| 0x800D34F8 | 3C808018 | `lis r4,0x8018` | 3C808014 `lis r4,0x8014` | start: offset table, high half |
+| 0x800D3508 | 3884AF80 | `addi r4,r4,-0x5080` | 38842D08 `addi r4,r4,0x2D08` | start: offset table, low half |
+| 0x800D3510 | 3C608018 | `lis r3,0x8018` | 3C608014 `lis r3,0x8014` | start: command base, high half |
+| 0x800D3518 | 3803AFE8 | `addi r0,r3,-0x5018` | 38032D74 `addi r0,r3,0x2D74` | start: command base, low half |
+| 0x800D3794 | 3C808018 | `lis r4,0x8018` | 3C808014 `lis r4,0x8014` | start by id: id table, high half |
+| 0x800D37A0 | 38000011 | `li r0,17` | 38000012 `li r0,18` | start by id: rounds of the search (3 ids each) |
+| 0x800D37A4 | 388410B8 | `addi r4,r4,0x10B8` | 38842C30 `addi r4,r4,0x2C30` | start by id: id table, low half |
+| 0x800D37E4 | 2C050033 | `cmpwi r5,51` | 2C050034 `cmpwi r5,52` | start by id: "not found" at the count |
+
+A larger block moves the area down (the high halves become `0x8014` or `0x8015` depending on the low half's sign), and the counts follow
+it. The running script's number is one byte (255 stands for script -1), so 255 scripts is the most.
+
+**The text bank.** While the patch is in use, the text bank is stored with identical messages once (every message reads exactly as before)
+and stays below the area. The Text & Data tab knows it: its budget gets the room up to the area (from an opened image with the patch, or
+from the Cut-scenes tab's `main.dol` in the patch list), and both tabs build one `main.dol` with both: the text repacked the same way
+whichever tab was added first, so the order of the two "Add to patch" makes no difference.
+
+**Detection.** Opening an image whose `main.dol` has the patch turns the option on and reads the tables from the area (the tab's status
+line says "extended: N scripts"; `fk_event list` and `patch` say it too). A `main.dol` whose cut-scene instructions are neither the game's
+nor this patch's (another tool's change, a damaged patch, an area that does not match its instructions) is refused with the reason;
+nothing is written into it.
+
+**Undo.** Remove the new scripts (Room... > "Undo the patch (remove the new cut-scenes)" removes every script from 51 on and turns the
+option off; with `fk_event`, delete them and the `.extend` line, or build with `--no-extend`). When the block fits the game's own tables
+again, the build writes the game's 15 instructions back, the tables to their old places, and gives the text bank its whole region back in
+message order. From an image patched by the toolkit with unedited text this gives the retail `main.dol` byte for byte.
+
+**New cut-scenes.** New cut-scene... (or a `.script 51 group=G number=M` line in the text) adds the next script with an id. A mission
+script plays it with `event group=G number=M` (the Scripts tab completes the ids of every cut-scene, the new ones too, and "Open this
+cut-scene" goes to them). The tab gives a short template: fade, one portrait, one line, fade, back to the map, `end`. The check warns about
+a new script without an id or with a group past 65535 (no mission can name it), and about 7770/0 (the story hub's mode 7 asks for it).
+
+### Worked example: a new cut-scene in mission 1
+
+1. Cut-scenes tab, New cut-scene...: tick "Allow new cut-scene numbers", group 9100, number 0, Make it. Script 51 appears with the
+   template.
+2. Write the scene: load the lab picture (`load kind=event slot=0x00 id=0x0017`, then `picture slot=0 kind=event sub=0x00 index=0`) and
+   portraits 0 and 1 (`load kind=general slot=0x00 id=0x0000`, `... slot=0x01 id=0x0001`), and three lines: Joey (window 2, face 1) says
+   message 0x09D5, Yugi (window 0, face 0) 0x0DAF, Joey 0x09D0. End it like the game's mission scenes (`unload kind=event`, `load
+   kind=map slot=0xFF id=0xFFFF`, the curtains, `end`).
+3. Add to patch. The log says the code patch is used (52 scripts).
+4. Scripts tab, `y01.lsc`: below `event group=1000 number=0` insert `event group=9100 number=0` (the completion lists 9100/0). Add to
+   patch, then the Patch tab writes the image or an `.fkp`.
+5. In the game, story 1's opening plays as before, then the new scene: the lab, Joey "It sounds a lot like what Kaiba's company does.",
+   Yugi "Yugi! Wake up! Snap out of it!", Joey "It's pretty far from the city. There's nothing else here.", and then mission 1's map talk.
+
+With the command line: `fk_event dump`, add the `.script 51 ...` block (and `.extend`), `fk_event build ... --extend -o main.dol`,
+`fk_script build` for the edited `y01`, `fk_isotool patch --file "&&systemdata/main.dol=main.dol" --file y01.lsc=y01.lsc`.
+
+**Block files.** The tab's Save block file and `fk_event block` write a patched block as its area, byte for byte (the `FKEV` format above);
+a block of the game's own size stays the offset table followed by the 24,784 command bytes.
 
 ## Worked example: a changed and an added line in story 1's opening
 
@@ -388,4 +470,10 @@ shows it (what an `effect` argument does is up to the effect module; `camera` an
   check refusal above (each taken back with Undo), find and replace in one or all scripts, label jumps and Back, revert, Open text,
   Save text and block file, Add to patch alone and together with a Text & Data edit (one `main.dol` with both), the patched image and
   `.fkp`; the Scripts tab's link from an `event` line. The Scripts tab's and Text & Data tab's own flows still pass.
-* Not tested: the edited image on a console or in Dolphin (left to the user), real clicks and keys in the tab.
+* More cut-scene numbers: a new script 51 (id 9100/0) built by the tab and by `fk_event build --extend` gives the same block; mission 1
+  started by its edited `event` line plays story 1's opening, the new scene (three lines with Joey's and Yugi's portraits over the lab
+  picture), a later scene of the game's own (script 38, by its id) and mission 1's map talk. The patched `main.dol` reads back exactly
+  (`fk_event roundtrip`, 0 errors, 2,000 damaged copies round-trip); removing the new script gives the retail `main.dol` byte for byte;
+  the Text & Data tab's edit added before or after the cut-scenes gives the same `main.dol` byte for byte; a `main.dol` with another
+  change to the 15 instructions, counts that disagree or no area header is refused.
+* Not tested: the edited images on a console or in Dolphin (left to the user), real clicks and keys in the tab.

@@ -299,7 +299,16 @@ new block in the Patch tab's list (written in place: `main.dol` never grows). It
   **Changes...** (every edited script with its new and removed lines and the bytes that differ), **Room...** (what is free and the
   button that removes every `mark` command: 153 bytes nothing reads), **Revert** (this script or all), **File** (Save text..., Open
   text..., Save block file...: the offset table and the commands as one file).
-* **Scripts tab link**: right-click a mission script's `event` line > Open this cut-scene.
+* **Scripts tab link**: right-click a mission script's `event` line > Open this cut-scene. The Scripts tab's completion offers every
+  cut-scene id after `event group=` and `number=`, the new ones too.
+* **More cut-scene numbers** (off by default; Room... or **New cut-scene...**): "Allow new cut-scene numbers (patches main.dol code)".
+  It changes 15 instructions of the game's cut-scene player so that the block can have new scripts (numbers 51 to 254, each with an
+  id a mission script plays) and up to 44,944 bytes instead of 24,784; the tables then live at the end of the text bank's region, and the
+  text bank is stored with identical messages once. **New cut-scene...** adds the next number with a group and number and a short
+  template; the Room window lists the 15 instructions (address, the game's word, the patched word) and has **Undo the patch** (removes
+  the new cut-scenes: the game's own code and tables come back). An image that already has the patch opens with the option on and
+  "extended: N scripts" in the toolbar; an image whose cut-scene code another tool changed is refused. `EVENTS.md` "More cut-scene
+  numbers" has the layout, every instruction and a worked example.
 
 Edits live until the disc is closed (save the text to keep them).
 
@@ -441,7 +450,10 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     offset table and the ids rebuild to the disc's bytes), `expectok:1|0`, `expecterrors:<n>`, `expectwarnings:<n>`, `expectdiag:<text>`,
     `expectused:<bytes>`, `expectchanged:<bytes that differ>`, `expecttext:<text>`, `expectnotext:<text>`, `expectline:<n>:<text>`,
     `expectghost:<n>:<text>` (the message shown beside a line), `expectoffset:<n>:<hex>`, `expectcaretline:<n>`, `expecthits:<n>`,
-    `expectmodified:1|0`, `expectaddrefused`. Scripts tab: `openevent` (the caret's `event` line opens its cut-scene).
+    `expectmodified:1|0`, `expectaddrefused`; More cut-scene numbers: `extend:1|0`, `newscript:<group>/<number>`,
+    `expectnewrefused:<group>/<number>`, `removescript` (the selected new one, the last), `undopatch`, `expectscripts:<n>` (scripts with an
+    id), `expectextended:1|0` (the build needs the code patch), `expectdiscpatched:1|0`. Scripts tab: `openevent` (the caret's `event`
+    line opens its cut-scene).
   * Text & Data (`data.`): `view:<table>|text` (`arena_light`, `stage_fog`, `enemy`...), `set:<section>:<key>=<value>`
     (`set:monster.0:base_atk=3500`, `set:exp:level.2=60`, `set:monster.0:name=...`, `set:arena.4:env.2.light.6.color=#FF000080`,
     `set:mission.0.0:enemy.0.monster.1.id=Seiyaryu`; as typed into a cell), `edit:<row>:<key>=<value>` (through the cell editor of the
@@ -517,7 +529,8 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `script/scripts_tab.cpp`, `script/code_edit.h`, `script/code_edit.cpp`, `script/tk_tab.cmake` | Scripts tab and its code editor (links `fks_core`) |
 | `data/data_tab.cpp`, `data/tk_tab.cmake` | Text & Data tab (links `fkd_core`) |
 | `event/events_tab.cpp`, `event/tk_tab.cmake` | Cut-scenes tab (links `fke_core`; uses the Scripts tab's code editor) |
-| `event/fke*.c/.h` | the cut-scene engine: command table (`fke_ops.c`), the block in `main.dol`, disassembler, assembler, checker and summaries (`fke_core.c`) (`fke_core`, on top of `fks_core`); `event/fk_event.c` is the command-line tool; `EVENTS.md` |
+| `event/fke*.c/.h` | the cut-scene engine: command table (`fke_ops.c`), the block in `main.dol`, disassembler, assembler, checker and summaries (`fke_core.c`) (`fke_core`, on top of `fks_core` and `fkd_core`); `event/fk_event.c` is the command-line tool; `EVENTS.md` |
+| `event/fke_patch.c/.h` | the "More cut-scene numbers" code patch: its 15 instructions, the area at the end of the text region, reading and writing them (`fke_patch`, no dependencies; the data engine uses it to keep its text below the area) |
 | `data/fkd*.c/.h` | the data engine: table descriptors (`fkd_tables.c`), values, text bank, layouts and output (`fkd_core.c`), the edits file (`fkd_toml.c`) (`fkd_core`); `data/fk_data.c` is the command-line tool; `DATA.md` |
 | `script/fks_*.c/.h` | the script engine: opcode table, disassembler, assembler, validator, disc and text-bank reader, byte map, hex listing and byte changes (`fks_bytes.c`) (`fks_core`); `script/fk_script.c` is the command-line tool; `SCRIPTS.md` |
 | `tk_modelpane.cpp/.h` | a model in the view (camera, light, animation, view options), shared by the viewer and the import preview |
@@ -589,6 +602,17 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### More cut-scene numbers (2026-10-17)
+
+See `EVENTS.md`, "Tested": a new cut-scene 51 (id 9100/0) built by the tab and by `fk_event build --extend` gives the same block; the
+patched `main.dol` reads back exactly (`fk_event roundtrip`, `check` 0 errors, `fuzz` 2,000 damaged copies of it and of the retail block
+round-trip); with the new script removed the build gives the retail `main.dol` byte for byte; a Text & Data edit added before or after
+the cut-scenes gives the same `main.dol` byte for byte; another tool's change to the 15 instructions is refused. The game, started with
+the image, plays story 1's opening, the new scene, a later scene of its own (by its id, from the moved tables) and mission 1's map talk.
+Two new flows of test hooks (83 actions: the option, a new cut-scene and its refusals, the Room window, the Scripts tab's completion of
+the new id and its link, both orders with the Text & Data tab, the image and `.fkp`), 0 failures; the earlier Cut-scenes and Scripts
+flows, `fk_event roundtrip`, `fk_script roundtrip` (56/56) and `fk_data roundtrip` still pass. On a console or in Dolphin: left to the user.
 
 ### The Cut-scenes tab and fk_event (2026-10-17)
 

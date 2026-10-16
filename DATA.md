@@ -157,6 +157,11 @@ into the same 358,720 bytes in one of three ways, the first that works:
 What does not fit even then is refused (`fk_data` exits with an error, the tab does not add `main.dol` to the patch); the budget line
 says by how many bytes. All three layouts are read back by `fk_data roundtrip`, and the shared one was run in Dolphin (see "Tested").
 
+**Next to the cut-scenes.** The Cut-scenes tab's option "More cut-scene numbers" (`EVENTS.md`) puts the cut-scene tables at the end of
+this region. In such a `main.dol` (an opened image that has it, or the Cut-scenes tab's `main.dol` waiting in the patch list) the text
+keeps below them: the budget's room ends where the cut-scenes start, and while both are in one `main.dol` the text is stored with
+identical messages once. Both tabs build the same `main.dol` whichever of them was added to the patch first.
+
 **What a message is.** Many messages are addressed by a formula of an id; the tab names them ("monster 42 name"):
 
 | Messages | What |
