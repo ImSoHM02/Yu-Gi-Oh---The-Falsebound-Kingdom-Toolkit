@@ -301,6 +301,8 @@ private:
     void load_autocomplete(Context& ctx);
     void set_autocomplete(Context& ctx, bool on);
     bool op_of_line(const std::string& body, std::string& head, size_t& head_end) const;
+    std::string event_link_of_line(int line) const; /* the Cut-scenes tab's link of an `event` line */
+    bool open_event_link(Context& ctx, const std::string& link);
 
     /* test hooks: input events fed to ImGui one step per frame (keys, characters, mouse) */
     struct Inject {
@@ -1431,6 +1433,56 @@ void ScriptsTab::ed_context_menu()
         back_stack.pop_back();
         jump_to_row(r, false);
     }
+    /* an `event` line: its cut-scene in the Cut-scenes tab */
+    std::string link = s != nullptr ? event_link_of_line(s->ed.caret.line) : std::string();
+
+    if (!link.empty() && ctxp != nullptr && ctxp->find_tab("events") != nullptr && ImGui::MenuItem("Open this cut-scene")) {
+        open_event_link(*ctxp, link);
+    }
+}
+
+/* "event:<group>/<number>" for an `event` command line, or "". */
+std::string ScriptsTab::event_link_of_line(int line) const
+{
+    const Script* s = cur >= 0 && cur < (int)scripts.size() ? &scripts[(size_t)cur] : nullptr;
+
+    if (s == nullptr || line < 0 || line >= (int)s->lines.size()) {
+        return std::string();
+    }
+    std::string b = " " + s->lines[(size_t)line].body;
+    size_t c = sted::comment_start(b);
+
+    if (c != std::string::npos) {
+        b = b.substr(0, c);
+    }
+    std::istringstream in(b);
+    std::string w, g, n;
+    bool is_event = false;
+
+    while (in >> w) {
+        if (w == "event") {
+            is_event = true;
+        } else if (w.rfind("group=", 0) == 0) {
+            g = w.substr(6);
+        } else if (w.rfind("number=", 0) == 0) {
+            n = w.substr(7);
+        }
+    }
+    if (!is_event || g.empty() || n.empty()) {
+        return std::string();
+    }
+    return "event:" + std::to_string(std::strtol(g.c_str(), nullptr, 0)) + "/" + std::to_string(std::strtol(n.c_str(), nullptr, 0));
+}
+
+bool ScriptsTab::open_event_link(Context& ctx, const std::string& link)
+{
+    Tab* t = ctx.find_tab("events");
+
+    if (t == nullptr || !t->navigate(ctx, link)) {
+        return false;
+    }
+    ctx.select_tab("events");
+    return true;
 }
 
 void ScriptsTab::ed_undo(bool redo)
@@ -5118,6 +5170,14 @@ bool ScriptsTab::test_action(Context& ctx, const std::string& verb, const std::s
     }
     if (verb == "closepopups") {
         open_finder = open_diff = false;
+        return true;
+    }
+    if (verb == "openevent") { /* the caret's `event` line opens its cut-scene (the context menu's "Open this cut-scene") */
+        std::string link = event_link_of_line(s->ed.caret.line);
+
+        if (link.empty() || !open_event_link(ctx, link)) {
+            ctx.test_fail("scripts.openevent: line " + std::to_string(s->ed.caret.line + 1) + " does not open a cut-scene");
+        }
         return true;
     }
     if (verb == "expectaddrefused") { /* Add to patch must refuse (errors in the script) */

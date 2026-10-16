@@ -29,6 +29,7 @@
 
 extern "C" {
 #include "fkd.h"
+#include "fke.h" /* the Cut-scenes tab's tables: kept when that tab's main.dol is already in the pending list */
 }
 
 namespace tk {
@@ -647,7 +648,21 @@ bool DataTab::add_to_patch(Context& ctx)
     if (changes_n == 0) {
         ctx.log(Level::Warn, "Text & Data: nothing is edited; main.dol is added as it is");
     }
-    bool ok = ctx.add_pending(FK_DOL_PATH, -1, built, n, "Text & Data tab: " + std::to_string(changes_n) + " change(s)");
+    /* a main.dol from the Cut-scenes tab in the list: its cut-scene tables go into this build (this tab never edits them) */
+    std::string source = "Text & Data tab: " + std::to_string(changes_n) + " change(s)";
+    const FkDiscFile* df = ctx.disc().iso != nullptr ? fk_disc_find(ctx.disc().iso, FK_DOL_PATH) : nullptr;
+
+    for (int i = 0; df != nullptr && i < ctx.pending().n; i++) {
+        const FkRepl& r = ctx.pending().r[i];
+        FkeBlock ev;
+        char e[200];
+
+        if (r.record < 0 && std::strcmp(r.path, df->path) == 0 && std::strstr(r.source, "Cut-scenes") != nullptr && r.size == n &&
+            fke_block_from_dol(r.data, r.size, &ev, e, sizeof(e)) && fke_block_to_dol(&ev, built, n, e, sizeof(e))) {
+            source += " + Cut-scenes tab";
+        }
+    }
+    bool ok = ctx.add_pending(FK_DOL_PATH, -1, built, n, source);
 
     std::free(built);
     if (!ok) {

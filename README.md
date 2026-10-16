@@ -1,7 +1,7 @@
 # Falsebound Kingdom Toolkit
 
 An all-in-one tool for Yu-Gi-Oh! The Falsebound Kingdom (GameCube, USA, `GYFEA4`): a model viewer and extractor, a model importer, a
-disc patcher, a mission script editor and an editor of the game's tables and text in one window, with more tools to come as tabs. The models are drawn by the game's own model library (HSD) through
+disc patcher, a mission script editor, a cut-scene editor and an editor of the game's tables and text in one window, with more tools to come as tabs. The models are drawn by the game's own model library (HSD) through
 Aurora.
 
 * `fk_toolkit.exe`: the GUI (formerly `fk_modelview.exe`; every command-line option of the viewer still works, see below).
@@ -9,6 +9,7 @@ Aurora.
   `isotool/fk_iso.c` (`fk_iso.h`).
 * `fk_script.exe`: the Scripts tab's command-line twin (`SCRIPTS.md`).
 * `fk_data.exe`: the Text & Data tab's command-line twin (`DATA.md`).
+* `fk_event.exe`: the Cut-scenes tab's command-line twin (`EVENTS.md`).
 
 The toolkit reads your own disc image and never writes to it. Exports, imported archives and patched images contain the game's data:
 keep them private. `.fkp` patch files carry only your own changes and are the way to share a change (`IMPORT.md`, "Sharing a
@@ -275,6 +276,33 @@ edit in the editor ("Worked example in the editor").
 * **Share `.fkp` patch files**, never patched images or script text (those contain the game). A `.fkp` carries only your changes and needs
   the player's own disc.
 
+## Cut-scenes tab
+
+The editor of the game's cut-scenes: story dialogue scenes, the endings, the god cards' scenes and every scene a mission script plays with
+its `event` command (`EVENTS.md` is the reference: the format, every command, the checks, the room; `fk_event` is the command-line twin).
+The 52 scripts are one block of byte code in `main.dol`; the tab edits all of them at once and **Add to patch** puts `main.dol` with the
+new block in the Patch tab's list (written in place: `main.dol` never grows). It needs a plain image.
+
+* **The list** (left): every script with its number, its id (`group/number`, what a mission's `event` command names), the mission
+  scripts or the part of the game that start it, and its first line of dialogue; `*` marks an edited one. The filter takes a number, an
+  id, a file name or words of the dialogue; hovering shows size, offset and command counts.
+* **The editor**: the code editor of the Scripts tab (same keys, Undo per script, Find and Replace, Autocomplete under the same tick box,
+  label links with Ctrl+click and Back). The gutter shows each command's offset in the block (hex). Every `talk` line shows its message
+  beside it, updated as you type; the status line shows the caret command's bytes and where they are in the block and in `main.dol`.
+* **The check** runs a moment after the typing stops, over the whole block: errors and warnings below the editor with the script and
+  line (a click goes there), squiggles in the text, and the bar of the room ("24780 / 24784 bytes (4 free)"). A block with errors is
+  not built.
+* **Toolbar**: **Build**, **Add to patch** (when the Text & Data tab's `main.dol` is already in the list, the cut-scenes go into that
+  one; the Text & Data tab does the same the other way round), **Undo** / **Redo**, **Insert command** (a template of any of the 21
+  commands below the caret), **Look up...** (the messages, searchable, a double click puts the id into the caret's `talk` line or adds
+  one; the pictures and portraits the script loads; the scene models and event textures with their sizes; monster and marshal names),
+  **Changes...** (every edited script with its new and removed lines and the bytes that differ), **Room...** (what is free and the
+  button that removes every `mark` command: 153 bytes nothing reads), **Revert** (this script or all), **File** (Save text..., Open
+  text..., Save block file...: the offset table and the commands as one file).
+* **Scripts tab link**: right-click a mission script's `event` line > Open this cut-scene.
+
+Edits live until the disc is closed (save the text to keep them).
+
 ## Text & Data tab
 
 The editor of the game's tables and text (`DATA.md` is the reference: every table and member, the text notation, the edits file and the
@@ -361,7 +389,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
 * **Dialog answers**: `TK_TEST_PICK_<ID>=<path>` answers the dialog `<id>` (upper case) from another thread, as the dialog would;
   several answers for repeated dialogs are separated by `|` (the last one repeats); `cancel` answers like a cancelled dialog. During a test
   run a dialog without an answer is cancelled and logged, never opened. `MV_TEST_PICK` still answers the export folder dialog.
-  Dialog ids: `data_export`, `data_import`, `data_dump`, `scripts_save_txt`, `scripts_save_lsc`, `scripts_open_txt`, `scripts_export_dir`, `open_iso`, `export_dir`, `import_gltf`, `import_save_dat`, `patch_repl_file`, `patch_extract`, `patch_out_iso`,
+  Dialog ids: `data_export`, `data_import`, `data_dump`, `scripts_save_txt`, `scripts_save_lsc`, `scripts_open_txt`, `scripts_export_dir`, `events_save_txt`, `events_open_txt`, `events_save_block`, `open_iso`, `export_dir`, `import_gltf`, `import_save_dat`, `patch_repl_file`, `patch_extract`, `patch_out_iso`,
   `patch_mod_dir`, `patch_fkp_save`, `patch_fkp_open`, `patch_verify_iso`.
 * **Actions** (`verb:arg`):
   * app: `open` (the Open ISO dialog) or `open:<path>`, `recent:<n>`, `close`, `tab:<id>`, `wait:<frames>`, `shot:<png>` (the
@@ -404,6 +432,16 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     (offered), `expectcompsel:<item>` (chosen), `expectautocomplete:1|0`, `expectundo:<steps>`, `expectproblems:<line>:<text>` (the
     squiggle's hover text). The mouse position goes in with every button event, because the platform layer sets the real pointer
     position each frame while the window has the focus.
+  * Cut-scenes (`events.`): `select:<number>` (-1..50), `navigate:event:<group>/<number>|script:<n>` (as the Scripts tab's link),
+    `edit:<line>:<text>`, `insert:<after line>:<text>`, `delete:<line>`, `find:<text>` (the caret to the first line with it),
+    `setcaret:<line>:<col>`, `focus`, `key:<chord>` (`ctrl+f`, `enter`), `type:<text>`, `jumplabel:<label>`, `back`, `undo`, `redo`,
+    `revert[:all]`, `removemarks`, `insertcmd:<command>`, `usemessage:<id>` (a double click in the lookup), `findquery:<text>`,
+    `findall:1|0`, `findnext`, `findprev`, `replacequery:<text>`, `replaceone`, `replaceall`, `savetext`, `opentext`, `saveblock`,
+    `build`, `addpatch`, `popup:lookup|changes|room|close`, and the checks `expectselected:<number>`, `expectidentical` (the block, its
+    offset table and the ids rebuild to the disc's bytes), `expectok:1|0`, `expecterrors:<n>`, `expectwarnings:<n>`, `expectdiag:<text>`,
+    `expectused:<bytes>`, `expectchanged:<bytes that differ>`, `expecttext:<text>`, `expectnotext:<text>`, `expectline:<n>:<text>`,
+    `expectghost:<n>:<text>` (the message shown beside a line), `expectoffset:<n>:<hex>`, `expectcaretline:<n>`, `expecthits:<n>`,
+    `expectmodified:1|0`, `expectaddrefused`. Scripts tab: `openevent` (the caret's `event` line opens its cut-scene).
   * Text & Data (`data.`): `view:<table>|text` (`arena_light`, `stage_fog`, `enemy`...), `set:<section>:<key>=<value>`
     (`set:monster.0:base_atk=3500`, `set:exp:level.2=60`, `set:monster.0:name=...`, `set:arena.4:env.2.light.6.color=#FF000080`,
     `set:mission.0.0:enemy.0.monster.1.id=Seiyaryu`; as typed into a cell), `edit:<row>:<key>=<value>` (through the cell editor of the
@@ -478,6 +516,8 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `tk_tab_patch.cpp` | Patch tab |
 | `script/scripts_tab.cpp`, `script/code_edit.h`, `script/code_edit.cpp`, `script/tk_tab.cmake` | Scripts tab and its code editor (links `fks_core`) |
 | `data/data_tab.cpp`, `data/tk_tab.cmake` | Text & Data tab (links `fkd_core`) |
+| `event/events_tab.cpp`, `event/tk_tab.cmake` | Cut-scenes tab (links `fke_core`; uses the Scripts tab's code editor) |
+| `event/fke*.c/.h` | the cut-scene engine: command table (`fke_ops.c`), the block in `main.dol`, disassembler, assembler, checker and summaries (`fke_core.c`) (`fke_core`, on top of `fks_core`); `event/fk_event.c` is the command-line tool; `EVENTS.md` |
 | `data/fkd*.c/.h` | the data engine: table descriptors (`fkd_tables.c`), values, text bank, layouts and output (`fkd_core.c`), the edits file (`fkd_toml.c`) (`fkd_core`); `data/fk_data.c` is the command-line tool; `DATA.md` |
 | `script/fks_*.c/.h` | the script engine: opcode table, disassembler, assembler, validator, disc and text-bank reader, byte map, hex listing and byte changes (`fks_bytes.c`) (`fks_core`); `script/fk_script.c` is the command-line tool; `SCRIPTS.md` |
 | `tk_modelpane.cpp/.h` | a model in the view (camera, light, animation, view options), shared by the viewer and the import preview |
@@ -549,6 +589,15 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### The Cut-scenes tab and fk_event (2026-10-17)
+
+See `EVENTS.md`, "Tested": `fk_event roundtrip` rebuilds the retail block, its offset table and its ids byte for byte (with and without
+comments), `fk_event check` finds 0 errors and 0 warnings, `fk_event fuzz` builds 2,000 damaged blocks back byte for byte; the worked
+example's block from the tab and from `fk_event` are the same, and its patched image passes verify. The tab through three flows of test
+hooks (145 actions: the retail block, the check's refusals, editing, find and replace, files, the Scripts tab's link, Add to patch alone and
+with a Text & Data edit, the image and `.fkp`), 0 failures; the Scripts and Text & Data tabs' flows still pass. Real clicks and keys and
+the image on a console or in Dolphin were left to the user.
 
 ### Text & Data v2: arenas, stages, missions, units (2026-10-16)
 
