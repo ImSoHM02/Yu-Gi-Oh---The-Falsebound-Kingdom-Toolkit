@@ -430,6 +430,65 @@ static int cmd_roundtrip(int argc, char** argv)
     return bad ? 1 : 0;
 }
 
+/* Damaged copies of the block: random bytes, offsets and ids changed. Each one must disassemble, assemble back to the same bytes and
+ * go through the checker (which may refuse it) without a crash. */
+static int cmd_fuzz(int argc, char** argv)
+{
+    Src s;
+    int count = argc > 1 ? atoi(argv[1]) : 1000, i, bad = 0, refused = 0;
+    unsigned seed = argc > 2 ? (unsigned)strtoul(argv[2], NULL, 10) : 1u;
+
+    if (argc < 1 || !open_src(argv[0], &s)) {
+        return 2;
+    }
+    srand(seed);
+    for (i = 0; i < count; i++) {
+        FkeBlock m = s.block, b;
+        FksBuf t = { 0 };
+        FksDiag d = { 0 };
+        int k, n = 1 + rand() % 12;
+        char why[200];
+
+        for (k = 0; k < n; k++) {
+            int what = rand() % 10;
+
+            if (what < 6) {
+                m.cmd[rand() % FKE_BLOCK_SIZE] = (uint8_t)(what < 3 ? rand() % 24 : rand() % 256);
+            } else if (what < 8) {
+                m.entry[rand() % FKE_ENTRIES] = (uint16_t)(rand() % (FKE_BLOCK_SIZE + 64));
+            } else if (what < 9) {
+                m.id[rand() % FKE_SCRIPTS] = (uint32_t)rand() * 7919u;
+            } else {
+                int at = rand() % FKE_BLOCK_SIZE, len = 1 + rand() % 64;
+
+                memset(m.cmd + at, rand() % 256, (size_t)(at + len <= (int)FKE_BLOCK_SIZE ? len : (int)FKE_BLOCK_SIZE - at));
+            }
+        }
+        fke_block_measure(&m);
+        fke_disassemble(&m, s.names, (unsigned)(i & 1), &t);
+        b = s.block;
+        memset(b.cmd, 0xA5, sizeof(b.cmd));
+        if (!fke_assemble(t.p, t.n, s.names, &b, NULL, &d)) {
+            fprintf(stderr, "fuzz %d: the dump does not assemble:\n", i);
+            fks_diag_print(&d, "dump", stderr, 2);
+            bad++;
+        } else if (!same_block(&m, &b, why, sizeof(why))) {
+            fprintf(stderr, "fuzz %d: %s\n", i, why);
+            bad++;
+        }
+        fks_diag_free(&d);
+        d = (FksDiag){ 0 };
+        if (fke_check(&m, s.names, NULL, 0, &d) > 0) {
+            refused++;
+        }
+        fks_diag_free(&d);
+        fks_buf_free(&t);
+    }
+    printf("fuzz: %d damaged blocks, %d round-trip failures, %d refused by the check, %d accepted\n", count, bad, refused, count - refused);
+    close_src(&s);
+    return bad ? 1 : 0;
+}
+
 static int cmd_block(int argc, char** argv)
 {
     Src s;
@@ -517,6 +576,9 @@ int main(int argc, char** argv)
     }
     if (strcmp(argv[1], "block") == 0) {
         return cmd_block(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "fuzz") == 0) {
+        return cmd_fuzz(argc - 2, argv + 2);
     }
     if (strcmp(argv[1], "ops") == 0) {
         return cmd_ops(argc - 2, argv + 2);

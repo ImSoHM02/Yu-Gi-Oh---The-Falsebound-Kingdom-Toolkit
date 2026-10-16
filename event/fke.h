@@ -111,6 +111,7 @@ const FkeField* fke_field_by_name(const FkeOp* op, const char* name);
 /* ---- text ------------------------------------------------------------------------------------------------------------- */
 
 #define FKE_DIS_NO_COMMENTS 1u /* no message texts and notes */
+#define FKE_DIS_NO_MSG 2u      /* no message texts (an editor shows them itself) */
 
 /* The whole block as text (EVENTS.md "The text format"). `names` may be NULL. */
 int fke_disassemble(const FkeBlock* b, const FksNames* names, unsigned flags, FksBuf* out);

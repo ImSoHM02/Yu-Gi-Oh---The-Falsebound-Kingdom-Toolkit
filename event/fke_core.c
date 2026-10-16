@@ -214,6 +214,15 @@ static void msg_short(const FksNames* names, int id, char* out, size_t n, size_t
     for (i = 0; t[i] != '\0' && o + 4 < n; i++) {
         char c = t[i];
 
+        if (strncmp(t + i, "[100]", 5) == 0) { /* glyph 100 breaks the line */
+            if (o + 8 >= n || o >= max_chars) {
+                break;
+            }
+            memcpy(out + o, " / ", 3);
+            o += 3;
+            i += 4;
+            continue;
+        }
         if (c == '\n' || c == '\r') {
             c = ' ';
         }
@@ -352,10 +361,36 @@ const char* fke_started_by(int number)
     }
 }
 
+/* The length of the text line that starts at p: a command (is_cmd = 1) or a run of raw bytes. */
+static uint32_t line_len(const FkeBlock* b, uint32_t p, uint32_t used, const uint8_t* start, const uint8_t* bound, int* is_cmd)
+{
+    const FkeOp* op = fke_op_by_code(b->cmd[p]);
+    int ok = op != NULL && p + 1 + op->len <= used;
+    uint32_t k, e;
+
+    if (ok && !start[p]) {
+        for (k = p + 1; k < p + 1 + op->len; k++) {
+            if (bound[k]) {
+                ok = 0;
+            }
+        }
+    }
+    *is_cmd = ok;
+    if (ok) {
+        return 1u + op->len;
+    }
+    e = p + 1;
+    while (e < used && e - p < 16 && !bound[e]) {
+        e++;
+    }
+    return e - p;
+}
+
 int fke_disassemble(const FkeBlock* b, const FksNames* names, unsigned flags, FksBuf* out)
 {
     static uint8_t start[FKE_BLOCK_SIZE], cover[FKE_BLOCK_SIZE];
     static uint8_t bound[FKE_BLOCK_SIZE + 1], label[FKE_BLOCK_SIZE + 1];
+    uint8_t printed[FKE_ENTRIES];
     uint32_t used = b->used, p = 0, i;
     int comments = !(flags & FKE_DIS_NO_COMMENTS);
 
@@ -382,16 +417,33 @@ int fke_disassemble(const FkeBlock* b, const FksNames* names, unsigned flags, Fk
             }
         }
     }
+    /* labels only where a line starts (a target inside a command the sweep decodes stays a number) */
+    {
+        static uint8_t lstart[FKE_BLOCK_SIZE + 1];
+        uint32_t q = 0;
+        int c;
+
+        memset(lstart, 0, sizeof(lstart));
+        while (q < used) {
+            lstart[q] = 1;
+            q += line_len(b, q, used, start, bound, &c);
+        }
+        for (i = 0; i < FKE_BLOCK_SIZE; i++) {
+            label[i] = (uint8_t)(label[i] && lstart[i]);
+        }
+    }
     fks_buf_printf(out, "; Cut-scene scripts (event scripts) of main.dol: %d scripts in a block of %u bytes; %u used, %u free.\n",
                    FKE_ENTRIES, FKE_BLOCK_SIZE, used, FKE_BLOCK_SIZE - used);
     fks_buf_puts(out, "; One line is one command. `.script N` starts script N (group and number are its id: `event group=G number=M` in a\n"
                       "; mission script plays it). Jump, call and mark targets are labels (L + the offset in hex). EVENTS.md describes it all.\n");
+    memset(printed, 0, sizeof(printed));
     while (p < used) {
         int n, numbered = 0;
 
         /* script starts at p, in number order */
         for (n = -1; n < FKE_SCRIPTS; n++) {
             if (b->entry[n + 1] == p) {
+                printed[n + 1] = 1;
                 fks_buf_putc(out, '\n');
                 if (n < 0) {
                     fks_buf_printf(out, ".script -1");
@@ -411,16 +463,9 @@ int fke_disassemble(const FkeBlock* b, const FksNames* names, unsigned flags, Fk
         }
         {
             const FkeOp* op = fke_op_by_code(b->cmd[p]);
-            int ok = op != NULL && p + 1 + op->len <= used;
-            uint32_t k;
+            int ok;
+            uint32_t k, len = line_len(b, p, used, start, bound, &ok);
 
-            if (ok && !start[p]) {
-                for (k = p + 1; k < p + 1 + op->len; k++) {
-                    if (bound[k]) {
-                        ok = 0;
-                    }
-                }
-            }
             if (ok) {
                 char args[200] = "", cm[420] = "";
                 size_t al = 0;
@@ -443,7 +488,9 @@ int fke_disassemble(const FkeBlock* b, const FksNames* names, unsigned flags, Fk
                     al += (size_t)snprintf(args + al, sizeof(args) - al, "%s%s=%s", f ? " " : "", fd->name, vs);
                 }
                 if (comments) {
-                    cmd_comment(b, b->cmd + p, names, cm, sizeof(cm));
+                    if (!((flags & FKE_DIS_NO_MSG) && op->op == 8)) {
+                        cmd_comment(b, b->cmd + p, names, cm, sizeof(cm));
+                    }
                     if (!start[p]) {
                         size_t l = strlen(cm);
 
@@ -459,11 +506,8 @@ int fke_disassemble(const FkeBlock* b, const FksNames* names, unsigned flags, Fk
                 }
                 p += 1 + op->len;
             } else {
-                uint32_t e = p + 1;
+                uint32_t e = p + len;
 
-                while (e < used && e - p < 16 && !bound[e]) {
-                    e++;
-                }
                 fks_buf_puts(out, "    .bytes        ");
                 for (k = p; k < e; k++) {
                     fks_buf_printf(out, " %02X", b->cmd[k]);
@@ -473,9 +517,9 @@ int fke_disassemble(const FkeBlock* b, const FksNames* names, unsigned flags, Fk
             }
         }
     }
-    /* scripts that start at or after the end of the used bytes */
+    /* scripts that start at or after the end of the used bytes, or inside a command */
     for (i = 0; i < FKE_ENTRIES; i++) {
-        if (b->entry[i] >= used) {
+        if (!printed[i]) {
             int n = (int)i - 1;
 
             fks_buf_putc(out, '\n');
@@ -1041,6 +1085,9 @@ int fke_assemble(const char* text, size_t len, const FksNames* names, FkeBlock* 
     }
     memcpy(out->id, ids, sizeof(ids));
     fke_block_measure(out);
+    if (a.off > (int)FKE_BLOCK_SIZE) {
+        out->used = (uint32_t)a.off; /* what the text needs (the bytes past the room were not written) */
+    }
     free(a.it);
     free(a.lab);
     i = d->errors - errors0;

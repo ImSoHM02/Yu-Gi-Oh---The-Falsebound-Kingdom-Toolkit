@@ -1596,7 +1596,7 @@ bool CodeEdit::body(const EdView& v)
         char gb[24];
 
         if (l.slot >= 0) {
-            std::snprintf(gb, sizeof(gb), "%5d %4d", i + 1, l.slot);
+            std::snprintf(gb, sizeof(gb), slot_hex ? "%5d %04X" : "%5d %4d", i + 1, l.slot);
         } else {
             std::snprintf(gb, sizeof(gb), "%5d", i + 1);
         }

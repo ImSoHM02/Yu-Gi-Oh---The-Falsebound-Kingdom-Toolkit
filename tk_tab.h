@@ -172,6 +172,10 @@ public:
     /* Test hook: run action `verb` with `arg` ("viewer.model", "patch.addrecord:Model/MONSTER.MRG:42"). Return false for an unknown
      * verb (the run fails). Actions that start a dialog or a job return at once; the runner waits until they are finished. */
     virtual bool test_action(Context&, const std::string& verb, const std::string& arg) { return false; }
+
+    /* A link from another tab ("event:<group>/<number>" from the Scripts tab opens that cut-scene). Return false when the tab does
+     * not know the target; the caller selects the tab when it returns true. */
+    virtual bool navigate(Context&, const std::string& target) { return false; }
 };
 
 using TabFactory = std::unique_ptr<Tab> (*)();

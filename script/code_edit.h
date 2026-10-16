@@ -177,6 +177,7 @@ public:
     /* Ownership check for edits from outside (the tab's buttons): true when bound. */
     bool bound() const { return lines != nullptr && st != nullptr; }
     bool auto_close_quotes = true;
+    bool slot_hex = false; /* the gutter shows Line::slot as four hex digits (a byte offset) instead of a decimal slot */
 
 private:
     CodeEditHost* host = nullptr;
