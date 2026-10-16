@@ -248,6 +248,33 @@ text bank is the game's and is not changed.
 | Esc | closes the completion list, then drops the selection |
 | Ctrl+F / Ctrl+H / Ctrl+G | Find / Replace / Go to a line (`:12`) or offset; F3 and Shift+F3 next / previous match |
 
+### Editing tips
+
+Short rules that keep an edited script working in the game. `SCRIPTS.md` explains why ("How a script runs") and walks through a whole
+edit in the editor ("Worked example in the editor").
+
+* **Guard every monster gift** with a test that the player does not own it yet (`if_monster_owned monster=... taken=next
+  not_taken=<your block>`, or `taken=return` at the top of the block). A second `give` of a monster the player owns resets it: level back to
+  the given one, experience 0, out of its formation, and its three equipped skill cards are lost. Gift levels are 1 to 99.
+* **Make a one-time event run once**: set one of the 16 flags at the top of its block and test it first (`if_flag flag=14 value=1
+  taken=return not_taken=next`, then `set_flag flag=14 value=1`), or use the owned test above. Check which flags the script already uses
+  (Find `flag=`).
+* **Put a new block after a line that ends a block** (`return`, `return_all`, `goto` or `end_mission`), so nothing runs into it from above,
+  and end it the same way. Where the block sits does not matter (the labels move with it); where the line that calls it sits decides when
+  the event happens.
+* **Comment lines out with Ctrl+/** instead of deleting them: a commented command takes no slot and Ctrl+/ brings it back.
+* **Never remove the win and lose blocks** (the ones with `end_mission`): without them the mission cannot end.
+* **A block called from the set-up part** (before the `goto` into the main loop) must not start with a `marker` of mode 5 or more: it would
+  run twice. Leave the marker out there (the check warns).
+* **Keep the three commands in front of the map entry together** (the briefing `popup`, `map_windows mode=open`, the `goto`): one way into the
+  map starts three slots before the entry.
+* **Watch the check panel**: fix every error before Build (a script with errors cannot be saved as `.lsc` or added to the patch), and read the
+  warnings. The check follows the script the way the game runs it.
+* **Save text... often.** The text is your work: the `.lsc`, the patch and the patched image are all built from it, and edits are dropped
+  when the image is closed.
+* **Share `.fkp` patch files**, never patched images or script text (those contain the game). A `.fkp` carries only your changes and needs
+  the player's own disc.
+
 ## Text & Data tab
 
 The editor of the game's tables and text (`DATA.md` is the reference: every table and member, the text notation, the edits file and the

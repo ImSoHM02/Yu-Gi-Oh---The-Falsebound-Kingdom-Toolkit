@@ -184,6 +184,60 @@ thought I'd lend you a hand!" appear, Yugi answers "Thanks!", and the window "Bl
 the story test as written above (later playthrough only) and the same hook, a fresh game shows nothing: the map scene opens normally. Not played:
 base 2 actually captured, and a save with a cleared story.
 
+## Worked example in the editor: a gift when the first map opens
+
+The same kind of event as above, done step by step in the toolkit's Scripts tab, and inserted in the **middle** of `y01` instead of at the
+end: when the map of mission 1 opens, before Shimon's first line, Mako greets Yugi and Blue-Eyes White Dragon (Azrael) joins the army, but
+only if the player does not own it yet (so a retry does not give it again, see "Editing tips" in the toolkit's `README.md`). The new lines
+push every later command back by one or eleven slots; every jump, call and entry point that pointed at them is a label and moves with them.
+
+1. **Open** the disc image (**Open ISO...**), go to the **Scripts** tab and pick `y01.lsc` in the list. Leave **Autocomplete** ticked.
+2. **Find the spot.** The call goes into the map's set-up part, right after the screen fades in: **Ctrl+F** `fade_black` (the second match),
+   or **Ctrl+G** `:124` (line 124, slot 78: `fade_black dir=in frames=30`). Press **End**, then **Enter**: a new line with the same indentation.
+3. **Type the call with Autocomplete.** Type `if_monster_o`: the list offers `if_monster_owned`; **Enter** takes it. Type a space and `mo`:
+   the list offers the argument `monster`; **Tab** writes `monster=`. Type `"Blue-Eyes White Dragon (A` (the closing quote appears by
+   itself): the list offers `"Blue-Eyes White Dragon (Azrael)"`, **Enter** takes it. Type ` tak`, **Tab** (`taken=`, and the list now offers the
+   labels and `next`), `ne`, **Enter**; then ` not_taken=MOD_WELCOME`. The line is
+
+       if_monster_owned monster="Blue-Eyes White Dragon (Azrael)" taken=next not_taken=MOD_WELCOME
+
+   The check panel now shows one error (the label `MOD_WELCOME` does not exist yet), with a red squiggle under the line. (Instead of typing,
+   **Insert command...** > Conditions > `if_monster_owned` puts a template there with the first value selected.)
+4. **Add the block** after a line that ends a block: **Ctrl+G** `:161` (the `skip` that ends the main loop, slot 114 now that one line went
+   in above). **End**, **Enter**, **Shift+Tab** (a label starts at the line's start), type `MOD_WELCOME:` and **Enter** (the next line is
+   indented for you). Then type the block, one command per line (Esc closes the list when you do not want an item; a space never accepts
+   one):
+
+       MOD_WELCOME:
+           load_model kind=marshal id=5                                    ; Mako's model and portrait
+           wait frames=0                                                   ; until the loader is done
+           dialogue msg=0x0B20 slot=2 kind=marshal face=5                  ; Mako
+           dialogue msg=0x0B21 slot=0 kind=marshal face=55                 ; Yugi
+           dialogue msg=keep slot=clear kind=marshal face=255              ; close the windows
+           sound id=0x8700
+           sound id=0x8701
+           give mode=monster id="Blue-Eyes White Dragon (Azrael)" level=5 popup=1
+           wait frames=10
+           return
+
+   Do not press Enter after `return`: the next line is the label `L0114:` of the castle lord's block. The two messages are lines the game
+   already has (Mako joining Yugi in a later mission). This block is called from the set-up part, so it has no `marker` ("How a script runs").
+5. **Check.** The panel says `316 of 1024 command slots used, 0 error(s), 0 warning(s)`; the header says OK. **Ctrl+click** `MOD_WELCOME` in
+   the call: the caret jumps to the block; **Alt+Left** (or **Back**) returns. **Build** runs the full check once more.
+6. **See what moved.** **Changes...** lists the 12 new lines. **View: Bytes** marks every changed byte and **Changes as bytes...** lists
+   them: the commands behind the call moved, and 28 references were rewritten (the `map=` entry point in the header, the `goto` that ends
+   the set-up part and 26 jump and call targets), each with its file and disc offset.
+7. **Save text...** keeps your work (`y01.txt`; **Open text...** loads it again later). **Save .lsc...** writes the built file.
+8. **Add to patch**, then in the **Patch** tab write a **.fkp patch file...** (680 bytes: share this) and a **Patched ISO...** to play.
+9. **In the game:** NEW GAME, STORY, Yugi; after Team Make Up and START BATTLE, when the map fades in: Mako's portrait and her line, Yugi's
+   "Thanks!", a jingle and "Blue-Eyes White Dragon (Azrael) has joined your army!", then Shimon's briefing and the rest of the mission as on
+   the original disc. A retry of the mission does not give the monster again (the owned test).
+
+**Tested.** A test run types exactly these steps into the editor (keys and characters through the toolkit's test hooks, Autocomplete on);
+the saved `.lsc` is byte for byte the file of the same edit built with `fk_script build` (SHA-1 `3064d0cadd78b78d809498fe1c750579590bd1bf`),
+whose patched image was played to the end of mission 1 (the gift once, in the place above, and every later event). The `;~` bytes of the
+existing lines stay with them; the new lines have none, as in a text-file edit.
+
 ## The bytes (`fk_script hexdump`, `bytediff`, the Bytes view)
 
 The command names of the text format are this tool's own; the game reads only bytes. To explain a script or a mod to someone who uses a hex
