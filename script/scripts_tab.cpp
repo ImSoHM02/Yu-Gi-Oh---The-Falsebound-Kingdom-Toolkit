@@ -2066,6 +2066,14 @@ bool ScriptsTab::ed_signature(const std::vector<Line>& lines, Pos caret, std::st
     if (!op_of_line(body, head, head_end)) {
         return false;
     }
+    /* only while the command is being written: no selection, the caret in its arguments, on the line edited last */
+    {
+        Script* s = current();
+
+        if (s == nullptr || s->ed.caret != s->ed.anchor || caret.line != last_caret.line || (size_t)caret.col <= head_end) {
+            return false;
+        }
+    }
     const FksOp* op = fks_op_by_name(head.c_str());
     std::vector<std::string> keys;
 

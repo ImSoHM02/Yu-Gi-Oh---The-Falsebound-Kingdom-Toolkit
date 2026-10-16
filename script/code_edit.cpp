@@ -1370,7 +1370,8 @@ void CodeEdit::ensure_visible()
     ImGuiWindow* win = ImGui::GetCurrentWindow();
     float sy = win->ScrollTarget.y < FLT_MAX ? win->ScrollTarget.y : win->Scroll.y;
     float sx = win->ScrollTarget.x < FLT_MAX ? win->ScrollTarget.x : win->Scroll.x;
-    const float vh = view_max.y - view_min.y, vw = view_max.x - view_min.x;
+    /* the horizontal scroll bar can cover the last row: keep the caret's line clear of it */
+    const float vh = view_max.y - view_min.y - (win->ScrollbarX ? ImGui::GetStyle().ScrollbarSize : 0.0f), vw = view_max.x - view_min.x;
     const float y = (float)st->caret.line * last_lh;
     const float x = x_of(st->caret.line, st->caret.col);
 
@@ -1685,7 +1686,7 @@ void CodeEdit::draw_completion()
         w = std::max(w, ImGui::CalcTextSize(it.label.c_str()).x + std::min(260.0f, ImGui::CalcTextSize(it.detail.c_str()).x) + 40.0f);
     }
     w = std::min(w, 620.0f);
-    const float h = row_h * (float)rows + ImGui::GetStyle().WindowPadding.y * 2.0f;
+    const float h = row_h * (float)rows + 6.0f;
 
     if (p.y + lh + h > io.DisplaySize.y) {
         p.y -= h; /* no room below the line: above it */
