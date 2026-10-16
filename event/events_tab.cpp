@@ -629,6 +629,9 @@ void EventsTab::refresh(Context& ctx)
         fke_check(&built, names, line_off.data(), info.n_lines, &diag);
     }
     built_ok = asm_ok && diag.errors == 0;
+    if (asm_ok) {
+        fke_summaries(&built, names, sum); /* sizes, offsets and first lines of the list as built */
+    }
     /* bytes that differ from the disc */
     bytes_changed = 0;
     if (asm_ok) {
@@ -2459,6 +2462,7 @@ bool EventsTab::test_action(Context& ctx, const std::string& verb, const std::st
         int ln = line_arg(arg, rest);
 
         s->ed.caret = s->ed.anchor = editor.clamp(Pos{ ln, std::max(0, std::atoi(rest.c_str()) - 1) });
+        scroll_to = s->ed.caret.line;
         return true;
     }
     if (verb == "focus") {
