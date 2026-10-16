@@ -4,6 +4,7 @@
  */
 #define _CRT_SECURE_NO_WARNINGS
 #include "fke.h"
+#include "fke_patch.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -123,19 +124,23 @@ static int same_block(const FkeBlock* a, const FkeBlock* b, char* why, size_t n)
 {
     int i;
 
-    for (i = 0; i < (int)FKE_BLOCK_SIZE; i++) {
+    if (a->n != b->n) {
+        snprintf(why, n, "%d scripts != %d", a->n, b->n);
+        return 0;
+    }
+    for (i = 0; i < (int)FKE_CMD_MAX; i++) {
         if (a->cmd[i] != b->cmd[i]) {
             snprintf(why, n, "command byte 0x%04X: 0x%02X != 0x%02X", i, a->cmd[i], b->cmd[i]);
             return 0;
         }
     }
-    for (i = 0; i < FKE_ENTRIES; i++) {
+    for (i = 0; i <= a->n; i++) {
         if (a->entry[i] != b->entry[i]) {
             snprintf(why, n, "table entry %d: 0x%04X != 0x%04X", i, a->entry[i], b->entry[i]);
             return 0;
         }
     }
-    for (i = 0; i < FKE_SCRIPTS; i++) {
+    for (i = 0; i < a->n; i++) {
         if (a->id[i] != b->id[i]) {
             snprintf(why, n, "id of script %d: %u != %u", i, a->id[i], b->id[i]);
             return 0;
@@ -145,13 +150,13 @@ static int same_block(const FkeBlock* a, const FkeBlock* b, char* why, size_t n)
 }
 
 /* Mission scripts that start each id (the `event` command, opcode 12, of every .lsc file on the disc). */
-static void mission_refs(FksDisc* disc, const FkeBlock* b, char refs[FKE_SCRIPTS][200])
+static void mission_refs(FksDisc* disc, const FkeBlock* b, char refs[FKE_MAX_SCRIPTS][200])
 {
     char names[64][16];
     int n = disc != NULL ? fks_disc_scripts(disc, names, 64) : 0, i;
     const FksOp* op = fks_op_by_code(12);
 
-    memset(refs, 0, (size_t)FKE_SCRIPTS * 200);
+    memset(refs, 0, (size_t)FKE_MAX_SCRIPTS * 200);
     for (i = 0; i < n && op != NULL; i++) {
         size_t sz = 0;
         uint8_t* lsc = fks_disc_read_file(disc, names[i], &sz);
@@ -172,7 +177,7 @@ static void mission_refs(FksDisc* disc, const FkeBlock* b, char refs[FKE_SCRIPTS
             g = fks_field_get(&op->f[0], rec);
             m = fks_field_get(&op->f[1], rec);
             id = (uint32_t)g * 10000u + (uint32_t)m;
-            for (k = 0; k < FKE_SCRIPTS; k++) {
+            for (k = 0; k < b->n; k++) {
                 if (b->id[k] == id) {
                     size_t l = strlen(refs[k]);
                     char nm[16];
@@ -196,8 +201,8 @@ static void mission_refs(FksDisc* disc, const FkeBlock* b, char refs[FKE_SCRIPTS
 static int cmd_list(int argc, char** argv)
 {
     Src s;
-    FkeSummary sum[FKE_ENTRIES];
-    char refs[FKE_SCRIPTS][200];
+    static FkeSummary sum[FKE_MAX_ENTRIES];
+    static char refs[FKE_MAX_SCRIPTS][200];
     int i;
 
     if (argc < 1 || !open_src(argv[0], &s)) {
@@ -205,9 +210,12 @@ static int cmd_list(int argc, char** argv)
     }
     fke_summaries(&s.block, s.names, sum);
     mission_refs(s.disc, &s.block, refs);
-    printf("%u of %u bytes used, %u free\n", s.block.used, FKE_BLOCK_SIZE, FKE_BLOCK_SIZE - s.block.used);
+    if (s.block.patched) {
+        printf("extended: %d scripts (code patch \"More cut-scene numbers\")\n", s.block.n);
+    }
+    printf("%u of %u bytes used, %d free\n", s.block.used, fke_block_room(&s.block), (int)fke_block_room(&s.block) - (int)s.block.used);
     printf("  #  group/number  offset  bytes  cmds talks  started by / first line\n");
-    for (i = 0; i < FKE_ENTRIES; i++) {
+    for (i = 0; i <= s.block.n; i++) {
         const FkeSummary* m = &sum[i];
         char idt[24] = "-";
 
@@ -260,7 +268,8 @@ static int cmd_dump(int argc, char** argv)
     return ok ? 0 : 1;
 }
 
-static int assemble_file(const char* path, Src* base, FkeBlock* out, int strict_check)
+/* extend: -1 as the base main.dol has it (or the text's .extend line), 1 on, 0 off */
+static int assemble_file(const char* path, Src* base, FkeBlock* out, int strict_check, int extend)
 {
     size_t n = 0;
     uint8_t* text = read_file(path, &n);
@@ -280,15 +289,28 @@ static int assemble_file(const char* path, Src* base, FkeBlock* out, int strict_
     info.line_off = (int*)calloc((size_t)lines, sizeof(int));
     info.line_script = (int*)calloc((size_t)lines, sizeof(int));
     *out = base->block;
+    if (extend >= 0) {
+        out->extend = extend;
+    }
     ok = fke_assemble((const char*)text, n, base->names, out, &info, &d);
+    if (extend == 0 && out->extend) {
+        out->extend = 0; /* --no-extend wins over the text's .extend line */
+        if (fke_needs_patch(out)) {
+            fks_diag(&d, 2, 0, "--no-extend: the text has %d scripts and %u bytes of commands, which need the code patch", out->n, out->used);
+            ok = 0;
+        }
+    }
     if (ok && strict_check) {
         fke_check(out, base->names, info.line_off, info.n_lines, &d);
         ok = d.errors == 0;
     }
     fks_diag_print(&d, path, stderr, 1);
     if (ok) {
-        fprintf(stderr, "%s: %u of %u bytes used, %u free (mark commands: %u bytes)%s\n", path, out->used, FKE_BLOCK_SIZE,
-                FKE_BLOCK_SIZE > out->used ? FKE_BLOCK_SIZE - out->used : 0, info.mark_bytes, d.warnings ? "; see the warnings" : "");
+        uint32_t room = fke_block_room(out);
+
+        fprintf(stderr, "%s: %d scripts, %u of %u bytes used, %d free (mark commands: %u bytes)%s%s\n", path, out->n, out->used, room,
+                (int)room - (int)out->used, info.mark_bytes, fke_needs_patch(out) ? "; with the code patch" : "",
+                d.warnings ? "; see the warnings" : "");
     }
     free(info.line_off);
     free(info.line_script);
@@ -301,9 +323,9 @@ static int cmd_build(int argc, char** argv)
 {
     const char* out = NULL;
     const char* base_path = NULL;
-    int as_block = 0, check = 1, i;
+    int as_block = 0, check = 1, extend = -1, i;
     Src s;
-    FkeBlock b;
+    static FkeBlock b;
     char err[300];
 
     for (i = 1; i < argc; i++) {
@@ -315,24 +337,29 @@ static int cmd_build(int argc, char** argv)
             as_block = 1;
         } else if (strcmp(argv[i], "--no-check") == 0) {
             check = 0;
+        } else if (strcmp(argv[i], "--extend") == 0) {
+            extend = 1;
+        } else if (strcmp(argv[i], "--no-extend") == 0) {
+            extend = 0;
         } else {
             fprintf(stderr, "unknown option %s\n", argv[i]);
             return 2;
         }
     }
     if (argc < 1 || out == NULL || base_path == NULL) {
-        fprintf(stderr, "usage: fk_event build <file.txt> -o <main.dol|block.bin> --iso <iso> | --dol <main.dol> [--block] [--no-check]\n");
+        fprintf(stderr, "usage: fk_event build <file.txt> -o <main.dol|block.bin> --iso <iso> | --dol <main.dol> [--block] [--no-check] "
+                        "[--extend | --no-extend]\n");
         return 2;
     }
     if (!open_src(base_path, &s)) {
         return 2;
     }
-    if (!assemble_file(argv[0], &s, &b, check)) {
+    if (!assemble_file(argv[0], &s, &b, check, extend)) {
         close_src(&s);
         return 1;
     }
     if (as_block) {
-        uint8_t buf[FKE_ENTRIES * 2 + FKE_BLOCK_SIZE];
+        static uint8_t buf[FKE_MAX_ENTRIES * 2 + FKE_CMD_MAX];
         size_t n = fke_block_file(&b, buf, sizeof(buf));
 
         i = write_file(out, buf, n);
@@ -346,6 +373,13 @@ static int cmd_build(int argc, char** argv)
     }
     if (i) {
         fprintf(stderr, "%s written (%s)\n", out, as_block ? "the block: offset table and commands" : "main.dol with the new block");
+        if (!as_block && (fke_needs_patch(&b) || s.block.patched)) {
+            FksBuf t = { 0 };
+
+            fke_patch_listing(&b, &t);
+            fprintf(stderr, "%s", t.p != NULL ? t.p : "");
+            fks_buf_free(&t);
+        }
     }
     close_src(&s);
     return i ? 0 : 1;
@@ -367,7 +401,7 @@ static int cmd_check(int argc, char** argv)
         return 2;
     }
     if (ends_with(argv[0], ".txt")) {
-        FkeBlock b;
+        static FkeBlock b;
 
         if (base_path == NULL) {
             fprintf(stderr, "checking text needs --iso or --dol (names, archive sizes and the ids it leaves out)\n");
@@ -376,7 +410,7 @@ static int cmd_check(int argc, char** argv)
         if (!open_src(base_path, &s)) {
             return 2;
         }
-        errors = assemble_file(argv[0], &s, &b, 1) ? 0 : 1;
+        errors = assemble_file(argv[0], &s, &b, 1, -1) ? 0 : 1;
         close_src(&s);
         return errors;
     } else {
@@ -387,7 +421,8 @@ static int cmd_check(int argc, char** argv)
         }
         errors = fke_check(&s.block, s.names, NULL, 0, &d);
         fks_diag_print(&d, argv[0], stdout, 0);
-        printf("%s: %d error(s), %d warning(s); %u of %u bytes used\n", argv[0], d.errors, d.warnings, s.block.used, FKE_BLOCK_SIZE);
+        printf("%s: %d error(s), %d warning(s); %d scripts, %u of %u bytes used%s\n", argv[0], d.errors, d.warnings, s.block.n, s.block.used,
+               fke_block_room(&s.block), s.block.patched ? " (extended)" : "");
         fks_diag_free(&d);
         close_src(&s);
         return errors ? 1 : 0;
@@ -406,13 +441,16 @@ static int cmd_roundtrip(int argc, char** argv)
     for (pass = 0; pass < 2; pass++) {
         FksBuf t = { 0 };
         FksDiag d = { 0 };
-        FkeBlock b = s.block;
+        static FkeBlock b;
         char why[200] = "";
         unsigned flags = pass ? FKE_DIS_NO_COMMENTS : 0;
 
+        b = s.block;
         memset(b.cmd, 0x5A, sizeof(b.cmd));
         memset(b.entry, 0, sizeof(b.entry));
         memset(b.id, 0, sizeof(b.id));
+        b.n = FKE_SCRIPTS;
+        b.extend = 0; /* the dump's .extend line must turn it on */
         fke_disassemble(&s.block, s.names, flags, &t);
         if (!fke_assemble(t.p, t.n, s.names, &b, NULL, &d)) {
             fks_diag_print(&d, "dump", stderr, 1);
@@ -443,25 +481,27 @@ static int cmd_fuzz(int argc, char** argv)
     }
     srand(seed);
     for (i = 0; i < count; i++) {
-        FkeBlock m = s.block, b;
+        static FkeBlock m, b;
         FksBuf t = { 0 };
         FksDiag d = { 0 };
         int k, n = 1 + rand() % 12;
+        int room = (int)(s.block.used > FKE_BLOCK_SIZE ? s.block.used : FKE_BLOCK_SIZE);
         char why[200];
 
+        m = s.block;
         for (k = 0; k < n; k++) {
             int what = rand() % 10;
 
             if (what < 6) {
-                m.cmd[rand() % FKE_BLOCK_SIZE] = (uint8_t)(what < 3 ? rand() % 24 : rand() % 256);
+                m.cmd[rand() % room] = (uint8_t)(what < 3 ? rand() % 24 : rand() % 256);
             } else if (what < 8) {
-                m.entry[rand() % FKE_ENTRIES] = (uint16_t)(rand() % (FKE_BLOCK_SIZE + 64));
+                m.entry[rand() % (m.n + 1)] = (uint16_t)(rand() % (room + 64));
             } else if (what < 9) {
-                m.id[rand() % FKE_SCRIPTS] = (uint32_t)rand() * 7919u;
+                m.id[rand() % m.n] = (uint32_t)rand() * 7919u;
             } else {
-                int at = rand() % FKE_BLOCK_SIZE, len = 1 + rand() % 64;
+                int at = rand() % room, len = 1 + rand() % 64;
 
-                memset(m.cmd + at, rand() % 256, (size_t)(at + len <= (int)FKE_BLOCK_SIZE ? len : (int)FKE_BLOCK_SIZE - at));
+                memset(m.cmd + at, rand() % 256, (size_t)(at + len <= room ? len : room - at));
             }
         }
         fke_block_measure(&m);
@@ -492,7 +532,7 @@ static int cmd_fuzz(int argc, char** argv)
 static int cmd_block(int argc, char** argv)
 {
     Src s;
-    uint8_t buf[FKE_ENTRIES * 2 + FKE_BLOCK_SIZE];
+    static uint8_t buf[FKE_MAX_ENTRIES * 2 + FKE_CMD_MAX];
     size_t n;
     int ok;
 
@@ -507,6 +547,37 @@ static int cmd_block(int argc, char** argv)
     ok = write_file(argv[2], buf, n);
     close_src(&s);
     return ok ? 0 : 1;
+}
+
+/* The code patch of a main.dol: its state and the 15 instructions. */
+static int cmd_patch(int argc, char** argv)
+{
+    Src s;
+    FkePatch p;
+    FksBuf t = { 0 };
+
+    if (argc < 1) {
+        fprintf(stderr, "usage: fk_event patch <iso|main.dol>\n");
+        return 2;
+    }
+    memset(&s, 0, sizeof(s));
+    if (!open_src(argv[0], &s)) {
+        return 2;
+    }
+    fke_patch_read(s.dol, s.dol_size, &p);
+    if (p.state == 1) {
+        printf("extended: %u scripts; area 0x%08X..0x%08X (%u bytes): ids 0x%08X, offsets 0x%08X, commands 0x%08X (%u bytes)\n", p.n, p.area,
+               FKE_PATCH_AREA_END, p.area_size, p.ids, p.table, p.cmd, p.cmd_size);
+    } else {
+        printf("the game's own code: 51 scripts (offsets 0x%08X, commands 0x%08X, ids 0x%08X)\n", p.table, p.cmd, p.ids);
+    }
+    printf("room for the cut-scene area if the patch is used: %u bytes (the text bank, identical messages stored once, leaves them free)\n",
+           s.block.ext_room);
+    fke_patch_listing(&s.block, &t);
+    printf("%s", t.p != NULL ? t.p : "");
+    fks_buf_free(&t);
+    close_src(&s);
+    return 0;
 }
 
 static int cmd_ops(int argc, char** argv)
@@ -552,6 +623,8 @@ int main(int argc, char** argv)
                 "  fk_event list      <iso|main.dol>\n"
                 "  fk_event dump      <iso|main.dol> [-o <file.txt>] [--no-comments]\n"
                 "  fk_event build     <file.txt> -o <main.dol|block.bin> --iso <iso> | --dol <main.dol> [--block] [--no-check]\n"
+                "                     [--extend | --no-extend]   allow (or forbid) the code patch for more cut-scene numbers\n"
+                "  fk_event patch     <iso|main.dol>              the code patch: state, room and the 15 instructions\n"
                 "  fk_event check     <iso|main.dol|file.txt> [--iso <iso> | --dol <main.dol>]\n"
                 "  fk_event roundtrip <iso|main.dol>\n"
                 "  fk_event block     <iso|main.dol> -o <block.bin>\n"
@@ -579,6 +652,9 @@ int main(int argc, char** argv)
     }
     if (strcmp(argv[1], "fuzz") == 0) {
         return cmd_fuzz(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "patch") == 0) {
+        return cmd_patch(argc - 2, argv + 2);
     }
     if (strcmp(argv[1], "ops") == 0) {
         return cmd_ops(argc - 2, argv + 2);

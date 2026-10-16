@@ -4,6 +4,8 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "fkd.h"
 
+#include "fke_patch.h" /* the cut-scene area that the code patch puts at the end of the text region */
+
 #include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -169,6 +171,9 @@ struct FkdDb {
     Msg nmsg[FKD_TEXT_MESSAGES]; /* edited text; c == NULL: unchanged */
     uint32_t ostart[FKD_TEXT_MESSAGES]; /* where each original message starts in the blob (u16 units) */
     int oshared;                        /* the original layout has messages that overlap (then nothing is edited in place) */
+    uint32_t oend;                      /* end of the original text (u16 units past the last code of any message) */
+    uint32_t limit;                     /* u16 units the text may use from the start of the region: all of it, or up to the cut-scene
+                                           area of the "More cut-scene numbers" patch (fke_patch.h) */
     uint16_t nl, half_base, full_base; /* the newline glyph, the half-width (with 0x2000) and full-width ASCII bases */
 };
 
@@ -301,6 +306,21 @@ FkdDb* fkd_db_open(const uint8_t* dol, size_t size, char* err, size_t err_size)
             }
         }
         free(end_at);
+    }
+    {
+        /* the end of the text, and the cut-scene area of the code patch that may follow it (EVENTS.md "More cut-scene numbers") */
+        FkePatch ep;
+        int m;
+
+        for (m = 0; m < FKD_TEXT_MESSAGES; m++) {
+            if (db->ostart[m] + (uint32_t)db->omsg[m].n > db->oend) {
+                db->oend = db->ostart[m] + (uint32_t)db->omsg[m].n;
+            }
+        }
+        db->limit = FKD_TEXT_BLOB_UNITS;
+        if (fke_patch_read(dol, size, &ep) == 1 && ep.area > FKD_TEXT_BLOB_ADDR && ep.area <= FKD_TEXT_BLOB_ADDR + 2u * FKD_TEXT_BLOB_UNITS) {
+            db->limit = (ep.area - FKD_TEXT_BLOB_ADDR) / 2u;
+        }
     }
     db->nl = (uint16_t)(db->omsg[0].c[0] & 0x1FFF);
     db->half_base = (uint16_t)((db->omsg[2].c[0] & 0x1FFF) | 0x2000);
@@ -1540,9 +1560,13 @@ static int plan_inplace(const FkdDb* db, uint32_t* start)
                 end = db->ostart[m] + (uint32_t)db->omsg[m].n;
             }
         }
-        if (end < FKD_TEXT_BLOB_UNITS) {
+        if (end > db->limit) {
+            free(gaps);
+            return 0; /* the original text reaches into the room the limit keeps free: it is repacked */
+        }
+        if (end < db->limit) {
             gaps[ng].at = end;
-            gaps[ng].n = FKD_TEXT_BLOB_UNITS - end;
+            gaps[ng].n = db->limit - end;
             ng++;
         }
     }
@@ -1590,7 +1614,7 @@ void fkd_text_budget(const FkdDb* db, FkdBudget* b)
         abort();
     }
     memset(b, 0, sizeof(*b));
-    b->capacity = FKD_TEXT_BLOB_UNITS;
+    b->capacity = db->limit;
     for (m = 0; m < FKD_TEXT_MESSAGES; m++) {
         b->used += (uint32_t)msg_of(db, m, 0)->n;
         b->changed += db->nmsg[m].c != NULL;
@@ -1599,7 +1623,7 @@ void fkd_text_budget(const FkdDb* db, FkdBudget* b)
     free(host);
     b->fits = b->used <= b->capacity ? 1 : (b->shared <= b->capacity ? 2 : 0);
     b->layout = b->fits == 0 ? -1 : (b->fits == 2 ? 2 : 1);
-    if (b->changed == 0) {
+    if (b->changed == 0 && db->oend <= db->limit) {
         b->layout = 0;
     } else if (b->fits == 1) {
         uint32_t* st = (uint32_t*)malloc(FKD_TEXT_MESSAGES * sizeof(uint32_t));
@@ -1614,12 +1638,28 @@ void fkd_text_budget(const FkdDb* db, FkdBudget* b)
     }
 }
 
-uint8_t* fkd_build(const FkdDb* db, size_t* size, char* why, size_t why_size)
+void fkd_text_set_limit(FkdDb* db, uint32_t units)
+{
+    db->limit = units < FKD_TEXT_BLOB_UNITS ? units : FKD_TEXT_BLOB_UNITS;
+}
+
+uint32_t fkd_text_limit(const FkdDb* db)
+{
+    return db->limit;
+}
+
+uint32_t fkd_text_end(const FkdDb* db)
+{
+    return db->oend;
+}
+
+/* force: 0 the layout fkd_text_budget picks, 1 in message order, 2 shared */
+static uint8_t* build_impl(const FkdDb* db, int force, size_t* size, char* why, size_t why_size)
 {
     uint8_t* out = (uint8_t*)malloc(db->size);
     FkdBudget bud;
     long io, bo;
-    int m;
+    int m, layout;
 
     if (out == NULL) {
         abort();
@@ -1627,19 +1667,23 @@ uint8_t* fkd_build(const FkdDb* db, size_t* size, char* why, size_t why_size)
     memcpy(out, db->cur, db->size);
     *size = db->size;
     fkd_text_budget(db, &bud);
-    if (bud.changed == 0) {
+    if (force == 0 && bud.changed == 0 && db->oend <= db->limit) {
         return out; /* the text region as it was */
     }
-    if (bud.fits == 0) {
-        snprintf(why, why_size, "the text does not fit: %u glyph codes (%u bytes) with repeated text shared, the region holds %u (%u bytes); shorten the edits by "
+    if (bud.fits == 0 || (force == 1 && bud.fits != 1)) {
+        uint32_t need = force == 1 ? bud.used : bud.shared;
+
+        snprintf(why, why_size, "the text does not fit: %u glyph codes (%u bytes)%s, the region holds %u (%u bytes)%s; shorten the edits by "
                                 "%u bytes",
-                 bud.shared, bud.shared * 2, bud.capacity, bud.capacity * 2, (bud.shared - bud.capacity) * 2);
+                 need, need * 2, force == 1 ? "" : " with repeated text shared", bud.capacity, bud.capacity * 2,
+                 bud.capacity < FKD_TEXT_BLOB_UNITS ? " next to the cut-scene area" : "", (need - bud.capacity) * 2);
         free(out);
         return NULL;
     }
+    layout = force != 0 ? force : bud.layout;
     io = dol_off(db->orig, db->size, FKD_TEXT_INDEX_ADDR, 4u * FKD_TEXT_MESSAGES);
     bo = dol_off(db->orig, db->size, FKD_TEXT_BLOB_ADDR, 2u * FKD_TEXT_BLOB_UNITS);
-    if (bud.layout == 0) {
+    if (layout == 0) {
         uint32_t* st = (uint32_t*)malloc(FKD_TEXT_MESSAGES * sizeof(uint32_t));
 
         if (st == NULL) {
@@ -1667,8 +1711,9 @@ uint8_t* fkd_build(const FkdDb* db, size_t* size, char* why, size_t why_size)
         free(st);
         return out;
     }
-    memset(out + bo, 0, 2u * FKD_TEXT_BLOB_UNITS);
-    if (bud.fits == 1) {
+    /* repacked: the region up to the limit is written again (past the limit, the cut-scene area is kept) */
+    memset(out + bo, 0, 2u * db->limit);
+    if (layout == 1) {
         uint32_t pos = 0;
 
         for (m = 0; m < FKD_TEXT_MESSAGES; m++) {
@@ -1714,6 +1759,16 @@ uint8_t* fkd_build(const FkdDb* db, size_t* size, char* why, size_t why_size)
         free(at);
     }
     return out;
+}
+
+uint8_t* fkd_build(const FkdDb* db, size_t* size, char* why, size_t why_size)
+{
+    return build_impl(db, 0, size, why, why_size);
+}
+
+uint8_t* fkd_build_layout(const FkdDb* db, int layout, size_t* size, char* why, size_t why_size)
+{
+    return build_impl(db, layout == 1 || layout == 2 ? layout : 0, size, why, why_size);
 }
 
 /* ---- changes ------------------------------------------------------------------------------------------------------------ */

@@ -245,6 +245,14 @@ typedef struct FkdBudget {
 
 void fkd_text_budget(const FkdDb* db, FkdBudget* b);
 
+/* The room of the text: u16 units from the start of the region. All of it, or, in a main.dol with the "More cut-scene numbers" code
+ * patch (fke_patch.h), up to the cut-scene area at the end of the region (set at open). fkd_text_set_limit sets another limit (the
+ * Text & Data tab: the area of a Cut-scenes main.dol waiting in the patch list); builds never write past it. */
+void fkd_text_set_limit(FkdDb* db, uint32_t units);
+uint32_t fkd_text_limit(const FkdDb* db);
+/* End of the original text (units past the last code of any message). */
+uint32_t fkd_text_end(const FkdDb* db);
+
 /* ---- changes, output, import and export --------------------------------------------------------------------------------- */
 
 typedef struct FkdChange {
@@ -264,6 +272,9 @@ void fkd_revert_all(FkdDb* db);
  * (unchanged text keeps its bytes). Returns NULL and the reason when the text does not fit. Without edits the result is the
  * original byte for byte. */
 uint8_t* fkd_build(const FkdDb* db, size_t* size, char* why, size_t why_size);
+/* The same with the text repacked in a given layout: 1 in message order, 2 with sharing (0: as fkd_build). Used by the cut-scene
+ * engine, which repacks the text below its area (shared) or gives the region back (in order) when the code patch is undone. */
+uint8_t* fkd_build_layout(const FkdDb* db, int layout, size_t* size, char* why, size_t why_size);
 
 /* Takes every difference between `other` (an edited main.dol of the same layout) and the database's original as edits. Returns
  * the number of changes, or -1 (reason in `why`) when `other` is not readable. */

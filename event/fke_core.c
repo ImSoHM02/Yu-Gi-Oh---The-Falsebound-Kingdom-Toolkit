@@ -3,6 +3,9 @@
  */
 #include "fke.h"
 
+#include "fkd.h"       /* the text bank, repacked around the cut-scene area of the code patch */
+#include "fke_patch.h" /* "More cut-scene numbers" */
+
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,19 +24,7 @@ static void put_be32(uint8_t* p, uint32_t v)
 
 long fke_dol_offset(const uint8_t* dol, size_t size, uint32_t addr)
 {
-    int i;
-
-    if (dol == NULL || size < 0x100) {
-        return -1;
-    }
-    for (i = 0; i < 18; i++) {
-        uint32_t off = be32(dol + i * 4), a = be32(dol + 0x48 + i * 4), n = be32(dol + 0x90 + i * 4);
-
-        if (n != 0 && addr >= a && addr - a < n && (size_t)off + (addr - a) < size) {
-            return (long)(off + (addr - a));
-        }
-    }
-    return -1;
+    return fke_patch_dol_offset(dol, size, addr);
 }
 
 /* All bytes of [addr, addr + len) inside one section of the file. */
@@ -44,25 +35,78 @@ static long dol_range(const uint8_t* dol, size_t size, uint32_t addr, uint32_t l
     return a >= 0 && b == a + (long)len - 1 ? a : -1;
 }
 
+static uint32_t al4(uint32_t v) { return (v + 3u) & ~3u; }
+
+int fke_needs_patch(const FkeBlock* b)
+{
+    return b->n > FKE_SCRIPTS || b->used > FKE_BLOCK_SIZE;
+}
+
+uint32_t fke_block_room(const FkeBlock* b)
+{
+    uint32_t over, room;
+
+    if (!b->extend) {
+        return FKE_BLOCK_SIZE;
+    }
+    over = fke_patch_area_size((uint32_t)b->n, 0);
+    room = b->ext_room > over ? (b->ext_room - over) & ~3u : 0;
+    if (room > FKE_CMD_MAX) {
+        room = FKE_CMD_MAX;
+    }
+    if (b->n <= FKE_SCRIPTS && room < FKE_BLOCK_SIZE) {
+        room = FKE_BLOCK_SIZE; /* 51 scripts that fit go back to the retail place */
+    }
+    return room;
+}
+
+uint32_t fke_ext_room(const uint8_t* dol, size_t size)
+{
+    char err[200];
+    FkdDb* db = fkd_db_open(dol, size, err, sizeof(err));
+    FkdBudget bud;
+    uint32_t text_bytes, region = FKE_PATCH_AREA_END - FKE_PATCH_TEXT_BLOB;
+
+    if (db == NULL) {
+        return 0;
+    }
+    fkd_text_set_limit(db, region / 2u); /* the whole region: the area is what the shared text leaves */
+    fkd_text_budget(db, &bud);
+    fkd_db_free(db);
+    text_bytes = al4(2u * bud.shared);
+    return text_bytes < region ? region - text_bytes : 0;
+}
+
 int fke_block_from_dol(const uint8_t* dol, size_t size, FkeBlock* b, char* err, size_t err_size)
 {
-    long t = dol_range(dol, size, FKE_TABLE_ADDR, FKE_ENTRIES * 2);
-    long c = dol_range(dol, size, FKE_BLOCK_ADDR, FKE_BLOCK_SIZE);
-    long ids = dol_range(dol, size, FKE_IDS_ADDR, FKE_SCRIPTS * 4);
     long sm = dol_range(dol, size, FKE_SCENE_MEMBERS_ADDR, 25 * 4);
     long em = dol_range(dol, size, FKE_EVENT_GROUPS_ADDR, 10 * 4);
+    FkePatch p;
+    long t, c, ids;
+    uint32_t room;
     int i;
 
     memset(b, 0, sizeof(*b));
-    if (t < 0 || c < 0 || ids < 0 || c != t + FKE_ENTRIES * 2 || ids != c + (long)FKE_BLOCK_SIZE) {
+    if (fke_patch_read(dol, size, &p) < 0) {
+        snprintf(err, err_size, "the cut-scene player's code in main.dol is not the game's own: %s", p.why);
+        return 0;
+    }
+    room = p.state == 1 ? p.cmd_size : FKE_BLOCK_SIZE;
+    t = dol_range(dol, size, p.table, (p.n + 1) * 2);
+    c = dol_range(dol, size, p.cmd, room);
+    ids = dol_range(dol, size, p.ids, p.n * 4);
+    if (t < 0 || c < 0 || ids < 0 || (p.state == 0 && (c != t + FKE_ENTRIES * 2 || ids != c + (long)FKE_BLOCK_SIZE))) {
         snprintf(err, err_size, "main.dol does not have the USA (GYFEA4) layout: the cut-scene tables were not found");
         return 0;
     }
-    for (i = 0; i < FKE_ENTRIES; i++) {
+    b->n = (int)p.n;
+    b->patched = p.state == 1;
+    b->extend = b->patched;
+    for (i = 0; i <= b->n; i++) {
         b->entry[i] = (uint16_t)(dol[t + i * 2] << 8 | dol[t + i * 2 + 1]);
     }
-    memcpy(b->cmd, dol + c, FKE_BLOCK_SIZE);
-    for (i = 0; i < FKE_SCRIPTS; i++) {
+    memcpy(b->cmd, dol + c, room);
+    for (i = 0; i < b->n; i++) {
         b->id[i] = be32(dol + ids + i * 4);
     }
     if (sm >= 0) {
@@ -79,26 +123,141 @@ int fke_block_from_dol(const uint8_t* dol, size_t size, FkeBlock* b, char* err, 
             b->event_size[i] = z > a ? z - a : 0;
         }
     }
+    b->ext_room = fke_ext_room(dol, size);
     fke_block_measure(b);
     return 1;
 }
 
+/* Repacks the text bank of `dol` in a layout (1 in order, 2 shared) below `limit` units of the region. */
+static int repack_text(uint8_t* dol, size_t size, int layout, uint32_t limit, char* err, size_t err_size)
+{
+    char why[300];
+    FkdDb* db = fkd_db_open(dol, size, why, sizeof(why));
+    uint8_t* out;
+    size_t n = 0;
+
+    if (db == NULL) {
+        snprintf(err, err_size, "the text bank cannot be read: %s", why);
+        return 0;
+    }
+    fkd_text_set_limit(db, limit);
+    out = fkd_build_layout(db, layout, &n, why, sizeof(why));
+    fkd_db_free(db);
+    if (out == NULL || n != size) {
+        snprintf(err, err_size, "%s", out == NULL ? why : "the text bank changed size");
+        free(out);
+        return 0;
+    }
+    memcpy(dol, out, size);
+    free(out);
+    return 1;
+}
+
+static const uint32_t k_god_ids[6] = { 0x055D4A80u, 0x055D4A81u, 0x055D4A82u, 0x055D4A83u, 0x055D4A84u, 0x055D4A85u };
+
 int fke_block_to_dol(const FkeBlock* b, uint8_t* dol, size_t size, char* err, size_t err_size)
 {
-    long t = dol_range(dol, size, FKE_TABLE_ADDR, FKE_ENTRIES * 2);
-    long c = dol_range(dol, size, FKE_BLOCK_ADDR, FKE_BLOCK_SIZE);
-    long ids = dol_range(dol, size, FKE_IDS_ADDR, FKE_SCRIPTS * 4);
+    FkePatch cur, plan;
+    long t, c, ids;
     int i;
 
+    if (fke_patch_read(dol, size, &cur) < 0) {
+        snprintf(err, err_size, "the cut-scene player's code in main.dol is not the game's own: %s", cur.why);
+        return 0;
+    }
+    if (b->n < FKE_SCRIPTS || b->n > FKE_MAX_SCRIPTS) {
+        snprintf(err, err_size, "a block has 51 to %d scripts with an id (this one %d)", FKE_MAX_SCRIPTS, b->n);
+        return 0;
+    }
+    t = dol_range(dol, size, FKE_TABLE_ADDR, FKE_ENTRIES * 2);
+    c = dol_range(dol, size, FKE_BLOCK_ADDR, FKE_BLOCK_SIZE);
+    ids = dol_range(dol, size, FKE_IDS_ADDR, FKE_SCRIPTS * 4);
     if (t < 0 || c < 0 || ids < 0) {
         snprintf(err, err_size, "main.dol does not have the USA (GYFEA4) layout");
         return 0;
     }
-    for (i = 0; i < FKE_ENTRIES; i++) {
-        dol[t + i * 2] = (uint8_t)(b->entry[i] >> 8);
-        dol[t + i * 2 + 1] = (uint8_t)b->entry[i];
+    if (!fke_needs_patch(b)) {
+        /* the retail layout and code (undoes the patch: the text gets its whole region back) */
+        if (cur.state == 1) {
+            uint32_t region = (FKE_PATCH_AREA_END - FKE_PATCH_TEXT_BLOB) / 2u;
+            char e1[300];
+
+            if (!repack_text(dol, size, 1, region, e1, sizeof(e1)) && !repack_text(dol, size, 2, region, err, err_size)) {
+                return 0;
+            }
+            if (!fke_patch_write(dol, size, NULL)) {
+                snprintf(err, err_size, "the cut-scene player's code is not in main.dol");
+                return 0;
+            }
+        }
+        for (i = 0; i < FKE_ENTRIES; i++) {
+            dol[t + i * 2] = (uint8_t)(b->entry[i] >> 8);
+            dol[t + i * 2 + 1] = (uint8_t)b->entry[i];
+        }
+        memcpy(dol + c, b->cmd, FKE_BLOCK_SIZE);
+        for (i = 0; i < FKE_SCRIPTS; i++) {
+            put_be32(dol + ids + i * 4, b->id[i]);
+        }
+        return 1;
     }
-    memcpy(dol + c, b->cmd, FKE_BLOCK_SIZE);
+    if (!b->extend) {
+        snprintf(err, err_size, "%d scripts and %u bytes of commands need the code patch \"More cut-scene numbers\" (the game's own tables hold "
+                 "51 scripts and %u bytes)", b->n, b->used, FKE_BLOCK_SIZE);
+        return 0;
+    }
+    if (b->used > FKE_CMD_MAX) {
+        snprintf(err, err_size, "the commands take %u bytes; offsets are 16 bits, so a block holds 65,536 at most", b->used);
+        return 0;
+    }
+    /* the 3D pass reads the god ids from the old table by script number: past script 50 it reads the rodata that follows the table */
+    for (i = FKE_SCRIPTS; i < b->n; i++) {
+        long o = fke_dol_offset(dol, size, FKE_IDS_ADDR + 4u * (uint32_t)i);
+        int g;
+
+        for (g = 0; o >= 0 && g < 6; g++) {
+            if (be32(dol + o) == k_god_ids[g]) {
+                snprintf(err, err_size, "script %d would be lit like a god scene: the word at 0x%08X is a god id", i, FKE_IDS_ADDR + 4u * (uint32_t)i);
+                return 0;
+            }
+        }
+    }
+    fke_patch_plan((uint32_t)b->n, al4(b->used), &plan);
+    {
+        /* the text below the area, identical messages stored once (the same bytes whatever order the edits came in) */
+        uint32_t limit = (plan.area - FKE_PATCH_TEXT_BLOB) / 2u;
+        char e2[300];
+
+        if (!repack_text(dol, size, 2, limit, e2, sizeof(e2))) {
+            snprintf(err, err_size, "no room for the cut-scene area of %u bytes at the end of the text region: %s", plan.area_size, e2);
+            return 0;
+        }
+    }
+    {
+        long ao = dol_range(dol, size, plan.area, plan.area_size);
+        long nt, nc, ni;
+
+        if (ao < 0) {
+            snprintf(err, err_size, "the cut-scene area 0x%08X..0x%08X is not in main.dol", plan.area, FKE_PATCH_AREA_END);
+            return 0;
+        }
+        memset(dol + ao, 0, plan.area_size);
+        if (!fke_patch_write(dol, size, &plan)) {
+            snprintf(err, err_size, "the cut-scene player's code is not in main.dol");
+            return 0;
+        }
+        ni = fke_dol_offset(dol, size, plan.ids);
+        nt = fke_dol_offset(dol, size, plan.table);
+        nc = fke_dol_offset(dol, size, plan.cmd);
+        for (i = 0; i < (int)(3 * ((b->n + 2) / 3)); i++) {
+            put_be32(dol + ni + i * 4, i < b->n ? b->id[i] : 0xFFFFFFFFu); /* padding ids: no mission can name them */
+        }
+        for (i = 0; i <= b->n; i++) {
+            dol[nt + i * 2] = (uint8_t)(b->entry[i] >> 8);
+            dol[nt + i * 2 + 1] = (uint8_t)b->entry[i];
+        }
+        memcpy(dol + nc, b->cmd, b->used);
+    }
+    /* the old id table keeps the first 51 ids (the 3D pass); the old offset table and commands are not read any more and stay */
     for (i = 0; i < FKE_SCRIPTS; i++) {
         put_be32(dol + ids + i * 4, b->id[i]);
     }
@@ -107,35 +266,67 @@ int fke_block_to_dol(const FkeBlock* b, uint8_t* dol, size_t size, char* err, si
 
 size_t fke_block_file(const FkeBlock* b, uint8_t* out, size_t out_size)
 {
+    size_t tb = (size_t)(b->n + 1) * 2, cb = fke_needs_patch(b) ? b->used : FKE_BLOCK_SIZE;
     int i;
 
-    if (out_size < FKE_ENTRIES * 2 + FKE_BLOCK_SIZE) {
+    if (out_size < tb + cb) {
         return 0;
     }
-    for (i = 0; i < FKE_ENTRIES; i++) {
+    for (i = 0; i <= b->n; i++) {
         out[i * 2] = (uint8_t)(b->entry[i] >> 8);
         out[i * 2 + 1] = (uint8_t)b->entry[i];
     }
-    memcpy(out + FKE_ENTRIES * 2, b->cmd, FKE_BLOCK_SIZE);
-    return FKE_ENTRIES * 2 + FKE_BLOCK_SIZE;
+    memcpy(out + tb, b->cmd, cb);
+    return tb + cb;
 }
 
 int fke_block_from_file(const uint8_t* data, size_t size, FkeBlock* b, char* err, size_t err_size)
 {
+    size_t tb = (size_t)(b->n + 1) * 2;
     int i;
 
-    if (size < FKE_ENTRIES * 2 + 1 || size > FKE_ENTRIES * 2 + FKE_BLOCK_SIZE) {
-        snprintf(err, err_size, "a block file is the 104-byte offset table and at most %u bytes of commands (this one has %zu bytes)",
-                 FKE_BLOCK_SIZE, size);
+    if (b->n < FKE_SCRIPTS || b->n > FKE_MAX_SCRIPTS) {
+        b->n = FKE_SCRIPTS;
+        tb = FKE_ENTRIES * 2;
+    }
+    if (size < tb + 1 || size > tb + FKE_CMD_MAX) {
+        snprintf(err, err_size, "a block file of %d scripts is the %zu-byte offset table and at most %u bytes of commands (this one has %zu bytes)",
+                 b->n, tb, FKE_CMD_MAX, size);
         return 0;
     }
-    for (i = 0; i < FKE_ENTRIES; i++) {
+    for (i = 0; i <= b->n; i++) {
         b->entry[i] = (uint16_t)(data[i * 2] << 8 | data[i * 2 + 1]);
     }
     memset(b->cmd, 0, sizeof(b->cmd));
-    memcpy(b->cmd, data + FKE_ENTRIES * 2, size - FKE_ENTRIES * 2);
+    memcpy(b->cmd, data + tb, size - tb);
     fke_block_measure(b);
     return 1;
+}
+
+void fke_patch_listing(const FkeBlock* b, FksBuf* out)
+{
+    FkePatch plan;
+    uint32_t w[FKE_PATCH_SITES];
+    int i;
+
+    if (fke_needs_patch(b)) {
+        fke_patch_plan((uint32_t)b->n, al4(b->used), &plan);
+        fks_buf_printf(out, "; code patch \"More cut-scene numbers\": %d scripts, area 0x%08X..0x%08X (%u bytes): ids 0x%08X, offsets 0x%08X, "
+                            "commands 0x%08X (%u bytes)\n",
+                       b->n, plan.area, FKE_PATCH_AREA_END, plan.area_size, plan.ids, plan.table, plan.cmd, al4(b->used));
+    } else {
+        memset(&plan, 0, sizeof(plan));
+        fks_buf_puts(out, "; the game's own code (51 scripts in the retail tables)\n");
+    }
+    fke_patch_words(&plan, w);
+    for (i = 0; i < FKE_PATCH_SITES; i++) {
+        char d0[40], d1[40];
+
+        fke_patch_disasm(i, fke_patch_site_retail(i), d0, sizeof(d0));
+        fke_patch_disasm(i, w[i], d1, sizeof(d1));
+        fks_buf_printf(out, "0x%08X  %08X %-22s -> %08X %-22s ; %s\n", fke_patch_site_addr(i), fke_patch_site_retail(i), d0, w[i], d1,
+                       fke_patch_site_role(i));
+    }
 }
 
 /* ---- walking ----------------------------------------------------------------------------------------------------------- */
@@ -146,23 +337,23 @@ static int target_of(const uint8_t* c) { return c[1] << 8 | c[2]; }
  * cover[o] = 1 on its bytes. Returns the end of the last reached command. */
 static uint32_t reach(const FkeBlock* b, uint8_t* start, uint8_t* cover)
 {
-    int stack[FKE_BLOCK_SIZE / 2];
+    static int stack[FKE_CMD_MAX / 2];
     int sp = 0, i;
     uint32_t end = 0;
 
-    memset(start, 0, FKE_BLOCK_SIZE);
-    memset(cover, 0, FKE_BLOCK_SIZE);
-    for (i = 0; i < FKE_ENTRIES; i++) {
+    memset(start, 0, FKE_CMD_MAX);
+    memset(cover, 0, FKE_CMD_MAX);
+    for (i = 0; i <= b->n; i++) {
         stack[sp++] = b->entry[i];
     }
     while (sp > 0) {
         int pc = stack[--sp];
 
-        while (pc >= 0 && pc < (int)FKE_BLOCK_SIZE && !start[pc]) {
+        while (pc >= 0 && pc < (int)FKE_CMD_MAX && !start[pc]) {
             const FkeOp* op = fke_op_by_code(b->cmd[pc]);
             int k;
 
-            if (op == NULL || pc + 1 + op->len > (int)FKE_BLOCK_SIZE) {
+            if (op == NULL || pc + 1 + op->len > (int)FKE_CMD_MAX) {
                 break;
             }
             start[pc] = 1;
@@ -188,10 +379,10 @@ static uint32_t reach(const FkeBlock* b, uint8_t* start, uint8_t* cover)
 
 void fke_block_measure(FkeBlock* b)
 {
-    static uint8_t start[FKE_BLOCK_SIZE], cover[FKE_BLOCK_SIZE];
+    static uint8_t start[FKE_CMD_MAX], cover[FKE_CMD_MAX];
     uint32_t end = reach(b, start, cover), i;
 
-    for (i = FKE_BLOCK_SIZE; i > end; i--) {
+    for (i = FKE_CMD_MAX; i > end; i--) {
         if (b->cmd[i - 1] != 0) {
             end = i;
             break;
@@ -388,21 +579,19 @@ static uint32_t line_len(const FkeBlock* b, uint32_t p, uint32_t used, const uin
 
 int fke_disassemble(const FkeBlock* b, const FksNames* names, unsigned flags, FksBuf* out)
 {
-    static uint8_t start[FKE_BLOCK_SIZE], cover[FKE_BLOCK_SIZE];
-    static uint8_t bound[FKE_BLOCK_SIZE + 1], label[FKE_BLOCK_SIZE + 1];
-    uint8_t printed[FKE_ENTRIES];
+    static uint8_t start[FKE_CMD_MAX], cover[FKE_CMD_MAX];
+    static uint8_t bound[FKE_CMD_MAX + 1], label[FKE_CMD_MAX + 1];
+    uint8_t printed[FKE_MAX_ENTRIES];
     uint32_t used = b->used, p = 0, i;
     int comments = !(flags & FKE_DIS_NO_COMMENTS);
 
     reach(b, start, cover);
     memset(bound, 0, sizeof(bound));
     memset(label, 0, sizeof(label));
-    for (i = 0; i < FKE_ENTRIES; i++) {
-        if (b->entry[i] < FKE_BLOCK_SIZE) {
-            bound[b->entry[i]] = 1;
-        }
+    for (i = 0; i <= (uint32_t)b->n; i++) {
+        bound[b->entry[i]] = 1;
     }
-    for (i = 0; i < FKE_BLOCK_SIZE; i++) {
+    for (i = 0; i < FKE_CMD_MAX; i++) {
         if (start[i]) {
             const FkeOp* op = fke_op_by_code(b->cmd[i]);
 
@@ -419,7 +608,7 @@ int fke_disassemble(const FkeBlock* b, const FksNames* names, unsigned flags, Fk
     }
     /* labels only where a line starts (a target inside a command the sweep decodes stays a number) */
     {
-        static uint8_t lstart[FKE_BLOCK_SIZE + 1];
+        static uint8_t lstart[FKE_CMD_MAX + 1];
         uint32_t q = 0;
         int c;
 
@@ -428,20 +617,30 @@ int fke_disassemble(const FkeBlock* b, const FksNames* names, unsigned flags, Fk
             lstart[q] = 1;
             q += line_len(b, q, used, start, bound, &c);
         }
-        for (i = 0; i < FKE_BLOCK_SIZE; i++) {
+        for (i = 0; i < FKE_CMD_MAX; i++) {
             label[i] = (uint8_t)(label[i] && lstart[i]);
         }
     }
-    fks_buf_printf(out, "; Cut-scene scripts (event scripts) of main.dol: %d scripts in a block of %u bytes; %u used, %u free.\n",
-                   FKE_ENTRIES, FKE_BLOCK_SIZE, used, FKE_BLOCK_SIZE - used);
+    {
+        uint32_t room = fke_block_room(b);
+
+        fks_buf_printf(out, "; Cut-scene scripts (event scripts) of main.dol: %d scripts in a block of %u bytes; %u used, %d free.\n", b->n + 1, room,
+                       used, (int)room - (int)used);
+        if (fke_needs_patch(b)) {
+            fks_buf_printf(out, "; Extended: %d scripts with the code patch \"More cut-scene numbers\" (EVENTS.md); `.extend` keeps it on.\n", b->n);
+        }
+    }
     fks_buf_puts(out, "; One line is one command. `.script N` starts script N (group and number are its id: `event group=G number=M` in a\n"
                       "; mission script plays it). Jump, call and mark targets are labels (L + the offset in hex). EVENTS.md describes it all.\n");
+    if (b->extend) {
+        fks_buf_puts(out, ".extend\n");
+    }
     memset(printed, 0, sizeof(printed));
     while (p < used) {
         int n, numbered = 0;
 
         /* script starts at p, in number order */
-        for (n = -1; n < FKE_SCRIPTS; n++) {
+        for (n = -1; n < b->n; n++) {
             if (b->entry[n + 1] == p) {
                 printed[n + 1] = 1;
                 fks_buf_putc(out, '\n');
@@ -518,7 +717,7 @@ int fke_disassemble(const FkeBlock* b, const FksNames* names, unsigned flags, Fk
         }
     }
     /* scripts that start at or after the end of the used bytes, or inside a command */
-    for (i = 0; i < FKE_ENTRIES; i++) {
+    for (i = 0; i <= (uint32_t)b->n; i++) {
         if (!printed[i]) {
             int n = (int)i - 1;
 
@@ -558,8 +757,9 @@ typedef struct Asm {
     ALabel* lab;
     int n_lab, cap_lab;
     int off;
-    int script_line[FKE_ENTRIES];
-    int script_at[FKE_ENTRIES]; /* explicit at= */
+    int script_line[FKE_MAX_ENTRIES];
+    int script_at[FKE_MAX_ENTRIES]; /* explicit at= */
+    int extend_line;            /* the .extend directive */
 } Asm;
 
 static int ieq(const char* a, const char* b)
@@ -710,8 +910,8 @@ static void dir_script(Asm* a, char** tok, int nt, int line)
     long n, g = -1, m = -1, id = -1, at = -1;
     int i;
 
-    if (nt < 2 || !parse_num(tok[1], &n) || n < -1 || n >= FKE_SCRIPTS) {
-        fks_diag(a->d, 2, line, ".script needs a script number from -1 to %d", FKE_SCRIPTS - 1);
+    if (nt < 2 || !parse_num(tok[1], &n) || n < -1 || n >= FKE_MAX_SCRIPTS) {
+        fks_diag(a->d, 2, line, ".script needs a script number from -1 to %d (50 without the code patch)", FKE_MAX_SCRIPTS - 1);
         return;
     }
     for (i = 2; i < nt; i++) {
@@ -902,7 +1102,8 @@ int fke_assemble(const char* text, size_t len, const FksNames* names, FkeBlock* 
     size_t p = 0;
     int line = 0, i, errors0 = d != NULL ? d->errors : 0, own_diag = 0;
     FksDiag local = { 0 };
-    uint32_t ids[FKE_SCRIPTS];
+    uint32_t ids[FKE_MAX_SCRIPTS];
+    int n_scripts = FKE_SCRIPTS;
 
     if (d == NULL) {
         d = &local;
@@ -984,12 +1185,17 @@ int fke_assemble(const char* text, size_t len, const FksNames* names, FkeBlock* 
         if (info != NULL && line - 1 < info->lines) {
             info->line_off[line - 1] = tok[0][0] == '.' && !ieq(tok[0], ".bytes") ? -1 : a.off;
         }
-        if (ieq(tok[0], ".script")) {
+        if (ieq(tok[0], ".extend")) {
+            if (nt > 1) {
+                fks_diag(d, 2, line, ".extend takes no arguments");
+            }
+            a.extend_line = line;
+        } else if (ieq(tok[0], ".script")) {
             dir_script(&a, tok, nt, line);
         } else if (ieq(tok[0], ".bytes")) {
             dir_bytes(&a, tok, nt, line);
         } else if (tok[0][0] == '.') {
-            fks_diag(d, 2, line, "unknown directive '%s' (.script, .bytes)", tok[0]);
+            fks_diag(d, 2, line, "unknown directive '%s' (.script, .bytes, .extend)", tok[0]);
         } else {
             cmd_line(&a, tok, nt, line);
             if (a.n_it > 0 && a.it[a.n_it - 1].op != NULL && a.it[a.n_it - 1].op->flow == FKE_MARK && info != NULL) {
@@ -1004,7 +1210,7 @@ int fke_assemble(const char* text, size_t len, const FksNames* names, FkeBlock* 
             int curs = -2, ln;
 
             for (ln = 1; ln <= line && ln - 1 < info->lines; ln++) {
-                for (i = 0; i < FKE_ENTRIES; i++) {
+                for (i = 0; i < FKE_MAX_ENTRIES; i++) {
                     if (a.script_line[i] == ln) {
                         curs = i - 1;
                     }
@@ -1013,12 +1219,30 @@ int fke_assemble(const char* text, size_t len, const FksNames* names, FkeBlock* 
             }
         }
     }
+    /* how many scripts: 51, or more with the code patch (the .extend directive, or the caller's out->extend) */
+    if (a.extend_line != 0) {
+        out->extend = 1;
+    }
+    for (i = FKE_MAX_ENTRIES - 1; i > FKE_ENTRIES - 1; i--) {
+        if (a.script_line[i] != 0) {
+            n_scripts = i;
+            break;
+        }
+    }
+    if (n_scripts > FKE_SCRIPTS && !out->extend) {
+        fks_diag(d, 2, a.script_line[n_scripts], "script %d: more than 51 scripts (numbers past 50) need the code patch \"More cut-scene numbers\" "
+                 "(the .extend line, or the option in the Cut-scenes tab)", n_scripts - 1);
+    }
+    out->n = n_scripts;
+    for (i = FKE_SCRIPTS; i < n_scripts; i++) {
+        ids[i] = 0xFFFFFFFFu; /* a new script without group/number: no mission can start it */
+    }
     /* entries: the offset of the first item after each .script line */
-    for (i = 0; i < FKE_ENTRIES; i++) {
+    for (i = 0; i <= n_scripts; i++) {
         int k, at = -1;
 
         if (a.script_line[i] == 0) {
-            fks_diag(d, 2, 0, "script %d is missing (every script -1..%d must be there: the game starts them all)", i - 1, FKE_SCRIPTS - 1);
+            fks_diag(d, 2, 0, "script %d is missing (every script -1..%d must be there: the game starts them all)", i - 1, n_scripts - 1);
             continue;
         }
         if (a.script_at[i] >= 0) {
@@ -1039,11 +1263,24 @@ int fke_assemble(const char* text, size_t len, const FksNames* names, FkeBlock* 
         out->entry[i] = (uint16_t)at;
     }
     /* labels standing at the very end of a line run: their offset is the next item's (already: a.off at definition time) */
-    if (a.off > (int)FKE_BLOCK_SIZE) {
-        fks_diag(d, 2, 0,
-                 "the scripts take %d bytes, %d more than the room of %u bytes: shorten or remove commands (every mark command is "
-                 "never read: removing them frees %u bytes)",
-                 a.off, a.off - (int)FKE_BLOCK_SIZE, FKE_BLOCK_SIZE, info != NULL ? info->mark_bytes : 0);
+    {
+        uint32_t room;
+
+        out->used = (uint32_t)a.off;
+        room = fke_block_room(out);
+        if (a.off > (int)room) {
+            if (out->extend) {
+                fks_diag(d, 2, 0,
+                         "the scripts take %d bytes, %d more than the room of %u bytes (what the text bank leaves at the end of its region "
+                         "for %d scripts): shorten or remove commands (removing every mark command frees %u bytes)",
+                         a.off, a.off - (int)room, room, n_scripts, info != NULL ? info->mark_bytes : 0);
+            } else {
+                fks_diag(d, 2, 0,
+                         "the scripts take %d bytes, %d more than the room of %u bytes: shorten or remove commands (every mark command is "
+                         "never read: removing them frees %u bytes), or turn on \"More cut-scene numbers\" (a code patch)",
+                         a.off, a.off - (int)room, room, info != NULL ? info->mark_bytes : 0);
+            }
+        }
     }
     /* encode */
     memset(out->cmd, 0, sizeof(out->cmd));
@@ -1055,7 +1292,7 @@ int fke_assemble(const char* text, size_t len, const FksNames* names, FkeBlock* 
             ids[it->val[1]] = (uint32_t)it->val[2] << 16 | (uint32_t)(it->val[3] & 0xFFFF);
             continue;
         }
-        if (it->off + it->nbytes > (int)FKE_BLOCK_SIZE) {
+        if (it->off + it->nbytes > (int)FKE_CMD_MAX) {
             continue;
         }
         if (it->op == NULL) {
@@ -1085,7 +1322,7 @@ int fke_assemble(const char* text, size_t len, const FksNames* names, FkeBlock* 
     }
     memcpy(out->id, ids, sizeof(ids));
     fke_block_measure(out);
-    if (a.off > (int)FKE_BLOCK_SIZE) {
+    if (a.off > (int)out->used) {
         out->used = (uint32_t)a.off; /* what the text needs (the bytes past the room were not written) */
     }
     free(a.it);
@@ -1108,7 +1345,7 @@ typedef struct Chk {
 
 static int line_at(const Chk* c, int off)
 {
-    return c->line_of != NULL && off >= 0 && off < (int)FKE_BLOCK_SIZE ? c->line_of[off] : 0;
+    return c->line_of != NULL && off >= 0 && off < (int)FKE_CMD_MAX ? c->line_of[off] : 0;
 }
 
 static void operand_checks(Chk* c, int pc, int script, uint32_t* arena)
@@ -1216,9 +1453,9 @@ static int yields(const uint8_t* c)
 
 int fke_check(const FkeBlock* b, const FksNames* names, const int* line_off, int n_lines, FksDiag* d)
 {
-    static uint8_t start[FKE_BLOCK_SIZE], cover[FKE_BLOCK_SIZE];
-    static int line_of[FKE_BLOCK_SIZE];
-    static int seen[FKE_BLOCK_SIZE];
+    static uint8_t start[FKE_CMD_MAX], cover[FKE_CMD_MAX];
+    static int line_of[FKE_CMD_MAX];
+    static int seen[FKE_CMD_MAX];
     Chk c;
     int errors0 = d->errors, s, i;
 
@@ -1229,18 +1466,22 @@ int fke_check(const FkeBlock* b, const FksNames* names, const int* line_off, int
     if (line_off != NULL) {
         memset(line_of, 0, sizeof(line_of));
         for (i = 0; i < n_lines; i++) {
-            if (line_off[i] >= 0 && line_off[i] < (int)FKE_BLOCK_SIZE && line_of[line_off[i]] == 0) {
+            if (line_off[i] >= 0 && line_off[i] < (int)FKE_CMD_MAX && line_of[line_off[i]] == 0) {
                 line_of[line_off[i]] = i + 1;
             }
         }
         c.line_of = line_of;
     }
     reach(b, start, cover);
-    if (b->used > FKE_BLOCK_SIZE) {
-        fks_diag(d, 2, 0, "the commands take %u bytes; the room is %u", b->used, FKE_BLOCK_SIZE);
+    if (b->used > fke_block_room(b)) {
+        fks_diag(d, 2, 0, "the commands take %u bytes; the room is %u%s", b->used, fke_block_room(b),
+                 b->extend ? " (what the text bank leaves free at the end of its region)" : "");
+    }
+    if (b->n > FKE_SCRIPTS && !b->extend) {
+        fks_diag(d, 2, 0, "%d scripts: more than 51 need the code patch \"More cut-scene numbers\"", b->n);
     }
     /* every script, step by step (the player has no conditions: one path per script) */
-    for (s = -1; s < FKE_SCRIPTS; s++) {
+    for (s = -1; s < b->n; s++) {
         int pc = b->entry[s + 1], depth = 0, steps = 0, ret[FKE_CALL_DEPTH + 1];
         int since_wait = 0, path_n = 0;
         uint32_t arena = 0;
@@ -1260,7 +1501,7 @@ int fke_check(const FkeBlock* b, const FksNames* names, const int* line_off, int
             const FkeOp* op;
             int ln = line_at(&c, pc);
 
-            if (pc < 0 || pc >= (int)FKE_BLOCK_SIZE || pc >= (int)b->used) {
+            if (pc < 0 || pc >= (int)FKE_CMD_MAX || pc >= (int)b->used) {
                 fks_diag(d, 2, ln, "%s runs past the last command without an end", sn);
                 break;
             }
@@ -1354,33 +1595,45 @@ int fke_check(const FkeBlock* b, const FksNames* names, const int* line_off, int
         }
     }
     /* targets inside a command */
-    for (i = 0; i < (int)FKE_BLOCK_SIZE; i++) {
+    for (i = 0; i < (int)FKE_CMD_MAX; i++) {
         if (start[i]) {
             const FkeOp* op = fke_op_by_code(b->cmd[i]);
 
             if (op->flow == FKE_JUMP || op->flow == FKE_CALL || op->flow == FKE_MARK) {
                 int t = target_of(b->cmd + i);
 
-                if (t < (int)FKE_BLOCK_SIZE && cover[t] && !start[t]) {
+                if (t < (int)FKE_CMD_MAX && cover[t] && !start[t]) {
                     fks_diag(d, 2, line_at(&c, i), "the %s at 0x%04X goes into the middle of a command (0x%04X)", op->name, i, t);
                 }
             }
         }
     }
-    for (i = 0; i < FKE_ENTRIES; i++) {
+    for (i = 0; i <= b->n; i++) {
         int t = b->entry[i];
 
-        if (t < (int)FKE_BLOCK_SIZE && cover[t] && !start[t]) {
+        if (cover[t] && !start[t]) {
             fks_diag(d, 2, 0, "script %d starts in the middle of a command (0x%04X)", i - 1, t);
         }
     }
     /* two scripts with one id: the first wins */
-    for (s = 0; s < FKE_SCRIPTS; s++) {
+    for (s = 0; s < b->n; s++) {
         for (i = 0; i < s; i++) {
-            if (b->id[i] == b->id[s] && s != 0 && s != 1 && i != 0 && i != 1) {
+            if (b->id[i] == b->id[s] && s != 0 && s != 1 && i != 0 && i != 1 && b->id[s] != 0xFFFFFFFFu) {
                 fks_diag(d, 1, 0, "scripts %d and %d have the same id %u/%u: a mission's event command plays script %d only", i, s,
                          fke_id_group(b->id[s]), fke_id_number(b->id[s]), i);
             }
+        }
+    }
+    /* new scripts: an id a mission script can name (event group=G number=M: two 16-bit values, M below 10000 for one id per pair) */
+    for (s = FKE_SCRIPTS; s < b->n; s++) {
+        uint32_t id = b->id[s];
+
+        if (id == 0xFFFFFFFFu) {
+            fks_diag(d, 1, 0, "script %d has no id (.script %d group=G number=M): no mission script can start it", s, s);
+        } else if (fke_id_group(id) > 0xFFFFu) {
+            fks_diag(d, 1, 0, "script %d: id %u is past group 65535: a mission script's event command cannot name it", s, id);
+        } else if (id == 0x04A19BA0u) {
+            fks_diag(d, 1, 0, "script %d: id 7770/0 is also asked for by the story hub's mode 7 (it plays this script there too)", s);
         }
     }
     return d->errors - errors0;
@@ -1388,11 +1641,11 @@ int fke_check(const FkeBlock* b, const FksNames* names, const int* line_off, int
 
 /* ---- summaries --------------------------------------------------------------------------------------------------------- */
 
-void fke_summaries(const FkeBlock* b, const FksNames* names, FkeSummary out[FKE_ENTRIES])
+void fke_summaries(const FkeBlock* b, const FksNames* names, FkeSummary out[FKE_MAX_ENTRIES])
 {
     int i;
 
-    for (i = 0; i < FKE_ENTRIES; i++) {
+    for (i = 0; i <= b->n; i++) {
         FkeSummary* s = &out[i];
         uint32_t st = b->entry[i], end = b->used, pc;
         int k;
@@ -1402,7 +1655,7 @@ void fke_summaries(const FkeBlock* b, const FksNames* names, FkeSummary out[FKE_
         s->id = i > 0 ? b->id[i - 1] : 0;
         s->start = st;
         s->first_msg = -1;
-        for (k = 0; k < FKE_ENTRIES; k++) {
+        for (k = 0; k <= b->n; k++) {
             if (b->entry[k] > st && b->entry[k] < end) {
                 end = b->entry[k];
             }
