@@ -105,7 +105,16 @@ map of the campaign between missions, and the **map scene** carries on from the 
 * **Map part.** The map scene continues after that skip. The section behind the marker of mode 3 sets the mission up (enemy AI, camera, fade, the
   briefing `popup`) and ends with a `goto` to the marker of **mode 4**. From there the script is a polling loop: one condition after the other, each
   `taken=<block>` calling a block of commands; the loop ends in a `skip`, which at mode 4 jumps back to the `map=` entry point (the mode 4 marker).
-  Markers of mode 4 and up change nothing; they head the blocks. One command runs per frame until a command waits (dialogue, fade, wait, popup).
+  Markers of mode 4 and up change nothing; they head the blocks. In each frame the map scene runs commands one after the other until one
+  waits (dialogue, fade, wait, popup, camera moves, a battle, the loop's `skip`, ...). Markers, `goto`,
+  `set_flag` and every condition (with its call) run in the same frame, so a loop made only of them never gives the frame back and the game
+  freezes: a jump or call to its own slot is an error in `check`.
+* **Markers in blocks called from the set-up part.** A marker sets the mode only while the mode is below 4, and the set-up part runs in mode 3.
+  So a block that the set-up part calls must have **no marker, or `marker mode=3`**: a `marker mode=40` there makes the mode 40 for the rest of
+  the mission, the mode 4 marker no longer resets it, and the main loop's `skip` (which jumps back only in mode 4) runs on into the block
+  after it instead of looping (tested with the new block placed right after the loop: the block ran a second time at once, then reached its
+  `return` with no call open). `check` warns about both lines.
+  Blocks called from the main loop (mode 4) can carry any marker.
 * **Calls.** A condition has two targets. `next` carries on with the next command, `return` pops the call stack, anything else **calls** that label:
   the address after the condition is pushed and the block runs until `return` (opcode 30) pops it. `return_all` (31) drops the whole stack and
   returns to the first call site. `goto` jumps and pushes nothing. The stack holds **four** return addresses; a fifth open call overwrites script
@@ -238,7 +247,7 @@ Errors stop the build (the game would hang, crash or read outside its data); war
 | Check | Level |
 |---|---|
 | file size 0x4130; every argument fits its width; unknown arguments, missing arguments, unknown commands, duplicate or unknown labels; more commands than slots | error |
-| branch target not on a command boundary, before the first or past the last slot, or on an empty slot, an unknown record or the data half of `enemy_squad`; `goto` to 0 | error |
+| branch target not on a command boundary, before the first or past the last slot, or on an empty slot, an unknown record or the data half of `enemy_squad`; `goto` to 0; a jump or a call to its own slot (the game freezes) | error |
 | base number above 7, flag above 15, unit above 7, side above 2; message id past the text bank; skill card (give) out of range; start unit above 9; formation above 9 | error |
 | a path from the hub part reaches an opcode the hub does not know; a path reaches an empty slot, an unknown record or runs off the end of the file | error |
 | a fifth nested call (the stack holds four) | error |
@@ -247,6 +256,7 @@ Errors stop the build (the game would hang, crash or read outside its data); war
 | `fade_*` with 0 frames (a division by zero in the game) | warning |
 | `dialogue kind` above 1 (the game reads an uninitialised portrait group) | warning |
 | `return` or `return_all` with no call open | warning |
+| a marker of mode 5 or more reached while the mode is still below 4 (a block with a marker called from the set-up part), and a `skip` of the map part reached in such a mode (it runs on instead of returning to the `map=` entry) | warning |
 | `if_marshal_has` and `if_unit_near` with the quirks of "Conditions that misbehave" below | warning |
 | `--strict`: command ranges that no entry point reaches (the originals have a few leftovers) | note |
 

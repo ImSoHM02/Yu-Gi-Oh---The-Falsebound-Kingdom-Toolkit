@@ -19,7 +19,9 @@ typedef struct Chk {
     int strict;
 } Chk;
 
-#define MODES 5
+/* Script modes the flow analysis tells apart: 0..4 exactly, and index 5 for "5 or more". Mode 4 must stay apart from the higher ones:
+ * the map's skip record returns to the map entry only in mode 4 and runs on into the next command in any other mode. */
+#define MODES 6
 
 static int be16(const uint8_t* p)
 {
@@ -193,10 +195,20 @@ static void check_op(Chk* c, int slot, const FksOp* op, const int* v)
 
 typedef struct Flow {
     uint8_t reach[FKS_CMD_COUNT][MODES];
-    uint8_t is_ret[FKS_CMD_COUNT];  /* slots that follow a call */
+    uint8_t is_ret[FKS_CMD_COUNT];  /* slots that follow a call: bit m set when a call was made from there in mode m */
+    uint8_t warned[FKS_CMD_COUNT];  /* a mode warning was given for this slot */
     int hub;                        /* hub rules */
     int changed;
 } Flow;
+
+/* A return reached in mode m can go back to the call site q only if some call from q was made in a mode that can turn into m: below 4
+ * any mode is possible (markers set it), from 4 and up the mode never changes again. */
+static int ret_ok(const Flow* f, int q, int m)
+{
+    uint8_t calls = f->is_ret[q];
+
+    return (calls & 0x0F) != 0 || (m >= 4 && (calls & (1u << m)) != 0);
+}
 
 static void push_state(Flow* f, int slot, int mode)
 {
@@ -251,6 +263,16 @@ static void flow_run(Chk* c, Flow* f, int map_slot, const char* what, uint8_t* h
                     if (f->hub) {
                         fall_into(c, f, s, s + 1, w, &reported[s]);
                     } else {
+                        /* a marker sets the mode only while it is below 4: one of mode 5 or more reached from the set-up part (mode 3,
+                         * for example in a block that the set-up part calls) leaves the mode above 4 for the rest of the mission */
+                        if (m < 4 && w > 4 && !f->warned[s]) {
+                            slot_msg(c, 1, s,
+                                     "marker mode=%d is reached while the script mode is still %d (the set-up part): a marker sets the mode while it "
+                                     "is below 4, so the mode becomes %d and the main loop's skip, which returns to the map entry only in mode 4, "
+                                     "will run on into the next block. A block called from the set-up part needs no marker (or marker mode=3)",
+                                     w, m, w);
+                            f->warned[s] = 1;
+                        }
                         fall_into(c, f, s, s + 1, m < 4 ? w : m, &reported[s]);
                     }
                 } else if (t == REC_SKIP) {
@@ -261,6 +283,12 @@ static void flow_run(Chk* c, Flow* f, int map_slot, const char* what, uint8_t* h
                     } else if (m == 4) {
                         push_state(f, map_slot, 4);
                     } else {
+                        if (m > 4 && !f->warned[s]) {
+                            slot_msg(c, 1, s,
+                                     "this skip is reached in script mode 5 or more: it returns to the map entry only in mode 4 and here runs on "
+                                     "into the next command (see the marker warning above)");
+                            f->warned[s] = 1;
+                        }
                         fall_into(c, f, s, s + 1, m, &reported[s]);
                     }
                 } else if (t == REC_CMD) {
@@ -304,14 +332,14 @@ static void flow_run(Chk* c, Flow* f, int map_slot, const char* what, uint8_t* h
                                 int q;
 
                                 for (q = 0; q < (int)FKS_CMD_COUNT; q++) {
-                                    if (f->is_ret[q]) {
+                                    if (ret_ok(f, q, m)) {
                                         push_state(f, q, m);
                                     }
                                 }
                             } else if (target_ok(c, v, &slot, &why)) {
                                 push_state(f, slot, m);
-                                if (nxt < (int)FKS_CMD_COUNT && !f->is_ret[nxt]) {
-                                    f->is_ret[nxt] = 1;
+                                if (nxt < (int)FKS_CMD_COUNT && !(f->is_ret[nxt] & (1u << m))) {
+                                    f->is_ret[nxt] |= (uint8_t)(1u << m);
                                     f->changed = 1;
                                 }
                             }
@@ -323,7 +351,7 @@ static void flow_run(Chk* c, Flow* f, int map_slot, const char* what, uint8_t* h
 
                         if (!f->hub) {
                             for (q = 0; q < (int)FKS_CMD_COUNT; q++) {
-                                if (f->is_ret[q]) {
+                                if (ret_ok(f, q, m)) {
                                     push_state(f, q, m);
                                 }
                             }
@@ -580,7 +608,9 @@ int fks_check(const uint8_t* lsc, size_t size, const FksNames* names, int strict
                     if (!target_ok(&c, v[k], &slot, &why)) {
                         slot_msg(&c, 2, i, "%s=0x%04X %s", op->f[k].name, v[k], why);
                     } else if (slot == i) {
-                        slot_msg(&c, 1, i, "%s: points at its own slot (an endless loop%s)", op->f[k].name, op->flow == FLOW_COND ? ", or a call into itself" : "");
+                        /* the map scene runs commands until one waits, and neither a jump nor a call waits: the game freezes here */
+                        slot_msg(&c, 2, i, "%s: points at its own slot (an endless loop%s that never waits: the game freezes)", op->f[k].name,
+                                 op->flow == FLOW_COND ? ", or a call into itself" : "");
                     }
                 } else {
                     check_value(&c, i, op, &op->f[k], v[k], names);
