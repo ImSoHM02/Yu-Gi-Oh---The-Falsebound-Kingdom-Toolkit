@@ -142,31 +142,53 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
 
 * **Script list** (left): file, story, map number and the first win condition of each script, with a filter and a story switch. A script
   you have edited carries a `*`. Edits are kept while you look at other scripts and are dropped when the disc is closed (save the text first).
-* **Editor** (right): the disassembly, one line per 16-byte command slot, with colours (directives, labels, commands, conditions, numbers,
-  names, comments) and a gutter with the line number, the slot number the line will have in the file and a bar for problems (red errors,
-  yellow warnings) and for lines that differ from the disc's version (green). Click a line to edit it: Enter keeps the edit, Up and Down
-  keep it and move to the next or previous line, Esc cancels, Ctrl+Enter keeps it and opens a new line below. A right click on a line
-  offers Insert line below, Duplicate, Delete and Insert command. Every label in a jump or call is a link: click it to jump there, **Back**
-  returns. Names in comments and message texts come from the disc's text bank.
-* **Check** (below the editor): the text is assembled and checked after every change; the list shows errors, warnings and notes, and a click
-  on a message selects its line. **Build** runs the check with unreachable code included. A script with errors cannot be saved as `.lsc` or
-  added to the patch.
-* **Insert command...** lists every opcode by group with its meaning and a template of its arguments; **Look up names...** looks up the
-  game's message texts, monsters, marshals and skill cards by text or id (a double click writes a message id into the `msg=` of the
-  selected line); monsters, marshals and skill cards can also be typed as their name in quotes.
+* **Editor** (right): the disassembly as one document you edit like code in a code editor (VS Code, Notepad++): a free caret,
+  selections, the clipboard, undo, indenting, comments, line moves (keys below). One line is one 16-byte command slot. Colours mark
+  directives, labels, commands, conditions, numbers, names and comments; the gutter shows the line number, the slot number the line will
+  have in the file and a bar for problems (red errors, yellow warnings) and for lines that differ from the disc's version (green). A line
+  with a problem is underlined with a squiggle; hovering the squiggle or the bar shows the messages. Every label in a jump or call is a link:
+  **Ctrl+click** it to jump there, **Back** (or Alt+Left) returns. A click in the gutter selects the line. A right click offers Cut, Copy,
+  Paste, Select all, Toggle comment, Duplicate, Delete and Insert line, Insert command and Back. The line under the editor shows the
+  caret ("Ln 51, Col 11") and how much is selected. Names in comments and message texts come from the disc's text bank. A line's `;~`
+  bytes (see "original bytes" below) stay with its command while you edit: they move with Alt+Up/Down and with Enter in front of the
+  command; a copied or duplicated line has none (its unread bytes become zero, which the game does not mind), and when two command lines
+  are joined, the joined line keeps the first one's.
+* **Check** (below the editor): the text is assembled and checked a moment after you stop typing (and at once before Build, Save and Add to
+  patch); the list shows errors, warnings and notes, and a click on a message selects its line. **Build** runs the check with unreachable
+  code included. A script with errors cannot be saved as `.lsc` or added to the patch.
+* **Insert command...** lists every opcode by group with its meaning and a template of its arguments and puts the template at the caret: on
+  a blank line it fills the line, with the caret in front of a line's code it goes above that line, otherwise below it; the first argument's
+  value is selected, so typing replaces it. **Look up names...** looks up the game's message texts, monsters, marshals and skill cards by
+  text or id (a double click writes a message id into the `msg=` of the caret's line, or at the caret when the line has none); monsters,
+  marshals and skill cards can also be typed as their name in quotes. **Line below**, **Duplicate** and **Delete line** work on the caret's
+  line (or the selected lines).
+* **Autocomplete** (the tick box in the toolbar, also in the View menu; on by default and remembered in `fk_toolkit.ini`): while you type, a
+  list offers command names (at the start of an indented line) and directives (after a `.`), the argument names of the line's command that
+  are not written yet (`mode=`, `id=`, `taken=`), and values: the names a field knows (`dir=in`, `owner=player`, `mode=start_unit`), labels
+  and `next`/`return` for branch targets, and the game's monster, marshal and skill card names in quotes (`id="Silver Fang"`; for `give`
+  and `remove` by the line's `mode`/`kind`). The list filters as you type (beginnings first, then words that contain the text);
+  **Up/Down** (Page Up/Down) choose, **Enter** or **Tab** accept, **Esc** closes it, **Ctrl+Space** opens it anywhere. It never takes a
+  key you meant as text: any other key is typed as usual, a space or a comma closes the list, and when the word typed already is the
+  chosen item Enter makes a new line and Tab indents. Accepting an argument name opens the list of its values. With Autocomplete on, the
+  editor also shows the arguments of the command being written above its line (the one the caret is in in brackets, with its
+  meaning) and closes a quote you open. Switched off: no list, no hint, no closing quote; Enter and Tab only edit.
 * **Find (Ctrl+F)** searches the open script in the view you are in. Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the
   previous one, Esc closes the bar; the counter says "3 of 17" or "No matches", the search wraps at the end with a note, every match is
-  marked and the current one is selected and scrolled to. The query starts with the selected text of the line being edited, or with up
-  to 8 selected bytes (as hex). In the **text** the search covers the lines as shown, comments included, so `Blue-Eyes` finds the lines
+  marked and the current one is selected (in the text: the matching characters) and scrolled to; the search continues from the caret. The
+  query starts with the selected text (one line, up to 60 characters), or with up to 8 selected bytes (as hex). In the **text** the search covers the lines as shown, comments included, so `Blue-Eyes` finds the lines
   that name it in their comments; **Match case** and **Whole word** are off by default, and the matches follow every edit. In the
   **bytes**, **Text** searches the Decoded column, the meaning of every header field and argument (`Monster Reborn` finds `0x0099`,
   reward card 1) and the ASCII column; **Hex** searches byte values as a hex editor does (`1B 11 11`, spaces optional, `??` for any
   byte), across rows. In **Both** the search runs in the pane used last (or the one picked with "in: text / bytes"), and the usual sync
-  selects the other side. **All scripts** lists the matches in all 56 scripts; a click opens that script at the match. **Ctrl+G** (Go to)
-  takes a hex offset (with or without `0x`) in the offset mode shown, file or disc image, and refuses one outside the file.
+  selects the other side. **All scripts** lists the matches in all 56 scripts; a click opens that script at the match. **Replace** (the
+  tick box in the bar, or **Ctrl+H**; text only) adds a replacement field: **Replace** (or Enter in the field) replaces the selected match
+  and selects the next one, **Replace all** replaces every match in the script as one Undo step and says how many; Match case and Whole
+  word apply. **Ctrl+G** (Go to) takes a line number as `:12` or `line 12` (in the text Ctrl+G starts the field with `:`), or a hex offset
+  (with or without `0x`) in the offset mode shown, file or disc image, and refuses one outside the file.
 * **Save text... / Open text...** write and read the text of the current script; **Save .lsc...** writes the built 16,688-byte file;
-  **Revert** returns to the disc's version (**Undo** brings your edits back); **Changes...** lists the lines that differ from the disc's
-  version.
+  **Revert** returns to the disc's version (**Undo** brings your edits back); **Undo** / **Redo** (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z) step
+  through every edit of the script, typing and toolbar actions alike (a run of typed characters, of Backspaces or of Deletes is one step;
+  the caret and selection come back with it); **Changes...** lists the lines that differ from the disc's version.
 * **Add to patch** builds the script and puts it in the Patch tab's pending list as the replacement of the disc's file (`y01.lsc`...). The
   Patch tab then writes a patched image or an `.fkp` patch file, as for any other replacement.
 * **View: Text / Bytes / Both.** The command names of the text are the toolkit's; the game only sees bytes. **Bytes** shows the file as a
@@ -190,8 +212,68 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
   toolkit: the layout explained at the top, then every row with the meaning of each slot and header field; **Export changes...** writes the
   change list (`y01_byte_changes.txt`, as `fk_script bytediff`). Both ask for a folder and remember it.
 
-Settings: the last script and the last folder of the dialogs are remembered. The tab edits the scripts only; the text bank is the game's
-and is not changed.
+Settings: the last script, the Autocomplete switch and the last folder of the dialogs are remembered. The tab edits the scripts only; the
+text bank is the game's and is not changed.
+
+### Editor keys
+
+| Keys | What they do |
+|---|---|
+| typing | inserts at the caret (replaces the selection) |
+| Backspace / Delete | one character before / after the caret; at the start / end of a line they join it with the line above / below |
+| Ctrl+Backspace / Ctrl+Delete | a word before / after the caret |
+| Enter | splits the line; the new line keeps the indentation (after a label alone on its line it is indented) |
+| Ctrl+Enter / Ctrl+Shift+Enter | a new line below / above, keeping the indentation |
+| Left, Right, Up, Down | move the caret, across lines (Up and Down keep the column) |
+| Ctrl+Left / Ctrl+Right | a word left / right |
+| Home / End | to the first character of the line's code (again: column 1) / to the line's end |
+| Ctrl+Home / Ctrl+End | to the start / end of the script |
+| Page Up / Page Down | a page up / down |
+| Ctrl+Up / Ctrl+Down | scroll a line without moving the caret |
+| Shift + any move | selects |
+| mouse | click places the caret, drag selects, Shift+click extends, double click selects a word, triple click a line, a click in the gutter a line |
+| Ctrl+A | selects everything |
+| Ctrl+L | selects the line (again: one more) |
+| Ctrl+C / Ctrl+X / Ctrl+V | copy / cut / paste; without a selection Ctrl+C and Ctrl+X take the whole line, and pasting such a line puts it above the caret's line; a pasted script keeps its `;~` bytes |
+| Ctrl+Insert / Shift+Delete / Shift+Insert | copy / cut / paste |
+| Ctrl+Z / Ctrl+Y, Ctrl+Shift+Z | undo / redo |
+| Tab / Shift+Tab | with lines selected: indent / outdent them by 4 spaces; without: spaces up to the next stop of 4 / outdent the line |
+| Ctrl+] / Ctrl+[ | indent / outdent the lines |
+| Ctrl+/ | comments the selected lines out with `;` (or back in); a commented command takes no slot |
+| Alt+Up / Alt+Down | moves the lines up / down |
+| Shift+Alt+Up / Shift+Alt+Down, Ctrl+D | duplicates the lines (Ctrl+D below) |
+| Ctrl+Shift+K | deletes the lines |
+| Ctrl+click on a label | jumps to it; Alt+Left (or **Back**) returns |
+| Ctrl+Space | opens the completion list (Autocomplete on) |
+| Esc | closes the completion list, then drops the selection |
+| Ctrl+F / Ctrl+H / Ctrl+G | Find / Replace / Go to a line (`:12`) or offset; F3 and Shift+F3 next / previous match |
+
+### Editing tips
+
+Short rules that keep an edited script working in the game. `SCRIPTS.md` explains why ("How a script runs") and walks through a whole
+edit in the editor ("Worked example in the editor").
+
+* **Guard every monster gift** with a test that the player does not own it yet (`if_monster_owned monster=... taken=next
+  not_taken=<your block>`, or `taken=return` at the top of the block). A second `give` of a monster the player owns resets it: level back to
+  the given one, experience 0, out of its formation, and its three equipped skill cards are lost. Gift levels are 1 to 99.
+* **Make a one-time event run once**: set one of the 16 flags at the top of its block and test it first (`if_flag flag=14 value=1
+  taken=return not_taken=next`, then `set_flag flag=14 value=1`), or use the owned test above. Check which flags the script already uses
+  (Find `flag=`).
+* **Put a new block after a line that ends a block** (`return`, `return_all`, `goto` or `end_mission`), so nothing runs into it from above,
+  and end it the same way. Where the block sits does not matter (the labels move with it); where the line that calls it sits decides when
+  the event happens.
+* **Comment lines out with Ctrl+/** instead of deleting them: a commented command takes no slot and Ctrl+/ brings it back.
+* **Never remove the win and lose blocks** (the ones with `end_mission`): without them the mission cannot end.
+* **A block called from the set-up part** (before the `goto` into the main loop) must not start with a `marker` of mode 5 or more: it would
+  run twice. Leave the marker out there (the check warns).
+* **Keep the three commands in front of the map entry together** (the briefing `popup`, `map_windows mode=open`, the `goto`): one way into the
+  map starts three slots before the entry.
+* **Watch the check panel**: fix every error before Build (a script with errors cannot be saved as `.lsc` or added to the patch), and read the
+  warnings. The check follows the script the way the game runs it.
+* **Save text... often.** The text is your work: the `.lsc`, the patch and the patched image are all built from it, and edits are dropped
+  when the image is closed.
+* **Share `.fkp` patch files**, never patched images or script text (those contain the game). A `.fkp` carries only your changes and needs
+  the player's own disc.
 
 ## Text & Data tab
 
@@ -295,7 +377,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `applyfkpmod`, `verify[:<image>]`, `verifylast`, `expectok:1|0`;
   * Scripts (`scripts.`): `select:<file>` (`y01`), `loadtext[:<path>]`, `savetxt`, `savelsc`, `addpatch`, `build`, `revert`, `undo`, `redo`,
     `edit:<line>:<text>`, `editsel:<text>`, `insert:<after line>:<text>`, `delete:<line>`, `find:<text>`, `goto:<label>`, `insertcmd:<command>`,
-    `beginedit:<line>`, `openfinder[:<text>]`, `opendiff`, `closepopups`, and the checks `expectok:1|0`, `expecterrors:<n>`,
+    `beginedit:<line>` (the caret to the line's end, the editor focused), `openfinder[:<text>]`, `opendiff`, `closepopups`, and the checks `expectok:1|0`, `expecterrors:<n>`,
     `expectwarnings:<n>`, `expectdiag:<text>`, `expecttext:<text>`, `expectnotext:<text>`, `expectlines:<n>`, `expectmodified:1|0`,
     `expectchanges:<n>`, `expectsel:<line>`, `expectslot:<line>:<slot>`, `expectidentical` (the built file is the disc's file byte for byte),
     `expectaddrefused`, `finder:<id>:<text>` (a message of the text bank contains the text). The Bytes view: `view:text|bytes|both`,
@@ -308,7 +390,20 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `findpane:text|bytes`, `findcase:1|0`, `findword:1|0`, `findall:1|0`, `findnext`, `findprev`, `findclose` (Esc), `gotooffset:<hex>`,
     `pickallhit:<i>`, and the checks `expectfind:<counter>` (`3 of 17`, `17 matches`, `No matches`), `expecthit:line:<n>|<a>-<b>` (the
     current match), `expecthitat:...` (some match), `expectfindnote:<text>`, `expectfindquery:<text>`, `expectgotonote:<text>`,
-    `expectallhits:<n>`, `expectscript:<file>`.
+    `expectallhits:<n>`, `expectscript:<file>`. Replace and Go to: `replaceopen` (Ctrl+H), `replacequery:<text>`, `replaceone`,
+    `replaceall[:<expected count>]`, `gotoline:<n>` (also `gotooffset::<n>`). The editor, as the user types and clicks (the events go
+    through ImGui's input queue one step per frame; the runner waits for them): `focus`, `blur`, `key:<chord>[*<n>]` (`backspace`,
+    `ctrl+shift+left`, `alt+down`, `ctrl+/`, `shift+tab`, `enter*3`; keys `left right up down home end pgup pgdn backspace delete
+    enter tab esc space insert / [ ] a-z 0-9 f1-f12`), `type:<text>` (characters as typed; `\s` a space, `\t`, `\\`),
+    `click:<line>:<col>[:shift][:ctrl][:alt][:x2|:x3]` (1-based; `x2` double, `x3` triple click), `gutterclick:<line>[:shift]`,
+    `drag:<l1>:<c1>:<l2>:<c2>`, `setcaret:<line>:<col>`, `setsel:<anchor line>:<col>:<caret line>:<col>`, `back` (Alt+Left),
+    `setclipboard:<text>|@<file>` (a test run's own clipboard; `\n` for a line break), `autocomplete:1|0` (the tick box, saved),
+    `usemsg:<id>` (a double click in the lookup), `bench[:<n>]` (logs the time of a check), and the checks `expectcaret:<line>:<col>`,
+    `expectselection:<l1>:<c1>:<l2>:<c2>|none`, `expectseltext:<text>`, `expectline:<n>:<exact text>`, `expectraw:<n>:<words>` (the
+    line's `;~` bytes), `expectdoc:<file>` (the whole text), `expectclipboard:<text>`, `expectpopup:1|0`, `expectcompletion:<item>`
+    (offered), `expectcompsel:<item>` (chosen), `expectautocomplete:1|0`, `expectundo:<steps>`, `expectproblems:<line>:<text>` (the
+    squiggle's hover text). The mouse position goes in with every button event, because the platform layer sets the real pointer
+    position each frame while the window has the focus.
   * Text & Data (`data.`): `view:<table>|text` (`arena_light`, `stage_fog`, `enemy`...), `set:<section>:<key>=<value>`
     (`set:monster.0:base_atk=3500`, `set:exp:level.2=60`, `set:monster.0:name=...`, `set:arena.4:env.2.light.6.color=#FF000080`,
     `set:mission.0.0:enemy.0.monster.1.id=Seiyaryu`; as typed into a cell), `edit:<row>:<key>=<value>` (through the cell editor of the
@@ -381,7 +476,7 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `tk_tab_viewer.cpp`, `tk_viewer.h` | Model Viewer tab |
 | `tk_tab_import.cpp` | Import tab |
 | `tk_tab_patch.cpp` | Patch tab |
-| `script/scripts_tab.cpp`, `script/tk_tab.cmake` | Scripts tab (links `fks_core`) |
+| `script/scripts_tab.cpp`, `script/code_edit.h`, `script/code_edit.cpp`, `script/tk_tab.cmake` | Scripts tab and its code editor (links `fks_core`) |
 | `data/data_tab.cpp`, `data/tk_tab.cmake` | Text & Data tab (links `fkd_core`) |
 | `data/fkd*.c/.h` | the data engine: table descriptors (`fkd_tables.c`), values, text bank, layouts and output (`fkd_core.c`), the edits file (`fkd_toml.c`) (`fkd_core`); `data/fk_data.c` is the command-line tool; `DATA.md` |
 | `script/fks_*.c/.h` | the script engine: opcode table, disassembler, assembler, validator, disc and text-bank reader, byte map, hex listing and byte changes (`fks_bytes.c`) (`fks_core`); `script/fk_script.c` is the command-line tool; `SCRIPTS.md` |
@@ -549,6 +644,41 @@ matrix, as exported; at game frame 0 the toolkit's drawing matrix of joint 88 an
   model, 6 pixels differing (the same with an export made before the change, and with the previous toolkit); Dark Magician Girl 0.9997
   (as with the previous toolkit and export); Hercules Beetle (helper joints) 1.0000.
 * Not checked: other glTF readers than Blender, Blender's GUI, the shared-vertex PObj path (no archive has one).
+
+### The code editor of the Scripts tab (2026-10-16)
+
+The editor is written for the toolkit (`script/code_edit.h`, `code_edit.cpp`; no third-party editor widget). It takes ImGui's active id
+and the editing keys while it has the focus, as ImGui's own InputText does, so the tests drive it through ImGui's input queue (real key,
+character and mouse events, not calls into the editor). Flows (one action per line; each run starts with a fresh user folder):
+
+* mouse (36 actions): click, Shift+click, double and triple click, drag, gutter click and Shift+gutter click, Ctrl+click on two labels and
+  Alt+Left back twice;
+* keys (209): single-character Backspace and Delete, undo groups (three Backspaces one step, a Delete another), Ctrl+Y and Ctrl+Shift+Z,
+  a typed run undone in one step, joining lines with Backspace and Delete and splitting them with Enter (indentation kept, after a label
+  indented), the `;~` bytes following their command through Enter and Backspace, every movement key, Ctrl+Left/Right, Ctrl+Backspace and
+  Ctrl+Delete, Shift selections (arrows, Ctrl+Right, End, Home, Up/Down, Page Up/Down), Ctrl+A, a multi-line selection deleted as one edit,
+  Tab/Shift+Tab with and without a selection, Ctrl+/ (a commented command loses its slot, the next one moves up), Alt+Up/Down with the
+  bytes, Ctrl+D, Ctrl+Shift+K, Ctrl+Enter, and Revert undone and redone; after each round the build is the disc's file byte for byte;
+* clipboard (58): Ctrl+C/Ctrl+X of a whole line and its paste above the caret's line, a multi-line copy pasted over a selection (one undo
+  step), Ctrl+Insert / Shift+Delete / Shift+Insert, the paste of the whole `fk_script dump` of y01 over Ctrl+A (builds the disc's file,
+  the `;~` bytes are the lines' bytes again), and an edit typed over a selection saved as text and `.lsc`: `fk_script build` of the saved
+  text gives the saved `.lsc` byte for byte, which differs from the disc's file in the one byte edited;
+* Find and Replace (84): the match selected in the text, Ctrl+F starting with the selection, next and previous from the caret, Replace one,
+  Replace all (15 occurrences, the same bytes as before, one undo step, redo), Match case and Whole word, Go to `:200`, `line 120`, a line
+  outside the text and a hex offset, Insert command above a line and on a blank line with the value selected, a message id from the
+  lookup into `msg=`;
+* Autocomplete (100): command, argument, value, label and quoted-name lists, Enter, Tab, Down, Esc, typing past the list, Enter on a word
+  that is already the item (a new line), Ctrl+Space, and switched off (no list, Tab and Enter edit, no closing quote); the setting kept over
+  two restarts (three runs on one user folder);
+* all 56 scripts opened, unchanged, OK, and saved with Save .lsc: `fk_script bytediff` against the disc reports 0 changed bytes for each;
+  `fk_script roundtrip` 56/56;
+* review shots (squiggles, selection, the signature hint, Both view, Replace) and the check's time: about 2-3 ms for y01 (366 lines) and
+  Y22, so the check runs 0.25 s after the typing stops.
+
+The earlier flows pass unchanged against this build: Find (122 actions), Bytes view (113 and 32), Text & Data (105, 287, 170); the Text &
+Data flow that verifies `brief.iso` fails the same way with the build before this change (the image is no longer on the disk). One
+keyboard run lost a typed pair of characters once in about ten runs (no repeat on a rerun; probably the window losing the system focus,
+which empties ImGui's input queue).
 
 ### Find and Go to in the Scripts tab (2026-10-15)
 
