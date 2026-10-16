@@ -87,11 +87,6 @@ std::string one_line(const std::string& s)
     return o;
 }
 
-std::string fmt_int(int64_t v)
-{
-    return std::to_string((long long)v);
-}
-
 /* 358720 -> "358,720" */
 std::string thousands(uint64_t v)
 {
@@ -105,6 +100,25 @@ std::string thousands(uint64_t v)
         }
     }
     return o;
+}
+
+/* Tables whose rows are named by several ids (arena 3, placement 5): the id column shows "3.5" */
+bool composite_ids(const FkdTable* t)
+{
+    return t->ndim >= 2 && (t->strides[0] != 0 || t->seg_addr != nullptr);
+}
+
+std::string id_text(const FkdTable* t, int row)
+{
+    int ids[3];
+
+    fkd_row_ids(t, row, ids);
+    std::string s = std::to_string(ids[0]);
+
+    for (int k = 1; k < t->ndim; k++) {
+        s += "." + std::to_string(ids[k]);
+    }
+    return s;
 }
 
 const ImVec4 kChanged(1.0f, 0.85f, 0.35f, 1.0f);
@@ -158,6 +172,7 @@ private:
     bool edit_focus = false;
     std::string edit_err;
     int pending_move = 0; /* after a commit: 1 down, -1 up, 2 next column, -2 previous column */
+    float picker_rgba[4] = { 0, 0, 0, 1 }; /* the colour picker of a colour cell */
 
     /* the Text view */
     char text_filter[160] = "";
@@ -195,7 +210,8 @@ private:
     void do_undo(Context& ctx, bool redo);
     void refresh_budget();
     std::string cell_text(const FkdTable* t, int row, const FkdField* f, bool for_list) const;
-    bool parse_value(const FkdField* f, const std::string& in, int64_t& out, std::string& why) const;
+    bool parse_value(const FkdTable* t, int row, const FkdField* f, const std::string& in, int64_t& out, std::string& why) const;
+    std::string fmt_value(const FkdTable* t, int row, const FkdField* f, int32_t v) const;
     bool set_cell(Context& ctx, const FkdTable* t, int row, const FkdField* f, const std::string& value, bool log_it);
     void begin_edit(const FkdTable* t, int row, int field);
     bool commit_edit(Context& ctx);
@@ -370,7 +386,10 @@ std::string DataTab::cell_text(const FkdTable* t, int row, const FkdField* f, bo
         return one_line(buf_str(b));
     }
     int32_t v = fkd_get(db, t, row, f, 0);
-    std::string s = fmt_int(v);
+    char vt[64];
+
+    fkd_format(db, t, row, f, v, vt, sizeof(vt));
+    std::string s = vt;
 
     if (for_list) {
         char en[200];
@@ -388,52 +407,29 @@ std::string DataTab::cell_text(const FkdTable* t, int row, const FkdField* f, bo
     return s;
 }
 
-bool DataTab::parse_value(const FkdField* f, const std::string& in, int64_t& out, std::string& why) const
+bool DataTab::parse_value(const FkdTable* t, int row, const FkdField* f, const std::string& in, int64_t& out, std::string& why) const
 {
-    std::string s = lower(trim(in));
+    char w[300] = "";
 
-    if (s.empty()) {
-        why = "a value is needed";
+    if (!fkd_parse(db, t, row, f, in.c_str(), &out, w, sizeof(w))) {
+        why = w;
         return false;
     }
-    /* a value as shown in the grid: "75 (z075)" */
-    size_t paren = s.find(" (");
-
-    if (paren != std::string::npos && !s.empty() && s.back() == ')') {
-        s = trim(s.substr(0, paren));
-    }
-    if (s == "none" && f->en == FKD_EN_FX_MODULE) {
-        out = 0xFFF;
-        return true;
-    }
-    if (s == "none" && f->en == FKD_EN_CARD_NUMBER) {
-        out = 9999;
-        return true;
-    }
-    if (f->en == FKD_EN_FLAG && (s == "yes" || s == "no" || s == "true" || s == "false")) {
-        out = (s == "yes" || s == "true") ? 1 : 0;
-        return true;
-    }
-    if (f->en == FKD_EN_FX_MODULE && s.size() == 4 && s[0] == 'z' && std::isdigit((unsigned char)s[1])) {
-        out = std::strtol(s.c_str() + 1, nullptr, 10);
-        return true;
-    }
-    const char* p = s.c_str();
-    char* end = nullptr;
-    long long v = std::strtoll(p, &end, 0);
-
-    if (end == p || *end != '\0') {
-        why = "\"" + trim(in) + "\" is not a number (decimal, or hex as 0x..)";
-        return false;
-    }
-    out = v;
     return true;
+}
+
+std::string DataTab::fmt_value(const FkdTable* t, int row, const FkdField* f, int32_t v) const
+{
+    char b[64];
+
+    fkd_format(db, t, row, f, v, b, sizeof(b));
+    return b;
 }
 
 bool DataTab::set_cell(Context& ctx, const FkdTable* t, int row, const FkdField* f, const std::string& value, bool log_it)
 {
     char why[400];
-    char sec[64], key[64];
+    char sec[64], key[96];
 
     fkd_row_section(t, row, sec, sizeof(sec));
     fkd_field_key(t, row, f, key, sizeof(key));
@@ -485,14 +481,19 @@ bool DataTab::set_cell(Context& ctx, const FkdTable* t, int row, const FkdField*
     int64_t v = 0;
     std::string w;
 
-    if (!parse_value(f, value, v, w)) {
+    if (t->readonly) {
+        last_refusal = std::string(t->title) + " is read-only: " + t->doc;
+        ctx.log(Level::Error, "Text & Data: [%s] %s: the table is read-only", sec, key);
+        return false;
+    }
+    if (!parse_value(t, row, f, value, v, w)) {
         last_refusal = std::string(key) + ": " + w;
         ctx.log(Level::Error, "Text & Data: [%s] %s", sec, last_refusal.c_str());
         return false;
     }
     int32_t old = fkd_get(db, t, row, f, 0);
 
-    if (old == v) {
+    if (f->width == 4 ? (uint32_t)old == (uint32_t)v : old == v) {
         return true;
     }
     push_undo();
@@ -504,56 +505,18 @@ bool DataTab::set_cell(Context& ctx, const FkdTable* t, int row, const FkdField*
     }
     changed(ctx);
     if (log_it) {
-        ctx.log(Level::Info, "Text & Data: [%s] %s = %lld (was %d)", sec, key, (long long)v, (int)old);
+        ctx.log(Level::Info, "Text & Data: [%s] %s = %s (was %s)", sec, key, fmt_value(t, row, f, fkd_get(db, t, row, f, 0)).c_str(),
+                fmt_value(t, row, f, old).c_str());
     }
     return true;
 }
 
 bool DataTab::resolve_target(const std::string& sec, const std::string& key, const FkdTable*& t, int& row, const FkdField*& f, std::string& why) const
 {
-    std::string tk = sec.substr(0, sec.find('.'));
+    char w[300] = "";
 
-    t = fkd_table_find(tk.c_str());
-    if (t == nullptr) {
-        why = "no table " + tk;
-        return false;
-    }
-    std::vector<int> ids;
-    size_t p = sec.find('.');
-
-    while (p != std::string::npos) {
-        size_t q = sec.find('.', p + 1);
-
-        ids.push_back(std::atoi(sec.substr(p + 1, q == std::string::npos ? std::string::npos : q - p - 1).c_str()));
-        p = q;
-    }
-    if ((int)ids.size() != t->ndim) {
-        why = "the section of " + tk + " needs " + std::to_string(t->ndim) + " id(s)";
-        return false;
-    }
-    if (t->ndim == 0) {
-        size_t dot = key.rfind('.');
-        std::string fk = dot == std::string::npos ? key : key.substr(0, dot);
-        int fi = fkd_field_find(t, fk.c_str());
-
-        if (fi < 0 || dot == std::string::npos) {
-            why = "no member " + key;
-            return false;
-        }
-        f = &t->f[fi];
-        row = std::atoi(key.c_str() + dot + 1) - t->first;
-    } else {
-        int fi = fkd_field_find(t, key.c_str());
-
-        if (fi < 0) {
-            why = "no member " + key;
-            return false;
-        }
-        f = &t->f[fi];
-        row = t->ndim == 2 ? ids[0] * t->dims[1] + ids[1] : ids[0];
-    }
-    if (row < 0 || row >= t->rows) {
-        why = "no row " + std::to_string(row);
+    if (!fkd_locate(sec.c_str(), key.c_str(), &t, &row, &f, w, sizeof(w))) {
+        why = w;
         return false;
     }
     return true;
@@ -609,6 +572,9 @@ std::vector<int> DataTab::visible_rows(const FkdTable* t)
     bool is_num = !f.empty() && end != nullptr && *end == '\0';
 
     for (int r = 0; r < t->rows; r++) {
+        if (!fkd_row_exists(t, r)) {
+            continue;
+        }
         if (v.edited_only) {
             bool any = false;
 
@@ -624,8 +590,15 @@ std::vector<int> DataTab::visible_rows(const FkdTable* t)
 
             fkd_row_name(db, t, r, name, sizeof(name));
             int shown_id = t->ndim == 0 ? r + t->first : r;
+            bool id_hit = is_num && shown_id == num;
 
-            if (!(is_num && shown_id == num) && lower(name).find(f) == std::string::npos) {
+            if (composite_ids(t)) {
+                /* "3" or "3.1": the rows of arena 3, of arena 3 at time 1 */
+                std::string id = id_text(t, r) + ".";
+
+                id_hit = !f.empty() && std::isdigit((unsigned char)f[0]) && id.compare(0, f.size() + 1, f + ".") == 0;
+            }
+            if (!id_hit && lower(name).find(f) == std::string::npos) {
                 continue;
             }
         }
@@ -1149,19 +1122,58 @@ void DataTab::draw_toolbar(Context& ctx)
 
 void DataTab::draw_view_bar(Context& ctx)
 {
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("View:");
-    for (int i = 0; i <= ntables(); i++) {
-        ImGui::SameLine();
-        const char* name = i < ntables() ? fkd_table_at(i)->title : "Text";
+    /* one line per group of tables: the text and the card tables, then the arenas, the stages and the missions */
+    auto pick = [&](int i) {
+        if (view != i) {
+            end_edit(ctx, true);
+            apply_text_editor(ctx);
+            view = i;
+            hits_key.clear();
+            ctx.set_setting("data_view", i < ntables() ? fkd_table_at(i)->key : "text");
+        }
+    };
+    std::vector<std::string> cats;
 
-        if (ImGui::RadioButton(name, view == i)) {
-            if (view != i) {
-                end_edit(ctx, true);
-                apply_text_editor(ctx);
-                view = i;
-                hits_key.clear();
-                ctx.set_setting("data_view", i < ntables() ? fkd_table_at(i)->key : "text");
+    for (int i = 0; i < ntables(); i++) {
+        const char* c = fkd_table_at(i)->category != nullptr ? fkd_table_at(i)->category : "";
+
+        if (std::find(cats.begin(), cats.end(), std::string(c)) == cats.end()) {
+            cats.push_back(c);
+        }
+    }
+    const float label_w = ImGui::CalcTextSize("Cards and levels:").x + ImGui::GetStyle().ItemSpacing.x;
+
+    for (size_t ci = 0; ci < cats.size(); ci++) {
+        float x0 = ImGui::GetCursorPosX();
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(ci == 0 ? "View:" : (cats[ci] + ":").c_str());
+        ImGui::SameLine(x0 + label_w);
+        if (ci == 0) {
+            if (ImGui::RadioButton("Text", text_view())) {
+                pick(ntables());
+            }
+            ImGui::SameLine();
+        }
+        bool first = true;
+
+        for (int i = 0; i < ntables(); i++) {
+            const FkdTable* t = fkd_table_at(i);
+
+            if (cats[ci] != (t->category != nullptr ? t->category : "")) {
+                continue;
+            }
+            if (!first) {
+                ImGui::SameLine();
+            }
+            first = false;
+            std::string lab = std::string(t->title) + "##view_" + t->key;
+
+            if (ImGui::RadioButton(lab.c_str(), view == i)) {
+                pick(i);
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", t->doc);
             }
         }
     }
@@ -1171,7 +1183,13 @@ void DataTab::draw_table(Context& ctx, const FkdTable* t)
 {
     TableView& v = tv();
 
+    if (t->readonly) {
+        ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.4f, 1), "Read-only.");
+        ImGui::SameLine();
+    }
+    ImGui::PushTextWrapPos(0.0f);
     ImGui::TextDisabled("%s", t->doc);
+    ImGui::PopTextWrapPos();
     ImGui::SetNextItemWidth(220.0f);
     ImGui::InputTextWithHint("##rowfilter", "filter rows: name or id", v.filter, sizeof(v.filter));
     ImGui::SameLine();
@@ -1208,13 +1226,19 @@ void DataTab::draw_table(Context& ctx, const FkdTable* t)
     }
     ImGui::TableSetupScrollFreeze(2, 1);
     ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, 52.0f);
-    ImGui::TableSetupColumn(t->name_text >= 0 ? "Name" : "Row", ImGuiTableColumnFlags_WidthFixed, t->name_text >= 0 ? 230.0f : 150.0f);
+    ImGui::TableSetupColumn(t->name_text >= 0 ? "Name" : "Row", ImGuiTableColumnFlags_WidthFixed,
+                            t->name_text >= 0 ? 230.0f : (t->category != nullptr && std::strcmp(t->category, "Cards and levels") != 0 ? 290.0f : 150.0f));
     for (int fi : fields) {
         const FkdField* f = &t->f[fi];
         float w = f->width == 0 ? 260.0f : std::max(62.0f, ImGui::CalcTextSize(f->label).x + 16.0f);
 
         if (f->en != FKD_EN_NONE && f->width != 0) {
-            w = std::max(w, f->en == FKD_EN_TRAIT_KIND ? 230.0f : 130.0f);
+            w = std::max(w, f->en == FKD_EN_TRAIT_KIND || f->en == FKD_EN_LIGHT_FLAGS || f->en == FKD_EN_PLACE_FLAGS
+                                ? 250.0f
+                                : (f->en == FKD_EN_UNIT_MASK || f->en == FKD_EN_PLACE_FLAGS_F || f->en == FKD_EN_MONSTER ? 200.0f : 130.0f));
+        }
+        if (f->width == 4) {
+            w = std::max(w, f->type == FKD_T_RGBA ? 118.0f : (f->type == FKD_T_HEX ? 96.0f : 84.0f));
         }
         ImGui::TableSetupColumn(f->label, ImGuiTableColumnFlags_WidthFixed, w);
     }
@@ -1256,6 +1280,8 @@ void DataTab::draw_table(Context& ctx, const FkdTable* t)
             ImGui::TableNextColumn();
             if (t->ndim == 0) {
                 std::snprintf(idtxt, sizeof(idtxt), "%d", r + t->first);
+            } else if (composite_ids(t)) {
+                std::snprintf(idtxt, sizeof(idtxt), "%s", id_text(t, r).c_str());
             } else if (t->rows > 100) {
                 std::snprintf(idtxt, sizeof(idtxt), "0x%02X", r);
             } else {
@@ -1370,12 +1396,49 @@ void DataTab::draw_table(Context& ctx, const FkdTable* t)
                     std::string s = cell_text(t, r, f, true);
                     bool sel = v.sel_row == r && v.sel_field == fi;
 
+                    if (f->type == FKD_T_RGBA) {
+                        /* a swatch of the colour; a click opens a colour picker */
+                        uint32_t u = (uint32_t)fkd_get(db, t, r, f, 0);
+                        ImVec4 col((float)(u >> 24) / 255.0f, (float)((u >> 16) & 0xFF) / 255.0f, (float)((u >> 8) & 0xFF) / 255.0f,
+                                   (float)(u & 0xFF) / 255.0f);
+                        float sw = row_h - 4.0f;
+
+                        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
+                        if (ImGui::ColorButton("##swatch", col, ImGuiColorEditFlags_AlphaPreviewHalf, ImVec2(sw, sw)) && !t->readonly) {
+                            end_edit(ctx, true);
+                            picker_rgba[0] = col.x;
+                            picker_rgba[1] = col.y;
+                            picker_rgba[2] = col.z;
+                            picker_rgba[3] = col.w;
+                            ImGui::OpenPopup("##picker");
+                        }
+                        if (ImGui::BeginPopup("##picker")) {
+                            ImGui::TextUnformatted(f->label);
+                            ImGui::ColorPicker4("##pick", picker_rgba, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_Uint8 | ImGuiColorEditFlags_DisplayRGB);
+                            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                                char hex[16];
+                                auto b8 = [](float x) { return (unsigned)std::max(0, std::min(255, (int)(x * 255.0f + 0.5f))); };
+
+                                std::snprintf(hex, sizeof(hex), "#%02X%02X%02X%02X", b8(picker_rgba[0]), b8(picker_rgba[1]), b8(picker_rgba[2]),
+                                              b8(picker_rgba[3]));
+                                set_cell(ctx, t, r, f, hex, true);
+                            }
+                            ImGui::TextDisabled("Changes are kept when you let go of the mouse.");
+                            ImGui::EndPopup();
+                        }
+                        ImGui::SameLine(0, 4.0f);
+                        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 2.0f);
+                    }
                     if (ch) {
                         ImGui::PushStyleColor(ImGuiCol_Text, kChanged);
                     }
                     if (ImGui::Selectable(s.empty() ? " " : s.c_str(), sel, ImGuiSelectableFlags_None, ImVec2(0, row_h))) {
                         end_edit(ctx, true);
-                        if (edit_row < 0) {
+                        if (t->readonly) {
+                            v.sel_row = r;
+                            v.sel_field = fi;
+                            last_refusal = std::string(t->title) + " is read-only";
+                        } else if (edit_row < 0) {
                             begin_edit(t, r, fi);
                         }
                     }
@@ -1397,9 +1460,23 @@ void DataTab::draw_table(Context& ctx, const FkdTable* t)
 
                             ImGui::SetTooltip("%s: %s (message %d)\n%s%s%s", name, f->label, m, f->doc, ch ? "\nOriginal: " : "", ch ? one_line(orig).c_str() : "");
                         } else {
+                            char key[96];
+                            std::string extra;
+
+                            fkd_field_key(t, r, f, key, sizeof(key));
                             fkd_enum_name(db, f->en, f->width ? fkd_get(db, t, r, f, 0) : 0, en, sizeof(en));
-                            ImGui::SetTooltip("%s: %s (%s)\n%s\nRange: %s%s%s%s", name, f->label, f->key, f->doc, range, en[0] ? "\nMeaning: " : "", en,
-                                              ch ? ("\nOriginal: " + std::to_string(o)).c_str() : "");
+                            if (f->type == FKD_T_LDESC) {
+                                int is_float = 0;
+                                const char* nm = fkd_ldesc_name(db, t, r, f, &is_float);
+
+                                extra = std::strcmp(nm, "unused") == 0 ? "\nThis light's type does not read this word."
+                                                                       : std::string("\nFor this light: ") + nm + (is_float ? " (a float)" : " (an integer)");
+                            }
+                            if (t->readonly) {
+                                extra += "\nRead-only.";
+                            }
+                            ImGui::SetTooltip("%s: %s (%s)\n%s\nRange: %s%s%s%s%s", name, f->label, key, f->doc, range, en[0] ? "\nMeaning: " : "", en,
+                                              ch ? ("\nOriginal: " + fmt_value(t, r, f, o)).c_str() : "", extra.c_str());
                         }
                     }
                     if (ImGui::BeginPopupContextItem("##cellctx")) {
@@ -1437,8 +1514,17 @@ void DataTab::draw_table(Context& ctx, const FkdTable* t)
     if (edit_row >= 0 && !edit_err.empty()) {
         ImGui::TextColored(kError, "%s", edit_err.c_str());
     } else {
-        ImGui::TextDisabled("%zu of %d rows. Click a value to edit it (Enter keeps it, Up/Down/Tab move on, Esc cancels); right click: revert. Ctrl+F finds.",
-                            rows.size(), t->rows);
+        int all_rows = 0;
+
+        for (int r = 0; r < t->rows; r++) {
+            all_rows += fkd_row_exists(t, r);
+        }
+        if (t->readonly) {
+            ImGui::TextDisabled("%zu of %d rows. Read-only: shown for reference.", rows.size(), all_rows);
+        } else {
+            ImGui::TextDisabled("%zu of %d rows. Click a value to edit it (Enter keeps it, Up/Down/Tab move on, Esc cancels); right click: revert. Ctrl+F finds.%s",
+                                rows.size(), all_rows, composite_ids(t) ? " Filter by id: 3 or 3.1." : "");
+        }
     }
 }
 
@@ -1672,14 +1758,14 @@ void DataTab::draw_changes_popup(Context& ctx)
             std::string where, was, now;
 
             if (v[k].t != nullptr) {
-                char sec[64], key[64], name[160];
+                char sec[64], key[96], name[160];
 
                 fkd_row_section(v[k].t, v[k].row, sec, sizeof(sec));
                 fkd_field_key(v[k].t, v[k].row, v[k].f, key, sizeof(key));
                 fkd_row_name(db, v[k].t, v[k].row, name, sizeof(name));
                 where = std::string("[") + sec + "] " + key + "  " + name;
-                was = std::to_string(v[k].old_v);
-                now = std::to_string(v[k].new_v);
+                was = fmt_value(v[k].t, v[k].row, v[k].f, v[k].old_v);
+                now = fmt_value(v[k].t, v[k].row, v[k].f, v[k].new_v);
             } else {
                 FkdBuf a = {}, b = {};
                 int w;
@@ -1843,11 +1929,14 @@ bool DataTab::test_action(Context& ctx, const std::string& verb, const std::stri
             int64_t want = 0;
             std::string w2;
 
-            parse_value(f, value, want, w2);
+            if (!parse_value(t, row, f, value, want, w2)) {
+                ctx.test_fail("data." + verb + ": " + value + ": " + w2);
+                return true;
+            }
             int32_t have = fkd_get(db, t, row, f, verb == "expectorig" ? 1 : 0);
 
-            if (have != want) {
-                ctx.test_fail("data." + verb + ": " + target + " is " + std::to_string(have) + ", not " + value);
+            if (f->width == 4 ? (uint32_t)have != (uint32_t)want : have != want) {
+                ctx.test_fail("data." + verb + ": " + target + " is " + fmt_value(t, row, f, have) + ", not " + value);
             }
         }
         return true;

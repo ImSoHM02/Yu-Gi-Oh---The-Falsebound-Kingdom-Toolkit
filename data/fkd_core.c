@@ -4,6 +4,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "fkd.h"
 
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -339,24 +340,16 @@ const uint8_t* fkd_db_at(const FkdDb* db, uint32_t addr, size_t len)
 
 /* ---- values --------------------------------------------------------------------------------------------------------------- */
 
-static uint32_t field_addr(const FkdTable* t, int row, const FkdField* f)
-{
-    if (f->ext_addr != 0) {
-        return f->ext_addr + (uint32_t)row * f->ext_stride + f->off;
-    }
-    return t->addr + (uint32_t)row * t->stride + f->off;
-}
-
 static uint8_t* field_ptr(const FkdDb* db, const uint8_t* dol, const FkdTable* t, int row, const FkdField* f)
 {
-    long o = dol_off(db->orig, db->size, field_addr(t, row, f), f->width);
+    long o = dol_off(db->orig, db->size, fkd_field_addr(t, row, f), f->width);
 
     return o < 0 ? NULL : (uint8_t*)dol + o;
 }
 
 static int32_t read_value(const uint8_t* p, const FkdField* f)
 {
-    uint32_t raw = f->width == 2 ? be16(p) : p[0];
+    uint32_t raw = f->width == 4 ? be32(p) : (f->width == 2 ? be16(p) : p[0]);
     uint32_t mask = f->bits >= 32 ? 0xFFFFFFFFu : ((1u << f->bits) - 1u);
     uint32_t v = (raw >> f->shift) & mask;
 
@@ -368,9 +361,14 @@ static int32_t read_value(const uint8_t* p, const FkdField* f)
 
 static void write_value(uint8_t* p, const FkdField* f, int32_t value)
 {
-    uint32_t raw = f->width == 2 ? be16(p) : p[0];
-    uint32_t mask = ((1u << f->bits) - 1u) << f->shift;
+    uint32_t raw, mask;
 
+    if (f->width == 4) {
+        wbe32(p, (uint32_t)value); /* 4-byte members are whole words */
+        return;
+    }
+    raw = f->width == 2 ? be16(p) : p[0];
+    mask = ((1u << f->bits) - 1u) << f->shift;
     raw = (raw & ~mask) | (((uint32_t)value << f->shift) & mask);
     if (f->width == 2) {
         wbe16(p, (uint16_t)raw);
@@ -383,27 +381,67 @@ int32_t fkd_get(const FkdDb* db, const FkdTable* t, int row, const FkdField* f, 
 {
     const uint8_t* p;
 
-    if (f->width == 0 || row < 0 || row >= t->rows) {
+    if (f->width == 0 || !fkd_row_exists(t, row)) {
         return 0;
     }
     p = field_ptr(db, orig ? db->orig : db->cur, t, row, f);
     return p != NULL ? read_value(p, f) : 0;
 }
 
+static float bits_float(uint32_t u)
+{
+    float v;
+
+    memcpy(&v, &u, 4);
+    return v;
+}
+
+static uint32_t float_bits(float v)
+{
+    uint32_t u;
+
+    memcpy(&u, &v, 4);
+    return u;
+}
+
+static int finite_bits(uint32_t u)
+{
+    return (u & 0x7F800000u) != 0x7F800000u;
+}
+
 int fkd_check(const FkdTable* t, const FkdField* f, int64_t value, char* why, size_t n)
 {
     char r[80];
 
-    (void)t;
     if (f->width == 0) {
         snprintf(why, n, "%s is a text, not a number", f->key);
         return 0;
+    }
+    if (t != NULL && t->readonly) {
+        snprintf(why, n, "the %s table is read-only", t->key);
+        return 0;
+    }
+    if (f->width == 4) {
+        /* raw 32-bit words: any word, but a float member takes only finite numbers */
+        if (value < -2147483648LL || value > 0xFFFFFFFFLL) {
+            snprintf(why, n, "%s: %lld does not fit in 32 bits", f->key, (long long)value);
+            return 0;
+        }
+        if (f->type == FKD_T_F32 && !finite_bits((uint32_t)value)) {
+            snprintf(why, n, "%s: not a finite number", f->key);
+            return 0;
+        }
+        return 1;
     }
     if ((value >= f->min && value <= f->max) || (f->special >= 0 && value == f->special)) {
         return 1;
     }
     fkd_field_range(f, r, sizeof(r));
-    snprintf(why, n, "%s = %lld is out of range (%s)", f->key, (long long)value, r);
+    if (f->type == FKD_T_HEX) {
+        snprintf(why, n, "%s = 0x%llX is out of range (%s)", f->key, (unsigned long long)value, r);
+    } else {
+        snprintf(why, n, "%s = %lld is out of range (%s)", f->key, (long long)value, r);
+    }
     return 0;
 }
 
@@ -411,7 +449,7 @@ int fkd_set(FkdDb* db, const FkdTable* t, int row, const FkdField* f, int64_t va
 {
     uint8_t* p;
 
-    if (row < 0 || row >= t->rows) {
+    if (!fkd_row_exists(t, row)) {
         snprintf(why, n, "%s has no row %d", t->key, row);
         return 0;
     }
@@ -429,6 +467,9 @@ int fkd_set(FkdDb* db, const FkdTable* t, int row, const FkdField* f, int64_t va
 
 int fkd_changed(const FkdDb* db, const FkdTable* t, int row, const FkdField* f)
 {
+    if (!fkd_row_exists(t, row)) {
+        return 0;
+    }
     if (f->width == 0) {
         int m = fkd_field_message(t, row, f);
 
@@ -469,21 +510,47 @@ int fkd_field_message(const FkdTable* t, int row, const FkdField* f)
 
 void fkd_row_section(const FkdTable* t, int row, char* out, size_t n)
 {
+    int ids[3], ns = t->nsec > 0 ? t->nsec : t->ndim, k;
+    size_t o;
+
     if (t->ndim == 0) {
         snprintf(out, n, "%s", t->key);
-    } else if (t->ndim == 1) {
-        snprintf(out, n, "%s.%d", t->key, row);
-    } else {
-        snprintf(out, n, "%s.%d.%d", t->key, row / t->dims[1], row % t->dims[1]);
+        return;
+    }
+    fkd_row_ids(t, row, ids);
+    snprintf(out, n, "%s", t->section != NULL ? t->section : t->key);
+    for (k = 0; k < ns && k < 3; k++) {
+        o = strlen(out);
+        snprintf(out + o, n - o, ".%d", ids[k]);
+    }
+}
+
+/* The prefix of a row's member keys ("env.1.light.2."): the table's format with the ids after the section's. */
+static void row_prefix(const FkdTable* t, int row, char* out, size_t n)
+{
+    int ids[3], ns = t->nsec > 0 ? t->nsec : t->ndim;
+
+    out[0] = '\0';
+    if (t->prefix == NULL || t->ndim == 0) {
+        return;
+    }
+    fkd_row_ids(t, row, ids);
+    switch (t->ndim - ns) {
+    case 0: snprintf(out, n, "%s", t->prefix); break;
+    case 1: snprintf(out, n, t->prefix, ids[ns]); break;
+    default: snprintf(out, n, t->prefix, ids[ns], ids[ns + 1]); break;
     }
 }
 
 void fkd_field_key(const FkdTable* t, int row, const FkdField* f, char* out, size_t n)
 {
+    char pre[64];
+
     if (t->ndim == 0) {
         snprintf(out, n, "%s.%d", f->key, row + t->first);
     } else {
-        snprintf(out, n, "%s", f->key);
+        row_prefix(t, row, pre, sizeof(pre));
+        snprintf(out, n, "%s%s", pre, f->key);
     }
 }
 
@@ -505,12 +572,62 @@ static void plain_text(const FkdDb* db, int id, char* out, size_t n)
     fkd_buf_free(&b);
 }
 
+static const char* const k_story_names[3] = { "Yugi", "Seto", "Joey" };
+static const char* const k_time_names[3] = { "time 0", "time 1", "time 2" };
+static const char* const k_light_types[16] = { "none", "ambient", "infinite", "point", "point, attenuation", "spot", "spot, attenuation" };
+
+/* "Blue-Eyes White Dragon": a name of the text bank, or "" */
+static void unit_name(const FkdDb* db, int marshal, char* out, size_t n)
+{
+    if (marshal >= 0 && marshal < 0x39) {
+        plain_text(db, 0x172 + marshal, out, n);
+    } else {
+        snprintf(out, n, "no unit");
+    }
+}
+
 void fkd_row_name(const FkdDb* db, const FkdTable* t, int row, char* out, size_t n)
 {
     static const char* const stat_names[3] = { "stat A (ATK/DEF)", "stat B (HP)", "stat C (energy)" };
+    int ids[3];
+    char u[160];
 
+    fkd_row_ids(t, row, ids);
     if (t->name_text >= 0) {
         plain_text(db, t->name_text + row, out, n);
+    } else if (strcmp(t->key, "arena_place") == 0 || strcmp(t->key, "stage_place") == 0) {
+        int32_t m = fkd_get(db, t, row, &t->f[0], 0);
+
+        if (m == 9999) {
+            snprintf(out, n, "%s %d, place %d: unused", t->section, ids[0], ids[1]);
+        } else {
+            snprintf(out, n, "%s %d, place %d: model %d", t->section, ids[0], ids[1], (int)m);
+        }
+    } else if (strcmp(t->key, "arena_fog") == 0 || strcmp(t->key, "stage_fog") == 0) {
+        snprintf(out, n, "%s %d, %s", t->section, ids[0], k_time_names[ids[1] % 3]);
+    } else if (strcmp(t->key, "arena_light") == 0 || strcmp(t->key, "stage_light") == 0) {
+        int32_t fl = fkd_get(db, t, row, &t->f[0], 0);
+        const char* ty = k_light_types[(fl >> 4) & 0xF];
+
+        if (strcmp(t->key, "stage_light") == 0) {
+            ty = ids[2] == 0 ? "ambient (map)" : (ids[2] == 1 ? "infinite (map)" : (ids[2] == 2 ? "point (map)" : "not used on the map"));
+        }
+        snprintf(out, n, "%s %d, %s, light %d: %s", t->section, ids[0], k_time_names[ids[1] % 3], ids[2], ty != NULL ? ty : "?");
+    } else if (strcmp(t->key, "arena_camera") == 0) {
+        snprintf(out, n, "arena %d", ids[0]);
+    } else if (strcmp(t->key, "mission") == 0) {
+        snprintf(out, n, "%s, mission %d: stage %d", k_story_names[ids[0] % 3], ids[1], (int)fkd_get(db, t, row, &t->f[0], 0));
+    } else if (strcmp(t->key, "enemy") == 0) {
+        unit_name(db, fkd_get(db, t, row, &t->f[1], 0), u, sizeof(u));
+        snprintf(out, n, "%s, mission %d, enemy unit %d: %s", k_story_names[ids[0] % 3], ids[1], ids[2], u);
+    } else if (strcmp(t->key, "start_unit") == 0) {
+        unit_name(db, fkd_get(db, t, row, &t->f[1], 0), u, sizeof(u));
+        snprintf(out, n, "%s, unit %d: %s", k_story_names[ids[0] % 3], ids[1], u);
+    } else if (strcmp(t->key, "debug_duel") == 0) {
+        unit_name(db, fkd_get(db, t, row, &t->f[3], 0), u, sizeof(u));
+        snprintf(out, n, "set %d, duel %d: %s", ids[0], ids[1], u);
+    } else if (strcmp(t->key, "mission_count") == 0) {
+        snprintf(out, n, "%s", k_story_names[row % 3]);
     } else if (strcmp(t->key, "growth") == 0) {
         int g = row % 20;
 
@@ -597,8 +714,384 @@ void fkd_enum_name(const FkdDb* db, int en, int32_t v, char* out, size_t n)
             snprintf(out, n, "combination");
         }
         break;
+    case FKD_EN_MONSTER:
+        if (v >= 0 && v < 0xBB) {
+            plain_text(db, 0xB7 + v, out, n);
+        } else if (v == 0xFF) {
+            snprintf(out, n, "none");
+        }
+        break;
+    case FKD_EN_MARSHAL:
+        if (v >= 0 && v < 0x39) {
+            plain_text(db, 0x172 + v, out, n);
+        } else {
+            snprintf(out, n, "no unit");
+        }
+        break;
+    case FKD_EN_SKILL:
+        if (v >= 0 && v < 0x3D) {
+            plain_text(db, 0x552 + v, out, n);
+        } else if (v == 0xFF) {
+            snprintf(out, n, "none");
+        }
+        break;
+    case FKD_EN_FOG_TYPE: {
+        static const char* const fog[6] = { "none", "linear", "exp", "exp2", "reverse exp", "reverse exp2" };
+
+        if (v >= 0 && v < 6) {
+            snprintf(out, n, "%s", fog[v]);
+        }
+        break;
+    }
+    case FKD_EN_LIGHT_FLAGS: {
+        const char* ty = k_light_types[(v >> 4) & 0xF];
+
+        snprintf(out, n, "%s%s%s%s%s", ty != NULL ? ty : "unknown type", (v & 1) ? ", diffuse" : "", (v & 2) ? ", specular" : "",
+                 (v & 4) ? ", alpha" : "", (v & 8) ? ", shadow" : "");
+        break;
+    }
+    case FKD_EN_UNIT_MASK: {
+        size_t o = 0;
+        int b;
+
+        if ((v & 0x3FF) == 0x3FF) {
+            snprintf(out, n, "all units");
+            break;
+        }
+        if ((v & 0x3FF) == 0) {
+            snprintf(out, n, "no unit");
+            break;
+        }
+        o = (size_t)snprintf(out, n, "units");
+        for (b = 0; b < 10 && o + 4 < n; b++) {
+            if (v & (1 << b)) {
+                o += (size_t)snprintf(out + o, n - o, " %d", b);
+            }
+        }
+        break;
+    }
+    case FKD_EN_MODEL_ID:
+        if (v == 9999) {
+            snprintf(out, n, "none");
+        }
+        break;
+    case FKD_EN_PLACE_FLAGS: {
+        size_t o = 0;
+        int k;
+
+        out[0] = '\0';
+        for (k = 0; k < 3 && o + 24 < n; k++) {
+            if (v & (2 << (2 * k))) {
+                o += (size_t)snprintf(out + o, n - o, "%sshown t%d", o ? ", " : "", k);
+            } else if (v & (4 << (2 * k))) {
+                o += (size_t)snprintf(out + o, n - o, "%s1 in 10 t%d", o ? ", " : "", k);
+            }
+        }
+        if (o == 0) {
+            o = (size_t)snprintf(out, n, "hidden");
+        }
+        if (v & 1) {
+            snprintf(out + o, n - o, ", fog t2");
+        }
+        break;
+    }
+    case FKD_EN_PLACE_FLAGS_F: {
+        size_t o = 0;
+
+        out[0] = '\0';
+        if (v & 0xC0) {
+            o += (size_t)snprintf(out + o, n - o, "fog%s%s", (v & 0x40) ? " t0" : "", (v & 0x80) ? " t1" : "");
+        }
+        if (v & 0x38) {
+            o += (size_t)snprintf(out + o, n - o, "%sshadow%s%s%s", o ? ", " : "", (v & 0x08) ? " t0" : "", (v & 0x10) ? " t1" : "",
+                                  (v & 0x20) ? " t2" : "");
+        }
+        break;
+    }
+    case FKD_EN_STORY:
+        if (v >= 0 && v < 3) {
+            snprintf(out, n, "%s", k_story_names[v]);
+        }
+        break;
     default:
         break;
+    }
+}
+
+/* ---- typed values: floats, colours, light descriptions -------------------------------------------------------------------- */
+
+void fkd_format_float(float v, char* out, size_t n)
+{
+    int prec;
+
+    /* the shortest text that reads back as the same float (0.0001, not 9.99999975e-05) */
+    for (prec = 6; prec <= 9; prec++) {
+        snprintf(out, n, "%.*g", prec, (double)v);
+        if ((float)strtod(out, NULL) == v) {
+            break;
+        }
+    }
+    if (strchr(out, '.') == NULL && strchr(out, 'e') == NULL && strchr(out, 'n') == NULL && strchr(out, 'i') == NULL) {
+        size_t o = strlen(out);
+
+        snprintf(out + o, n - o, ".0");
+    }
+}
+
+const char* fkd_ldesc_name(const FkdDb* db, const FkdTable* t, int row, const FkdField* f, int* is_float)
+{
+    static const char* const point[3] = { "ref_br", "ref_dist", "dist_func" };
+    static const char* const spot[5] = { "cutoff", "spot_func", "ref_br", "ref_dist", "dist_func" };
+    static const char* const attn[6] = { "a0", "a1", "a2", "k0", "k1", "k2" };
+    int i = (f->off - 0x20) / 4, type, ids[3];
+
+    *is_float = 0;
+    if (f->type != FKD_T_LDESC || i < 0 || i > 5) {
+        return "";
+    }
+    fkd_row_ids(t, row, ids);
+    if (strcmp(t->key, "stage_light") == 0) {
+        type = ids[2] == 2 ? 3 : 0; /* the map reads light 2 as a point light, the others' descriptions not at all */
+    } else {
+        type = (fkd_get(db, t, row, &t->f[0], 0) >> 4) & 0xF;
+    }
+    if (type == 3 && i < 3) {
+        *is_float = i < 2;
+        return point[i];
+    }
+    if (type == 5 && i < 5) {
+        *is_float = i != 1 && i != 4;
+        return spot[i];
+    }
+    if (type == 4 || type == 6) {
+        *is_float = 1;
+        return attn[i];
+    }
+    return "unused";
+}
+
+void fkd_format(const FkdDb* db, const FkdTable* t, int row, const FkdField* f, int32_t raw, char* out, size_t n)
+{
+    uint32_t u = (uint32_t)raw;
+    int is_float = 0;
+
+    switch (f->type) {
+    case FKD_T_F32:
+        if (finite_bits(u)) {
+            fkd_format_float(bits_float(u), out, n);
+        } else {
+            snprintf(out, n, "0x%08X", u);
+        }
+        return;
+    case FKD_T_RGBA:
+        snprintf(out, n, "#%08X", u);
+        return;
+    case FKD_T_HEX:
+        snprintf(out, n, f->width == 1 ? "0x%02X" : (f->width == 2 ? "0x%04X" : "0x%08X"), u);
+        return;
+    case FKD_T_LDESC:
+        fkd_ldesc_name(db, t, row, f, &is_float);
+        if (is_float && finite_bits(u)) {
+            fkd_format_float(bits_float(u), out, n);
+        } else if (u < 0x10000u) {
+            snprintf(out, n, "%u", u);
+        } else {
+            snprintf(out, n, "0x%08X", u);
+        }
+        return;
+    default:
+        snprintf(out, n, "%d", (int)raw);
+        return;
+    }
+}
+
+static int is_float_text(const char* s)
+{
+    if ((s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) || ((s[0] == '-' || s[0] == '+') && s[1] == '0' && (s[2] == 'x' || s[2] == 'X'))) {
+        return 0;
+    }
+    return strpbrk(s, ".eE") != NULL || strstr(s, "inf") != NULL || strstr(s, "nan") != NULL;
+}
+
+/* a name of the text bank typed for an enum value (case-insensitive, whole name) */
+static int name_lookup(const FkdDb* db, int base, int count, const char* s, int64_t* out)
+{
+    int k;
+
+    for (k = 0; k < count; k++) {
+        char nm[200];
+        size_t i;
+
+        plain_text(db, base + k, nm, sizeof(nm));
+        for (i = 0; nm[i] && s[i] && tolower((unsigned char)nm[i]) == tolower((unsigned char)s[i]); i++) {
+        }
+        if (nm[i] == '\0' && s[i] == '\0' && i > 0) {
+            *out = k;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int fkd_parse(const FkdDb* db, const FkdTable* t, int row, const FkdField* f, const char* text, int64_t* raw, char* why, size_t n)
+{
+    char s[200];
+    size_t a = 0, b = strlen(text);
+    char* end = NULL;
+
+    while (a < b && isspace((unsigned char)text[a])) {
+        a++;
+    }
+    while (b > a && isspace((unsigned char)text[b - 1])) {
+        b--;
+    }
+    if (b - a >= sizeof(s)) {
+        snprintf(why, n, "the value is too long");
+        return 0;
+    }
+    memcpy(s, text + a, b - a);
+    s[b - a] = '\0';
+    if (s[0] == '\0') {
+        snprintf(why, n, "a value is needed");
+        return 0;
+    }
+    /* a name as the grid shows it (names may hold parentheses themselves) */
+    if (!isdigit((unsigned char)s[0]) && s[0] != '-' && s[0] != '+' && s[0] != '#' && s[0] != '.' && s[0] != '[') {
+        if ((f->en == FKD_EN_MONSTER && name_lookup(db, 0xB7, 0xBB, s, raw)) || (f->en == FKD_EN_MARSHAL && name_lookup(db, 0x172, 0x39, s, raw)) ||
+            (f->en == FKD_EN_SKILL && name_lookup(db, 0x552, 0x3D, s, raw))) {
+            return 1;
+        }
+    }
+    /* a value as the grid shows it: "75 (z075)", "3 (Dark Magician)" */
+    if (f->type != FKD_T_RGBA) {
+        char* paren = strstr(s, " (");
+
+        if (paren != NULL && s[strlen(s) - 1] == ')') {
+            *paren = '\0';
+        }
+    }
+    if (strcmp(s, "none") == 0 || strcmp(s, "None") == 0) {
+        switch (f->en) {
+        case FKD_EN_FX_MODULE: *raw = 0xFFF; return 1;
+        case FKD_EN_CARD_NUMBER:
+        case FKD_EN_MODEL_ID: *raw = 9999; return 1;
+        case FKD_EN_SKILL:
+        case FKD_EN_MONSTER:
+        case FKD_EN_MARSHAL: *raw = 0xFF; return 1;
+        default: break;
+        }
+    }
+    if (f->en == FKD_EN_MARSHAL && strcmp(s, "no unit") == 0) {
+        *raw = 0xFF;
+        return 1;
+    }
+    if (f->en == FKD_EN_FLAG) {
+        if (strcmp(s, "yes") == 0 || strcmp(s, "true") == 0) {
+            *raw = 1;
+            return 1;
+        }
+        if (strcmp(s, "no") == 0 || strcmp(s, "false") == 0) {
+            *raw = 0;
+            return 1;
+        }
+    }
+    if (f->en == FKD_EN_FX_MODULE && (s[0] == 'z' || s[0] == 'Z') && isdigit((unsigned char)s[1])) {
+        *raw = strtol(s + 1, NULL, 10);
+        return 1;
+    }
+    if (!isdigit((unsigned char)s[0]) && s[0] != '-' && s[0] != '+' && s[0] != '#' && s[0] != '.' && s[0] != '[') {
+        if ((f->en == FKD_EN_MONSTER && name_lookup(db, 0xB7, 0xBB, s, raw)) || (f->en == FKD_EN_MARSHAL && name_lookup(db, 0x172, 0x39, s, raw)) ||
+            (f->en == FKD_EN_SKILL && name_lookup(db, 0x552, 0x3D, s, raw))) {
+            return 1;
+        }
+    }
+    if (f->type == FKD_T_RGBA) {
+        unsigned c[4] = { 0, 0, 0, 255 };
+        const char* p = s;
+        int k = 0;
+
+        if (s[0] == '#' || (s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))) {
+            const char* h = s + (s[0] == '#' ? 1 : 2);
+            size_t hl = strlen(h);
+            unsigned long v = strtoul(h, &end, 16);
+
+            if ((hl != 6 && hl != 8) || *end != '\0') {
+                snprintf(why, n, "\"%s\" is not a colour (#RRGGBB or #RRGGBBAA, or four numbers r g b a)", s);
+                return 0;
+            }
+            *raw = (int64_t)(hl == 6 ? ((uint32_t)v << 8 | 0xFF) : (uint32_t)v);
+            return 1;
+        }
+        while (*p != '\0' && k < 4) {
+            long v;
+
+            while (*p == ' ' || *p == ',' || *p == '[' || *p == ']') {
+                p++;
+            }
+            if (*p == '\0') {
+                break;
+            }
+            v = strtol(p, &end, 0);
+            if (end == p || v < 0 || v > 255) {
+                snprintf(why, n, "\"%s\" is not a colour (#RRGGBBAA, or four numbers 0 to 255: r g b a)", s);
+                return 0;
+            }
+            c[k++] = (unsigned)v;
+            p = end;
+        }
+        while (*p == ' ' || *p == ']') {
+            p++;
+        }
+        if (k < 3 || *p != '\0') {
+            snprintf(why, n, "\"%s\" is not a colour (#RRGGBBAA, or four numbers 0 to 255: r g b a)", s);
+            return 0;
+        }
+        *raw = (int64_t)((uint32_t)c[0] << 24 | (uint32_t)c[1] << 16 | (uint32_t)c[2] << 8 | c[3]);
+        return 1;
+    }
+    if (f->type == FKD_T_F32 || f->type == FKD_T_LDESC) {
+        int want_float = f->type == FKD_T_F32;
+
+        if (f->type == FKD_T_LDESC) {
+            fkd_ldesc_name(db, t, row, f, &want_float);
+        }
+        if (is_float_text(s) || (want_float && !(s[0] == '0' && (s[1] == 'x' || s[1] == 'X')))) {
+            double d = strtod(s, &end);
+            float fv = (float)d;
+
+            if (end == s || *end != '\0') {
+                snprintf(why, n, "\"%s\" is not a number", s);
+                return 0;
+            }
+            if (!finite_bits(float_bits(fv))) {
+                snprintf(why, n, "\"%s\" is not a finite 32-bit float", s);
+                return 0;
+            }
+            *raw = (int64_t)float_bits(fv);
+            return 1;
+        }
+        if (f->type == FKD_T_F32) {
+            snprintf(why, n, "\"%s\" is not a number", s);
+            return 0;
+        }
+    }
+    {
+        long long v;
+
+        if (s[0] == '-') {
+            v = strtoll(s, &end, 0);
+        } else {
+            v = (long long)strtoull(s, &end, 0);
+        }
+        if (end == s || *end != '\0') {
+            snprintf(why, n, "\"%s\" is not a number (decimal, or hex as 0x..)", s);
+            return 0;
+        }
+        if (f->width == 4 && v < 0) {
+            v &= 0xFFFFFFFFLL;
+        }
+        *raw = v;
+        return 1;
     }
 }
 
@@ -1241,7 +1734,7 @@ int fkd_changes(const FkdDb* db, FkdChange** out)
             for (fi = 0; fi < t->nf; fi++) {
                 const FkdField* f = &t->f[fi];
 
-                if (f->width == 0 || !fkd_changed(db, t, r, f)) {
+                if (f->width == 0 || t->readonly || !fkd_changed(db, t, r, f)) {
                     continue;
                 }
                 if (n == cap) {
@@ -1324,7 +1817,7 @@ int fkd_load_dol_edits(FkdDb* db, const uint8_t* other, size_t size, char* why, 
                 const uint8_t* q;
                 uint8_t* p;
 
-                if (f->width == 0) {
+                if (f->width == 0 || t->readonly || !fkd_row_exists(t, r)) {
                     continue;
                 }
                 q = field_ptr(db, other, t, r, f);

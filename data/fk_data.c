@@ -180,12 +180,14 @@ static void print_changes(const FkdDb* db)
 
     for (k = 0; k < n; k++) {
         if (v[k].t != NULL) {
-            char sec[64], key[64], name[120];
+            char sec[64], key[96], name[160], was[64], now[64];
 
             fkd_row_section(v[k].t, v[k].row, sec, sizeof(sec));
             fkd_field_key(v[k].t, v[k].row, v[k].f, key, sizeof(key));
             fkd_row_name(db, v[k].t, v[k].row, name, sizeof(name));
-            printf("  [%s] %s: %d -> %d  (%s)\n", sec, key, (int)v[k].old_v, (int)v[k].new_v, name);
+            fkd_format(db, v[k].t, v[k].row, v[k].f, v[k].old_v, was, sizeof(was));
+            fkd_format(db, v[k].t, v[k].row, v[k].f, v[k].new_v, now, sizeof(now));
+            printf("  [%s] %s: %s -> %s  (%s)\n", sec, key, was, now, name);
         } else {
             FkdBuf a = { 0 }, b = { 0 };
             int w;
@@ -208,15 +210,47 @@ static int cmd_fields(int markdown)
     for (ti = 0; ti < fkd_table_count(); ti++) {
         const FkdTable* t = fkd_table_at(ti);
 
+        static const char* const idn[4] = { "", ".<id>", ".<id>.<id>", ".<id>.<id>.<id>" };
+        int nsec = t->section != NULL ? t->nsec : t->ndim, rows = 0, r;
+        char pre[64] = "";
+
+        for (r = 0; r < t->rows; r++) {
+            rows += fkd_row_exists(t, r);
+        }
+
+        if (t->prefix != NULL) {
+            /* "env.%d.light.%d." -> "env.<n>.light.<n>." */
+            const char* s = t->prefix;
+            size_t o = 0;
+
+            while (*s != '\0' && o + 4 < sizeof(pre)) {
+                if (s[0] == '%' && s[1] == 'd') {
+                    o += (size_t)snprintf(pre + o, sizeof(pre) - o, "<n>");
+                    s += 2;
+                } else {
+                    pre[o++] = *s++;
+                    pre[o] = '\0';
+                }
+            }
+        }
         if (markdown) {
-            printf("\n### `%s`: %s\n\n%s Rows: %d, %u bytes each at `0x%08X`; sections `[%s%s]`.\n\n| Member | Column | Bytes | Range | What it is |\n|---|---|---|---|---|\n",
-                   t->key, t->title, t->doc, t->rows, t->stride, t->addr, t->key, t->ndim == 0 ? "" : (t->ndim == 1 ? ".<id>" : ".<id>.<id>"));
+            if (t->readonly) {
+                printf("\n### `%s`: %s (read-only)\n\n%s Rows: %d at `0x%08X`; not written to or read from edits files.\n\n| Member | Column | Bytes | Range | "
+                       "What it is |\n|---|---|---|---|---|\n",
+                       t->key, t->title, t->doc, rows, t->addr);
+            } else {
+                printf("\n### `%s`: %s\n\n%s Rows: %d at `0x%08X`; sections `[%s%s]`%s%s%s.\n\n| Member | Column | Bytes | Range | What it is |\n|---|---|---|---|---|\n",
+                       t->key, t->title, t->doc, rows, t->addr, t->section != NULL ? t->section : t->key, idn[nsec], pre[0] ? ", keys `" : "", pre,
+                       pre[0] ? "<member>`" : "");
+            }
         } else {
-            printf("%s (%s): %d rows of %u bytes at 0x%08X\n", t->key, t->title, t->rows, t->stride, t->addr);
+            printf("%s (%s): %d rows at 0x%08X%s\n", t->key, t->title, rows, t->addr, t->readonly ? " (read-only)" : "");
         }
         for (fi = 0; fi < t->nf; fi++) {
             const FkdField* f = &t->f[fi];
             char range[80], where[80];
+            const char* wn = f->width == 4 ? (f->type == FKD_T_F32 ? " (f32)" : (f->type == FKD_T_RGBA ? " (rgba)" : " (u32)"))
+                                           : (f->width == 2 ? (f->sgn ? " (s16)" : " (u16)") : "");
 
             fkd_field_range(f, range, sizeof(range));
             if (f->width == 0) {
@@ -224,9 +258,9 @@ static int cmd_fields(int markdown)
             } else if (f->ext_addr != 0) {
                 snprintf(where, sizeof(where), "`0x%08X` + id x %u", f->ext_addr, f->ext_stride);
             } else if (f->bits != f->width * 8) {
-                snprintf(where, sizeof(where), "+0x%02X%s bits %d-%d", f->off, f->width == 2 ? " (u16)" : "", f->shift + f->bits - 1, f->shift);
+                snprintf(where, sizeof(where), "+0x%02X%s bits %d-%d", f->off, wn, f->shift + f->bits - 1, f->shift);
             } else {
-                snprintf(where, sizeof(where), "+0x%02X%s", f->off, f->width == 2 ? " (u16)" : "");
+                snprintf(where, sizeof(where), "+0x%02X%s", f->off, wn);
             }
             if (markdown) {
                 printf("| `%s%s` | %s | %s | %s | %s |\n", f->key, t->ndim == 0 ? ".<n>" : "", f->label, where, range, f->doc);
@@ -308,9 +342,31 @@ static int cmd_roundtrip(FkdDb* db, const char* path)
         const FkdTable* t = fkd_table_at(ti);
         int r, fi;
 
+        if (t->readonly) {
+            continue;
+        }
         for (r = 0; r < t->rows; r++) {
+            if (!fkd_row_exists(t, r)) {
+                continue;
+            }
             for (fi = 0; fi < t->nf; fi++) {
-                if (t->f[fi].width != 0 && !fkd_check(t, &t->f[fi], fkd_get(db, t, r, &t->f[fi], 1), why, sizeof(why))) {
+                const FkdField* f = &t->f[fi];
+                int32_t v = fkd_get(db, t, r, f, 1);
+
+                if (f->width != 0) {
+                    /* the editor's text of the value reads back as the same bits */
+                    char txt[64], w2[200];
+                    int64_t back = 0;
+
+                    fkd_format(db, t, r, f, v, txt, sizeof(txt));
+                    if (!fkd_parse(db, t, r, f, txt, &back, w2, sizeof(w2)) || (int32_t)back != v) {
+                        if (bad_check++ < 5) {
+                            fprintf(stderr, "%s row %d %s: \"%s\" does not read back (%s)\n", t->key, r, f->key, txt, w2);
+                        }
+                        continue;
+                    }
+                }
+                if (f->width != 0 && !fkd_check(t, f, (f->width == 4 ? (int64_t)(uint32_t)v : v), why, sizeof(why))) {
                     if (bad_check++ < 5) {
                         fprintf(stderr, "%s row %d: the original value fails the check: %s\n", t->key, r, why);
                     }
@@ -342,6 +398,69 @@ static int cmd_roundtrip(FkdDb* db, const char* path)
     printf("main.dol rebuilt from the dump: byte-identical (%zu bytes)\n", n);
     free(built);
     fkd_db_free(fresh);
+    /* 3b. the same onto a main.dol whose table bytes are all cleared: the dump alone must bring back every byte the tables cover */
+    {
+        uint8_t* blank = (uint8_t*)malloc(on);
+        size_t cleared = 0, q;
+        FkdDb* z;
+        FkdDiag d2 = { 0 };
+        int applied2;
+
+        memcpy(blank, orig, on);
+        for (ti = 0; ti < fkd_table_count(); ti++) {
+            const FkdTable* t = fkd_table_at(ti);
+            int r, fi;
+
+            if (t->readonly) {
+                continue;
+            }
+            for (r = 0; r < t->rows; r++) {
+                if (!fkd_row_exists(t, r)) {
+                    continue;
+                }
+                for (fi = 0; fi < t->nf; fi++) {
+                    const FkdField* f = &t->f[fi];
+                    const uint8_t* p = f->width ? fkd_db_at(db, fkd_field_addr(t, r, f), f->width) : NULL;
+
+                    if (p != NULL) {
+                        for (q = 0; q < f->width; q++) {
+                            cleared += blank[(size_t)(p - orig) + q] != 0;
+                            blank[(size_t)(p - orig) + q] = 0;
+                        }
+                    }
+                }
+            }
+        }
+        z = fkd_db_open(blank, on, err, sizeof(err));
+        free(blank);
+        if (z == NULL) {
+            printf("FAIL: the cleared main.dol does not open: %s\n", err);
+            fkd_buf_free(&all);
+            fkd_diag_free(&d);
+            return 1;
+        }
+        applied2 = fkd_import(z, all.p, all.n, &d2);
+        built = fkd_build(z, &n, err, sizeof(err));
+        if (built == NULL || n != on || memcmp(built, orig, on) != 0) {
+            size_t diff = 0;
+
+            for (q = 0; built != NULL && q < n && q < on; q++) {
+                diff += built[q] != orig[q];
+            }
+            printf("FAIL: main.dol with its tables cleared, rebuilt from the dump, differs in %zu bytes (%d entries, %d errors)\n", diff, applied2,
+                   d2.errors);
+            free(built);
+            fkd_db_free(z);
+            fkd_buf_free(&all);
+            fkd_diag_free(&d);
+            fkd_diag_free(&d2);
+            return 1;
+        }
+        printf("main.dol with every table byte cleared (%zu non-zero bytes), rebuilt from the dump: byte-identical (%d entries)\n", cleared, applied2);
+        free(built);
+        fkd_db_free(z);
+        fkd_diag_free(&d2);
+    }
     fkd_buf_free(&all);
     fkd_diag_free(&d);
     /* 4. the three layouts of the text: a shorter message (in place), a longer one beside a shorter one (repacked in order), then

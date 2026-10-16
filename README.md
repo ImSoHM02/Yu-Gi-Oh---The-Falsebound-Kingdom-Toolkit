@@ -196,12 +196,19 @@ and is not changed.
 ## Text & Data tab
 
 The editor of the game's tables and text (`DATA.md` is the reference: every table and member, the text notation, the edits file and the
-budget; `fk_data` is the command-line twin). Monsters, skill cards, marshals, the growth and experience tables, the affinity tables and
-all 4,791 messages live in `main.dol`; the tab edits a copy of it, and **Add to patch** puts the result in the Patch tab's list. It
-needs a plain image.
+budget; `fk_data` is the command-line twin). Monsters, skill cards, marshals, the growth and experience tables, the affinity tables,
+the arenas and stages (scenery, fog, lights, the battle camera), the missions with their enemy armies, the start units and all 4,791
+messages live in `main.dol`; the tab edits a copy of it, and **Add to patch** puts the result in the Patch tab's list. It needs a plain
+image.
 
-* **View**: one of the tables (Monsters, Skill cards, Marshals, Monster growth, Experience, Marshal growth, Affinity bonus, Affinity
-  thresholds) or **Text**. The view is remembered.
+* **View**, in rows: **Text** and the card tables (Monsters, Skill cards, Marshals, Monster growth, Experience, Marshal growth,
+  Affinity bonus, Affinity thresholds); **Arenas** (Scenery, Fog, Lights, Battle camera); **Stages** (Scenery, Fog, Lights);
+  **Missions** (Missions, Enemy armies, Start units, Debug duels, and the read-only Mission counts). The view is remembered.
+* **Scene and mission tables**: rows carry several ids (`4.2.6` = arena 4, time 2, light 6) and the row filter takes them (`4.2`);
+  floats show with a point, masks and flag bytes in hex with their meaning, colours with a swatch (click it for a colour picker; the
+  value is kept when the mouse is let go; or type `#RRGGBBAA` or `r g b a`), a light's six description words as its type reads them
+  (the tooltip names the word: `cutoff`, `ref_dist`, `k2`...). Monsters, marshals and skill cards show by name and can be typed by
+  name. A read-only table says so and does not open the editor.
 * **Tables** are grids: the id and the row's name (from the game's text) stay on the left, one column per member with its name, enums
   with their meaning (`75 (z075)`, `4095 (none)`, a trait kind with the game's own description), the monsters' and cards' texts as
   columns too. **Filter rows** takes a name or an id; **Edited rows only**; **Columns** turns groups of columns on and off. Hovering a
@@ -302,8 +309,10 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `pickallhit:<i>`, and the checks `expectfind:<counter>` (`3 of 17`, `17 matches`, `No matches`), `expecthit:line:<n>|<a>-<b>` (the
     current match), `expecthitat:...` (some match), `expectfindnote:<text>`, `expectfindquery:<text>`, `expectgotonote:<text>`,
     `expectallhits:<n>`, `expectscript:<file>`.
-  * Text & Data (`data.`): `view:<table>|text`, `set:<section>:<key>=<value>` (`set:monster.0:base_atk=3500`, `set:exp:level.2=60`,
-    `set:monster.0:name=...`; as typed into a cell), `edit:<row>:<key>=<value>` (through the cell editor of the current table),
+  * Text & Data (`data.`): `view:<table>|text` (`arena_light`, `stage_fog`, `enemy`...), `set:<section>:<key>=<value>`
+    (`set:monster.0:base_atk=3500`, `set:exp:level.2=60`, `set:monster.0:name=...`, `set:arena.4:env.2.light.6.color=#FF000080`,
+    `set:mission.0.0:enemy.0.monster.1.id=Seiyaryu`; as typed into a cell), `edit:<row>:<key>=<value>` (through the cell editor of the
+    current table; the row is its index in the table, the key the member without the section's path),
     `canceledit`, `revert:<section>:<key>`, `text:<id>=<notation>`, `textwide:<id>=<notation>`, `selecttext:<id>`, `edittext:<text>`
     (the editor of the selected message, `\n` for a line break, then as if the box was left), `edittextwide:<text>`, `reverttext:<id>`,
     `revertall`, `undo`, `redo`, `addpatch`, `export[:<path>]`, `import[:<path>]`, `dump[:<path>]`, `filter:<text>`, `editedonly:1|0`,
@@ -445,6 +454,16 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### Text & Data v2: arenas, stages, missions, units (2026-10-16)
+
+See `DATA.md`, "Tested": `fk_data roundtrip` re-applies a dump of 54,832 entries to the original and to a `main.dol` with every table
+byte cleared, both rebuilt byte-identical; the 42,273 new members equal an independent typed copy of the tables; an edit of a stage's
+fog and light, an arena's camera, a mission, an enemy unit and a start unit passes `fk_isotool verify` and `fk_data diff` reads back
+exactly those six changes, with the tab's `.fkp` and image equal to `fk_data`'s; in Dolphin a red morning sun in arena 1 lights the
+attract battle red. The tab through a new flow of 170 hook actions (every new view, typed values, refusals, colours, light words,
+read-only, undo, changes, export and import, the patch outputs), 0 failures; the three earlier Text & Data flows, the Scripts tab's
+flows and `fk_script roundtrip` (56/56) still pass. Real clicks (the colour picker especially) were left to the user.
 
 ### The Text & Data tab and fk_data (2026-10-16)
 
