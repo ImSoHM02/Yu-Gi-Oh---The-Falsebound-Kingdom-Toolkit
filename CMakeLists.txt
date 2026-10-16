@@ -27,11 +27,18 @@ target_link_libraries(fk_script PRIVATE fks_core)
 set_target_properties(fk_script PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 # ---- end fk_script ----
 
+# ---- fke_patch: the "More cut-scene numbers" code patch (event/fke_patch.h). Plain C, no dependencies: the data engine reads it to
+# keep its text out of the cut-scene area, the cut-scene engine writes it. ----
+add_library(fke_patch STATIC event/fke_patch.c)
+target_include_directories(fke_patch PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/event")
+set_target_properties(fke_patch PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# ---- end fke_patch ----
+
 # ---- fk_data: the game's tables and text bank in main.dol (data/, DATA.md). Plain C, no Aurora. ----
 # fkd_core is the engine (the Text & Data tab, data/data_tab.cpp, links it); fk_data is the command-line tool on top of it.
 add_library(fkd_core STATIC data/fkd_core.c data/fkd_tables.c data/fkd_toml.c)
 target_include_directories(fkd_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/data")
-target_link_libraries(fkd_core PUBLIC fk_iso)
+target_link_libraries(fkd_core PUBLIC fk_iso fke_patch)
 set_target_properties(fkd_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_executable(fk_data data/fk_data.c)
 target_link_libraries(fk_data PRIVATE fkd_core fk_iso)
@@ -40,10 +47,11 @@ set_target_properties(fk_data PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINAR
 
 # ---- fk_event: the cut-scene (event script) block in main.dol (event/, EVENTS.md). Plain C, no Aurora. ----
 # fke_core is the engine (the Cut-scenes tab, event/events_tab.cpp, links it); fk_event is the command-line tool on top of it. It uses
-# fks_core for the disc reader, the text bank and the diagnostics.
+# fks_core for the disc reader, the text bank and the diagnostics, and fkd_core to repack the text bank around the cut-scene area of the
+# "More cut-scene numbers" code patch.
 add_library(fke_core STATIC event/fke_ops.c event/fke_core.c)
 target_include_directories(fke_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/event")
-target_link_libraries(fke_core PUBLIC fks_core)
+target_link_libraries(fke_core PUBLIC fks_core fkd_core fke_patch)
 set_target_properties(fke_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_executable(fk_event event/fk_event.c)
 target_link_libraries(fk_event PRIVATE fke_core)

@@ -24,10 +24,17 @@ extern "C" {
 
 #define FKE_TABLE_ADDR 0x8017AF80u
 #define FKE_BLOCK_ADDR 0x8017AFE8u
-#define FKE_BLOCK_SIZE 0x60D0u /* the room: the id table follows the commands at once */
+#define FKE_BLOCK_SIZE 0x60D0u /* the retail room: the id table follows the commands at once */
 #define FKE_IDS_ADDR 0x801810B8u
-#define FKE_SCRIPTS 51         /* scripts with an id: numbers 0..50 */
-#define FKE_ENTRIES 52         /* offset table entries: script -1 and scripts 0..50 */
+#define FKE_SCRIPTS 51         /* the retail scripts with an id: numbers 0..50 */
+#define FKE_ENTRIES 52         /* retail offset table entries: script -1 and scripts 0..50 */
+
+/* "More cut-scene numbers" (fke_patch.h, EVENTS.md): with the code patch the three tables move to an area at the end of the text bank's
+ * region, and a block may have up to 255 scripts with an id and up to 64 KB of commands (offsets are 16 bits). */
+#define FKE_CMD_MAX 0x10000u
+#define FKE_MAX_SCRIPTS 255
+#define FKE_MAX_ENTRIES (FKE_MAX_SCRIPTS + 1)
+#define FKE_BLOCK_FILE_MAX (16u + 12u * 85u + 2u * FKE_MAX_ENTRIES + FKE_CMD_MAX) /* the largest block file (fke_block_file) */
 #define FKE_OP_COUNT 21
 #define FKE_SCENE_MEMBERS_ADDR 0x8018CD94u /* 25 u32: member offsets of Model/SCENE.MRG (the load command's scene models) */
 #define FKE_EVENT_GROUPS_ADDR 0x8018CDF8u  /* 10 u32: member offsets of Texture/EVENT.MRG */
@@ -43,28 +50,52 @@ extern "C" {
 /* ---- the block ------------------------------------------------------------------------------------------------------- */
 
 typedef struct FkeBlock {
-    uint8_t cmd[FKE_BLOCK_SIZE];
-    uint16_t entry[FKE_ENTRIES];
-    uint32_t id[FKE_SCRIPTS];
+    uint8_t cmd[FKE_CMD_MAX];
+    uint16_t entry[FKE_MAX_ENTRIES]; /* n + 1 entries: script -1, then 0..n-1 */
+    uint32_t id[FKE_MAX_SCRIPTS];
+    int n;                 /* scripts with an id: 51, up to 255 with the code patch */
     uint32_t used;         /* bytes up to the end of the last command (fke_block_measure); the rest is zero padding */
+    /* "More cut-scene numbers" (EVENTS.md): */
+    int patched;           /* read from a main.dol with the code patch */
+    int extend;            /* builds may use the code patch (set by the caller; on when the main.dol already has it) */
+    uint32_t ext_room;     /* bytes the cut-scene area may take at the end of the text region (fke_ext_room; 0 unknown) */
     /* sizes of the archive members the load command can name (from the DOL; 0 when unknown) */
     uint32_t scene_size[24];
     uint32_t event_size[9];
 } FkeBlock;
 
-/* Reads the three tables out of main.dol (any version with the USA section layout). Returns 0 with a reason in `err`. */
+/* Reads the three tables out of main.dol (any version with the USA section layout; with the code patch, from its area). Returns 0
+ * with a reason in `err` (also for a main.dol whose cut-scene code another tool changed). Sets patched, extend and ext_room. */
 int fke_block_from_dol(const uint8_t* dol, size_t size, FkeBlock* b, char* err, size_t err_size);
-/* Writes them into `dol` (same layout; nothing else changes, the file never grows). */
+/* Writes them into `dol` (same layout; the file never grows). A block of 51 scripts that fits the retail room goes to the retail
+ * places with the retail code (this undoes the patch, and the text bank gets its region back in message order when it fits); a larger
+ * one needs b->extend and writes the code patch, the area at the end of the text region and the first 51 ids at the old place, with
+ * the text bank repacked below the area (identical messages stored once). */
 int fke_block_to_dol(const FkeBlock* b, uint8_t* dol, size_t size, char* err, size_t err_size);
 /* Byte offset in main.dol of a GameCube address of its sections, or -1. */
 long fke_dol_offset(const uint8_t* dol, size_t size, uint32_t addr);
-/* The block as one file: the offset table (104 bytes, big-endian) followed by the 0x60D0 command bytes. */
+/* The block as one file: the offset table (104 bytes, big-endian) followed by the 0x60D0 command bytes; a block that needs the code
+ * patch is written as its area instead ("FKEV" header, ids, offsets, commands; EVENTS.md "More cut-scene numbers"). */
 size_t fke_block_file(const FkeBlock* b, uint8_t* out, size_t out_size);
-int fke_block_from_file(const uint8_t* data, size_t size, FkeBlock* b, char* err, size_t err_size); /* ids stay as they are */
+int fke_block_from_file(const uint8_t* data, size_t size, FkeBlock* b, char* err, size_t err_size); /* ids stay as they are (FKEV: its own) */
 /* Sets b->used from the reachable commands (and any non-zero byte after them). */
 void fke_block_measure(FkeBlock* b);
-/* Table entry of script `number` (-1..50). */
+/* Table entry of script `number` (-1..n-1). */
 static inline int fke_entry_of(int number) { return number + 1; }
+
+/* ---- "More cut-scene numbers" ---------------------------------------------------------------------------------------------- */
+
+/* Does the block need the code patch (more than 51 scripts, or more commands than the retail room)? */
+int fke_needs_patch(const FkeBlock* b);
+/* The room for commands: the retail 0x60D0, or with b->extend what the area may take for n scripts (at least the retail room while
+ * n is 51). */
+uint32_t fke_block_room(const FkeBlock* b);
+/* Bytes free at the end of the text region of `dol` once its text bank is repacked with identical messages stored once: what the
+ * cut-scene area may take. 0 when the text cannot be read. */
+uint32_t fke_ext_room(const uint8_t* dol, size_t size);
+/* The patch listing: every instruction with its address, the game's word, the word a build of this block writes and the disassembly
+ * of both, one per line. */
+void fke_patch_listing(const FkeBlock* b, FksBuf* out);
 /* The id as group and number ("event group=1209 number=10" in a mission script). */
 static inline uint32_t fke_id_group(uint32_t id) { return id / 10000u; }
 static inline uint32_t fke_id_number(uint32_t id) { return id % 10000u; }
@@ -115,7 +146,7 @@ const FkeField* fke_field_by_name(const FkeOp* op, const char* name);
 
 /* The whole block as text (EVENTS.md "The text format"). `names` may be NULL. */
 int fke_disassemble(const FkeBlock* b, const FksNames* names, unsigned flags, FksBuf* out);
-/* Builds the block from text. Every script -1..50 must appear once. `line_off` (may be NULL; one int per text line, filled with the
+/* Builds the block from text. Every script -1..n-1 must appear once (n = 51, or more with out->extend). `line_off` (may be NULL; one int per text line, filled with the
  * offset a line's command starts at, -1 for other lines) and `line_script` (the script number a line belongs to, -2 before the first
  * .script) help the editor. Returns 0 when there were errors. The archive member sizes of `out` are kept (set them first). */
 typedef struct FkeAsmInfo {
@@ -134,7 +165,7 @@ int fke_check(const FkeBlock* b, const FksNames* names, const int* line_off, int
 /* ---- per script ------------------------------------------------------------------------------------------------------- */
 
 typedef struct FkeSummary {
-    int number;          /* -1..50 */
+    int number;          /* -1..n-1 */
     uint32_t id;         /* 0 for -1 */
     uint32_t start, size; /* bytes from the start to the next start (or to the end of the commands) */
     int commands, talks, waits_button;
@@ -144,8 +175,8 @@ typedef struct FkeSummary {
     char started_by[96]; /* how the game starts it */
 } FkeSummary;
 
-/* Summaries of the 52 scripts (index 0 = script -1). */
-void fke_summaries(const FkeBlock* b, const FksNames* names, FkeSummary out[FKE_ENTRIES]);
+/* Summaries of the n + 1 scripts (index 0 = script -1). */
+void fke_summaries(const FkeBlock* b, const FksNames* names, FkeSummary out[FKE_MAX_ENTRIES]);
 /* How the game starts a script, from the code (not from the mission scripts): "map: facility 1 attack", "hub ending", ... */
 const char* fke_started_by(int number);
 

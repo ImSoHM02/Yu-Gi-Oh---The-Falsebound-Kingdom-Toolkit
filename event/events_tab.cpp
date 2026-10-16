@@ -28,6 +28,7 @@
 
 extern "C" {
 #include "fke.h"
+#include "fke_patch.h"
 }
 
 namespace tk {
@@ -164,7 +165,7 @@ struct Snapshot {
 
 /* One script of the block: its lines in the editor (the `.script` line first). */
 struct Sect {
-    int number = -2; /* -1..50 */
+    int number = -2; /* -1..50, more with the code patch "More cut-scene numbers" */
     std::vector<Line> lines;
     std::vector<std::string> orig_norm;
     std::vector<Snapshot> undo, redo;
@@ -195,6 +196,7 @@ public:
     bool idle() const override { return inject.empty(); }
     bool test_action(Context& ctx, const std::string& verb, const std::string& arg) override;
     bool navigate(Context& ctx, const std::string& target) override;
+    void link_values(Context& ctx, const std::string& what, std::vector<std::pair<std::string, std::string>>& out) override;
 
     /* code editor host */
     void ed_before_edit(sted::EditKind kind) override;
@@ -239,8 +241,12 @@ private:
     std::vector<std::string> preamble;
     std::vector<Sect> sects;
     int cur = -1;
-    FkeSummary sum[FKE_ENTRIES]{};
-    std::string refs[FKE_SCRIPTS];
+    FkeSummary sum[FKE_MAX_ENTRIES]{};
+    std::string refs[FKE_MAX_SCRIPTS];
+    /* "More cut-scene numbers": builds may use the code patch (on when the disc's main.dol has it) */
+    bool extend_opt = false;
+    char new_group[16] = "9100", new_number[16] = "0";
+    std::string new_error;
     std::vector<std::string> msgs; /* message texts, lazily */
     std::vector<uint8_t> dol_hdr;  /* main.dol's header (section table: offsets in the status line) */
     size_t dol_size = 0;
@@ -277,7 +283,7 @@ private:
     int hit_cur = -1;
     std::string hits_key;
     /* popups */
-    bool open_lookup = false, open_changes = false, open_room = false;
+    bool open_lookup = false, open_changes = false, open_room = false, open_new = false;
     char lookup_q[96] = {};
     int lookup_tab = 0;
     std::string last_note;
@@ -341,6 +347,13 @@ private:
     void draw_lookup(Context& ctx);
     void draw_changes(Context& ctx);
     void draw_room(Context& ctx);
+    void draw_new(Context& ctx);
+    /* "More cut-scene numbers" */
+    void set_extend(Context& ctx, bool on);
+    bool new_script(Context& ctx, uint32_t group, uint32_t number, std::string& why);
+    bool remove_new_script(Context& ctx);
+    int undo_patch(Context& ctx);
+    int last_number() const;
     void draw_insert_menu(Context& ctx);
 };
 
@@ -431,7 +444,7 @@ void EventsTab::load(Context& ctx)
                 }
                 uint32_t id = (uint32_t)fks_field_get(&ev->f[0], rec) * 10000u + (uint32_t)fks_field_get(&ev->f[1], rec);
 
-                for (int k = 0; k < FKE_SCRIPTS; k++) {
+                for (int k = 0; k < orig.n; k++) {
                     if (orig.id[k] == id && refs[k].find(p) == std::string::npos) {
                         refs[k] += (refs[k].empty() ? "" : ", ") + p;
                     }
@@ -442,10 +455,14 @@ void EventsTab::load(Context& ctx)
     }
     FksBuf t{};
 
+    extend_opt = orig.patched;
     fke_disassemble(&orig, names, FKE_DIS_NO_MSG, &t);
     set_from_text(t.p != nullptr ? std::string(t.p, t.n) : std::string(), true);
     fks_buf_free(&t);
     loaded = true;
+    if (orig.patched) {
+        ctx.log(Level::Info, "Cut-scenes: this main.dol has the code patch \"More cut-scene numbers\": extended: %d scripts", orig.n);
+    }
     int want = 0;
     std::string last = ctx.setting("events_last");
 
@@ -484,6 +501,10 @@ void EventsTab::set_from_text(const std::string& text, bool as_original)
         }
         std::string t = trim(ln);
 
+        if (t == ".extend" || t.rfind(".extend ", 0) == 0 || t.rfind(".extend;", 0) == 0 || t.rfind(".extend\t", 0) == 0) {
+            extend_opt = true; /* the option of the tab stands for the directive */
+            continue;
+        }
         if (t.rfind(".script", 0) == 0 && (t.size() == 7 || t[7] == ' ' || t[7] == '\t')) {
             Sect s;
             bool ok = false;
@@ -548,6 +569,10 @@ std::string EventsTab::joined(bool) const
 
     for (const std::string& p : preamble) {
         t += p + "\n";
+        line++;
+    }
+    if (extend_opt) {
+        t += ".extend\n";
         line++;
     }
     for (const Sect& s : sects) {
@@ -623,6 +648,7 @@ void EventsTab::refresh(Context& ctx)
     info.line_script = line_script.data();
     info.lines = n_lines + 1;
     built = orig;
+    built.extend = extend_opt;
     asm_ok = fke_assemble(text.data(), text.size(), names, &built, &info, &diag) != 0;
     mark_bytes = info.mark_bytes;
     if (asm_ok) {
@@ -635,13 +661,15 @@ void EventsTab::refresh(Context& ctx)
     /* bytes that differ from the disc */
     bytes_changed = 0;
     if (asm_ok) {
-        for (uint32_t i = 0; i < FKE_BLOCK_SIZE; i++) {
+        int ne = std::max(built.n, orig.n);
+
+        for (uint32_t i = 0; i < FKE_CMD_MAX; i++) {
             bytes_changed += built.cmd[i] != orig.cmd[i];
         }
-        for (int i = 0; i < FKE_ENTRIES; i++) {
+        for (int i = 0; i <= ne; i++) {
             bytes_changed += (built.entry[i] >> 8 != orig.entry[i] >> 8) + ((built.entry[i] & 0xFF) != (orig.entry[i] & 0xFF));
         }
-        for (int i = 0; i < FKE_SCRIPTS; i++) {
+        for (int i = 0; i < ne; i++) {
             for (int k = 0; k < 4; k++) {
                 bytes_changed += ((built.id[i] >> (k * 8)) & 0xFF) != ((orig.id[i] >> (k * 8)) & 0xFF);
             }
@@ -695,8 +723,10 @@ void EventsTab::refresh(Context& ctx)
     }
     char b[240];
 
-    std::snprintf(b, sizeof(b), "%u of %u bytes used, %d free; %d error(s), %d warning(s)", built.used, FKE_BLOCK_SIZE,
-                  (int)FKE_BLOCK_SIZE - (int)built.used, diag.errors, diag.warnings);
+    uint32_t room = fke_block_room(&built);
+
+    std::snprintf(b, sizeof(b), "%u of %u bytes used, %d free; %d error(s), %d warning(s)%s", built.used, room, (int)room - (int)built.used,
+                  diag.errors, diag.warnings, asm_ok && fke_needs_patch(&built) ? "; extended (code patch)" : "");
     summary = b;
 }
 
@@ -1177,6 +1207,12 @@ bool EventsTab::add_to_patch(Context& ctx)
     }
     ctx.log(Level::Info, "Cut-scenes: main.dol with the cut-scene block added to the patch (%d byte(s) differ; Patch tab: write the patched "
                          "image or an .fkp file)", bytes_changed);
+    if (fke_needs_patch(&built)) {
+        ctx.log(Level::Info, "Cut-scenes: with the code patch \"More cut-scene numbers\": %d scripts (15 instructions of the cut-scene player "
+                             "changed; the text bank is stored with identical messages once)", built.n);
+    } else if (orig.patched) {
+        ctx.log(Level::Info, "Cut-scenes: the code patch \"More cut-scene numbers\" is undone: the game's own code and tables");
+    }
     return true;
 }
 
@@ -1235,7 +1271,7 @@ bool EventsTab::save_block(Context& ctx, const std::string& path)
     if (!built_ok) {
         return false;
     }
-    std::vector<uint8_t> b(FKE_ENTRIES * 2 + FKE_BLOCK_SIZE);
+    std::vector<uint8_t> b(FKE_BLOCK_FILE_MAX);
     size_t n = fke_block_file(&built, b.data(), b.size());
     std::ofstream o(path, std::ios::binary);
 
@@ -1637,7 +1673,7 @@ bool EventsTab::navigate(Context& ctx, const std::string& target)
         }
         uint32_t id = (uint32_t)std::strtoul(v.c_str(), nullptr, 10) * 10000u + (uint32_t)std::strtoul(v.c_str() + sl + 1, nullptr, 10);
 
-        for (int k = 0; k < FKE_SCRIPTS; k++) {
+        for (int k = 0; k < built.n; k++) {
             if (built.id[k] == id) {
                 select(ctx, sect_of_number(k));
                 ctx.log(Level::Info, "Cut-scenes: script %d (id %s) opened", k, v.c_str());
@@ -1678,12 +1714,13 @@ void EventsTab::draw_list(Context& ctx, float w)
         const Sect& s = sects[k];
         int e = s.number + 1;
 
-        if (e < 0 || e >= FKE_ENTRIES) {
+        if (e < 0 || e >= FKE_MAX_ENTRIES) {
             continue;
         }
         const FkeSummary& m = sum[e];
         std::string idt = s.number < 0 ? std::string("no id") : std::to_string(fke_id_group(built.id[s.number])) + "/" + std::to_string(fke_id_number(built.id[s.number]));
-        std::string who = s.number >= 0 && !refs[s.number].empty() ? refs[s.number] : std::string(fke_started_by(s.number));
+        std::string who = s.number >= 0 && !refs[s.number].empty() ? refs[s.number]
+                          : s.number >= FKE_SCRIPTS ? std::string("new: mission scripts (event command)") : std::string(fke_started_by(s.number));
         char head[160];
 
         std::snprintf(head, sizeof(head), "%s%3d  %-10s %s", s.modified ? "*" : " ", s.number, idt.c_str(), who.c_str());
@@ -1760,6 +1797,14 @@ void EventsTab::draw_toolbar(Context& ctx)
         open_room = true;
     }
     ImGui::SameLine();
+    if (ImGui::Button("New cut-scene...")) {
+        open_new = true;
+        new_error.clear();
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("A cut-scene with a new number and id (needs \"More cut-scene numbers\", a change to the game's code: Room...)");
+    }
+    ImGui::SameLine();
     if (ImGui::Button("Revert")) {
         ImGui::OpenPopup("##evrevert");
     }
@@ -1796,13 +1841,23 @@ void EventsTab::draw_toolbar(Context& ctx)
         ctx.set_setting("scripts_autocomplete", autocomplete ? "1" : "0");
     }
     /* the room */
-    float frac = (float)std::min<uint32_t>(built.used, FKE_BLOCK_SIZE) / (float)FKE_BLOCK_SIZE;
+    uint32_t room = fke_block_room(&built);
+    float frac = (float)std::min<uint32_t>(built.used, room) / (float)std::max<uint32_t>(room, 1);
     char ov[120];
 
-    std::snprintf(ov, sizeof(ov), "%u / %u bytes (%d free)", built.used, FKE_BLOCK_SIZE, (int)FKE_BLOCK_SIZE - (int)built.used);
-    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, built.used > FKE_BLOCK_SIZE ? IM_COL32(200, 60, 60, 255) : IM_COL32(70, 140, 210, 255));
+    std::snprintf(ov, sizeof(ov), "%u / %u bytes (%d free)", built.used, room, (int)room - (int)built.used);
+    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, built.used > room ? IM_COL32(200, 60, 60, 255) : IM_COL32(70, 140, 210, 255));
     ImGui::ProgressBar(frac, ImVec2(300, 0), ov);
     ImGui::PopStyleColor();
+    if (extend_opt) {
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.35f, 1), fke_needs_patch(&built) ? "extended: %d scripts" : "More cut-scene numbers: on (%d scripts)",
+                           built.n);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("The code patch \"More cut-scene numbers\" changes 15 instructions of the game's cut-scene player (Room...).\n"
+                              "It is used only while the block needs it (more than 51 scripts or more than %u bytes).", FKE_BLOCK_SIZE);
+        }
+    }
     ImGui::SameLine();
     ImGui::TextColored(built_ok ? ImVec4(0.5f, 0.9f, 0.55f, 1) : ImVec4(0.95f, 0.45f, 0.45f, 1), "%s", dirty ? "checking..." : built_ok ? "OK" : "has errors");
     ImGui::SameLine();
@@ -1911,21 +1966,28 @@ void EventsTab::draw_editor(Context& ctx, float h)
     if (c.line >= 0 && c.line < (int)s->lines.size() && asm_ok) {
         int off = s->lines[(size_t)c.line].slot;
 
-        if (off >= 0 && off < (int)FKE_BLOCK_SIZE) {
+        if (off >= 0 && off < (int)FKE_CMD_MAX) {
             const FkeOp* op = fke_op_by_code(built.cmd[off]);
             char b[16];
+            uint32_t base = FKE_BLOCK_ADDR;
 
-            for (int k = 0; op != nullptr && k < 1 + op->len && off + k < (int)FKE_BLOCK_SIZE; k++) {
+            if (fke_needs_patch(&built)) {
+                FkePatch plan;
+
+                fke_patch_plan((uint32_t)built.n, (built.used + 3u) & ~3u, &plan);
+                base = plan.cmd; /* where the build puts the commands */
+            }
+            for (int k = 0; op != nullptr && k < 1 + op->len && off + k < (int)FKE_CMD_MAX; k++) {
                 std::snprintf(b, sizeof(b), "%02X ", built.cmd[off + k]);
                 bytes += b;
             }
             char loc[120];
-            long dol_at = dol_hdr.empty() ? -1 : fke_dol_offset(dol_hdr.data(), dol_size, FKE_BLOCK_ADDR + (uint32_t)off);
+            long dol_at = dol_hdr.empty() ? -1 : fke_dol_offset(dol_hdr.data(), dol_size, base + (uint32_t)off);
 
             if (dol_at >= 0) {
-                std::snprintf(loc, sizeof(loc), "block +0x%04X, address 0x%08X, main.dol +0x%lX", off, FKE_BLOCK_ADDR + (unsigned)off, dol_at);
+                std::snprintf(loc, sizeof(loc), "block +0x%04X, address 0x%08X, main.dol +0x%lX", off, base + (unsigned)off, dol_at);
             } else {
-                std::snprintf(loc, sizeof(loc), "block +0x%04X, address 0x%08X", off, FKE_BLOCK_ADDR + (unsigned)off);
+                std::snprintf(loc, sizeof(loc), "block +0x%04X, address 0x%08X", off, base + (unsigned)off);
             }
             bytes = std::string(loc) + ":  " + bytes;
         }
@@ -2153,10 +2215,12 @@ void EventsTab::draw_room(Context& ctx)
     if (!ImGui::BeginPopupModal("Room##ev", nullptr)) {
         return;
     }
+    uint32_t room = fke_block_room(&built);
+
     ImGui::TextWrapped("The cut-scenes share one block of %u bytes in main.dol; the id table follows it at once, so the block cannot grow. "
-                       "The scripts take %u bytes now (%d free). Any script may grow as long as the whole block fits: the offsets "
+                       "The scripts take %u bytes now (%d free of %u). Any script may grow as long as the whole block fits: the offsets "
                        "are worked out again on every build.",
-                       FKE_BLOCK_SIZE, built.used, (int)FKE_BLOCK_SIZE - (int)built.used);
+                       FKE_BLOCK_SIZE, built.used, (int)room - (int)built.used, room);
     ImGui::Spacing();
     ImGui::TextWrapped("Every script has a `mark` command (the place a skip would go to). Nothing in the game reads it, so removing them frees "
                        "3 bytes each: %u bytes now.", mark_bytes);
@@ -2166,9 +2230,36 @@ void EventsTab::draw_room(Context& ctx)
     }
     ImGui::EndDisabled();
     ImGui::Spacing();
-    ImGui::TextWrapped("The 52 scripts are all in use (51 ids and the one the game starts by number), so a new cut-scene takes the place "
-                       "of an existing one: rewrite a script, and give it another id on its .script line if a mission should start it "
-                       "under a new number. EVENTS.md \"Room\" says more.");
+    ImGui::TextWrapped("The 52 scripts are all in use (51 ids and the one the game starts by number), so without a change to the game's "
+                       "code a new cut-scene takes the place of an existing one: rewrite a script, and give it another id on its .script "
+                       "line if a mission should start it under a new number. EVENTS.md \"Room\" says more.");
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.35f, 1), "More cut-scene numbers (changes the game's code)");
+    ImGui::TextWrapped("With this option the block may have new scripts (numbers 51 to 254, each with its own id) and more commands: the "
+                       "three tables move to the end of the text bank's region in main.dol, and 15 instructions of the cut-scene player "
+                       "are changed to read them there. The text bank is then stored with identical messages once, which leaves %u bytes "
+                       "for the cut-scenes (the retail block has %u). The patch is written only while the block needs it; remove the new "
+                       "scripts (Undo the patch) and the game's own code and tables come back.", built.ext_room, FKE_BLOCK_SIZE);
+    {
+        bool on = extend_opt;
+
+        if (ImGui::Checkbox("Allow new cut-scene numbers (patches main.dol code)", &on)) {
+            set_extend(ctx, on);
+        }
+    }
+    ImGui::BeginDisabled(last_number() < FKE_SCRIPTS && !(orig.patched || fke_needs_patch(&built)));
+    if (ImGui::Button("Undo the patch (remove the new cut-scenes)")) {
+        undo_patch(ctx);
+    }
+    ImGui::EndDisabled();
+    if (fke_needs_patch(&built) || orig.patched) {
+        FksBuf t{};
+
+        fke_patch_listing(&built, &t);
+        ImGui::TextDisabled("The instructions (address, the game's word, the patched word):");
+        ImGui::InputTextMultiline("##evpatchlist", t.p != nullptr ? t.p : (char*)"", t.n + 1, ImVec2(-1, 230), ImGuiInputTextFlags_ReadOnly);
+        fks_buf_free(&t);
+    }
     if (ImGui::Button("Close") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         ImGui::CloseCurrentPopup();
     }
@@ -2201,7 +2292,8 @@ void EventsTab::draw_panel(Context& ctx)
                         refs[s->number].empty() ? fke_started_by(s->number) : ("mission scripts " + refs[s->number]).c_str());
         }
         ImGui::SameLine();
-        ImGui::TextDisabled("%u bytes at 0x%04X%s", e >= 0 && e < FKE_ENTRIES ? sum[e].size : 0, built.entry[std::max(0, e)], s->modified ? "  (edited)" : "");
+        ImGui::TextDisabled("%u bytes at 0x%04X%s", e >= 0 && e < FKE_MAX_ENTRIES ? sum[e].size : 0, built.entry[std::max(0, std::min(e, FKE_MAX_ENTRIES - 1))],
+                            s->modified ? "  (edited)" : "");
         draw_toolbar(ctx);
         draw_find(ctx);
         float total = ImGui::GetContentRegionAvail().y;
@@ -2214,6 +2306,250 @@ void EventsTab::draw_panel(Context& ctx)
     draw_lookup(ctx);
     draw_changes(ctx);
     draw_room(ctx);
+    draw_new(ctx);
+}
+
+/* ---- "More cut-scene numbers" ------------------------------------------------------------------------------------------------ */
+
+int EventsTab::last_number() const
+{
+    int n = -1;
+
+    for (const Sect& s : sects) {
+        n = std::max(n, s.number);
+    }
+    return n;
+}
+
+void EventsTab::set_extend(Context& ctx, bool on)
+{
+    if (on == extend_opt) {
+        return;
+    }
+    if (!on && last_number() >= FKE_SCRIPTS) {
+        ctx.log(Level::Warn, "Cut-scenes: remove the new cut-scenes (51 and up) first, or use Undo the patch");
+        return;
+    }
+    extend_opt = on;
+    ctx.log(Level::Info, on ? "Cut-scenes: \"More cut-scene numbers\" on: builds may change the game's code (only while the block needs it)"
+                            : "Cut-scenes: \"More cut-scene numbers\" off: the game's own code and tables");
+    refresh(ctx);
+}
+
+bool EventsTab::new_script(Context& ctx, uint32_t group, uint32_t number, std::string& why)
+{
+    int n = last_number() + 1;
+    uint32_t id = group * 10000u + number;
+
+    if (!extend_opt) {
+        why = "turn on \"More cut-scene numbers\" first (Room...): a new cut-scene number needs that change to the game's code";
+        return false;
+    }
+    if (n >= FKE_MAX_SCRIPTS) {
+        why = "the game can run 255 scripts at most (its script number is one byte)";
+        return false;
+    }
+    if (group > 0xFFFFu || number > 9999u) {
+        why = "group is 0..65535 and number 0..9999 (a mission's event command names the id as group * 10000 + number)";
+        return false;
+    }
+    for (int k = 0; k < built.n; k++) {
+        if (built.id[k] == id && k != 0 && k != 1) {
+            why = "script " + std::to_string(k) + " already has the id " + std::to_string(group) + "/" + std::to_string(number);
+            return false;
+        }
+    }
+    flush(ctx);
+    Sect s;
+    char head[120];
+    static const char* const body[] = {
+        "    ; a new cut-scene: a mission script plays it with `event group=G number=M` (the ids of this .script line)",
+        "    curtain        n=0 alpha=0x00 goal=0x80",
+        "    wait           mode=curtain arg=all",
+        "    no_shadow      on=1",
+        "    load           kind=general slot=0x00 id=0x0000",
+        "    wait           mode=load arg=all",
+        "    curtain        n=0 alpha=0x80 goal=0x00",
+        "    wait           mode=curtain arg=all",
+        "    talk           win=0 face=0 msg=0x0DAF",
+        "    wait           mode=window arg=all",
+        "    wait           mode=button arg=0",
+        "    talk           win=0 face=0 msg=none",
+        "    talk           win=all face=none msg=none",
+        "    curtain        n=1 alpha=0x00 goal=0x80",
+        "    wait           mode=curtain arg=all",
+        "    curtain        n=0 alpha=0x00 goal=0x00",
+        "    ; back to the map (as the game's own mission cut-scenes end)",
+        "    load           kind=map slot=0xFF id=0xFFFF",
+        "    wait           mode=load arg=all",
+        "    no_shadow      on=0",
+        "    curtain        n=1 alpha=0x80 goal=0x00",
+        "    wait           mode=curtain arg=all",
+        "    end",
+    };
+
+    std::snprintf(head, sizeof(head), ".script %d group=%u number=%u", n, group, number);
+    s.number = n;
+    {
+        Line l;
+
+        l.body = head;
+        s.lines.push_back(std::move(l));
+    }
+    for (const char* b : body) {
+        Line l;
+
+        l.body = b;
+        s.lines.push_back(std::move(l));
+    }
+    s.modified = true;
+    sects.push_back(std::move(s));
+    edit_version++;
+    refresh(ctx);
+    for (Sect& x : sects) {
+        diff_sect(x);
+    }
+    select(ctx, (int)sects.size() - 1);
+    ctx.log(Level::Info, "Cut-scenes: new cut-scene %d with the id %u/%u (a mission script plays it with `event group=%u number=%u`)", n, group, number,
+            group, number);
+    return true;
+}
+
+bool EventsTab::remove_new_script(Context& ctx)
+{
+    Sect* s = current();
+
+    if (s == nullptr || s->number < FKE_SCRIPTS || s->number != last_number()) {
+        return false;
+    }
+    int k = cur;
+
+    sects.erase(sects.begin() + k);
+    cur = std::max(0, k - 1);
+    edit_version++;
+    if (Sect* c = current()) {
+        editor.bind(&c->lines, &c->ed);
+    }
+    refresh(ctx);
+    ctx.log(Level::Info, "Cut-scenes: the new cut-scene was removed");
+    return true;
+}
+
+int EventsTab::undo_patch(Context& ctx)
+{
+    int removed = 0;
+
+    flush(ctx);
+    for (size_t k = sects.size(); k-- > 0;) {
+        if (sects[k].number >= FKE_SCRIPTS) {
+            sects.erase(sects.begin() + (long)k);
+            removed++;
+        }
+    }
+    extend_opt = false;
+    cur = std::min(cur, (int)sects.size() - 1);
+    edit_version++;
+    if (Sect* c = current()) {
+        editor.bind(&c->lines, &c->ed);
+    }
+    refresh(ctx);
+    if (!built_ok && built.used > FKE_BLOCK_SIZE) {
+        ctx.log(Level::Warn, "Cut-scenes: %d new cut-scene(s) removed; the other scripts still take %u bytes, more than the game's own %u: shorten them "
+                             "for the patch to go", removed, built.used, FKE_BLOCK_SIZE);
+    } else {
+        ctx.log(Level::Info, "Cut-scenes: %d new cut-scene(s) removed; the game's own code and tables are built (Add to patch to use them)", removed);
+    }
+    return removed;
+}
+
+void EventsTab::draw_new(Context& ctx)
+{
+    if (open_new) {
+        ImGui::OpenPopup("New cut-scene##ev");
+        open_new = false;
+        /* a free id: groups from 9100 up, number 0 */
+        for (uint32_t g = 9100; g < 9999; g++) {
+            bool used = false;
+
+            for (int k = 0; k < built.n; k++) {
+                used = used || built.id[k] == g * 10000u;
+            }
+            if (!used) {
+                std::snprintf(new_group, sizeof(new_group), "%u", g);
+                std::snprintf(new_number, sizeof(new_number), "0");
+                break;
+            }
+        }
+    }
+    ImGui::SetNextWindowSize(ImVec2(560, 0), ImGuiCond_Appearing);
+    if (!ImGui::BeginPopupModal("New cut-scene##ev", nullptr)) {
+        return;
+    }
+    ImGui::TextWrapped("A new cut-scene gets the next number (%d) and an id: a mission script plays it with `event group=G number=M`. New "
+                       "numbers need \"More cut-scene numbers\", which changes 15 instructions of the game's code (Room... says more).",
+                       last_number() + 1);
+    {
+        bool on = extend_opt;
+
+        if (ImGui::Checkbox("Allow new cut-scene numbers (patches main.dol code)", &on)) {
+            set_extend(ctx, on);
+        }
+    }
+    ImGui::SetNextItemWidth(120);
+    ImGui::InputText("group", new_group, sizeof(new_group), ImGuiInputTextFlags_CharsDecimal);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(120);
+    ImGui::InputText("number", new_number, sizeof(new_number), ImGuiInputTextFlags_CharsDecimal);
+    if (!new_error.empty()) {
+        ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.45f, 1), "%s", new_error.c_str());
+    }
+    ImGui::BeginDisabled(!extend_opt);
+    if (ImGui::Button("Make it")) {
+        std::string why;
+
+        if (new_script(ctx, (uint32_t)std::strtoul(new_group, nullptr, 10), (uint32_t)std::strtoul(new_number, nullptr, 10), why)) {
+            ImGui::CloseCurrentPopup();
+        } else {
+            new_error = why;
+        }
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    {
+        Sect* s = current();
+        bool can = s != nullptr && s->number >= FKE_SCRIPTS && s->number == last_number();
+
+        ImGui::BeginDisabled(!can);
+        if (ImGui::Button("Remove the selected new cut-scene")) {
+            remove_new_script(ctx);
+        }
+        ImGui::EndDisabled();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Close") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+void EventsTab::link_values(Context& ctx, const std::string& what, std::vector<std::pair<std::string, std::string>>& out)
+{
+    (void)ctx;
+    if (what != "event_ids" || !loaded) {
+        return;
+    }
+    for (int k = 0; k < built.n; k++) {
+        if (built.id[k] == 0xFFFFFFFFu || k == 0 || k == 1) {
+            continue;
+        }
+        std::string d = "cut-scene " + std::to_string(k);
+        const FkeSummary& m = sum[k + 1];
+
+        if (m.first_text[0] != '\0') {
+            d += ": " + std::string(m.first_text).substr(0, 48);
+        }
+        out.emplace_back(std::to_string(fke_id_group(built.id[k])) + "/" + std::to_string(fke_id_number(built.id[k])), d);
+    }
 }
 
 /* ---- test hooks --------------------------------------------------------------------------------------------------------------- */
@@ -2356,7 +2692,7 @@ bool EventsTab::test_action(Context& ctx, const std::string& verb, const std::st
     }
     if (verb == "expectidentical") {
         refresh(ctx);
-        if (!asm_ok || std::memcmp(built.cmd, orig.cmd, FKE_BLOCK_SIZE) != 0 || std::memcmp(built.entry, orig.entry, sizeof(orig.entry)) != 0 ||
+        if (!asm_ok || built.n != orig.n || std::memcmp(built.cmd, orig.cmd, FKE_CMD_MAX) != 0 || std::memcmp(built.entry, orig.entry, sizeof(orig.entry)) != 0 ||
             std::memcmp(built.id, orig.id, sizeof(orig.id)) != 0) {
             ctx.test_fail("events.expectidentical: the block does not rebuild to the disc's bytes (" + summary + ")");
         }
@@ -2596,6 +2932,60 @@ bool EventsTab::test_action(Context& ctx, const std::string& verb, const std::st
         open_room = arg == "room";
         if (arg == "close") {
             ImGui::ClosePopupToLevel(0, true);
+        }
+        return true;
+    }
+    if (verb == "extend") { /* extend:1|0, the option "More cut-scene numbers" */
+        set_extend(ctx, arg != "0");
+        return true;
+    }
+    if (verb == "newscript") { /* newscript:<group>/<number> */
+        size_t sl = arg.find('/');
+        std::string why;
+
+        if (sl == std::string::npos || !new_script(ctx, (uint32_t)std::strtoul(arg.c_str(), nullptr, 0),
+                                                   (uint32_t)std::strtoul(arg.c_str() + sl + 1, nullptr, 0), why)) {
+            ctx.test_fail("events.newscript:" + arg + ": " + (why.empty() ? std::string("give group/number") : why));
+        }
+        return true;
+    }
+    if (verb == "expectnewrefused") { /* expectnewrefused:<group>/<number> */
+        size_t sl = arg.find('/');
+        std::string why;
+
+        if (sl != std::string::npos && new_script(ctx, (uint32_t)std::strtoul(arg.c_str(), nullptr, 0),
+                                                  (uint32_t)std::strtoul(arg.c_str() + sl + 1, nullptr, 0), why)) {
+            ctx.test_fail("events.expectnewrefused:" + arg + ": a new cut-scene was made");
+        }
+        return true;
+    }
+    if (verb == "removescript") {
+        if (!remove_new_script(ctx)) {
+            ctx.test_fail("events.removescript: the selected script is not the last new one");
+        }
+        return true;
+    }
+    if (verb == "undopatch") {
+        undo_patch(ctx);
+        return true;
+    }
+    if (verb == "expectscripts") { /* scripts with an id */
+        refresh(ctx);
+        if (built.n != std::atoi(arg.c_str())) {
+            ctx.test_fail("events.expectscripts:" + arg + " but the block has " + std::to_string(built.n));
+        }
+        return true;
+    }
+    if (verb == "expectextended") { /* expectextended:1 the build needs the code patch, 0 it does not */
+        refresh(ctx);
+        if ((fke_needs_patch(&built) != 0) != (arg != "0")) {
+            ctx.test_fail("events.expectextended:" + arg + " (" + summary + ")");
+        }
+        return true;
+    }
+    if (verb == "expectdiscpatched") {
+        if ((orig.patched != 0) != (arg != "0")) {
+            ctx.test_fail("events.expectdiscpatched:" + arg + ": the disc's main.dol " + (orig.patched ? "has" : "does not have") + " the code patch");
         }
         return true;
     }
