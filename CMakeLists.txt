@@ -38,6 +38,18 @@ target_link_libraries(fk_data PRIVATE fkd_core fk_iso)
 set_target_properties(fk_data PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 # ---- end fk_data ----
 
+# ---- fk_event: the cut-scene (event script) block in main.dol (event/, EVENTS.md). Plain C, no Aurora. ----
+# fke_core is the engine (the Cut-scenes tab, event/events_tab.cpp, links it); fk_event is the command-line tool on top of it. It uses
+# fks_core for the disc reader, the text bank and the diagnostics.
+add_library(fke_core STATIC event/fke_ops.c event/fke_core.c)
+target_include_directories(fke_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/event")
+target_link_libraries(fke_core PUBLIC fks_core)
+set_target_properties(fke_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_executable(fk_event event/fk_event.c)
+target_link_libraries(fk_event PRIVATE fke_core)
+set_target_properties(fk_event PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+# ---- end fk_event ----
+
 if (AURORA_LIBS)
   add_library(mv_core STATIC
     mv_disc.c mv_catalog.c mv_scene.c mv_model.c mv_export.c
