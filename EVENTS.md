@@ -382,7 +382,8 @@ shows it (what an `effect` argument does is up to the effect module; `camera` an
   blocks: 0 round-trip failures.
 * The worked example built by `fk_event` and by the tab gives the same block (the tab's Save block file, the patched image's block and
   `fk_event build --block` compare equal); the image passes the Patch tab's verify. Played (outside the toolkit): the edited block
-  showed the changed and the added line at the right places and the rest of the scene unchanged.
+  showed the changed and the added line at the right places, the rest of the scene unchanged, and the game went on
+  through the rest of the opening into mission 1's map, with every script after it moved by the removed marks.
 * The tab through test hooks: the retail block rebuilt byte for byte, message texts beside talk lines, the lookup, Insert command, every
   check refusal above (each taken back with Undo), find and replace in one or all scripts, label jumps and Back, revert, Open text,
   Save text and block file, Add to patch alone and together with a Text & Data edit (one `main.dol` with both), the patched image and

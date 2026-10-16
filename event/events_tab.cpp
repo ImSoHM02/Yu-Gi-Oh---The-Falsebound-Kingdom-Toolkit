@@ -1662,11 +1662,9 @@ bool EventsTab::navigate(Context& ctx, const std::string& target)
 
 void EventsTab::load_autocomplete(Context& ctx)
 {
-    if (!autocomplete_loaded) {
-        autocomplete_loaded = true;
-        /* the same setting as the Scripts tab's: one tickbox for both editors */
-        autocomplete = ctx.setting("scripts_autocomplete", "1") != "0";
-    }
+    /* the same setting as the Scripts tab's: one tick box for both editors (read every frame, so a change there shows here) */
+    autocomplete_loaded = true;
+    autocomplete = ctx.setting("scripts_autocomplete", "1") != "0";
 }
 
 void EventsTab::draw_list(Context& ctx, float w)
