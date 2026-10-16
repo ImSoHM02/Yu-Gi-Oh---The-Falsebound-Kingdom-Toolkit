@@ -25,6 +25,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "mv_core.h"
@@ -176,6 +177,10 @@ public:
     /* A link from another tab ("event:<group>/<number>" from the Scripts tab opens that cut-scene). Return false when the tab does
      * not know the target; the caller selects the tab when it returns true. */
     virtual bool navigate(Context&, const std::string& target) { return false; }
+
+    /* Values another tab may offer in its editor ("event_ids": the cut-scene ids as "group/number" with a description, which the
+     * Scripts tab completes `event group= number=` with). Appends to `out`; nothing when the tab does not know `what`. */
+    virtual void link_values(Context&, const std::string& what, std::vector<std::pair<std::string, std::string>>& out) {}
 };
 
 using TabFactory = std::unique_ptr<Tab> (*)();

@@ -49,6 +49,9 @@ uint32_t fke_block_room(const FkeBlock* b)
     if (!b->extend) {
         return FKE_BLOCK_SIZE;
     }
+    if (b->ext_room == 0) {
+        return FKE_CMD_MAX; /* not known (a block file without its main.dol): the 16-bit offsets are the limit */
+    }
     over = fke_patch_area_size((uint32_t)b->n, 0);
     room = b->ext_room > over ? (b->ext_room - over) & ~3u : 0;
     if (room > FKE_CMD_MAX) {
@@ -266,39 +269,85 @@ int fke_block_to_dol(const FkeBlock* b, uint8_t* dol, size_t size, char* err, si
 
 size_t fke_block_file(const FkeBlock* b, uint8_t* out, size_t out_size)
 {
-    size_t tb = (size_t)(b->n + 1) * 2, cb = fke_needs_patch(b) ? b->used : FKE_BLOCK_SIZE;
     int i;
 
-    if (out_size < tb + cb) {
+    if (fke_needs_patch(b)) {
+        /* the area of the code patch, byte for byte: header, ids, offsets, commands (EVENTS.md "More cut-scene numbers") */
+        FkePatch plan;
+        uint32_t base;
+
+        fke_patch_plan((uint32_t)b->n, al4(b->used), &plan);
+        if (out_size < plan.area_size) {
+            return 0;
+        }
+        base = plan.area;
+        memset(out, 0, plan.area_size);
+        memcpy(out, "FKEV", 4);
+        out[4] = 1;
+        out[6] = (uint8_t)(b->n >> 8);
+        out[7] = (uint8_t)b->n;
+        put_be32(out + 8, plan.cmd_size);
+        put_be32(out + 12, plan.area_size);
+        for (i = 0; i < 3 * ((b->n + 2) / 3); i++) {
+            put_be32(out + (plan.ids - base) + (uint32_t)i * 4, i < b->n ? b->id[i] : 0xFFFFFFFFu);
+        }
+        for (i = 0; i <= b->n; i++) {
+            out[(plan.table - base) + (uint32_t)i * 2] = (uint8_t)(b->entry[i] >> 8);
+            out[(plan.table - base) + (uint32_t)i * 2 + 1] = (uint8_t)b->entry[i];
+        }
+        memcpy(out + (plan.cmd - base), b->cmd, b->used);
+        return plan.area_size;
+    }
+    if (out_size < FKE_ENTRIES * 2 + FKE_BLOCK_SIZE) {
         return 0;
     }
-    for (i = 0; i <= b->n; i++) {
+    for (i = 0; i < FKE_ENTRIES; i++) {
         out[i * 2] = (uint8_t)(b->entry[i] >> 8);
         out[i * 2 + 1] = (uint8_t)b->entry[i];
     }
-    memcpy(out + tb, b->cmd, cb);
-    return tb + cb;
+    memcpy(out + FKE_ENTRIES * 2, b->cmd, FKE_BLOCK_SIZE);
+    return FKE_ENTRIES * 2 + FKE_BLOCK_SIZE;
 }
 
 int fke_block_from_file(const uint8_t* data, size_t size, FkeBlock* b, char* err, size_t err_size)
 {
-    size_t tb = (size_t)(b->n + 1) * 2;
     int i;
 
-    if (b->n < FKE_SCRIPTS || b->n > FKE_MAX_SCRIPTS) {
-        b->n = FKE_SCRIPTS;
-        tb = FKE_ENTRIES * 2;
+    if (size >= 16 && memcmp(data, "FKEV", 4) == 0) {
+        uint32_t n = (uint32_t)(data[6] << 8 | data[7]), cmd = be32(data + 8), area = be32(data + 12);
+        FkePatch plan;
+
+        fke_patch_plan(n, cmd, &plan);
+        if (data[4] != 1 || n < FKE_SCRIPTS || n > FKE_MAX_SCRIPTS || cmd > FKE_CMD_MAX || area != plan.area_size || size != area) {
+            snprintf(err, err_size, "this FKEV block file does not have the layout of the code patch (version 1, 51 to 255 scripts, sizes that agree)");
+            return 0;
+        }
+        b->n = (int)n;
+        b->extend = 1;
+        for (i = 0; i < b->n; i++) {
+            b->id[i] = be32(data + (plan.ids - plan.area) + (uint32_t)i * 4);
+        }
+        for (i = 0; i <= b->n; i++) {
+            const uint8_t* q = data + (plan.table - plan.area) + (uint32_t)i * 2;
+
+            b->entry[i] = (uint16_t)(q[0] << 8 | q[1]);
+        }
+        memset(b->cmd, 0, sizeof(b->cmd));
+        memcpy(b->cmd, data + (plan.cmd - plan.area), cmd);
+        fke_block_measure(b);
+        return 1;
     }
-    if (size < tb + 1 || size > tb + FKE_CMD_MAX) {
-        snprintf(err, err_size, "a block file of %d scripts is the %zu-byte offset table and at most %u bytes of commands (this one has %zu bytes)",
-                 b->n, tb, FKE_CMD_MAX, size);
+    if (size < FKE_ENTRIES * 2 + 1 || size > FKE_ENTRIES * 2 + FKE_BLOCK_SIZE) {
+        snprintf(err, err_size, "a block file is the 104-byte offset table and at most %u bytes of commands, or a block of the code patch (FKEV); "
+                 "this one has %zu bytes", FKE_BLOCK_SIZE, size);
         return 0;
     }
-    for (i = 0; i <= b->n; i++) {
+    b->n = FKE_SCRIPTS;
+    for (i = 0; i < FKE_ENTRIES; i++) {
         b->entry[i] = (uint16_t)(data[i * 2] << 8 | data[i * 2 + 1]);
     }
     memset(b->cmd, 0, sizeof(b->cmd));
-    memcpy(b->cmd, data + tb, size - tb);
+    memcpy(b->cmd, data + FKE_ENTRIES * 2, size - FKE_ENTRIES * 2);
     fke_block_measure(b);
     return 1;
 }
@@ -340,6 +389,7 @@ static uint32_t reach(const FkeBlock* b, uint8_t* start, uint8_t* cover)
     static int stack[FKE_CMD_MAX / 2];
     int sp = 0, i;
     uint32_t end = 0;
+    const int lim = (int)fke_block_room(b); /* targets past the room are not followed (the game would run whatever lies there) */
 
     memset(start, 0, FKE_CMD_MAX);
     memset(cover, 0, FKE_CMD_MAX);
@@ -349,11 +399,11 @@ static uint32_t reach(const FkeBlock* b, uint8_t* start, uint8_t* cover)
     while (sp > 0) {
         int pc = stack[--sp];
 
-        while (pc >= 0 && pc < (int)FKE_CMD_MAX && !start[pc]) {
+        while (pc >= 0 && pc < lim && !start[pc]) {
             const FkeOp* op = fke_op_by_code(b->cmd[pc]);
             int k;
 
-            if (op == NULL || pc + 1 + op->len > (int)FKE_CMD_MAX) {
+            if (op == NULL || pc + 1 + op->len > lim) {
                 break;
             }
             start[pc] = 1;
@@ -382,7 +432,7 @@ void fke_block_measure(FkeBlock* b)
     static uint8_t start[FKE_CMD_MAX], cover[FKE_CMD_MAX];
     uint32_t end = reach(b, start, cover), i;
 
-    for (i = FKE_CMD_MAX; i > end; i--) {
+    for (i = fke_block_room(b); i > end; i--) {
         if (b->cmd[i - 1] != 0) {
             end = i;
             break;

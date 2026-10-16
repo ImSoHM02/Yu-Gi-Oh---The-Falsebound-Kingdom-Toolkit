@@ -359,7 +359,7 @@ static int cmd_build(int argc, char** argv)
         return 1;
     }
     if (as_block) {
-        static uint8_t buf[FKE_MAX_ENTRIES * 2 + FKE_CMD_MAX];
+        static uint8_t buf[FKE_BLOCK_FILE_MAX];
         size_t n = fke_block_file(&b, buf, sizeof(buf));
 
         i = write_file(out, buf, n);
@@ -532,7 +532,7 @@ static int cmd_fuzz(int argc, char** argv)
 static int cmd_block(int argc, char** argv)
 {
     Src s;
-    static uint8_t buf[FKE_MAX_ENTRIES * 2 + FKE_CMD_MAX];
+    static uint8_t buf[FKE_BLOCK_FILE_MAX];
     size_t n;
     int ok;
 

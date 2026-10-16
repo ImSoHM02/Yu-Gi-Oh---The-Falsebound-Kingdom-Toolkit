@@ -34,6 +34,7 @@ extern "C" {
 #define FKE_CMD_MAX 0x10000u
 #define FKE_MAX_SCRIPTS 255
 #define FKE_MAX_ENTRIES (FKE_MAX_SCRIPTS + 1)
+#define FKE_BLOCK_FILE_MAX (16u + 12u * 85u + 2u * FKE_MAX_ENTRIES + FKE_CMD_MAX) /* the largest block file (fke_block_file) */
 #define FKE_OP_COUNT 21
 #define FKE_SCENE_MEMBERS_ADDR 0x8018CD94u /* 25 u32: member offsets of Model/SCENE.MRG (the load command's scene models) */
 #define FKE_EVENT_GROUPS_ADDR 0x8018CDF8u  /* 10 u32: member offsets of Texture/EVENT.MRG */
@@ -73,10 +74,10 @@ int fke_block_from_dol(const uint8_t* dol, size_t size, FkeBlock* b, char* err, 
 int fke_block_to_dol(const FkeBlock* b, uint8_t* dol, size_t size, char* err, size_t err_size);
 /* Byte offset in main.dol of a GameCube address of its sections, or -1. */
 long fke_dol_offset(const uint8_t* dol, size_t size, uint32_t addr);
-/* The block as one file: the offset table (2 * (n + 1) bytes, big-endian) followed by the command bytes (0x60D0 for 51 scripts that
- * fit the retail room, else the used bytes). */
+/* The block as one file: the offset table (104 bytes, big-endian) followed by the 0x60D0 command bytes; a block that needs the code
+ * patch is written as its area instead ("FKEV" header, ids, offsets, commands; EVENTS.md "More cut-scene numbers"). */
 size_t fke_block_file(const FkeBlock* b, uint8_t* out, size_t out_size);
-int fke_block_from_file(const uint8_t* data, size_t size, FkeBlock* b, char* err, size_t err_size); /* n and ids stay as they are */
+int fke_block_from_file(const uint8_t* data, size_t size, FkeBlock* b, char* err, size_t err_size); /* ids stay as they are (FKEV: its own) */
 /* Sets b->used from the reachable commands (and any non-zero byte after them). */
 void fke_block_measure(FkeBlock* b);
 /* Table entry of script `number` (-1..n-1). */
@@ -92,8 +93,8 @@ uint32_t fke_block_room(const FkeBlock* b);
 /* Bytes free at the end of the text region of `dol` once its text bank is repacked with identical messages stored once: what the
  * cut-scene area may take. 0 when the text cannot be read. */
 uint32_t fke_ext_room(const uint8_t* dol, size_t size);
-/* The patch listing: every instruction with its address, the retail word, the word for this block and the disassembly of both, one
- * per line (`dol` may be NULL: the words this block would write). */
+/* The patch listing: every instruction with its address, the game's word, the word a build of this block writes and the disassembly
+ * of both, one per line. */
 void fke_patch_listing(const FkeBlock* b, FksBuf* out);
 /* The id as group and number ("event group=1209 number=10" in a mission script). */
 static inline uint32_t fke_id_group(uint32_t id) { return id / 10000u; }

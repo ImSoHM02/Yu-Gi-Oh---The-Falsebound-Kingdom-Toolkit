@@ -2075,6 +2075,30 @@ bool ScriptsTab::ed_complete(const std::vector<Line>& lines, Pos caret, bool exp
                 std::snprintf(d, sizeof(d), "= %d", sy->value);
                 offer(sy->name, sy->name, d, 2, prefix, false);
             }
+            /* event group= number=: the cut-scene ids of the Cut-scenes tab (with its new cut-scenes) */
+            if (lower(head) == "event" && (key == "group" || key == "number") && ctxp != nullptr && !quoted) {
+                Tab* ev = ctxp->find_tab("events");
+                std::vector<std::pair<std::string, std::string>> ids;
+
+                if (ev != nullptr) {
+                    ev->link_values(*ctxp, "event_ids", ids);
+                }
+                std::string lb = " " + lower(body);
+                size_t gp = lb.find(" group=");
+                std::string line_group = gp == std::string::npos ? std::string() : lb.substr(gp + 7, lb.find_first_of(" \t;", gp + 7) - gp - 7);
+                std::set<std::string> seen;
+
+                for (const auto& kv : ids) {
+                    size_t sl = kv.first.find('/');
+                    std::string g = kv.first.substr(0, sl), n = kv.first.substr(sl + 1);
+
+                    if (key == "group" && seen.insert(g).second) {
+                        offer(g, g, kv.second, 2, prefix, false);
+                    } else if (key == "number" && (line_group.empty() || std::strtoul(line_group.c_str(), nullptr, 0) == std::strtoul(g.c_str(), nullptr, 10))) {
+                        offer(n, n, kv.first + " " + kv.second, 2, prefix, false);
+                    }
+                }
+            }
             if ((sem == SEM_MONSTER || sem == SEM_MARSHAL || sem == SEM_SKILL) && names != nullptr && (quoted || !bare.empty() || explicit_request)) {
                 int n = sem == SEM_MONSTER ? FKS_MONSTER_TABLE : sem == SEM_MARSHAL ? FKS_MARSHAL_COUNT : FKS_SKILL_COUNT;
                 const char* what = sem == SEM_MONSTER ? "monster" : sem == SEM_MARSHAL ? "marshal" : "skill card";

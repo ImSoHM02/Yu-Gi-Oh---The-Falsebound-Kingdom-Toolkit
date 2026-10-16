@@ -23,6 +23,7 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -30,6 +31,7 @@
 extern "C" {
 #include "fkd.h"
 #include "fke.h" /* the Cut-scenes tab's tables: kept when that tab's main.dol is already in the pending list */
+#include "fke_patch.h" /* the cut-scene area of the code patch "More cut-scene numbers" (the text stays below it) */
 }
 
 namespace tk {
@@ -638,8 +640,31 @@ bool DataTab::add_to_patch(Context& ctx)
     apply_text_editor(ctx);
     size_t n = 0;
     char why[400];
+    std::string source = "Text & Data tab: " + std::to_string(changes_n) + " change(s)";
+    const FkDiscFile* df = ctx.disc().iso != nullptr ? fk_disc_find(ctx.disc().iso, FK_DOL_PATH) : nullptr;
+    const FkRepl* evr = nullptr;
+
+    /* a main.dol from the Cut-scenes tab in the list: its cut-scene tables go into this build (this tab never edits them). With the code
+     * patch "More cut-scene numbers" its area takes the end of the text region, so the text must stay below it. */
+    for (int i = 0; df != nullptr && i < ctx.pending().n; i++) {
+        const FkRepl& r = ctx.pending().r[i];
+
+        if (r.record < 0 && std::strcmp(r.path, df->path) == 0 && std::strstr(r.source, "Cut-scenes") != nullptr) {
+            evr = &r;
+        }
+    }
+    uint32_t own_limit = fkd_text_limit(db);
+
+    if (evr != nullptr) {
+        FkePatch ep;
+
+        if (fke_patch_read(evr->data, evr->size, &ep) == 1) {
+            fkd_text_set_limit(db, std::min<uint32_t>(own_limit, (ep.area - FKD_TEXT_BLOB_ADDR) / 2u));
+        }
+    }
     uint8_t* built = fkd_build(db, &n, why, sizeof(why));
 
+    fkd_text_set_limit(db, own_limit);
     if (built == nullptr) {
         last_refusal = why;
         ctx.log(Level::Error, "Text & Data: not added: %s", why);
@@ -648,19 +673,17 @@ bool DataTab::add_to_patch(Context& ctx)
     if (changes_n == 0) {
         ctx.log(Level::Warn, "Text & Data: nothing is edited; main.dol is added as it is");
     }
-    /* a main.dol from the Cut-scenes tab in the list: its cut-scene tables go into this build (this tab never edits them) */
-    std::string source = "Text & Data tab: " + std::to_string(changes_n) + " change(s)";
-    const FkDiscFile* df = ctx.disc().iso != nullptr ? fk_disc_find(ctx.disc().iso, FK_DOL_PATH) : nullptr;
+    if (evr != nullptr && evr->size == n) {
+        std::unique_ptr<FkeBlock> ev(new FkeBlock());
+        char e[300];
 
-    for (int i = 0; df != nullptr && i < ctx.pending().n; i++) {
-        const FkRepl& r = ctx.pending().r[i];
-        FkeBlock ev;
-        char e[200];
-
-        if (r.record < 0 && std::strcmp(r.path, df->path) == 0 && std::strstr(r.source, "Cut-scenes") != nullptr && r.size == n &&
-            fke_block_from_dol(r.data, r.size, &ev, e, sizeof(e)) && fke_block_to_dol(&ev, built, n, e, sizeof(e))) {
-            source += " + Cut-scenes tab";
+        if (!fke_block_from_dol(evr->data, evr->size, ev.get(), e, sizeof(e)) || !fke_block_to_dol(ev.get(), built, n, e, sizeof(e))) {
+            last_refusal = std::string("the Cut-scenes tab's block does not go with this text: ") + e;
+            ctx.log(Level::Error, "Text & Data: not added: %s", last_refusal.c_str());
+            std::free(built);
+            return false;
         }
+        source += " + Cut-scenes tab";
     }
     bool ok = ctx.add_pending(FK_DOL_PATH, -1, built, n, source);
 
