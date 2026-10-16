@@ -30,9 +30,11 @@ identical). Game data stays yours: do not share the dumps (they contain the game
 ## The Scripts tab
 
 `fk_toolkit` has a **Scripts** tab that does all of the above in a window: a list of the 56 scripts (story, map, first win condition), the
-disassembly as an editor (colours, line and slot numbers in the gutter, click a line to edit it, click a label to jump to it), a live check with a
-clickable message list, an insert menu built from the opcode table, Find (Ctrl+F, also in the bytes) and Go to offset (Ctrl+G), a lookup of the game's message texts and names, Build, Save text, Save .lsc, Revert, Undo
-and a list of the changes against the disc's version. **Add to patch** puts the built file in the Patch tab's list, which writes a patched image
+disassembly in a code editor (one document with a free caret, selections, clipboard, undo, indent and comment keys, colours, line and slot
+numbers in the gutter, squiggles under lines with problems, Ctrl+click on a label to jump to it, optional completion of command names,
+argument names, labels and the game's names), a check that runs as you type with a clickable message list, an insert menu built from the
+opcode table, Find and Replace (Ctrl+F, Ctrl+H; Find also in the bytes) and Go to a line or offset (Ctrl+G), a lookup of the game's message
+texts and names, Build, Save text, Save .lsc, Revert, Undo and a list of the changes against the disc's version. **Add to patch** puts the built file in the Patch tab's list, which writes a patched image
 or an `.fkp` file. The toolkit's `README.md` ("Scripts tab") describes it.
 
 ## The text format

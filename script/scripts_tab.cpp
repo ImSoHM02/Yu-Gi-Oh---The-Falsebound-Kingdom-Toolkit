@@ -2541,7 +2541,10 @@ void ScriptsTab::draw_editor(Context& ctx, float width, float height)
 
     v.show_diff = show_diff;
     v.autocomplete = autocomplete;
-    editor.draw("##editor", ImVec2(width, height), v, [&](float rh) {
+    ImGui::BeginGroup(); /* the editor and its status line (the Both view puts the bytes beside this group) */
+    const float status_h = ImGui::GetTextLineHeightWithSpacing();
+
+    editor.draw("##editor", ImVec2(width, std::max(80.0f, height - status_h)), v, [&](float rh) {
         if (ImGui::IsWindowFocused()) {
             find_pane = 0; /* Find searches the pane that was used last */
         }
@@ -2599,6 +2602,7 @@ void ScriptsTab::draw_editor(Context& ctx, float width, float height)
         ImGui::SameLine(0, 18.0f);
         ImGui::TextDisabled("%s", dirty ? "checking..." : "");
     }
+    ImGui::EndGroup();
     if (!pending_jump.empty()) {
         std::string lab = pending_jump;
 
@@ -2661,6 +2665,7 @@ void ScriptsTab::draw_diagnostics(Context& ctx, float height)
             if (pick && m.line > 0 && s != nullptr) {
                 end_edit(ctx, true);
                 jump_to_row(m.line - 1, true);
+                want_editor_focus = true;
             }
             ImGui::PopID();
         }
@@ -2796,7 +2801,7 @@ void ScriptsTab::draw_finder(Context& ctx)
         }
         ImGui::EndTable();
     }
-    ImGui::TextDisabled("Double-click a row: the id goes into the msg= of the selected line (messages) and onto the clipboard. Monsters, marshals and");
+    ImGui::TextDisabled("Double-click a row: a message id goes into the msg= of the caret's line (or at the caret) and onto the clipboard. Monsters, marshals and");
     ImGui::TextDisabled("skill cards can also be written as their name in quotes, for example id=\"Silver Fang\".");
     if (ImGui::Button("Close")) {
         ImGui::CloseCurrentPopup();
@@ -4150,6 +4155,9 @@ void ScriptsTab::find_keys(Context& ctx)
     if (find_open && ImGui::IsKeyPressed(ImGuiKey_F3, true)) {
         find_step(ctx, io.KeyShift ? -1 : 1);
     }
+    if (find_open && editor.active() && !editor.popup_open() && !editor.has_selection() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        find_open = false; /* Esc in the editor closes the bar too (after the completion list and the selection) */
+    }
     if (find_open && (find_input_active || goto_input_active || replace_input_active) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         find_open = false;
         want_editor_focus = find_pane_now() == 0;
@@ -4744,6 +4752,15 @@ bool ScriptsTab::editor_test(Context& ctx, Script& s, const std::string& verb, c
         editor.scroll_into_view();
         return true;
     }
+    if (verb == "expectcaretline") { /* <a>-<b>: the caret's line is in this range (a page move, whose size follows the window) */
+        int a = std::atoi(arg.c_str()), b = arg.find('-') != std::string::npos ? std::atoi(arg.c_str() + arg.find('-') + 1) : a;
+
+        ctx.log(Level::Info, "Scripts test: caret line %d", s.ed.caret.line + 1);
+        if (s.ed.caret.line + 1 < a || s.ed.caret.line + 1 > b) {
+            ctx.test_fail("scripts.expectcaretline:" + arg + " but the caret is on line " + std::to_string(s.ed.caret.line + 1));
+        }
+        return true;
+    }
     if (verb == "expectcaret") { /* <line>:<col> 1-based */
         std::snprintf(b, sizeof(b), "%d:%d", s.ed.caret.line + 1, s.ed.caret.col + 1);
         ctx.log(Level::Info, "Scripts test: caret %s", b);
@@ -4892,6 +4909,19 @@ bool ScriptsTab::editor_test(Context& ctx, Script& s, const std::string& verb, c
     if (verb == "gotoline") {
         if (!goto_line(ctx, arg)) {
             ctx.log(Level::Info, "Scripts test: %s", goto_note.c_str());
+        }
+        return true;
+    }
+    if (verb == "expectproblems") { /* <line>:<text>: the hover text of a line's squiggle / gutter bar contains the text */
+        size_t c = arg.find(':');
+        int n = std::atoi(arg.c_str());
+        std::string want = c == std::string::npos ? std::string() : arg.substr(c + 1);
+        std::string have = ed_line_problems(n - 1);
+        bool squiggle = n >= 1 && n <= (int)s.lines.size() && s.lines[(size_t)n - 1].diag != 0;
+
+        ctx.log(Level::Info, "Scripts test: problems of line %d: %s", n, escape(have).c_str());
+        if (!squiggle || have.find(want) == std::string::npos) {
+            ctx.test_fail("scripts.expectproblems:" + arg + " but line " + std::to_string(n) + (squiggle ? " says \"" + escape(have) + "\"" : " has no mark"));
         }
         return true;
     }
