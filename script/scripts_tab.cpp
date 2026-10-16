@@ -5,20 +5,24 @@
  * pending list as a replacement of the disc's script. The Bytes view shows the build as a hex editor would (fks_bytes.c names every
  * byte), side by side with the text if wanted, with the selection linked both ways and the changes against the disc's file.
  *
- * The editor is a list of lines (not one big text box): a click on a line edits that line, Enter keeps it, Up and Down move on,
- * Esc cancels. Everything runs on the main thread (a script is 16 KB; assembling and checking take well under a millisecond per
- * hundred lines); file dialogs go through the context.
+ * The text view is a code editor (code_edit.h): one document with a free caret, selections, clipboard, undo groups, indent, comment
+ * and line moves, Find and Replace, label links and an optional completion popup. The check runs a moment after the typing stops.
+ * Everything runs on the main thread (a script is 16 KB; assembling and checking take about a millisecond); file dialogs go through
+ * the context.
  */
 #include "tk_tab.h"
+#include "code_edit.h"
 
 #include <imgui.h>
 #include <imgui_internal.h> /* ImGuiInputTextState: the selection of the line being edited (Find's prefill) */
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -61,20 +65,7 @@ std::string folder_of(const std::string& p)
     return s == std::string::npos ? std::string() : p.substr(0, s);
 }
 
-/* the first ';' outside quotes, or npos */
-size_t comment_start(const std::string& s)
-{
-    bool q = false;
-
-    for (size_t k = 0; k < s.size(); k++) {
-        if (s[k] == '"') {
-            q = !q;
-        } else if (s[k] == ';' && !q) {
-            return k;
-        }
-    }
-    return std::string::npos;
-}
+using sted::comment_start;
 
 /* A line with the runs of spaces inside its code collapsed (indent kept); the comment is kept as it is. */
 std::string tidy(const std::string& s)
@@ -136,25 +127,13 @@ std::string normalized(const std::string& body)
 
 /* ---- lines -------------------------------------------------------------------------------------------------------------- */
 
-struct Seg {
-    std::string text;
-    ImU32 col = 0;
-    std::string label; /* a reference to this label (clickable) */
-};
-
-struct Line {
-    std::string body; /* the line without the original bytes */
-    std::string raw;  /* hex words of the ';~' comment ("" when none) */
-    std::vector<Seg> segs;
-    int seg_version = -1;
-    int slot = -1;
-    uint8_t diag = 0; /* 0 none, 1 warning, 2 error */
-    uint8_t diff = 0; /* 1 = not in the original */
-    std::string disp; /* the text as drawn (the segments joined): what Find searches */
-};
+using sted::Line;
+using sted::Pos;
+using sted::Seg;
 
 struct Snapshot {
     std::vector<std::pair<std::string, std::string>> lines;
+    sted::EdState ed; /* the caret and selection at the time */
 };
 
 struct Script {
@@ -169,7 +148,9 @@ struct Script {
     std::vector<Line> lines;
     std::vector<std::string> orig_norm; /* normalized code lines of the original dump */
     std::vector<Snapshot> undo, redo;
-    int sel = -1;
+    int sel = -1;      /* the caret's line (the line the Bytes view and the lookups use) */
+    int sel_seen = -1; /* `sel` as last matched with the caret: a different value was set from outside (a jump, a match) */
+    sted::EdState ed;  /* caret and selection in the text */
     float scroll = 0;
     long long iso_off = -1; /* where the file starts in the disc image */
 };
@@ -260,8 +241,9 @@ bool is_number(const std::string& v)
     return true;
 }
 
-class ScriptsTab : public Tab {
+class ScriptsTab : public Tab, public sted::CodeEditHost {
 public:
+    ScriptsTab() { editor.set_host(this); }
     ~ScriptsTab() override
     {
         free_names();
@@ -278,8 +260,63 @@ public:
     void on_disc_closing(Context& ctx) override;
     void draw_panel(Context& ctx) override;
     bool test_action(Context& ctx, const std::string& verb, const std::string& arg) override;
+    void frame(Context& ctx) override;
+    bool idle() const override { return inject.empty(); }
+    void view_menu(Context& ctx) override;
+
+    /* the code editor's host (code_edit.h) */
+    void ed_before_edit(sted::EditKind kind) override;
+    void ed_after_edit() override;
+    void ed_colorize(Line& l) override;
+    void ed_line_hits(int line, std::vector<std::pair<int, int>>& out, int& current) override;
+    std::string ed_line_problems(int line) override;
+    void ed_jump_label(const std::string& label) override;
+    bool ed_complete(const std::vector<Line>& lines, Pos caret, bool explicit_request, int& start_col, std::vector<sted::CompItem>& out) override;
+    bool ed_signature(const std::vector<Line>& lines, Pos caret, std::string& text, std::string& doc) override;
+    void ed_context_menu() override;
+    void ed_undo(bool redo) override;
+    std::string ed_clipboard() override;
+    void ed_set_clipboard(const std::string& text) override;
 
 private:
+    /* the code editor */
+    sted::CodeEdit editor;
+    Context* ctxp = nullptr;          /* the context of the current frame (the editor's callbacks run inside draw_panel) */
+    bool dirty = false;               /* the text changed since the last check */
+    double dirty_t = 0;
+    int edit_version = 0;             /* every edit (Find's marks follow it) */
+    sted::EditKind last_kind = sted::EditKind::Other;
+    Pos last_caret{ -1, -1 };
+    double last_edit_t = -100;
+    bool undo_merge_ok = false;       /* the last undo step may take the next typed characters */
+    bool autocomplete = true, autocomplete_loaded = false;
+    std::string pending_jump;         /* a label Ctrl+clicked in the editor */
+    bool want_editor_focus = false;
+    std::string test_clip;            /* the clipboard of test runs */
+    double last_refresh_ms = 0;
+
+    void flush(Context& ctx);
+    void sync_sel(Script& s);
+    void set_caret_range(Script& s, Pos a, Pos b);
+    void load_autocomplete(Context& ctx);
+    void set_autocomplete(Context& ctx, bool on);
+    bool op_of_line(const std::string& body, std::string& head, size_t& head_end) const;
+
+    /* test hooks: input events fed to ImGui one step per frame (keys, characters, mouse) */
+    struct Inject {
+        int type = 0; /* 0 key, 1 characters, 2 click, 3 wait, 4 drag, 5 gutter click */
+        ImGuiKey key = ImGuiKey_None;
+        int mods = 0; /* 1 ctrl, 2 shift, 4 alt */
+        std::string text;
+        Pos a, b;
+        int clicks = 1;
+        int frames = 0;
+    };
+    std::deque<Inject> inject;
+    int inject_phase = 0;
+    bool queue_keys(const std::string& chord);
+    bool editor_test(Context& ctx, Script& s, const std::string& verb, const std::string& arg);
+
     /* disc */
     FksNames* names = nullptr;
     std::vector<Script> scripts;
@@ -304,9 +341,6 @@ private:
     int changed_lines = 0;
 
     /* editor state */
-    int edit_row = -1;
-    char edit_buf[2048] = {};
-    bool edit_focus = false;
     int scroll_to = -1;
     std::vector<int> back_stack;
     float diag_h = 170.0f;
@@ -357,6 +391,7 @@ private:
     void draw_editor(Context& ctx, float width, float height);
     void draw_diagnostics(Context& ctx, float height);
     void draw_finder(Context& ctx);
+    void use_message_id(Context& ctx, const std::string& id);
     void draw_diff_popup(Context& ctx);
     void draw_insert_menu(Context& ctx);
     const std::string& message_text(int id);
@@ -419,7 +454,13 @@ private:
     bool goto_bad = false;
     std::map<int, std::vector<int>> line_hits; /* text line -> its hits */
     std::vector<uint8_t> byte_hit;             /* per byte: 0, 1 match, 2 current match */
-    std::string edit_sel_text;                 /* selected text in the line being edited */
+    bool replace_open = false, replace_focus = false, replace_input_active = false;
+    char replace_q[160] = {};
+    std::string replace_note;
+    ImGuiID goto_input_id = 0;
+    void replace_one(Context& ctx);
+    int replace_all(Context& ctx);
+    bool goto_line(Context& ctx, const std::string& text);
     struct AllHit {
         int script;
         FindHit h;
@@ -462,9 +503,10 @@ void ScriptsTab::free_names()
 void ScriptsTab::on_disc_opened(Context& ctx)
 {
     free_names();
+    editor.bind(nullptr, nullptr);
     scripts.clear();
     cur = -1;
-    edit_row = -1;
+    dirty = false;
     msg_cache.clear();
     plain = ctx.disc().iso != nullptr;
     if (!plain) {
@@ -550,9 +592,12 @@ void ScriptsTab::on_disc_closing(Context& ctx)
     if (edited > 0) {
         ctx.log(Level::Warn, "Scripts: %d edited script(s) were dropped with the disc (save the text first next time)", edited);
     }
+    editor.bind(nullptr, nullptr);
+    editor.unfocus();
     scripts.clear();
     cur = -1;
-    edit_row = -1;
+    dirty = false;
+    inject.clear();
     free_names();
     msg_cache.clear();
     labels.clear();
@@ -683,64 +728,68 @@ void ScriptsTab::select_script(Context& ctx, int index)
     ctx.set_setting("scripts_last", s.file);
     back_stack.clear();
     scroll_to = s.sel >= 0 ? s.sel : 0;
+    undo_merge_ok = false;
+    dirty = false;
+    editor.bind(&s.lines, &s.ed);
+    editor.close_completion();
     refresh(ctx, false);
 }
 
 /* ---- live check ----------------------------------------------------------------------------------------------------------- */
 
+/* The segments of a line: exactly its text, cut into coloured runs (spaces kept as typed), then the ';~' bytes when shown. */
 void ScriptsTab::recolor(Line& l)
 {
     l.segs.clear();
     l.seg_version = label_version;
+    l.width = -1;
     const std::string& s = l.body;
     size_t cpos = comment_start(s);
-    std::string code = cpos == std::string::npos ? s : s.substr(0, cpos);
-    std::string cm = cpos == std::string::npos ? std::string() : s.substr(cpos);
-    size_t i = 0, n = code.size();
-    bool first = true;
+    const size_t n = cpos == std::string::npos ? s.size() : cpos;
+    bool head_done = false, label_done = false;
 
-    auto add = [&](const std::string& t, ImU32 c, const std::string& lab = std::string()) {
+    auto add = [&](size_t a, size_t b, ImU32 c, const std::string& lab = std::string()) {
+        if (b <= a) {
+            return;
+        }
         Seg g;
 
-        g.text = t;
+        g.text = s.substr(a, b - a);
         g.col = c;
         g.label = lab;
         l.segs.push_back(std::move(g));
     };
-    size_t indent = 0;
+    size_t i = 0;
 
-    while (indent < n && code[indent] == ' ') {
-        indent++;
-    }
-    if (indent > 0) {
-        add(std::string(std::min<size_t>(indent, 4), ' '), COL_OP);
-    }
-    i = indent;
     while (i < n) {
-        while (i < n && (code[i] == ' ' || code[i] == '\t')) {
-            i++;
-        }
-        if (i >= n) {
-            break;
+        if (s[i] == ' ' || s[i] == '\t') {
+            size_t j = i;
+
+            while (j < n && (s[j] == ' ' || s[j] == '\t')) {
+                j++;
+            }
+            add(i, j, COL_OP);
+            i = j;
+            continue;
         }
         size_t j = i;
         bool q = false;
 
-        while (j < n && (q || (code[j] != ' ' && code[j] != '\t'))) {
-            if (code[j] == '"') {
+        while (j < n && (q || (s[j] != ' ' && s[j] != '\t'))) {
+            if (s[j] == '"') {
                 q = !q;
             }
             j++;
         }
-        std::string tok = code.substr(i, j - i);
+        std::string tok = s.substr(i, j - i);
 
-        if (first && tok.size() > 1 && tok.back() == ':' && (std::isalpha((unsigned char)tok[0]) || tok[0] == '_')) {
-            add(tok + " ", COL_LABELDEF);
+        if (!head_done && !label_done && tok.size() > 1 && tok.back() == ':' && (std::isalpha((unsigned char)tok[0]) || tok[0] == '_')) {
+            add(i, j, COL_LABELDEF);
+            label_done = true;
             i = j;
             continue;
         }
-        if (first || l.segs.empty() || (l.segs.size() == 1 && l.segs[0].col == COL_LABELDEF)) {
-            /* the head word */
+        if (!head_done) {
             ImU32 col = COL_OP;
 
             if (tok[0] == '.') {
@@ -750,77 +799,65 @@ void ScriptsTab::recolor(Line& l)
             } else if (tok.rfind("if_", 0) == 0 || tok.rfind("battle_", 0) == 0) {
                 col = COL_COND;
             }
-            add(tok, col);
-            first = false;
+            add(i, j, col);
+            head_done = true;
             i = j;
             continue;
         }
-        first = false;
+        /* an argument: key=value, the value a list of comma separated items */
         size_t eq = std::string::npos;
 
         q = false;
-        for (size_t k = 0; k < tok.size(); k++) {
-            if (tok[k] == '"') {
+        for (size_t k = i; k < j; k++) {
+            if (s[k] == '"') {
                 q = !q;
-            } else if (tok[k] == '=' && !q) {
+            } else if (s[k] == '=' && !q) {
                 eq = k;
                 break;
             }
         }
-        add(" ", COL_OP);
-        std::string val = tok;
+        size_t a = i;
 
         if (eq != std::string::npos) {
-            add(tok.substr(0, eq), COL_KEY);
-            add("=", COL_EQ);
-            val = tok.substr(eq + 1);
+            add(i, eq, COL_KEY);
+            add(eq, eq + 1, COL_EQ);
+            a = eq + 1;
         }
-        /* the value: comma separated items */
-        size_t a = 0;
-
-        while (a <= val.size()) {
+        while (a <= j) {
             size_t b = a;
 
             q = false;
-            while (b < val.size() && (q || val[b] != ',')) {
-                if (val[b] == '"') {
+            while (b < j && (q || s[b] != ',')) {
+                if (s[b] == '"') {
                     q = !q;
                 }
                 b++;
             }
-            std::string item = val.substr(a, b - a);
+            std::string item = s.substr(a, b - a);
 
             if (!item.empty()) {
                 if (item[0] == '"') {
-                    add(item, COL_STR);
+                    add(a, b, COL_STR);
                 } else if (is_number(item)) {
-                    add(item, COL_NUM);
+                    add(a, b, COL_NUM);
                 } else if (labels.count(item) != 0) {
-                    add(item, COL_LABELREF, item);
+                    add(a, b, COL_LABELREF, item);
                 } else {
-                    add(item, COL_SYM);
+                    add(a, b, COL_SYM);
                 }
             }
-            if (b < val.size()) {
-                add(",", COL_EQ);
+            if (b < j) {
+                add(b, b + 1, COL_EQ);
             }
             a = b + 1;
         }
         i = j;
     }
-    if (!cm.empty()) {
-        if (!code.empty()) {
-            add("  ", COL_COMMENT);
-        }
-        add(cm, COL_COMMENT);
+    if (cpos != std::string::npos) {
+        add(cpos, s.size(), COL_COMMENT);
     }
-    if (show_raw && !l.raw.empty()) {
-        add("  ;~ " + l.raw, COL_RAW);
-    }
-    l.disp.clear();
-    for (const Seg& g : l.segs) {
-        l.disp += g.text;
-    }
+    l.ghost = show_raw && !l.raw.empty() ? "  ;~ " + l.raw : std::string();
+    l.disp = l.body + l.ghost;
 }
 
 void ScriptsTab::refresh(Context& ctx, bool strict_check)
@@ -1207,11 +1244,13 @@ void ScriptsTab::push_undo(Script& s)
     for (const Line& l : s.lines) {
         sn.lines.emplace_back(l.body, l.raw);
     }
+    sn.ed = s.ed;
     s.undo.push_back(std::move(sn));
-    if (s.undo.size() > 200) {
+    if (s.undo.size() > 300) {
         s.undo.erase(s.undo.begin());
     }
     s.redo.clear();
+    undo_merge_ok = false;
 }
 
 void ScriptsTab::do_undo(Context& ctx, bool redo)
@@ -1221,7 +1260,6 @@ void ScriptsTab::do_undo(Context& ctx, bool redo)
     if (s == nullptr) {
         return;
     }
-    end_edit(ctx, true);
     std::vector<Snapshot>& from = redo ? s->redo : s->undo;
     std::vector<Snapshot>& to = redo ? s->undo : s->redo;
 
@@ -1233,6 +1271,7 @@ void ScriptsTab::do_undo(Context& ctx, bool redo)
     for (const Line& l : s->lines) {
         now.lines.emplace_back(l.body, l.raw);
     }
+    now.ed = s->ed;
     to.push_back(std::move(now));
     Snapshot sn = std::move(from.back());
 
@@ -1245,7 +1284,15 @@ void ScriptsTab::do_undo(Context& ctx, bool redo)
         l.raw = p.second;
         s->lines.push_back(std::move(l));
     }
+    s->ed = sn.ed;
+    s->sel = s->sel_seen = s->ed.caret.line;
+    undo_merge_ok = false;
+    last_kind = sted::EditKind::Other;
+    edit_version++;
+    dirty = false;
     refresh(ctx, false);
+    editor.bind(&s->lines, &s->ed);
+    editor.scroll_into_view();
 }
 
 void ScriptsTab::revert(Context& ctx)
@@ -1255,7 +1302,6 @@ void ScriptsTab::revert(Context& ctx)
     if (s == nullptr || !s->loaded) {
         return;
     }
-    end_edit(ctx, false);
     push_undo(*s);
     FksBuf out = {};
     FksDiag d = {};
@@ -1266,8 +1312,186 @@ void ScriptsTab::revert(Context& ctx)
     fks_buf_free(&out);
     fks_diag_free(&d);
     s->sel = -1;
+    s->ed = sted::EdState{};
+    edit_version++;
+    dirty = false;
     refresh(ctx, false);
     ctx.log(Level::Info, "Scripts: %s reverted to the disc's version (Undo brings your edits back)", s->file.c_str());
+}
+
+/* ---- the code editor's host -------------------------------------------------------------------------------------------------- */
+
+void ScriptsTab::ed_before_edit(sted::EditKind kind)
+{
+    Script* s = current();
+
+    if (s == nullptr) {
+        return;
+    }
+    const double now = ImGui::GetTime();
+    /* a run of typed characters (or of deletions) at the caret the last one left is one undo step */
+    const bool merge = undo_merge_ok && kind != sted::EditKind::Other && kind == last_kind && s->ed.caret == last_caret &&
+                       s->ed.caret == s->ed.anchor && now - last_edit_t < 3.0 && !s->undo.empty();
+    if (!merge) {
+        push_undo(*s);
+    }
+    last_kind = kind;
+}
+
+void ScriptsTab::ed_after_edit()
+{
+    Script* s = current();
+
+    if (s == nullptr) {
+        return;
+    }
+    last_caret = s->ed.caret;
+    last_edit_t = ImGui::GetTime();
+    undo_merge_ok = true;
+    dirty = true;
+    dirty_t = last_edit_t;
+    edit_version++;
+    s->modified = true; /* the check a moment later says whether it still differs */
+    s->sel = s->sel_seen = s->ed.caret.line;
+}
+
+void ScriptsTab::ed_colorize(Line& l)
+{
+    if (l.seg_version != label_version) {
+        recolor(l);
+    }
+}
+
+void ScriptsTab::ed_line_hits(int line, std::vector<std::pair<int, int>>& out, int& current_hit)
+{
+    current_hit = -1;
+    if (!find_open || find_hits_pane != 0) {
+        return;
+    }
+    update_hits();
+    auto it = line_hits.find(line);
+
+    if (it == line_hits.end()) {
+        return;
+    }
+    for (int k : it->second) {
+        if (k == hit_cur) {
+            current_hit = (int)out.size();
+        }
+        out.emplace_back(hits[(size_t)k].col, hits[(size_t)k].len);
+    }
+}
+
+std::string ScriptsTab::ed_line_problems(int line)
+{
+    std::string out;
+
+    if (dirty) {
+        return "(checking...)";
+    }
+    for (int k = 0; k < diag.n; k++) {
+        if (diag.v[k].line == line + 1 && diag.v[k].level >= 1) {
+            if (!out.empty()) {
+                out += '\n';
+            }
+            out += std::string(diag.v[k].level >= 2 ? "error: " : "warning: ") + diag.v[k].text;
+        }
+    }
+    return out;
+}
+
+void ScriptsTab::ed_jump_label(const std::string& label)
+{
+    pending_jump = label;
+}
+
+void ScriptsTab::ed_context_menu()
+{
+    Script* s = current();
+
+    ImGui::Separator();
+    if (ImGui::BeginMenu("Insert command")) {
+        for (int c = 0; c < CAT_COUNT; c++) {
+            if (ImGui::BeginMenu(cat_names[c])) {
+                for (int k = 0; k < fks_op_count(); k++) {
+                    const FksOp* op = fks_op_at(k);
+
+                    if (category_of(op) == c && ImGui::MenuItem(op->name) && ctxp != nullptr) {
+                        insert_command(*ctxp, op);
+                    }
+                }
+                ImGui::EndMenu();
+            }
+        }
+        ImGui::EndMenu();
+    }
+    if (s != nullptr && ImGui::MenuItem("Back", nullptr, false, !back_stack.empty())) {
+        int r = back_stack.back();
+
+        back_stack.pop_back();
+        jump_to_row(r, false);
+    }
+}
+
+void ScriptsTab::ed_undo(bool redo)
+{
+    if (ctxp != nullptr) {
+        do_undo(*ctxp, redo);
+    }
+}
+
+std::string ScriptsTab::ed_clipboard()
+{
+    if (ctxp != nullptr && ctxp->testing()) {
+        return test_clip;
+    }
+    const char* t = ImGui::GetClipboardText();
+
+    return t != nullptr ? std::string(t) : std::string();
+}
+
+void ScriptsTab::ed_set_clipboard(const std::string& text)
+{
+    last_copy = text;
+    if (ctxp != nullptr && ctxp->testing()) {
+        test_clip = text;
+        return;
+    }
+    ImGui::SetClipboardText(text.c_str());
+}
+
+/* The check runs a moment after the typing stops (and at once before anything that needs the build). */
+void ScriptsTab::flush(Context& ctx)
+{
+    if (dirty) {
+        dirty = false;
+        refresh(ctx, false);
+    }
+}
+
+/* `sel` and the caret: the caret moved (the editor) -> sel follows; sel was set from outside (a jump, the Bytes view, a check message)
+ * -> the caret goes to the start of that line's code. */
+void ScriptsTab::sync_sel(Script& s)
+{
+    if (s.sel != s.sel_seen) {
+        if (s.sel >= 0 && s.sel < (int)s.lines.size() && s.ed.caret.line != s.sel) {
+            int c = sted::indent_of(s.lines[(size_t)s.sel].body);
+
+            s.ed.caret = s.ed.anchor = Pos{ s.sel, c };
+            s.ed.want_x = -1;
+        }
+    } else if (s.ed.caret.line != s.sel && s.ed.caret.line < (int)s.lines.size()) {
+        s.sel = s.ed.caret.line;
+    }
+    s.sel_seen = s.sel;
+}
+
+void ScriptsTab::set_caret_range(Script& s, Pos a, Pos b)
+{
+    s.ed.anchor = a;
+    s.ed.caret = b;
+    s.ed.want_x = -1;
+    s.sel = s.sel_seen = b.line;
 }
 
 /* ---- editing ------------------------------------------------------------------------------------------------------------- */
@@ -1277,28 +1501,14 @@ void ScriptsTab::begin_edit(Script& s, int row)
     if (row < 0 || row >= (int)s.lines.size()) {
         return;
     }
-    edit_row = row;
-    s.sel = row;
-    std::snprintf(edit_buf, sizeof(edit_buf), "%s", s.lines[(size_t)row].body.c_str());
-    edit_focus = true;
+    set_caret_range(s, Pos{ row, (int)s.lines[(size_t)row].body.size() }, Pos{ row, (int)s.lines[(size_t)row].body.size() });
+    scroll_to = row;
+    want_editor_focus = true;
 }
 
-void ScriptsTab::end_edit(Context& ctx, bool commit)
+void ScriptsTab::end_edit(Context& ctx, bool)
 {
-    Script* s = current();
-
-    if (s == nullptr || edit_row < 0) {
-        edit_row = -1;
-        return;
-    }
-    int row = edit_row;
-
-    edit_row = -1;
-    if (commit && row < (int)s->lines.size() && s->lines[(size_t)row].body != edit_buf) {
-        push_undo(*s);
-        s->lines[(size_t)row].body = trim_right(edit_buf);
-        refresh(ctx, false);
-    }
+    flush(ctx);
 }
 
 void ScriptsTab::insert_line(Context& ctx, int after, const std::string& text, bool edit_it)
@@ -1308,7 +1518,7 @@ void ScriptsTab::insert_line(Context& ctx, int after, const std::string& text, b
     if (s == nullptr) {
         return;
     }
-    end_edit(ctx, true);
+    flush(ctx);
     push_undo(*s);
     Line l;
 
@@ -1316,11 +1526,12 @@ void ScriptsTab::insert_line(Context& ctx, int after, const std::string& text, b
     int at = std::min<int>(std::max(after + 1, 0), (int)s->lines.size());
 
     s->lines.insert(s->lines.begin() + at, std::move(l));
+    edit_version++;
     refresh(ctx, false);
-    s->sel = at;
+    set_caret_range(*s, Pos{ at, (int)text.size() }, Pos{ at, (int)text.size() });
     scroll_to = at;
     if (edit_it) {
-        begin_edit(*s, at);
+        want_editor_focus = true;
     }
 }
 
@@ -1331,10 +1542,16 @@ void ScriptsTab::delete_line(Context& ctx, int row)
     if (s == nullptr || row < 0 || row >= (int)s->lines.size()) {
         return;
     }
-    end_edit(ctx, true);
+    flush(ctx);
     push_undo(*s);
     s->lines.erase(s->lines.begin() + row);
-    s->sel = std::min(row, (int)s->lines.size() - 1);
+    if (s->lines.empty()) {
+        s->lines.emplace_back();
+    }
+    int r = std::min(row, (int)s->lines.size() - 1);
+
+    set_caret_range(*s, Pos{ r, 0 }, Pos{ r, 0 });
+    edit_version++;
     refresh(ctx, false);
 }
 
@@ -1372,22 +1589,49 @@ std::string ScriptsTab::template_of(const FksOp* op) const
     return t;
 }
 
+/* A command template at the caret: on a blank line it fills the line, before a line's code it goes above, else below; the first
+ * argument's value is selected so typing replaces it. */
 void ScriptsTab::insert_command(Context& ctx, const FksOp* op)
 {
-    Script* s = current();
-
-    if (s != nullptr) {
-        insert_line(ctx, s->sel >= 0 ? s->sel : (int)s->lines.size() - 1, template_of(op), true);
-    }
+    insert_pseudo(ctx, template_of(op));
 }
 
 void ScriptsTab::insert_pseudo(Context& ctx, const std::string& text)
 {
     Script* s = current();
 
-    if (s != nullptr) {
-        insert_line(ctx, s->sel >= 0 ? s->sel : (int)s->lines.size() - 1, text, true);
+    if (s == nullptr) {
+        return;
     }
+    sync_sel(*s);
+    editor.bind(&s->lines, &s->ed);
+    const int ln = std::max(0, std::min(s->ed.caret.line, (int)s->lines.size() - 1));
+    const std::string& b = s->lines[(size_t)ln].body;
+    const int len = (int)b.size();
+    int line = ln;
+
+    if (b.find_first_not_of(" \t") == std::string::npos) {
+        editor.replace_range(Pos{ ln, 0 }, Pos{ ln, len }, text);
+    } else if (s->ed.caret.col <= sted::indent_of(b)) {
+        editor.replace_range(Pos{ ln, 0 }, Pos{ ln, 0 }, text + "\n");
+    } else {
+        editor.replace_range(Pos{ ln, len }, Pos{ ln, len }, "\n" + text);
+        line = ln + 1;
+    }
+    /* select the first value */
+    const std::string& t = s->lines[(size_t)line].body;
+    size_t eq = t.find('=');
+
+    if (eq != std::string::npos) {
+        size_t e = t.find(' ', eq);
+
+        set_caret_range(*s, Pos{ line, (int)eq + 1 }, Pos{ line, (int)(e == std::string::npos ? t.size() : e) });
+    } else {
+        set_caret_range(*s, Pos{ line, (int)t.size() }, Pos{ line, (int)t.size() });
+    }
+    editor.scroll_into_view();
+    want_editor_focus = true;
+    (void)ctx;
 }
 
 void ScriptsTab::jump_to_row(int row, bool remember)
@@ -1400,8 +1644,464 @@ void ScriptsTab::jump_to_row(int row, bool remember)
     if (remember && s->sel >= 0) {
         back_stack.push_back(s->sel);
     }
-    s->sel = row;
+    int c = sted::indent_of(s->lines[(size_t)row].body);
+
+    set_caret_range(*s, Pos{ row, c }, Pos{ row, c });
     scroll_to = row;
+}
+
+/* ---- completion and the signature hint (the Autocomplete switch) ---------------------------------------------------------------- */
+
+void ScriptsTab::load_autocomplete(Context& ctx)
+{
+    if (!autocomplete_loaded) {
+        autocomplete = ctx.setting("scripts_autocomplete", "1") != "0";
+        autocomplete_loaded = true;
+    }
+}
+
+void ScriptsTab::set_autocomplete(Context& ctx, bool on)
+{
+    autocomplete = on;
+    autocomplete_loaded = true;
+    if (!on) {
+        editor.close_completion();
+    }
+    ctx.set_setting("scripts_autocomplete", on ? "1" : "0");
+    ctx.log(Level::Info, "Scripts: autocomplete %s", on ? "on" : "off");
+}
+
+void ScriptsTab::view_menu(Context& ctx)
+{
+    load_autocomplete(ctx);
+    bool ac = autocomplete;
+
+    if (ImGui::MenuItem("Autocomplete in the script editor", nullptr, &ac)) {
+        set_autocomplete(ctx, ac);
+    }
+}
+
+namespace {
+
+struct Tok {
+    size_t start;
+    std::string text;
+};
+
+/* The words of a line's code before the caret (quotes keep their spaces); a label at the start is left out. `cur` is the word the caret
+ * is in (empty when the caret follows a space). */
+void tokens_before(const std::string& pre, std::vector<Tok>& out, Tok& cur, bool& had_label)
+{
+    out.clear();
+    had_label = false;
+    size_t i = 0;
+    bool q = false;
+    Tok t{ 0, std::string() };
+    bool in = false;
+
+    for (; i < pre.size(); i++) {
+        char c = pre[i];
+
+        if (!q && (c == ' ' || c == '\t')) {
+            if (in) {
+                out.push_back(t);
+                in = false;
+            }
+            continue;
+        }
+        if (!in) {
+            t = Tok{ i, std::string() };
+            in = true;
+        }
+        if (c == '"') {
+            q = !q;
+        }
+        t.text.push_back(c);
+    }
+    cur = in ? t : Tok{ pre.size(), std::string() };
+    if (in) {
+        out.push_back(t);
+    }
+    if (!out.empty()) {
+        const std::string& f = out[0].text;
+
+        if (f.size() > 1 && f.back() == ':' && (std::isalpha((unsigned char)f[0]) || f[0] == '_') && (out.size() > 1 || !in || cur.start != out[0].start)) {
+            out.erase(out.begin());
+            had_label = true;
+        }
+    }
+}
+
+std::string squash(const std::string& s)
+{
+    std::string o;
+
+    for (char c : s) {
+        if (std::isalnum((unsigned char)c)) {
+            o.push_back((char)std::tolower((unsigned char)c));
+        }
+    }
+    return o;
+}
+
+std::string first_sentence(const char* doc, size_t max = 80)
+{
+    std::string d = doc != nullptr ? doc : "";
+    size_t e = d.find(". ");
+
+    if (e != std::string::npos) {
+        d = d.substr(0, e + 1);
+    }
+    if (d.size() > max) {
+        d = d.substr(0, max - 3) + "...";
+    }
+    return d;
+}
+
+struct DirKeys {
+    const char* dir;
+    const char* keys;
+};
+const DirKeys dir_keys[] = {
+    { ".header", "day_sounds mission start end h08 prices h10" },
+    { ".node", "owner unk1 kind facility_a facility_b value unk6 chance shop pad tag reward" },
+    { ".reward", "skills" },
+    { ".messages", "win lose" },
+    { ".place", "tag mode base x z" },
+    { ".entry", "hub map tail" },
+    { "marker", "mode" },
+    { "call", "target" },
+};
+const char* const directives[] = { ".header", ".node", ".reward", ".messages", ".place", ".entry", ".code", ".org", ".space" };
+const char* const pseudo_ops[] = { "marker", "skip", "raw", "call" };
+
+} // namespace
+
+bool ScriptsTab::op_of_line(const std::string& body, std::string& head, size_t& head_end) const
+{
+    std::vector<Tok> toks;
+    Tok cur;
+    bool lab = false;
+    size_t cs = comment_start(body);
+
+    tokens_before(cs == std::string::npos ? body : body.substr(0, cs), toks, cur, lab);
+    if (toks.empty()) {
+        return false;
+    }
+    head = toks[0].text;
+    head_end = toks[0].start + toks[0].text.size();
+    return true;
+}
+
+bool ScriptsTab::ed_complete(const std::vector<Line>& lines, Pos caret, bool explicit_request, int& start_col, std::vector<sted::CompItem>& out)
+{
+    out.clear();
+    if (caret.line < 0 || caret.line >= (int)lines.size()) {
+        return false;
+    }
+    const std::string& body = lines[(size_t)caret.line].body;
+    std::string pre = body.substr(0, (size_t)std::min<int>(caret.col, (int)body.size()));
+
+    if (comment_start(pre) != std::string::npos) {
+        return false; /* in a comment */
+    }
+    std::vector<Tok> toks;
+    Tok cur;
+    bool had_label = false;
+
+    tokens_before(pre, toks, cur, had_label);
+    const bool cur_is_head = toks.empty() || (toks.size() == 1 && !cur.text.empty() && toks[0].start == cur.start);
+    std::vector<sted::CompItem> starts, contains;
+    auto offer = [&](const std::string& label, const std::string& insert, const std::string& detail, int kind, const std::string& prefix, bool by_squash) {
+        std::string l = lower(label), p = lower(prefix);
+        bool st = false, ct = false;
+
+        if (by_squash) {
+            std::string a = squash(label), b = squash(prefix);
+
+            st = a.rfind(b, 0) == 0;
+            ct = !st && b.size() >= 2 && a.find(b) != std::string::npos;
+        } else {
+            st = l.rfind(p, 0) == 0;
+            ct = !st && p.size() >= 2 && l.find(p) != std::string::npos;
+        }
+        if (st || ct) {
+            sted::CompItem it;
+
+            it.label = label;
+            it.insert = insert;
+            it.detail = detail;
+            it.kind = kind;
+            (st ? starts : contains).push_back(std::move(it));
+        }
+    };
+    if (cur_is_head) {
+        const std::string& prefix = cur.text;
+        const int indent = sted::indent_of(body);
+
+        start_col = (int)cur.start;
+        if (prefix.empty() && !explicit_request) {
+            return false;
+        }
+        if (!had_label && indent == 0 && !explicit_request && (prefix.empty() || prefix[0] != '.')) {
+            return false; /* a label is being typed at the start of the line */
+        }
+        if (prefix.empty() || prefix[0] == '.') {
+            for (const char* d : directives) {
+                offer(d, d, "directive", 5, prefix, false);
+            }
+        }
+        if (prefix.empty() || prefix[0] != '.') {
+            std::vector<const FksOp*> ops;
+
+            for (int i = 0; i < fks_op_count(); i++) {
+                ops.push_back(fks_op_at(i));
+            }
+            std::sort(ops.begin(), ops.end(), [](const FksOp* a, const FksOp* b) { return std::strcmp(a->name, b->name) < 0; });
+            for (const FksOp* op : ops) {
+                offer(op->name, op->name, first_sentence(op->doc), 0, prefix, false);
+            }
+            offer("marker", "marker", "block header / mode marker (kind 0x4C)", 0, prefix, false);
+            offer("skip", "skip", "section end (kind 0xFF)", 0, prefix, false);
+            offer("call", "call", "call a block (target=<label>)", 0, prefix, false);
+            offer("raw", "raw", "one record as 32 hex digits", 0, prefix, false);
+        }
+    } else {
+        const std::string head = toks[0].text;
+        const FksOp* op = fks_op_by_name(head.c_str());
+        size_t eq = std::string::npos;
+        bool q = false;
+
+        for (size_t k = 0; k < cur.text.size(); k++) {
+            if (cur.text[k] == '"') {
+                q = !q;
+            } else if (cur.text[k] == '=' && !q) {
+                eq = k;
+                break;
+            }
+        }
+        if (eq == std::string::npos) {
+            /* an argument name */
+            const std::string& prefix = cur.text;
+
+            start_col = (int)cur.start;
+            if (prefix.empty() && !explicit_request) {
+                return false;
+            }
+            if (!prefix.empty() && (std::isdigit((unsigned char)prefix[0]) || prefix[0] == '-' || prefix[0] == '"')) {
+                return false;
+            }
+            std::set<std::string> used;
+
+            for (size_t k = 1; k < toks.size(); k++) {
+                size_t e = toks[k].text.find('=');
+
+                if (e != std::string::npos && toks[k].start != cur.start) {
+                    used.insert(lower(toks[k].text.substr(0, e)));
+                }
+            }
+            /* the arguments already written after the caret count too */
+            {
+                std::vector<Tok> all;
+                Tok c2;
+                bool l2 = false;
+                size_t cs = comment_start(body);
+
+                tokens_before(cs == std::string::npos ? body : body.substr(0, cs), all, c2, l2);
+                for (const Tok& t : all) {
+                    size_t e = t.text.find('=');
+
+                    if (e != std::string::npos && t.start != cur.start) {
+                        used.insert(lower(t.text.substr(0, e)));
+                    }
+                }
+            }
+            if (op != nullptr) {
+                for (int k = 0; k < op->nf; k++) {
+                    if (used.count(lower(op->f[k].name)) == 0) {
+                        offer(op->f[k].name, std::string(op->f[k].name) + "=", first_sentence(op->f[k].doc, 70), 1, prefix, false);
+                    }
+                }
+            } else {
+                for (const DirKeys& d : dir_keys) {
+                    if (lower(head) == d.dir) {
+                        std::istringstream in(d.keys);
+                        std::string k;
+
+                        while (in >> k) {
+                            if (used.count(k) == 0) {
+                                offer(k, k + "=", "", 1, prefix, false);
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            /* a value: the item after the last comma */
+            const std::string key = lower(cur.text.substr(0, eq));
+            std::string val = cur.text.substr(eq + 1);
+            size_t comma = std::string::npos;
+
+            q = false;
+            for (size_t k = 0; k < val.size(); k++) {
+                if (val[k] == '"') {
+                    q = !q;
+                } else if (val[k] == ',' && !q) {
+                    comma = k;
+                }
+            }
+            std::string prefix = comma == std::string::npos ? val : val.substr(comma + 1);
+
+            start_col = (int)(cur.start + eq + 1 + (comma == std::string::npos ? 0 : comma + 1));
+            int sem = -1;
+            const FksSym* syms = nullptr;
+            bool target = false;
+
+            if (op != nullptr) {
+                for (int k = 0; k < op->nf; k++) {
+                    if (lower(op->f[k].name) == key) {
+                        sem = op->f[k].sem;
+                        syms = op->f[k].syms;
+                        target = sem == SEM_TARGET;
+                    }
+                }
+            } else {
+                std::string h = lower(head);
+
+                if ((h == "call" && key == "target") || (h == ".entry" && (key == "hub" || key == "map"))) {
+                    target = true;
+                } else if ((h == ".reward" && key == "skills") || (h == ".node" && key == "shop")) {
+                    sem = SEM_SKILL;
+                }
+                static const FksSym owner_syms[] = { { 0, "player" }, { 1, "enemy" }, { 2, "other" }, { 0xFF, "none" }, { 0, nullptr } };
+                static const FksSym place_syms[] = { { 0, "base" }, { 1, "map" }, { 0, nullptr } };
+                static const FksSym none_syms[] = { { 0xFF, "none" }, { 0, nullptr } };
+
+                if (h == ".node" && key == "owner") {
+                    syms = owner_syms;
+                } else if (h == ".place" && key == "mode") {
+                    syms = place_syms;
+                } else if ((h == ".node" && (key == "facility_a" || key == "facility_b")) || (h == ".messages")) {
+                    syms = none_syms;
+                }
+            }
+            const bool quoted = !prefix.empty() && prefix[0] == '"';
+            std::string bare = quoted ? prefix.substr(1) : prefix;
+
+            if (!bare.empty() && bare.back() == '"') {
+                return false; /* a closed name */
+            }
+            if (target) {
+                std::vector<std::pair<int, std::string>> ls;
+
+                for (const auto& kv : labels) {
+                    ls.emplace_back(kv.second, kv.first);
+                }
+                std::sort(ls.begin(), ls.end());
+                for (const auto& l : ls) {
+                    offer(l.second, l.second, "line " + std::to_string(l.first + 1), 3, prefix, false);
+                }
+                offer("next", "next", "carry on with the next command", 2, prefix, false);
+                offer("return", "return", "return from the block (0xFFFF)", 2, prefix, false);
+            }
+            for (const FksSym* sy = syms; sy != nullptr && sy->name != nullptr && !quoted; sy++) {
+                char d[32];
+
+                std::snprintf(d, sizeof(d), "= %d", sy->value);
+                offer(sy->name, sy->name, d, 2, prefix, false);
+            }
+            if ((sem == SEM_MONSTER || sem == SEM_MARSHAL || sem == SEM_SKILL) && names != nullptr && (quoted || !bare.empty() || explicit_request)) {
+                int n = sem == SEM_MONSTER ? FKS_MONSTER_TABLE : sem == SEM_MARSHAL ? FKS_MARSHAL_COUNT : FKS_SKILL_COUNT;
+                const char* what = sem == SEM_MONSTER ? "monster" : sem == SEM_MARSHAL ? "marshal" : "skill card";
+                std::set<std::string> seen;
+
+                for (int id = 0; id < n; id++) {
+                    const char* nm = sem == SEM_MONSTER ? fks_monster_name(names, id) : sem == SEM_MARSHAL ? fks_marshal_name(names, id) : fks_skill_name(names, id);
+                    char d[48];
+
+                    if (nm == nullptr || nm[0] == '\0' || !seen.insert(nm).second) {
+                        continue;
+                    }
+                    std::snprintf(d, sizeof(d), "%s 0x%02X", what, id);
+                    offer(std::string("\"") + nm + "\"", std::string("\"") + nm + "\"", d, 4, bare, true);
+                }
+            }
+        }
+    }
+    out = std::move(starts);
+    out.insert(out.end(), contains.begin(), contains.end());
+    if (out.size() > 400) {
+        out.resize(400);
+    }
+    return !out.empty();
+}
+
+bool ScriptsTab::ed_signature(const std::vector<Line>& lines, Pos caret, std::string& text, std::string& doc)
+{
+    if (caret.line < 0 || caret.line >= (int)lines.size()) {
+        return false;
+    }
+    const std::string& body = lines[(size_t)caret.line].body;
+    size_t cs = comment_start(body);
+
+    if (cs != std::string::npos && (size_t)caret.col > cs) {
+        return false;
+    }
+    std::string head;
+    size_t head_end = 0;
+
+    if (!op_of_line(body, head, head_end)) {
+        return false;
+    }
+    const FksOp* op = fks_op_by_name(head.c_str());
+    std::vector<std::string> keys;
+
+    if (op != nullptr) {
+        for (int k = 0; k < op->nf; k++) {
+            keys.push_back(op->f[k].name);
+        }
+    } else {
+        for (const DirKeys& d : dir_keys) {
+            if (lower(head) == d.dir) {
+                std::istringstream in(d.keys);
+                std::string k;
+
+                while (in >> k) {
+                    keys.push_back(k);
+                }
+            }
+        }
+        if (keys.empty()) {
+            return false;
+        }
+    }
+    /* the argument the caret is in */
+    std::vector<Tok> toks;
+    Tok cur;
+    bool lab = false;
+    std::string key;
+
+    tokens_before(body.substr(0, (size_t)std::min<int>(caret.col, (int)body.size())), toks, cur, lab);
+    if (!cur.text.empty() && cur.text.find('=') != std::string::npos && (size_t)caret.col > head_end) {
+        key = lower(cur.text.substr(0, cur.text.find('=')));
+    }
+    text = head;
+    for (const std::string& k : keys) {
+        text += lower(k) == key ? "  [" + k + "=]" : "  " + k + "=";
+    }
+    doc.clear();
+    if (op != nullptr) {
+        if (!key.empty()) {
+            for (int k = 0; k < op->nf; k++) {
+                if (lower(op->f[k].name) == key && op->f[k].doc != nullptr) {
+                    doc = std::string(op->f[k].name) + ": " + first_sentence(op->f[k].doc, 120);
+                }
+            }
+        } else {
+            doc = first_sentence(op->doc, 120);
+        }
+    }
+    return true;
 }
 
 /* ---- actions --------------------------------------------------------------------------------------------------------------- */
@@ -1512,6 +2212,9 @@ bool ScriptsTab::load_text_file(Context& ctx, const std::string& path)
     push_undo(*s);
     set_text(*s, ss.str());
     s->sel = -1;
+    s->ed = sted::EdState{};
+    edit_version++;
+    dirty = false;
     refresh(ctx, false);
     scroll_to = 0;
     ctx.log(Level::Info, "Scripts: %s text loaded from %s (%zu lines)", s->file.c_str(), path.c_str(), s->lines.size());
@@ -1739,22 +2442,31 @@ void ScriptsTab::draw_toolbar(Context& ctx)
     if (ImGui::Button("Changes...")) {
         open_diff = true;
     }
-    ImGui::BeginDisabled(s->sel < 0);
+    editor.bind(&s->lines, &s->ed);
     place("Line below");
     if (ImGui::Button("Line below")) {
-        insert_line(ctx, s->sel, "    ", true);
+        editor.insert_line_below(false);
+        want_editor_focus = true;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("A new line below the caret's line (Ctrl+Enter; Ctrl+Shift+Enter above)");
     }
     place("Duplicate");
     if (ImGui::Button("Duplicate")) {
-        if (s->sel >= 0 && s->sel < (int)s->lines.size()) {
-            insert_line(ctx, s->sel, s->lines[(size_t)s->sel].body, false);
-        }
+        editor.duplicate_lines();
+        want_editor_focus = true;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Duplicate the caret's line or the selected lines (Ctrl+D)");
     }
     place("Delete line");
     if (ImGui::Button("Delete line")) {
-        delete_line(ctx, s->sel);
+        editor.delete_lines();
+        want_editor_focus = true;
     }
-    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Delete the caret's line or the selected lines (Ctrl+Shift+K)");
+    }
     place("Back");
     ImGui::BeginDisabled(back_stack.empty());
     if (ImGui::Button("Back")) {
@@ -1779,6 +2491,16 @@ void ScriptsTab::draw_toolbar(Context& ctx)
     if (ImGui::Checkbox("unreachable code", &strict)) {
         refresh(ctx, false);
     }
+    place("Autocomplete");
+    bool ac = autocomplete;
+
+    if (ImGui::Checkbox("Autocomplete", &ac)) {
+        set_autocomplete(ctx, ac);
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Suggest command names, argument names, labels and the game's names while typing (Ctrl+Space asks),\n"
+                          "show the arguments of the command on the caret's line and close quotes. Off: no popup, Enter and Tab only edit.");
+    }
 }
 
 void ScriptsTab::draw_editor(Context& ctx, float width, float height)
@@ -1788,239 +2510,85 @@ void ScriptsTab::draw_editor(Context& ctx, float width, float height)
     if (s == nullptr) {
         return;
     }
-    ImGui::BeginChild("##editor", ImVec2(width, height), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
-    if (ImGui::IsWindowFocused()) {
-        find_pane = 0; /* Find searches the pane that was used last */
+    sync_sel(*s);
+    editor.bind(&s->lines, &s->ed);
+    if (want_editor_focus) {
+        editor.focus();
+        want_editor_focus = false;
     }
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 1.0f));
-    const float rh = ImGui::GetFrameHeightWithSpacing();
-    const float sel_h = rh - ImGui::GetStyle().ItemSpacing.y;
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float gutter_w = ImGui::CalcTextSize("0000 0000").x + 18.0f;
-    int jump_row = -1;
-    std::string jump_label;
+    sted::EdView v;
 
-    if (scroll_to >= 0) {
-        float y = std::max(0.0f, (float)scroll_to * rh - height * 0.35f);
-
-        ImGui::SetScrollY(y);
-        scroll_to = -1;
-        text_sync_quiet = 3;
-    } else if (test_scroll_text >= 0) {
-        ImGui::SetScrollY((float)test_scroll_text * rh);
-        test_scroll_text = -1;
-    } else if (text_follow_line >= 0) {
-        /* Both view: the bytes were scrolled, the text follows (that line at the top) */
-        ImGui::SetScrollY((float)text_follow_line * rh);
-        text_follow_line = -1;
-        text_sync_quiet = 3;
-    }
-    if (view_mode == VIEW_BOTH && sync_scroll) {
-        float sy = ImGui::GetScrollY();
-
-        if (text_sync_quiet > 0) {
-            text_sync_quiet--;
-        } else if (sy != text_scroll_prev && text_scroll_prev >= 0 && s->lines.size() == line_range.size()) {
-            /* the user scrolled the text: the bytes of the first line at the top that made bytes go to the top of the Bytes view */
-            for (size_t i = (size_t)std::max(0.0f, sy / rh); i < line_range.size(); i++) {
-                if (line_range[i].second > 0) {
-                    bytes_follow_row = line_range[i].first / 16;
-                    break;
-                }
-            }
+    v.show_diff = show_diff;
+    v.autocomplete = autocomplete;
+    editor.draw("##editor", ImVec2(width, height), v, [&](float rh) {
+        if (ImGui::IsWindowFocused()) {
+            find_pane = 0; /* Find searches the pane that was used last */
         }
-        text_scroll_prev = sy;
-        text_top = (int)(sy / rh + 0.5f);
-    }
-    ImGuiListClipper clip;
+        if (scroll_to >= 0) {
+            float y = (float)scroll_to * rh;
+            float top = ImGui::GetScrollY(), vh = ImGui::GetWindowHeight();
 
-    clip.Begin((int)s->lines.size(), rh);
-    if (edit_row >= 0) {
-        clip.IncludeItemByIndex(edit_row);
-    }
-    while (clip.Step()) {
-        for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) {
-            Line& l = s->lines[(size_t)i];
-            ImVec2 p0 = ImGui::GetCursorScreenPos();
-            const float avail = std::max(ImGui::GetContentRegionAvail().x, 1200.0f);
+            if (y < top || y + rh > top + vh - rh) { /* off screen: bring it to a third from the top */
+                ImGui::SetScrollY(std::max(0.0f, y - height * 0.35f));
+            }
+            scroll_to = -1;
+            text_sync_quiet = 3;
+        } else if (test_scroll_text >= 0) {
+            ImGui::SetScrollY((float)test_scroll_text * rh);
+            test_scroll_text = -1;
+        } else if (text_follow_line >= 0) {
+            /* Both view: the bytes were scrolled, the text follows (that line at the top) */
+            ImGui::SetScrollY((float)text_follow_line * rh);
+            text_follow_line = -1;
+            text_sync_quiet = 3;
+        }
+        if (view_mode == VIEW_BOTH && sync_scroll) {
+            float sy = ImGui::GetScrollY();
 
-            ImGui::PushID(i);
-            if (i == edit_row) {
-                ImGui::Selectable("##r", true, ImGuiSelectableFlags_None, ImVec2(0, sel_h));
-            } else {
-                bool clicked = ImGui::Selectable("##r", i == s->sel, ImGuiSelectableFlags_AllowOverlap, ImVec2(avail, sel_h));
-                bool hovered = ImGui::IsItemHovered();
-
-                if (l.seg_version != label_version) {
-                    recolor(l);
-                }
-                /* find the label under the mouse */
-                float x = p0.x + gutter_w + 6.0f;
-                const std::string* hot = nullptr;
-                float mx = ImGui::GetMousePos().x;
-
-                for (const Seg& g : l.segs) {
-                    float w = ImGui::CalcTextSize(g.text.c_str()).x;
-
-                    if (hovered && !g.label.empty() && mx >= x && mx <= x + w) {
-                        hot = &g.label;
+            if (text_sync_quiet > 0) {
+                text_sync_quiet--;
+            } else if (sy != text_scroll_prev && text_scroll_prev >= 0 && s->lines.size() == line_range.size()) {
+                /* the user scrolled the text: the bytes of the first line at the top that made bytes go to the top of the Bytes view */
+                for (size_t i = (size_t)std::max(0.0f, sy / rh); i < line_range.size(); i++) {
+                    if (line_range[i].second > 0) {
+                        bytes_follow_row = line_range[i].first / 16;
+                        break;
                     }
-                    x += w;
-                }
-                if (hovered && hot != nullptr) {
-                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                    ImGui::SetTooltip("%s: click to jump (Back returns)", hot->c_str());
-                }
-                if (clicked) {
-                    if (hot != nullptr) {
-                        jump_row = labels.count(*hot) ? labels[*hot] : -1;
-                        jump_label = *hot;
-                    } else {
-                        s->sel = i;
-                        begin_edit(*s, i);
-                    }
-                }
-                if (ImGui::BeginPopupContextItem("##rowmenu")) {
-                    s->sel = i;
-                    if (ImGui::MenuItem("Edit line")) {
-                        begin_edit(*s, i);
-                    }
-                    if (ImGui::MenuItem("Insert line below")) {
-                        insert_line(ctx, i, "    ", true);
-                    }
-                    if (ImGui::MenuItem("Duplicate line")) {
-                        insert_line(ctx, i, l.body, false);
-                    }
-                    if (ImGui::MenuItem("Delete line")) {
-                        delete_line(ctx, i);
-                    }
-                    ImGui::Separator();
-                    if (ImGui::BeginMenu("Insert command below")) {
-                        for (int c = 0; c < CAT_COUNT; c++) {
-                            if (ImGui::BeginMenu(cat_names[c])) {
-                                for (int k = 0; k < fks_op_count(); k++) {
-                                    const FksOp* op = fks_op_at(k);
-
-                                    if (category_of(op) == c && ImGui::MenuItem(op->name)) {
-                                        insert_command(ctx, op);
-                                    }
-                                }
-                                ImGui::EndMenu();
-                            }
-                        }
-                        ImGui::EndMenu();
-                    }
-                    ImGui::EndPopup();
-                }
-                /* gutter, then the coloured text */
-                const float ty = p0.y + (rh - ImGui::GetTextLineHeight()) * 0.5f - 1.0f;
-                char gb[24];
-
-                if (l.slot >= 0) {
-                    std::snprintf(gb, sizeof(gb), "%4d %4d", i + 1, l.slot);
-                } else {
-                    std::snprintf(gb, sizeof(gb), "%4d     ", i + 1);
-                }
-                dl->AddText(ImVec2(p0.x + 12.0f, ty), IM_COL32(130, 130, 145, 255), gb);
-                if (l.diag != 0) {
-                    dl->AddRectFilled(ImVec2(p0.x, p0.y), ImVec2(p0.x + 4.0f, p0.y + sel_h), l.diag >= 2 ? IM_COL32(235, 80, 80, 255) : IM_COL32(235, 200, 70, 255));
-                } else if (show_diff && l.diff) {
-                    dl->AddRectFilled(ImVec2(p0.x, p0.y), ImVec2(p0.x + 4.0f, p0.y + sel_h), IM_COL32(90, 200, 120, 255));
-                }
-                x = p0.x + gutter_w + 6.0f;
-                /* Find: every match on the line, the current one stronger */
-                if (find_open && find_hits_pane == 0) {
-                    auto it = line_hits.find(i);
-
-                    if (it != line_hits.end()) {
-                        for (int k : it->second) {
-                            const FindHit& h = hits[(size_t)k];
-                            const char* t = l.disp.c_str();
-
-                            if ((size_t)(h.col + h.len) > l.disp.size()) {
-                                continue;
-                            }
-                            float x0 = x + ImGui::CalcTextSize(t, t + h.col).x, x1 = x + ImGui::CalcTextSize(t, t + h.col + h.len).x;
-
-                            dl->AddRectFilled(ImVec2(x0, p0.y), ImVec2(x1, p0.y + sel_h), k == hit_cur ? COL_HIT_CUR : COL_HIT);
-                            if (k == hit_cur) {
-                                dl->AddRect(ImVec2(x0, p0.y), ImVec2(x1, p0.y + sel_h), IM_COL32(255, 230, 120, 255));
-                            }
-                        }
-                    }
-                }
-                for (const Seg& g : l.segs) {
-                    dl->AddText(ImVec2(x, ty), g.col, g.text.c_str());
-                    float w = ImGui::CalcTextSize(g.text.c_str()).x;
-
-                    if (!g.label.empty()) {
-                        dl->AddLine(ImVec2(x, ty + ImGui::GetTextLineHeight()), ImVec2(x + w, ty + ImGui::GetTextLineHeight()), g.col);
-                    }
-                    x += w;
                 }
             }
-            if (i == edit_row) {
-                {
-                    char gb[24];
+            text_scroll_prev = sy;
+        }
+        text_top = (int)(ImGui::GetScrollY() / rh + 0.5f);
+    });
+    sync_sel(*s);
+    /* the status line: caret, selection, check state */
+    {
+        Pos c = s->ed.caret;
+        char b[200];
+        std::string sel = editor.selected_text();
+        int nl = (int)std::count(sel.begin(), sel.end(), '\n');
 
-                    std::snprintf(gb, sizeof(gb), l.slot >= 0 ? "%4d %4d" : "%4d     ", i + 1, l.slot);
-                    dl->AddText(ImVec2(p0.x + 12.0f, p0.y + (rh - ImGui::GetTextLineHeight()) * 0.5f - 1.0f), IM_COL32(200, 200, 90, 255), gb);
-                }
-                ImGui::SetCursorScreenPos(ImVec2(p0.x + gutter_w, p0.y));
-                ImGui::SetNextItemWidth(std::max(400.0f, ImGui::GetContentRegionAvail().x - 8.0f));
-                if (edit_focus) {
-                    ImGui::SetKeyboardFocusHere();
-                    edit_focus = false;
-                }
-                bool enter = ImGui::InputText("##edit", edit_buf, sizeof(edit_buf), ImGuiInputTextFlags_EnterReturnsTrue);
-                bool active = ImGui::IsItemActive();
+        if (sel.empty()) {
+            std::snprintf(b, sizeof(b), "Ln %d, Col %d", c.line + 1, c.col + 1);
+        } else {
+            std::snprintf(b, sizeof(b), "Ln %d, Col %d (%zu selected%s)", c.line + 1, c.col + 1, sel.size(),
+                          nl > 0 ? (", " + std::to_string(nl + 1) + " lines").c_str() : "");
+        }
+        ImGui::TextDisabled("%s", b);
+        ImGui::SameLine(0, 18.0f);
+        ImGui::TextDisabled("%s", dirty ? "checking..." : "");
+    }
+    if (!pending_jump.empty()) {
+        std::string lab = pending_jump;
 
-                /* the selected part of the line being edited: Ctrl+F starts with it */
-                edit_sel_text.clear();
-                if (ImGuiInputTextState* st = ImGui::GetInputTextState(ImGui::GetItemID())) {
-                    if (st->HasSelection()) {
-                        int a = std::min(st->GetSelectionStart(), st->GetSelectionEnd()), b = std::max(st->GetSelectionStart(), st->GetSelectionEnd());
+        pending_jump.clear();
+        flush(ctx);
+        auto it = labels.find(lab);
 
-                        if (a >= 0 && b <= st->TextLen) {
-                            edit_sel_text.assign(st->TextA.Data + a, (size_t)(b - a));
-                        }
-                    }
-                }
-
-                if (enter) {
-                    end_edit(ctx, true);
-                    if (ImGui::GetIO().KeyCtrl) {
-                        insert_line(ctx, i, "    ", true);
-                    }
-                } else if (active && ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
-                    end_edit(ctx, true);
-                    if (i + 1 < (int)s->lines.size()) {
-                        begin_edit(*s, i + 1);
-                        scroll_to = std::max(0, i + 1 - 3);
-                    }
-                } else if (active && ImGui::IsKeyPressed(ImGuiKey_UpArrow)) {
-                    end_edit(ctx, true);
-                    if (i > 0) {
-                        begin_edit(*s, i - 1);
-                    }
-                } else if (active && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-                    end_edit(ctx, false);
-                } else if (!active && !edit_focus && ImGui::IsMouseClicked(0)) {
-                    end_edit(ctx, true); /* clicked elsewhere */
-                }
-            }
-            ImGui::PopID();
+        if (it != labels.end()) {
+            jump_to_row(it->second, true);
         }
     }
-    clip.End();
-    ImGui::PopStyleVar(2);
-    ImGui::EndChild();
-    if (jump_row >= 0) {
-        end_edit(ctx, true);
-        jump_to_row(jump_row, true);
-    }
-    (void)jump_label;
 }
 
 void ScriptsTab::draw_diagnostics(Context& ctx, float height)
@@ -2106,6 +2674,35 @@ const std::string& ScriptsTab::message_text(int id)
     return msg_cache[(size_t)id];
 }
 
+/* A message id from the lookup: into the msg= of the caret's line when it has one, else at the caret. */
+void ScriptsTab::use_message_id(Context& ctx, const std::string& id)
+{
+    Script* s = current();
+
+    if (s == nullptr) {
+        return;
+    }
+    sync_sel(*s);
+    editor.bind(&s->lines, &s->ed);
+    const int ln = s->ed.caret.line;
+    const std::string& b = s->lines[(size_t)ln].body;
+    size_t cs = comment_start(b);
+    size_t at = b.find("msg=");
+
+    if (at != std::string::npos && (cs == std::string::npos || at < cs)) {
+        size_t e = at + 4;
+
+        while (e < b.size() && b[e] != ' ' && b[e] != ';') {
+            e++;
+        }
+        editor.replace_range(Pos{ ln, (int)at + 4 }, Pos{ ln, (int)e }, id);
+    } else {
+        editor.replace_range(editor.sel_min(), editor.sel_max(), id);
+    }
+    flush(ctx);
+    ctx.log(Level::Info, "Scripts: message id %s written into line %d", id.c_str(), ln + 1);
+}
+
 void ScriptsTab::draw_finder(Context& ctx)
 {
     if (open_finder) {
@@ -2165,22 +2762,12 @@ void ScriptsTab::draw_finder(Context& ctx)
             std::snprintf(ids, sizeof(ids), "0x%04X", id);
             if (ImGui::Selectable(ids, false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick) && ImGui::IsMouseDoubleClicked(0) && s != nullptr) {
                 /* double click: write it into the selected line (msg= for messages) or copy it */
-                if (find_tab == 0 && s->sel >= 0) {
-                    Line& l = s->lines[(size_t)s->sel];
-                    size_t at = l.body.find("msg=");
-
-                    if (at != std::string::npos) {
-                        size_t e = at + 4;
-
-                        while (e < l.body.size() && l.body[e] != ' ' && l.body[e] != ';') {
-                            e++;
-                        }
-                        push_undo(*s);
-                        l.body = l.body.substr(0, at + 4) + ids + l.body.substr(e);
-                        refresh(ctx, false);
-                    }
+                if (find_tab == 0) {
+                    use_message_id(ctx, ids);
                 }
-                ImGui::SetClipboardText(ids);
+                if (!ctx.testing()) {
+                    ImGui::SetClipboardText(ids);
+                }
             }
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(text.c_str());
@@ -2990,8 +3577,8 @@ void ScriptsTab::update_hits()
     int pane = find_pane_now();
     char key[256];
 
-    std::snprintf(key, sizeof(key), "%d|%d|%d|%d|%d|%d|%d|%d|", cur, pane, find_mode, find_case ? 1 : 0, find_word ? 1 : 0, label_version, show_raw ? 1 : 0,
-                  view_built ? 1 : 0);
+    std::snprintf(key, sizeof(key), "%d|%d|%d|%d|%d|%d|%d|%d|%d|", cur, pane, find_mode, find_case ? 1 : 0, find_word ? 1 : 0, label_version, show_raw ? 1 : 0,
+                  view_built ? 1 : 0, edit_version);
     std::string k = std::string(key) + find_q;
 
     if (k == hits_key) {
@@ -3060,7 +3647,9 @@ void ScriptsTab::show_hit(Context& ctx, int i)
     const FindHit& h = hits[(size_t)i];
 
     if (h.line >= 0) {
-        s->sel = h.line;
+        const int len = (int)s->lines[(size_t)h.line].body.size();
+
+        set_caret_range(*s, Pos{ h.line, std::min(h.col, len) }, Pos{ h.line, std::min(h.col + h.len, len) });
         scroll_to = h.line;
         /* Both: the Bytes view takes the line's bytes (draw_bytes, synced_sel) */
     } else {
@@ -3093,18 +3682,64 @@ void ScriptsTab::find_step(Context& ctx, int dir)
     }
     const int pane = find_hits_pane;
     int n = (int)hits.size(), next = -1;
-    bool at_current = hit_cur >= 0 && hit_cur < n &&
-                      ((pane == 0 && hits[(size_t)hit_cur].line == s->sel) || (pane == 1 && hits[(size_t)hit_cur].off == sel_a));
+    /* the text: a match is current while it is the selection (as Find selected it) */
+    auto text_span = [&](int i, Pos& a, Pos& b) {
+        const FindHit& h = hits[(size_t)i];
+        const int len = h.line < (int)s->lines.size() ? (int)s->lines[(size_t)h.line].body.size() : 0;
 
+        a = Pos{ h.line, std::min(h.col, len) };
+        b = Pos{ h.line, std::min(h.col + h.len, len) };
+    };
+    bool at_current = false;
+
+    if (hit_cur >= 0 && hit_cur < n) {
+        if (pane == 0) {
+            Pos a, b;
+            Pos lo = s->ed.caret < s->ed.anchor ? s->ed.caret : s->ed.anchor, hi = s->ed.caret < s->ed.anchor ? s->ed.anchor : s->ed.caret;
+
+            text_span(hit_cur, a, b);
+            at_current = a == lo && b == hi;
+        } else {
+            at_current = hits[(size_t)hit_cur].off == sel_a;
+        }
+    }
     if (at_current) {
         next = hit_cur + dir;
-    } else {
-        /* from the cursor: the selected line, or the first selected byte */
-        int pos = pane == 0 ? s->sel : sel_a;
+    } else if (pane == 0) {
+        /* from the caret */
+        Pos c = s->ed.caret;
 
         if (dir > 0) {
             for (int i = 0; i < n && next < 0; i++) {
-                if ((pane == 0 ? hits[(size_t)i].line : hits[(size_t)i].off) >= std::max(pos, 0)) {
+                Pos a, b;
+
+                text_span(i, a, b);
+                if (c <= a) {
+                    next = i;
+                }
+            }
+            if (next < 0) {
+                next = n;
+            }
+        } else {
+            Pos lo = s->ed.caret < s->ed.anchor ? s->ed.caret : s->ed.anchor;
+
+            for (int i = n - 1; i >= 0 && next < 0; i--) {
+                Pos a, b;
+
+                text_span(i, a, b);
+                if (a < lo) {
+                    next = i;
+                }
+            }
+        }
+    } else {
+        /* from the first selected byte */
+        int pos = sel_a;
+
+        if (dir > 0) {
+            for (int i = 0; i < n && next < 0; i++) {
+                if (hits[(size_t)i].off >= std::max(pos, 0)) {
                     next = i;
                 }
             }
@@ -3113,7 +3748,7 @@ void ScriptsTab::find_step(Context& ctx, int dir)
             }
         } else {
             for (int i = n - 1; i >= 0 && next < 0; i--) {
-                if ((pane == 0 ? hits[(size_t)i].line : hits[(size_t)i].off) <= (pos < 0 ? 1 << 30 : pos)) {
+                if (hits[(size_t)i].off <= (pos < 0 ? 1 << 30 : pos)) {
                     next = i;
                 }
             }
@@ -3129,10 +3764,122 @@ void ScriptsTab::find_step(Context& ctx, int dir)
     show_hit(ctx, next);
 }
 
+/* Go to a line: ":12", "line 12" or "L12" (1-based). */
+bool ScriptsTab::goto_line(Context& ctx, const std::string& text)
+{
+    Script* s = current();
+    std::string t = text;
+
+    while (!t.empty() && (t[0] == ' ' || t[0] == ':')) {
+        t.erase(0, 1);
+    }
+    if (lower(t).rfind("line", 0) == 0) {
+        t = t.substr(4);
+    }
+    while (!t.empty() && t[0] == ' ') {
+        t.erase(0, 1);
+    }
+    goto_bad = true;
+    if (s == nullptr) {
+        goto_note = "no script";
+        return false;
+    }
+    if (t.empty() || t.find_first_not_of("0123456789") != std::string::npos) {
+        goto_note = "Go to: \"" + text + "\" is not a line number (\":12\" or \"line 12\")";
+        return false;
+    }
+    int n = std::atoi(t.c_str());
+
+    if (n < 1 || n > (int)s->lines.size()) {
+        goto_note = "Go to: line " + t + " is outside the text (1-" + std::to_string(s->lines.size()) + ")";
+        return false;
+    }
+    goto_bad = false;
+    jump_to_row(n - 1, true);
+    goto_note = "Went to line " + std::to_string(n);
+    want_editor_focus = true;
+    ctx.log(Level::Info, "Scripts: %s", goto_note.c_str());
+    return true;
+}
+
+/* Replace: the current match when it is selected (then on to the next one), else the next match is selected first. */
+void ScriptsTab::replace_one(Context& ctx)
+{
+    Script* s = current();
+
+    if (s == nullptr || find_pane_now() != 0) {
+        return;
+    }
+    update_hits();
+    replace_note.clear();
+    if (hit_cur >= 0 && hit_cur < (int)hits.size()) {
+        const FindHit h = hits[(size_t)hit_cur];
+        Pos a{ h.line, h.col }, b{ h.line, h.col + h.len };
+        Pos lo = s->ed.caret < s->ed.anchor ? s->ed.caret : s->ed.anchor, hi = s->ed.caret < s->ed.anchor ? s->ed.anchor : s->ed.caret;
+
+        if (h.line < (int)s->lines.size() && h.col + h.len <= (int)s->lines[(size_t)h.line].body.size() && lo == a && hi == b) {
+            editor.bind(&s->lines, &s->ed);
+            editor.replace_range(a, b, replace_q);
+            replace_note = "Replaced 1";
+            hit_cur = -1;
+            update_hits();
+        }
+    }
+    find_step(ctx, 1);
+}
+
+int ScriptsTab::replace_all(Context& ctx)
+{
+    Script* s = current();
+
+    if (s == nullptr || find_pane_now() != 0) {
+        return 0;
+    }
+    update_hits();
+    std::vector<FindHit> todo;
+
+    for (const FindHit& h : hits) {
+        if (h.line >= 0 && h.line < (int)s->lines.size() && h.col + h.len <= (int)s->lines[(size_t)h.line].body.size()) {
+            todo.push_back(h);
+        }
+    }
+    if (todo.empty()) {
+        replace_note = "No matches to replace";
+        return 0;
+    }
+    push_undo(*s);
+    for (size_t k = todo.size(); k-- > 0;) {
+        Line& l = s->lines[(size_t)todo[k].line];
+
+        l.body.replace((size_t)todo[k].col, (size_t)todo[k].len, replace_q);
+        l.seg_version = -1;
+        l.width = -1;
+    }
+    s->ed.caret = s->ed.anchor = Pos{ std::min(s->ed.caret.line, (int)s->lines.size() - 1), 0 };
+    s->sel = s->sel_seen = s->ed.caret.line;
+    edit_version++;
+    dirty = true;
+    flush(ctx);
+    hit_cur = -1;
+    replace_note = "Replaced " + std::to_string(todo.size());
+    ctx.log(Level::Info, "Scripts: replaced %zu occurrence(s) of \"%s\" with \"%s\" in %s (Undo takes them back)", todo.size(), find_q, replace_q,
+            s->file.c_str());
+    return (int)todo.size();
+}
+
 bool ScriptsTab::goto_offset(Context& ctx, const std::string& text)
 {
     Script* s = current();
     std::string t;
+
+    {
+        std::string a = lower(text);
+        size_t f = a.find_first_not_of(' ');
+
+        if (f != std::string::npos && (a[f] == ':' || a.compare(f, 4, "line") == 0)) {
+            return goto_line(ctx, text);
+        }
+    }
 
     goto_bad = true;
     for (char c : text) {
@@ -3190,7 +3937,8 @@ void ScriptsTab::update_all_hits(Context& ctx)
     const int pane = find_pane_now();
     char key[160];
 
-    std::snprintf(key, sizeof(key), "%d|%d|%d|%d|%d|%d|%d|", cur, pane, find_mode, find_case ? 1 : 0, find_word ? 1 : 0, label_version, show_raw ? 1 : 0);
+    std::snprintf(key, sizeof(key), "%d|%d|%d|%d|%d|%d|%d|%d|", cur, pane, find_mode, find_case ? 1 : 0, find_word ? 1 : 0, label_version, show_raw ? 1 : 0,
+                  edit_version);
     std::string k = std::string(key) + find_q;
 
     if (k == all_key) {
@@ -3311,13 +4059,22 @@ void ScriptsTab::open_find_bar(bool go_to)
     find_open = true;
     if (go_to) {
         goto_focus = true;
+        /* in the text, Go to starts with ':' (a line number); a hex offset works too */
+        if (find_pane_now() == 0) {
+            std::snprintf(goto_q, sizeof(goto_q), ":");
+            if (ImGuiInputTextState* st = ImGui::GetInputTextState(goto_input_id)) {
+                st->ReloadUserBufAndMoveToEnd();
+            }
+        }
         return;
     }
     find_focus = true;
     /* start with the selection when it is short: the selected text of the line being edited, or a few selected bytes */
     if (find_pane_now() == 0) {
-        if (edit_row >= 0 && !edit_sel_text.empty() && edit_sel_text.size() <= 60) {
-            set_find_query(edit_sel_text);
+        std::string t = editor.bound() ? editor.selected_text() : std::string();
+
+        if (!t.empty() && t.size() <= 60 && t.find('\n') == std::string::npos) {
+            set_find_query(t);
         }
     } else if (sel_a >= 0 && sel_b - sel_a < 8) {
         find_mode = FIND_BYTES_HEX;
@@ -3355,11 +4112,26 @@ void ScriptsTab::find_keys(Context& ctx)
     if (io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_G, false)) {
         open_find_bar(true);
     }
+    if (io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_H, false) && find_pane_now() == 0) {
+        open_find_bar(false);
+        replace_open = true;
+        if (find_q[0] != '\0') {
+            find_focus = false; /* a query is there already: the replacement next */
+            replace_focus = true;
+        }
+    }
+    if (io.KeyAlt && !io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false) && !back_stack.empty()) {
+        int r = back_stack.back(); /* Back, as a browser's or VS Code's Alt+Left */
+
+        back_stack.pop_back();
+        jump_to_row(r, false);
+    }
     if (find_open && ImGui::IsKeyPressed(ImGuiKey_F3, true)) {
         find_step(ctx, io.KeyShift ? -1 : 1);
     }
-    if (find_open && (find_input_active || goto_input_active) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+    if (find_open && (find_input_active || goto_input_active || replace_input_active) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         find_open = false;
+        want_editor_focus = find_pane_now() == 0;
     }
 }
 
@@ -3465,6 +4237,13 @@ void ScriptsTab::draw_find_bar(Context& ctx)
             ImGui::SetTooltip("Search byte values as a hex editor does: \"1B 11 11\" (spaces optional), ?? for any byte; matches may run across rows");
         }
     }
+    if (pane == 0) {
+        place(check_w("Replace"));
+        ImGui::Checkbox("Replace", &replace_open);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Replace matches in the text (Ctrl+H)");
+        }
+    }
     place(check_w("All scripts"));
     ImGui::Checkbox("All scripts", &find_all);
     if (ImGui::IsItemHovered()) {
@@ -3480,14 +4259,16 @@ void ScriptsTab::draw_find_bar(Context& ctx)
         ImGui::SetKeyboardFocusHere();
         goto_focus = false;
     }
-    if (ImGui::InputTextWithHint("##goto", iso_offsets && s->iso_off >= 0 ? "disc offset (hex)" : "file offset (hex)", goto_q, sizeof(goto_q),
-                                 ImGuiInputTextFlags_EnterReturnsTrue)) {
+    if (ImGui::InputTextWithHint("##goto", pane == 0 ? ":line or hex offset" : iso_offsets && s->iso_off >= 0 ? "disc offset (hex)" : "file offset (hex)", goto_q,
+                                 sizeof(goto_q), ImGuiInputTextFlags_EnterReturnsTrue)) {
         goto_offset(ctx, goto_q);
         goto_focus = goto_bad;
     }
     goto_input_active = ImGui::IsItemActive();
+    goto_input_id = ImGui::GetItemID();
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Ctrl+G: go to an offset in hex (0x optional), %s, as a hex editor's Go to", iso_offsets ? "in the disc image" : "in the file");
+        ImGui::SetTooltip("Ctrl+G: go to a line (\":12\" or \"line 12\"; in the text Ctrl+G starts with ':'),\nor to an offset in hex (0x optional), %s, as a hex editor's Go to",
+                          iso_offsets ? "in the disc image" : "in the file");
     }
     place(ImGui::GetFrameHeight());
     if (ImGui::Button("x##findclose")) {
@@ -3495,6 +4276,40 @@ void ScriptsTab::draw_find_bar(Context& ctx)
     }
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Close (Esc)");
+    }
+    replace_input_active = false;
+    if (replace_open && pane == 0) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Replace:");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(280.0f - ImGui::CalcTextSize("Replace:").x + ImGui::CalcTextSize("Find:").x);
+        if (replace_focus) {
+            ImGui::SetKeyboardFocusHere();
+            replace_focus = false;
+        }
+        if (ImGui::InputTextWithHint("##replq", "replacement (Enter: replace, then next)", replace_q, sizeof(replace_q), ImGuiInputTextFlags_EnterReturnsTrue)) {
+            replace_one(ctx);
+            replace_focus = true;
+        }
+        replace_input_active = ImGui::IsItemActive();
+        ImGui::SameLine();
+        if (ImGui::Button("Replace##one")) {
+            replace_one(ctx);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Replace the selected match and go to the next one (Enter in the field)");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Replace all")) {
+            replace_all(ctx);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Replace every match in this script (one Undo step)");
+        }
+        if (!replace_note.empty()) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(0.6f, 0.85f, 0.6f, 1), "%s", replace_note.c_str());
+        }
     }
     if (!find_note.empty() || !goto_note.empty()) {
         if (!find_note.empty()) {
@@ -3532,6 +4347,11 @@ void ScriptsTab::draw_find_bar(Context& ctx)
 
 void ScriptsTab::draw_panel(Context& ctx)
 {
+    ctxp = &ctx;
+    load_autocomplete(ctx);
+    if (dirty && ImGui::GetTime() - dirty_t > 0.25) {
+        flush(ctx); /* the check runs once the typing pauses */
+    }
     if (!plain) {
         ImGui::TextWrapped("Mission scripts need a plain disc image (.iso or .gcm); this image is compressed.");
         return;
@@ -3587,6 +4407,515 @@ void ScriptsTab::draw_panel(Context& ctx)
     draw_bytediff_popup(ctx);
 }
 
+/* ---- test hooks: input as the user gives it ---------------------------------------------------------------------------------- */
+
+namespace {
+
+/* "\n", "\t", "\\", "\s" (a space, for the end of an action line) in a test argument */
+std::string unescape(const std::string& a)
+{
+    std::string o;
+
+    for (size_t i = 0; i < a.size(); i++) {
+        if (a[i] == '\\' && i + 1 < a.size()) {
+            char c = a[++i];
+
+            o.push_back(c == 'n' ? '\n' : c == 't' ? '\t' : c == 's' ? ' ' : c);
+        } else {
+            o.push_back(a[i]);
+        }
+    }
+    return o;
+}
+
+std::string escape(const std::string& a)
+{
+    std::string o;
+
+    for (char c : a) {
+        if (c == '\n') {
+            o += "\\n";
+        } else if (c == '\t') {
+            o += "\\t";
+        } else if (c == '\\') {
+            o += "\\\\";
+        } else {
+            o.push_back(c);
+        }
+    }
+    return o;
+}
+
+ImGuiKey key_named(const std::string& n)
+{
+    static const std::map<std::string, ImGuiKey> keys = {
+        { "left", ImGuiKey_LeftArrow }, { "right", ImGuiKey_RightArrow }, { "up", ImGuiKey_UpArrow }, { "down", ImGuiKey_DownArrow },
+        { "home", ImGuiKey_Home }, { "end", ImGuiKey_End }, { "pgup", ImGuiKey_PageUp }, { "pageup", ImGuiKey_PageUp }, { "pgdn", ImGuiKey_PageDown },
+        { "pagedown", ImGuiKey_PageDown }, { "backspace", ImGuiKey_Backspace }, { "bs", ImGuiKey_Backspace }, { "delete", ImGuiKey_Delete },
+        { "del", ImGuiKey_Delete }, { "enter", ImGuiKey_Enter }, { "return", ImGuiKey_Enter }, { "tab", ImGuiKey_Tab }, { "esc", ImGuiKey_Escape },
+        { "escape", ImGuiKey_Escape }, { "space", ImGuiKey_Space }, { "insert", ImGuiKey_Insert }, { "ins", ImGuiKey_Insert }, { "/", ImGuiKey_Slash },
+        { "slash", ImGuiKey_Slash }, { "[", ImGuiKey_LeftBracket }, { "]", ImGuiKey_RightBracket }, { "kpenter", ImGuiKey_KeypadEnter },
+    };
+    auto it = keys.find(n);
+
+    if (it != keys.end()) {
+        return it->second;
+    }
+    if (n.size() == 1 && n[0] >= 'a' && n[0] <= 'z') {
+        return (ImGuiKey)(ImGuiKey_A + (n[0] - 'a'));
+    }
+    if (n.size() == 1 && n[0] >= '0' && n[0] <= '9') {
+        return (ImGuiKey)(ImGuiKey_0 + (n[0] - '0'));
+    }
+    if (n.size() >= 2 && n[0] == 'f' && std::isdigit((unsigned char)n[1])) {
+        int f = std::atoi(n.c_str() + 1);
+
+        if (f >= 1 && f <= 12) {
+            return (ImGuiKey)(ImGuiKey_F1 + f - 1);
+        }
+    }
+    return ImGuiKey_None;
+}
+
+} // namespace
+
+/* "ctrl+shift+left", "backspace*3": key events (with their modifiers) for the input queue */
+bool ScriptsTab::queue_keys(const std::string& chord_in)
+{
+    std::string chord = lower(chord_in);
+    int rep = 1;
+    size_t star = chord.rfind('*');
+
+    if (star != std::string::npos && star + 1 < chord.size() && std::isdigit((unsigned char)chord[star + 1])) {
+        rep = std::max(1, std::atoi(chord.c_str() + star + 1));
+        chord = chord.substr(0, star);
+    }
+    int mods = 0;
+    std::string k = chord;
+
+    for (;;) {
+        size_t plus = k.find('+');
+
+        if (plus == std::string::npos || plus + 1 >= k.size()) {
+            break;
+        }
+        std::string m = k.substr(0, plus);
+
+        if (m == "ctrl") {
+            mods |= 1;
+        } else if (m == "shift") {
+            mods |= 2;
+        } else if (m == "alt") {
+            mods |= 4;
+        } else {
+            return false;
+        }
+        k = k.substr(plus + 1);
+    }
+    ImGuiKey key = key_named(k);
+
+    if (key == ImGuiKey_None) {
+        return false;
+    }
+    for (int i = 0; i < rep; i++) {
+        Inject e;
+
+        e.type = 0;
+        e.key = key;
+        e.mods = mods;
+        inject.push_back(e);
+    }
+    return true;
+}
+
+void ScriptsTab::frame(Context& ctx)
+{
+    ctxp = &ctx;
+    if (inject.empty()) {
+        return;
+    }
+    ImGuiIO& io = ImGui::GetIO();
+    Inject& e = inject.front();
+    auto mods = [&](int m, bool down) {
+        if (m & 1) {
+            io.AddKeyEvent(ImGuiMod_Ctrl, down);
+        }
+        if (m & 2) {
+            io.AddKeyEvent(ImGuiMod_Shift, down);
+        }
+        if (m & 4) {
+            io.AddKeyEvent(ImGuiMod_Alt, down);
+        }
+    };
+    auto done = [&]() {
+        inject.pop_front();
+        inject_phase = 0;
+    };
+    switch (e.type) {
+    case 0: /* a key: down this frame, up the next */
+        if (inject_phase == 0) {
+            mods(e.mods, true);
+            io.AddKeyEvent(e.key, true);
+            inject_phase = 1;
+        } else {
+            io.AddKeyEvent(e.key, false);
+            mods(e.mods, false);
+            done();
+        }
+        break;
+    case 1:
+        io.AddInputCharactersUTF8(e.text.c_str());
+        done();
+        break;
+    case 3:
+        if (--e.frames <= 0) {
+            done();
+        }
+        break;
+    case 2:
+    case 4:
+    case 5: {
+        /* a click (or several) at a text position / on a line's gutter; a drag from a to b. The position goes in with every button
+         * event: the platform layer adds the real mouse position each frame while the window has the focus, and ImGui applies a
+         * position queued after a button change only in the next frame, so the button events see ours. Modifiers go in a frame
+         * before the first button event (a key change holds back the mouse events queued after it). */
+        auto at = [&](Pos q) {
+            ImVec2 p = e.type == 5 ? editor.gutter_pos(q.line) : editor.screen_pos(q);
+
+            if (e.type != 5) {
+                p.x += 1.0f;
+                p.y += editor.line_h() * 0.5f;
+            }
+            return p;
+        };
+        if (inject_phase == 0) {
+            mods(e.mods, true);
+            inject_phase = 1;
+        } else if (inject_phase == 1) {
+            ImVec2 p = at(e.a);
+
+            io.AddMousePosEvent(p.x, p.y);
+            io.AddMouseButtonEvent(0, true);
+            inject_phase = 2;
+        } else if (inject_phase == 2) {
+            ImVec2 p = at(e.type == 4 ? e.b : e.a);
+
+            io.AddMousePosEvent(p.x, p.y);
+            io.AddMouseButtonEvent(0, false);
+            inject_phase = --e.clicks > 0 ? 1 : 3;
+        } else {
+            mods(e.mods, false);
+            done();
+        }
+        break;
+    }
+    default:
+        done();
+        break;
+    }
+}
+
+/* the editor's test verbs; false when `verb` is not one of them */
+bool ScriptsTab::editor_test(Context& ctx, Script& s, const std::string& verb, const std::string& arg)
+{
+    auto pos2 = [&](const std::string& a, size_t from, Pos& p) {
+        /* "<line>:<col>" 1-based */
+        p.line = std::atoi(a.c_str() + from) - 1;
+        size_t c = a.find(':', from);
+
+        p.col = c == std::string::npos ? 0 : std::atoi(a.c_str() + c + 1) - 1;
+        return c;
+    };
+    auto wait = [&](int n) {
+        Inject w;
+
+        w.type = 3;
+        w.frames = n;
+        inject.push_back(w);
+    };
+    auto ensure_focus = [&]() {
+        if (!editor.active()) {
+            want_editor_focus = true;
+            wait(3);
+        }
+    };
+    char b[256];
+
+    if (verb == "focus") {
+        want_editor_focus = true;
+        wait(3);
+        return true;
+    }
+    if (verb == "back") {
+        if (!back_stack.empty()) {
+            int r = back_stack.back();
+
+            back_stack.pop_back();
+            jump_to_row(r, false);
+        }
+        return true;
+    }
+    if (verb == "blur") {
+        editor.unfocus();
+        return true;
+    }
+    if (verb == "key") { /* key:<chord>[*n], e.g. key:ctrl+shift+left, key:backspace*3 */
+        ensure_focus();
+        if (!queue_keys(arg)) {
+            ctx.test_fail("scripts.key: unknown key " + arg);
+        }
+        return true;
+    }
+    if (verb == "type") { /* type:<text> (escapes \t \\ \s): characters as typed */
+        ensure_focus();
+        Inject e;
+
+        e.type = 1;
+        e.text = unescape(arg);
+        inject.push_back(e);
+        return true;
+    }
+    if (verb == "click" || verb == "gutterclick") { /* click:<line>:<col>[:shift][:ctrl][:x2|x3], gutterclick:<line>[:shift] */
+        Inject e;
+        Pos p;
+
+        pos2(arg, 0, p);
+        e.type = verb == "click" ? 2 : 5;
+        e.a = p;
+        e.mods = (arg.find(":ctrl") != std::string::npos ? 1 : 0) | (arg.find(":shift") != std::string::npos ? 2 : 0) | (arg.find(":alt") != std::string::npos ? 4 : 0);
+        e.clicks = arg.find(":x3") != std::string::npos ? 3 : arg.find(":x2") != std::string::npos ? 2 : 1;
+        scroll_to = p.line;
+        wait(3);
+        inject.push_back(e);
+        return true;
+    }
+    if (verb == "drag") { /* drag:<l1>:<c1>:<l2>:<c2> */
+        Inject e;
+        size_t c = pos2(arg, 0, e.a);
+
+        c = c == std::string::npos ? std::string::npos : arg.find(':', c + 1);
+        if (c == std::string::npos) {
+            ctx.test_fail("scripts.drag: bad argument " + arg);
+            return true;
+        }
+        pos2(arg, c + 1, e.b);
+        e.type = 4;
+        scroll_to = e.a.line;
+        wait(3);
+        inject.push_back(e);
+        return true;
+    }
+    if (verb == "setcaret" || verb == "setsel") { /* setcaret:<l>:<c>, setsel:<l1>:<c1>:<l2>:<c2> (anchor, caret) */
+        Pos a, c;
+        size_t k = pos2(arg, 0, a);
+
+        c = a;
+        if (verb == "setsel") {
+            k = k == std::string::npos ? std::string::npos : arg.find(':', k + 1);
+            if (k == std::string::npos) {
+                ctx.test_fail("scripts.setsel: bad argument " + arg);
+                return true;
+            }
+            pos2(arg, k + 1, c);
+        }
+        editor.bind(&s.lines, &s.ed);
+        set_caret_range(s, editor.clamp(a), editor.clamp(c));
+        editor.scroll_into_view();
+        return true;
+    }
+    if (verb == "expectcaret") { /* <line>:<col> 1-based */
+        std::snprintf(b, sizeof(b), "%d:%d", s.ed.caret.line + 1, s.ed.caret.col + 1);
+        ctx.log(Level::Info, "Scripts test: caret %s", b);
+        if (arg != b) {
+            ctx.test_fail("scripts.expectcaret:" + arg + " but the caret is at " + b);
+        }
+        return true;
+    }
+    if (verb == "expectselection") { /* <l1>:<c1>:<l2>:<c2> (start, end; 1-based) or none */
+        Pos lo = s.ed.caret < s.ed.anchor ? s.ed.caret : s.ed.anchor, hi = s.ed.caret < s.ed.anchor ? s.ed.anchor : s.ed.caret;
+
+        if (lo == hi) {
+            std::snprintf(b, sizeof(b), "none");
+        } else {
+            std::snprintf(b, sizeof(b), "%d:%d:%d:%d", lo.line + 1, lo.col + 1, hi.line + 1, hi.col + 1);
+        }
+        ctx.log(Level::Info, "Scripts test: selection %s", b);
+        if (arg != b) {
+            ctx.test_fail("scripts.expectselection:" + arg + " but it is " + b);
+        }
+        return true;
+    }
+    if (verb == "expectseltext") {
+        editor.bind(&s.lines, &s.ed);
+        std::string t = editor.selected_text();
+
+        if (t != unescape(arg)) {
+            ctx.test_fail("scripts.expectseltext:" + arg + " but the selection is \"" + escape(t) + "\"");
+        }
+        return true;
+    }
+    if (verb == "expectline") { /* <n>:<exact text of the line> (escapes) */
+        size_t c = arg.find(':');
+        int n = std::atoi(arg.c_str());
+        std::string want = c == std::string::npos ? std::string() : unescape(arg.substr(c + 1));
+        std::string have = n >= 1 && n <= (int)s.lines.size() ? s.lines[(size_t)n - 1].body : std::string("<no such line>");
+
+        if (have != want) {
+            ctx.test_fail("scripts.expectline:" + arg + " but line " + std::to_string(n) + " is \"" + escape(have) + "\"");
+        } else {
+            ctx.log(Level::Info, "Scripts test: line %d is \"%s\"", n, escape(have).c_str());
+        }
+        return true;
+    }
+    if (verb == "expectraw") { /* <n>:<the line's ';~' words> ("" none) */
+        size_t c = arg.find(':');
+        int n = std::atoi(arg.c_str());
+        std::string want = c == std::string::npos ? std::string() : arg.substr(c + 1);
+        std::string have = n >= 1 && n <= (int)s.lines.size() ? s.lines[(size_t)n - 1].raw : std::string("<no such line>");
+
+        if (have != want) {
+            ctx.test_fail("scripts.expectraw:" + arg + " but line " + std::to_string(n) + " has \"" + have + "\"");
+        }
+        return true;
+    }
+    if (verb == "setclipboard") { /* text (escapes), or @<file> */
+        if (!arg.empty() && arg[0] == '@') {
+            std::ifstream in(arg.substr(1), std::ios::binary);
+            std::stringstream ss;
+
+            if (!in) {
+                ctx.test_fail("scripts.setclipboard: cannot read " + arg.substr(1));
+                return true;
+            }
+            ss << in.rdbuf();
+            test_clip = ss.str();
+        } else {
+            test_clip = unescape(arg);
+        }
+        return true;
+    }
+    if (verb == "expectclipboard") {
+        if (test_clip != unescape(arg)) {
+            ctx.test_fail("scripts.expectclipboard:" + arg + " but it is \"" + escape(test_clip) + "\"");
+        }
+        return true;
+    }
+    if (verb == "expectpopup") { /* 0 / 1 */
+        bool open = editor.popup_open();
+
+        ctx.log(Level::Info, "Scripts test: completion popup %s (%zu items)", open ? "open" : "closed", open ? editor.completion_items().size() : (size_t)0);
+        if (open != (arg != "0")) {
+            ctx.test_fail(std::string("scripts.expectpopup:") + arg + " but the popup is " + (open ? "open" : "closed"));
+        }
+        return true;
+    }
+    if (verb == "expectcompletion" || verb == "expectcompsel") { /* an item with this label is offered / is the chosen one */
+        bool found = false;
+        const auto& it = editor.completion_items();
+
+        for (size_t i = 0; i < it.size(); i++) {
+            if (it[i].label == arg && (verb == "expectcompletion" || (int)i == editor.completion_index())) {
+                found = true;
+            }
+        }
+        if (!editor.popup_open() || !found) {
+            std::string list;
+
+            for (size_t i = 0; i < it.size() && i < 12; i++) {
+                list += (i ? ", " : "") + it[i].label;
+            }
+            ctx.test_fail("scripts." + verb + ":" + arg + (editor.popup_open() ? " but the popup offers " + list : " but the popup is closed"));
+        }
+        return true;
+    }
+    if (verb == "autocomplete") {
+        set_autocomplete(ctx, arg != "0");
+        return true;
+    }
+    if (verb == "expectautocomplete") {
+        load_autocomplete(ctx);
+        if (autocomplete != (arg != "0")) {
+            ctx.test_fail(std::string("scripts.expectautocomplete:") + arg + " but it is " + (autocomplete ? "on" : "off"));
+        }
+        return true;
+    }
+    if (verb == "expectundo") { /* the number of undo steps */
+        if ((int)s.undo.size() != std::atoi(arg.c_str())) {
+            ctx.test_fail("scripts.expectundo:" + arg + " but there are " + std::to_string(s.undo.size()) + " undo steps");
+        }
+        return true;
+    }
+    if (verb == "replaceopen") { /* as Ctrl+H */
+        open_find_bar(false);
+        replace_open = true;
+        return true;
+    }
+    if (verb == "replacequery") {
+        std::snprintf(replace_q, sizeof(replace_q), "%s", unescape(arg).c_str());
+        return true;
+    }
+    if (verb == "replaceone") {
+        replace_one(ctx);
+        ctx.log(Level::Info, "Scripts test: replace: %s", replace_note.c_str());
+        return true;
+    }
+    if (verb == "replaceall") {
+        int n = replace_all(ctx);
+
+        ctx.log(Level::Info, "Scripts test: replaced %d", n);
+        if (!arg.empty() && n != std::atoi(arg.c_str())) {
+            ctx.test_fail("scripts.replaceall:" + arg + " but " + std::to_string(n) + " were replaced");
+        }
+        return true;
+    }
+    if (verb == "gotoline") {
+        if (!goto_line(ctx, arg)) {
+            ctx.log(Level::Info, "Scripts test: %s", goto_note.c_str());
+        }
+        return true;
+    }
+    if (verb == "usemsg") { /* as a double click on a message in the lookup */
+        use_message_id(ctx, arg);
+        return true;
+    }
+    if (verb == "expectdoc") { /* the whole text equals a file (line ends ignored) */
+        std::ifstream in(arg, std::ios::binary);
+        std::stringstream ss;
+
+        if (!in) {
+            ctx.test_fail("scripts.expectdoc: cannot read " + arg);
+            return true;
+        }
+        ss << in.rdbuf();
+        std::string want = ss.str(), have = text_of(s);
+
+        want.erase(std::remove(want.begin(), want.end(), '\r'), want.end());
+        if (want != have) {
+            size_t k = 0;
+
+            while (k < want.size() && k < have.size() && want[k] == have[k]) {
+                k++;
+            }
+            ctx.test_fail("scripts.expectdoc: the text differs from " + arg + " at byte " + std::to_string(k) + ": \"" +
+                          escape(have.substr(k, 40)) + "\" vs \"" + escape(want.substr(k, 40)) + "\"");
+        }
+        return true;
+    }
+    if (verb == "bench") { /* times the check of the whole script */
+        auto t0 = std::chrono::steady_clock::now();
+        int n = std::max(1, std::atoi(arg.c_str()));
+
+        for (int i = 0; i < n; i++) {
+            refresh(ctx, false);
+        }
+        double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / n;
+
+        ctx.log(Level::Info, "Scripts test: check of %s (%zu lines) took %.2f ms", s.file.c_str(), s.lines.size(), ms);
+        return true;
+    }
+    return false;
+}
+
 /* ---- test hooks ----------------------------------------------------------------------------------------------------------- */
 
 bool ScriptsTab::test_action(Context& ctx, const std::string& verb, const std::string& arg)
@@ -3606,6 +4935,12 @@ bool ScriptsTab::test_action(Context& ctx, const std::string& verb, const std::s
     }
     if (s == nullptr) {
         ctx.test_fail("scripts." + verb + ": no script selected");
+        return true;
+    }
+    ctxp = &ctx;
+    flush(ctx);
+    sync_sel(*s);
+    if (editor_test(ctx, *s, verb, arg)) {
         return true;
     }
     if (verb == "build") {
