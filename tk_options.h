@@ -32,6 +32,10 @@ struct Options {
     int tex_format = -1;
     bool keep_matanim = false;
     bool no_reopen = false;                   /* --no-reopen: do not reopen the last ISO at start */
+    std::string scene_file;                   /* --scene <file.fkscene>: open it in the Scene tab at start */
+    std::string scene_capture;                /* --scene-capture <png>: capture the scene, then exit */
+    int capture_w = 0, capture_h = 0;         /* --capture-size WxH (0 = the scene file's) */
+    int capture_transparent = -1;             /* --capture-transparent / --capture-opaque (-1 = the scene file's) */
 };
 
 Options& options();

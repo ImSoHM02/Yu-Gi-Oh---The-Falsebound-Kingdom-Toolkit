@@ -1,0 +1,2282 @@
+/*
+ * The Falsebound Kingdom Toolkit: the Scene tab. Monsters (and any other model of the catalogue) placed together, posed joint by joint on
+ * top of any animation frame, in front of a colour, a gradient, an image or one of the game's own battle arenas and map stages with
+ * their lights and fog; captures at the view's size or up to 8K, opaque or with a transparent background; scene files and pose presets.
+ * README.md "Scene tab".
+ *
+ * Drawing goes through mv_stage.h (the game's HSD library, as the Model Viewer). Captures are drawn tile by tile into the corner of the
+ * framebuffer and read back from the GPU (sc_readback.h); a transparent capture draws every tile twice, on black and on white, and
+ * takes the alpha from the difference (exact for everything the game blends over the background).
+ */
+#include "tk_tab.h"
+#include "tk_options.h"
+#include "tk_viewer.h"
+
+#include <imgui.h>
+
+#include <aurora/aurora.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdarg>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "sc_doc.h"
+#include "sc_image.h"
+#include "sc_readback.h"
+
+namespace tk {
+namespace {
+
+constexpr float kPi = 3.14159265358979f;
+const MvJointEdit kIdentity{ { 0, 0, 0 }, { 1, 1, 1 } };
+const char* const kTimeNames[3] = { "Morning", "Day", "Night" };
+
+std::filesystem::path u8path(const std::string& s)
+{
+    return std::filesystem::path(std::u8string(s.begin(), s.end()));
+}
+
+std::string path_u8(const std::filesystem::path& p)
+{
+    std::u8string s = p.u8string();
+    return std::string(s.begin(), s.end());
+}
+
+/* ---- the camera as the view sees it (for the overlay: joint dots, the rotation rings) ------------------------------------------ */
+
+struct ViewProj {
+    float eye[3]{}, V[12]{};   /* view matrix, row-major 3x4 (MTXLookAt) */
+    float p00 = 1, p11 = 1;    /* perspective scale */
+    float vx = 0, vy = 0, vw = 1, vh = 1;
+    bool ok = false;
+
+    bool project(const float p[3], float& sx, float& sy) const
+    {
+        float x = V[0] * p[0] + V[1] * p[1] + V[2] * p[2] + V[3];
+        float y = V[4] * p[0] + V[5] * p[1] + V[6] * p[2] + V[7];
+        float z = V[8] * p[0] + V[9] * p[1] + V[10] * p[2] + V[11];
+
+        if (!ok || z > -1e-4f) {
+            return false;
+        }
+        float nx = p00 * x / -z, ny = p11 * y / -z;
+        sx = vx + (nx + 1.0f) * 0.5f * vw;
+        sy = vy + (1.0f - ny) * 0.5f * vh;
+        return true;
+    }
+};
+
+void orbit_eye(const SceneSettings& s, float eye[3])
+{
+    float cp = std::cos(s.pitch), sp = std::sin(s.pitch);
+
+    eye[0] = s.target[0] + s.dist * cp * std::sin(s.yaw);
+    eye[1] = s.target[1] + s.dist * sp;
+    eye[2] = s.target[2] + s.dist * cp * std::cos(s.yaw);
+}
+
+void normalize(float v[3])
+{
+    float l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+
+    if (l > 1e-12f) {
+        v[0] /= l;
+        v[1] /= l;
+        v[2] /= l;
+    }
+}
+
+ViewProj make_viewproj(const SceneSettings& s, float vx, float vy, float vw, float vh)
+{
+    ViewProj v;
+    float z[3], x[3], y[3];
+    const float up[3] = { 0, 1, 0 };
+
+    orbit_eye(s, v.eye);
+    for (int i = 0; i < 3; i++) {
+        z[i] = v.eye[i] - s.target[i];
+    }
+    normalize(z);
+    x[0] = up[1] * z[2] - up[2] * z[1];
+    x[1] = up[2] * z[0] - up[0] * z[2];
+    x[2] = up[0] * z[1] - up[1] * z[0];
+    normalize(x);
+    y[0] = z[1] * x[2] - z[2] * x[1];
+    y[1] = z[2] * x[0] - z[0] * x[2];
+    y[2] = z[0] * x[1] - z[1] * x[0];
+    const float* rows[3] = { x, y, z };
+    for (int r = 0; r < 3; r++) {
+        v.V[r * 4 + 0] = rows[r][0];
+        v.V[r * 4 + 1] = rows[r][1];
+        v.V[r * 4 + 2] = rows[r][2];
+        v.V[r * 4 + 3] = -(rows[r][0] * v.eye[0] + rows[r][1] * v.eye[1] + rows[r][2] * v.eye[2]);
+    }
+    v.p11 = 1.0f / std::tan(s.fov * 0.5f * kPi / 180.0f);
+    v.p00 = v.p11 / (vw / std::max(1.0f, vh));
+    v.vx = vx;
+    v.vy = vy;
+    v.vw = vw;
+    v.vh = vh;
+    v.ok = vw > 0 && vh > 0;
+    return v;
+}
+
+/* ---- captures ---------------------------------------------------------------------------------------------------------------- */
+
+struct Capture {
+    bool running = false;
+    int W = 0, H = 0;
+    bool transparent = false;
+    std::string path;
+    int T = 0, nx = 0, ny = 0;
+    int tile = 0, phase = 0;     /* phase 0: black (or the background), 1: white */
+    bool requested = false;
+    int req_w = 0, req_h = 0;
+    std::vector<uint8_t> a, b;   /* W * H * 3: the background (or black) pass, the white pass */
+    int frames = 0;
+    bool cli = false;            /* --scene-capture: exit when done */
+    std::string last_msg;
+    int done_count = 0;
+    bool last_ok = false;
+};
+
+void ctrace(const char* fmt, ...)
+{
+    static const bool on = std::getenv("SCENE_TRACE") != nullptr;
+    va_list ap;
+
+    if (!on) {
+        return;
+    }
+    va_start(ap, fmt);
+    std::vprintf(fmt, ap);
+    va_end(ap);
+    std::printf("\n");
+    std::fflush(stdout);
+}
+
+std::string fmt_size(int w, int h)
+{
+    char b[32];
+    std::snprintf(b, sizeof(b), "%dx%d", w, h);
+    return b;
+}
+
+class SceneTab : public Tab {
+public:
+    const char* id() const override { return "scene"; }
+    const char* title() const override { return "Scene"; }
+    bool wants_viewport() const override { return true; }
+    bool idle() const override { return !cap.running && !write_running; }
+
+    void on_disc_opened(Context& ctx) override;
+    void on_disc_closing(Context& ctx) override;
+    void toolbar(Context& ctx) override;
+    void view_menu(Context& ctx) override;
+    void draw_panel(Context& ctx) override;
+    void draw_viewport_ui(Context& ctx) override;
+    void render(Context& ctx, int x, int y, int w, int h) override;
+    void frame(Context& ctx) override;
+    bool test_action(Context& ctx, const std::string& verb, const std::string& arg) override;
+    bool navigate(Context& ctx, const std::string& target) override;
+
+private:
+    SceneSettings S;
+    std::vector<SceneObject> objs;
+    int sel = -1;
+    int sel_joint = -1;
+    bool show_joints = true;
+    bool show_rings = true;
+    std::string scene_path;
+    bool dirty = false;
+    double last_time = 0;
+    bool posed_this_frame = false;
+
+    /* environment (arena / stage) */
+    MvEnvDef envdef{};
+    int env_kind = -1, env_index = -1;   /* what `scenery` holds */
+    std::vector<MvModel*> scenery;       /* 20, NULL where unused */
+    float scenery_time = 0;
+    std::string env_msg;
+
+    /* background image */
+    MvBackdrop* backdrop = nullptr;
+    std::string backdrop_path;
+    std::string bg_msg;
+
+    /* adding */
+    bool add_open = false;
+    int add_group = 0;
+    char add_filter[64] = "";
+
+    /* presets */
+    char preset_name[64] = "";
+    std::vector<std::string> presets;
+    int presets_for = -1;                /* the object index the list was made for */
+    std::string preset_key;
+
+    /* overlay */
+    ViewProj vp;
+    std::vector<float> worlds;           /* joint worlds of the selected object (16 per joint) */
+    int drag_axis = -1;
+    float drag_a0 = 0, drag_cx = 0, drag_cy = 0, drag_sign = 1;
+    MvJointEdit drag_e0{};
+    float last_deg = 0;
+    bool cam_drag = false;
+
+    /* capture */
+    Capture cap;
+    bool write_running = false;
+    char cap_path[512] = "";
+    int force_tile = 0;                  /* test hook scene.tilesize */
+
+    /* --scene / --scene-capture */
+    bool cli_loaded = false, cli_started = false;
+
+    Context* ctx_ = nullptr;
+
+    /* objects */
+    int find_entry_index(Context& ctx, int group, int id) const;
+    void load_object(Context& ctx, SceneObject& o);
+    void free_models();
+    void add_object(Context& ctx, int group, int id, int set, float frame);
+    void duplicate_selected();
+    void delete_selected();
+    void select(int i);
+    float object_radius(const SceneObject& o) const;
+
+    /* environment */
+    void ensure_env(Context& ctx);
+    void free_scenery();
+    bool any_fog_placement() const;
+
+    /* posing */
+    void update_poses(float dt);
+    void update_worlds();
+    void reset_joint(int j);
+    void reset_all_joints();
+    void rotate_joint_about(int axis, float deg, const MvJointEdit& from);
+
+    /* camera */
+    void frame_all();
+    void camera_input(float x, float y, float w, float h);
+    bool overlay_input();
+    int pick_joint(float mx, float my, float radius) const;
+    int pick_ring(float mx, float my, float& angle) const;
+    void ring_points(int axis, std::vector<ImVec2>& pts, bool& front) const;
+    bool joint_frame(int j, float pos[3], float axes[3][3]) const;
+
+    /* drawing */
+    void draw_scene(int vp_x, int vp_y, int full_w, int full_h, int tile_x, int tile_y, int tile_w, int tile_h, bool native, int bg_mode);
+
+    /* files */
+    void new_scene();
+    bool open_scene(Context& ctx, const std::string& path);
+    bool save_scene(Context& ctx, const std::string& path);
+    void save_as(Context& ctx);
+    void set_bg_image(Context& ctx, const std::string& path);
+    std::string preset_dir(Context& ctx, const SceneObject& o) const;
+    void refresh_presets(Context& ctx);
+    bool save_preset(Context& ctx, const std::string& name);
+    bool apply_preset(Context& ctx, const std::string& name);
+
+    /* capture */
+    bool start_capture(Context& ctx, const std::string& path, int w, int h, bool transparent, bool cli);
+    void capture_step(Context& ctx);
+    void finish_capture(Context& ctx);
+    void capture_dialog(Context& ctx);
+
+    /* panel */
+    void objects_ui(Context& ctx);
+    void object_ui(Context& ctx);
+    void pose_ui(Context& ctx);
+    void background_ui(Context& ctx);
+    void lights_ui();
+    void camera_ui();
+    void capture_ui(Context& ctx);
+    void add_popup(Context& ctx);
+
+    SceneObject* cur() { return sel >= 0 && sel < (int)objs.size() ? &objs[(size_t)sel] : nullptr; }
+    const SceneObject* cur() const { return sel >= 0 && sel < (int)objs.size() ? &objs[(size_t)sel] : nullptr; }
+};
+
+/* ---- objects ----------------------------------------------------------------------------------------------------------------- */
+
+int SceneTab::find_entry_index(Context& ctx, int group, int id) const
+{
+    const MvCatalog* c = ctx.has_disc() ? ctx.disc().cat : nullptr;
+
+    for (int i = 0; c != nullptr && i < c->n; i++) {
+        if (c->e[i].kind == MV_KIND_MODEL && c->e[i].group == group && c->e[i].id == id) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void SceneTab::load_object(Context& ctx, SceneObject& o)
+{
+    if (o.model != nullptr || !ctx.has_disc() || ctx.engine_busy()) {
+        return;
+    }
+    int e = find_entry_index(ctx, o.group, o.id);
+    char err[200] = "";
+
+    o.load_failed = true;
+    if (e < 0) {
+        o.label = "(group " + std::to_string(o.group) + " id " + std::to_string(o.id) + ": not on this disc)";
+        return;
+    }
+    const MvEntry& en = ctx.disc().cat->e[e];
+    MvModel* m = mv_model_load(ctx.disc().mv, &en, err, sizeof(err));
+
+    o.label = en.label;
+    if (m == nullptr) {
+        ctx.log(Level::Error, "[scene] cannot load %s: %s", en.label, err);
+        return;
+    }
+    if (!mv_model_build(m)) {
+        ctx.log(Level::Warn, "[scene] %s has no joint tree to draw", en.label);
+    }
+    o.model = m;
+    o.load_failed = false;
+    o.edits.resize((size_t)mv_model_joint_count(m), kIdentity);
+    int lens[MV_MAX_SETS];
+    mv_model_anim_lengths(m, lens);
+    if (o.set >= MV_MAX_SETS || (o.set >= 0 && lens[o.set] <= 0)) {
+        o.set = -1;
+    }
+}
+
+void SceneTab::free_models()
+{
+    for (SceneObject& o : objs) {
+        if (o.model != nullptr) {
+            mv_model_free(o.model);
+            o.model = nullptr;
+        }
+    }
+    free_scenery();
+}
+
+float SceneTab::object_radius(const SceneObject& o) const
+{
+    if (o.model == nullptr) {
+        return 50.0f;
+    }
+    const MvModelInfo* in = mv_model_info(o.model);
+    float dx = in->bmax[0] - in->bmin[0], dy = in->bmax[1] - in->bmin[1], dz = in->bmax[2] - in->bmin[2];
+    float r = 0.5f * std::sqrt(dx * dx + dy * dy + dz * dz) * o.scale;
+
+    return r < 1.0f ? 50.0f : r;
+}
+
+void SceneTab::add_object(Context& ctx, int group, int id, int set, float frame)
+{
+    SceneObject o;
+
+    o.group = group;
+    o.id = id;
+    o.set = set;
+    o.frame = frame;
+    load_object(ctx, o);
+    if (o.model == nullptr) {
+        ctx.log(Level::Error, "[scene] nothing to add: %s", o.label.c_str());
+        return;
+    }
+    if (set == -2) { /* the first animation set, as the Model Viewer picks it */
+        int lens[MV_MAX_SETS];
+        mv_model_anim_lengths(o.model, lens);
+        o.set = -1;
+        for (int i = 0; i < MV_MAX_SETS; i++) {
+            if (lens[i] > 0) {
+                o.set = i;
+                break;
+            }
+        }
+        o.frame = 0;
+    }
+    /* beside the others, in a row along x */
+    if (!objs.empty()) {
+        float maxx = -1e30f, r = object_radius(o);
+        for (const SceneObject& b : objs) {
+            maxx = std::max(maxx, b.pos[0] + object_radius(b));
+        }
+        o.pos[0] = maxx + r;
+    }
+    objs.push_back(std::move(o));
+    select((int)objs.size() - 1);
+    dirty = true;
+    ctx.log(Level::Info, "[scene] added %s", objs.back().label.c_str());
+    if (objs.size() == 1) {
+        update_poses(0);
+        frame_all();
+    }
+}
+
+void SceneTab::duplicate_selected()
+{
+    SceneObject* o = cur();
+
+    if (o == nullptr || ctx_ == nullptr) {
+        return;
+    }
+    SceneObject c = *o;
+    c.model = nullptr;
+    c.pos[0] += object_radius(*o) * 1.5f;
+    load_object(*ctx_, c);
+    objs.push_back(std::move(c));
+    select((int)objs.size() - 1);
+    dirty = true;
+}
+
+void SceneTab::delete_selected()
+{
+    if (cur() == nullptr) {
+        return;
+    }
+    if (objs[(size_t)sel].model != nullptr) {
+        mv_model_free(objs[(size_t)sel].model);
+    }
+    objs.erase(objs.begin() + sel);
+    select(std::min(sel, (int)objs.size() - 1));
+    dirty = true;
+}
+
+void SceneTab::select(int i)
+{
+    if (i != sel) {
+        sel_joint = -1;
+        drag_axis = -1;
+    }
+    sel = i;
+    presets_for = -2;
+}
+
+/* ---- environment ------------------------------------------------------------------------------------------------------------- */
+
+void SceneTab::free_scenery()
+{
+    for (MvModel*& m : scenery) {
+        if (m != nullptr) {
+            mv_model_free(m);
+            m = nullptr;
+        }
+    }
+    scenery.clear();
+    env_kind = env_index = -1;
+}
+
+void SceneTab::ensure_env(Context& ctx)
+{
+    int kind = S.bg == BG_ARENA ? 0 : S.bg == BG_STAGE ? 1 : -1;
+    int index = kind == 0 ? S.arena : S.stage;
+
+    if (kind < 0 || !ctx.has_disc() || ctx.engine_busy()) {
+        return;
+    }
+    if (kind == env_kind && index == env_index) {
+        return;
+    }
+    free_scenery();
+    env_kind = kind;
+    env_index = index;
+    scenery.assign(20, nullptr);
+    if (!mv_env_read(ctx.disc().mv, kind, index, &envdef)) {
+        env_msg = "the table could not be read from main.dol";
+        return;
+    }
+    int loaded = 0;
+    for (int k = 0; k < 20; k++) {
+        if (envdef.place[k].model_id >= 0x270F) {
+            continue;
+        }
+        int e = find_entry_index(ctx, kind == 0 ? 2 : 3, index * 100 + k);
+        char err[200] = "";
+
+        if (e < 0) {
+            continue;
+        }
+        MvModel* m = mv_model_load(ctx.disc().mv, &ctx.disc().cat->e[e], err, sizeof(err));
+        if (m == nullptr) {
+            ctx.log(Level::Warn, "[scene] scenery piece %d: %s", k, err);
+            continue;
+        }
+        mv_model_build(m);
+        float s1[3] = { 1, 1, 1 };
+        mv_model_set_transform(m, envdef.place[k].pos, envdef.place[k].rot_deg, s1);
+        scenery[(size_t)k] = m;
+        loaded++;
+    }
+    char b[128];
+    std::snprintf(b, sizeof(b), "%d scenery pieces", loaded);
+    env_msg = b;
+}
+
+bool SceneTab::any_fog_placement() const
+{
+    for (size_t k = 0; k < scenery.size(); k++) {
+        const MvPlacement& p = envdef.place[k];
+        int sh = p.shown[S.time];
+
+        if (scenery[k] != nullptr && (sh == 1 || (sh == 2 && S.rare)) && p.fog[S.time]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* ---- posing ------------------------------------------------------------------------------------------------------------------ */
+
+void SceneTab::update_poses(float dt)
+{
+    for (SceneObject& o : objs) {
+        if (o.model == nullptr) {
+            continue;
+        }
+        int lens[MV_MAX_SETS];
+        mv_model_anim_lengths(o.model, lens);
+        if (o.set >= 0 && o.set < MV_MAX_SETS && lens[o.set] > 0) {
+            if (o.playing) {
+                o.frame += dt * 30.0f * o.speed;
+                if (o.frame > (float)lens[o.set]) {
+                    o.frame = std::fmod(o.frame, (float)lens[o.set]);
+                }
+            }
+            o.frame = std::max(0.0f, std::min(o.frame, (float)lens[o.set]));
+        }
+        float rot[3] = { o.rot[0], o.rot[1], o.rot[2] }, sc[3] = { o.scale, o.scale, o.scale };
+        mv_model_set_transform(o.model, o.pos, rot, sc);
+        if (o.edits.size() < (size_t)mv_model_joint_count(o.model)) {
+            o.edits.resize((size_t)mv_model_joint_count(o.model), kIdentity);
+        }
+        mv_model_apply_pose(o.model, o.set, o.frame, o.edits.empty() ? nullptr : o.edits.data());
+    }
+    if (S.animate_scenery) {
+        scenery_time += dt * 30.0f;
+    }
+    for (MvModel* m : scenery) {
+        if (m == nullptr) {
+            continue;
+        }
+        int lens[MV_MAX_SETS];
+        mv_model_anim_lengths(m, lens);
+        mv_model_apply_pose(m, lens[0] > 0 ? 0 : -1, lens[0] > 0 ? std::fmod(scenery_time, (float)lens[0]) : 0.0f, nullptr);
+    }
+    update_worlds();
+}
+
+void SceneTab::update_worlds()
+{
+    const SceneObject* o = cur();
+
+    worlds.clear();
+    if (o == nullptr || o->model == nullptr) {
+        return;
+    }
+    worlds.resize((size_t)mv_model_joint_count(o->model) * 16);
+    if (worlds.empty() || !mv_model_joint_worlds(o->model, worlds.data())) {
+        worlds.clear();
+    }
+}
+
+void SceneTab::reset_joint(int j)
+{
+    SceneObject* o = cur();
+
+    if (o != nullptr && j >= 0 && j < (int)o->edits.size()) {
+        o->edits[(size_t)j] = kIdentity;
+        dirty = true;
+    }
+}
+
+void SceneTab::reset_all_joints()
+{
+    SceneObject* o = cur();
+
+    if (o != nullptr) {
+        std::fill(o->edits.begin(), o->edits.end(), kIdentity);
+        dirty = true;
+    }
+}
+
+/* The edit after turning the joint by `deg` about its own axis `axis` (0 x, 1 y, 2 z) from the edit `from`: local = pose * E, so a turn
+ * about the joint's current axis is E * R(axis). */
+void SceneTab::rotate_joint_about(int axis, float deg, const MvJointEdit& from)
+{
+    SceneObject* o = cur();
+
+    if (o == nullptr || sel_joint < 0 || sel_joint >= (int)o->edits.size()) {
+        return;
+    }
+    float e[9], r[9], out[9], ax[3] = { 0, 0, 0 };
+
+    ax[axis] = 1.0f;
+    mv_euler_to_mtx(from.rot, e);
+    mv_axis_angle_mtx(ax, deg, r);
+    mv_mtx3_mul(e, r, out);
+    MvJointEdit n = from;
+    mv_mtx_to_euler(out, n.rot);
+    for (float& v : n.rot) {
+        if (std::fabs(v) < 1e-4f) {
+            v = 0.0f;
+        }
+    }
+    o->edits[(size_t)sel_joint] = n;
+    dirty = true;
+}
+
+/* ---- camera ------------------------------------------------------------------------------------------------------------------ */
+
+void SceneTab::frame_all()
+{
+    float bmin[3] = { 1e30f, 1e30f, 1e30f }, bmax[3] = { -1e30f, -1e30f, -1e30f };
+    bool any = false;
+
+    for (SceneObject& o : objs) {
+        float a[3], b[3];
+
+        if (o.model == nullptr || !o.visible || !mv_model_pose_bounds(o.model, a, b)) {
+            continue;
+        }
+        /* the joints are a loose box: widen it to the model's rest size */
+        float r = object_radius(o) * 0.6f;
+        for (int k = 0; k < 3; k++) {
+            float c = (a[k] + b[k]) * 0.5f;
+            bmin[k] = std::min({ bmin[k], a[k], c - r });
+            bmax[k] = std::max({ bmax[k], b[k], c + r });
+        }
+        any = true;
+    }
+    if (!any) {
+        S.target[0] = S.target[1] = S.target[2] = 0;
+        S.dist = 300.0f;
+        return;
+    }
+    float dx = bmax[0] - bmin[0], dy = bmax[1] - bmin[1], dz = bmax[2] - bmin[2];
+    float r = 0.5f * std::sqrt(dx * dx + dy * dy + dz * dz);
+    for (int k = 0; k < 3; k++) {
+        S.target[k] = (bmin[k] + bmax[k]) * 0.5f;
+    }
+    S.dist = std::max(1.0f, r * 2.4f);
+}
+
+void SceneTab::camera_input(float x, float y, float w, float h)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    bool inside = io.MousePos.x >= x && io.MousePos.y >= y && io.MousePos.x < x + w && io.MousePos.y < y + h;
+
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
+        cam_drag = false;
+    }
+    if (io.WantCaptureMouse && !cam_drag) {
+        return;
+    }
+    if (!inside && !cam_drag) {
+        return;
+    }
+    if ((ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) && inside) {
+        cam_drag = true;
+    }
+    if (!cam_drag && io.MouseWheel == 0.0f) {
+        return;
+    }
+    if (ImGui::IsMouseDown(ImGuiMouseButton_Left) && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) {
+        S.yaw -= io.MouseDelta.x * 0.01f;
+        S.pitch = std::max(-1.5f, std::min(1.5f, S.pitch + io.MouseDelta.y * 0.01f));
+    }
+    if (ImGui::IsMouseDown(ImGuiMouseButton_Right) || ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
+        float k = S.dist * 0.0015f;
+        float right[3] = { std::cos(S.yaw), 0.0f, -std::sin(S.yaw) };
+
+        S.target[0] -= right[0] * io.MouseDelta.x * k;
+        S.target[2] -= right[2] * io.MouseDelta.x * k;
+        S.target[1] += io.MouseDelta.y * k;
+    }
+    if (inside && io.MouseWheel != 0.0f) {
+        S.dist = std::max(1.0f, S.dist * std::pow(0.9f, io.MouseWheel));
+    }
+}
+
+bool SceneTab::joint_frame(int j, float pos[3], float axes[3][3]) const
+{
+    if (j < 0 || (size_t)(j + 1) * 16 > worlds.size()) {
+        return false;
+    }
+    const float* m = &worlds[(size_t)j * 16];
+    for (int k = 0; k < 3; k++) {
+        pos[k] = m[12 + k];
+        for (int c = 0; c < 3; c++) {
+            axes[k][c] = m[k * 4 + c];
+        }
+        normalize(axes[k]);
+    }
+    return std::isfinite(pos[0]) && std::isfinite(pos[1]) && std::isfinite(pos[2]);
+}
+
+/* The ring of `axis` around the selected joint: points on screen; `front` = the axis points towards the camera. */
+void SceneTab::ring_points(int axis, std::vector<ImVec2>& pts, bool& front) const
+{
+    float p[3], ax[3][3];
+
+    pts.clear();
+    front = true;
+    if (!joint_frame(sel_joint, p, ax)) {
+        return;
+    }
+    float to_eye[3] = { vp.eye[0] - p[0], vp.eye[1] - p[1], vp.eye[2] - p[2] };
+    float d = std::sqrt(to_eye[0] * to_eye[0] + to_eye[1] * to_eye[1] + to_eye[2] * to_eye[2]);
+    float r = d * 0.12f;
+    const float* u = ax[(axis + 1) % 3];
+    const float* v = ax[(axis + 2) % 3];
+
+    front = ax[axis][0] * to_eye[0] + ax[axis][1] * to_eye[1] + ax[axis][2] * to_eye[2] >= 0.0f;
+    for (int i = 0; i <= 48; i++) {
+        float t = (float)i / 48.0f * 2.0f * kPi, q[3], sx, sy;
+
+        for (int k = 0; k < 3; k++) {
+            q[k] = p[k] + r * (std::cos(t) * u[k] + std::sin(t) * v[k]);
+        }
+        if (vp.project(q, sx, sy)) {
+            pts.push_back(ImVec2(sx, sy));
+        }
+    }
+}
+
+int SceneTab::pick_ring(float mx, float my, float& angle) const
+{
+    int best = -1;
+    float bd = 7.0f;
+
+    for (int a = 0; a < 3; a++) {
+        std::vector<ImVec2> pts;
+        bool front;
+
+        ring_points(a, pts, front);
+        for (size_t i = 0; i + 1 < pts.size(); i++) {
+            ImVec2 p0 = pts[i], p1 = pts[i + 1];
+            float ex = p1.x - p0.x, ey = p1.y - p0.y, l2 = ex * ex + ey * ey;
+            float t = l2 > 0 ? std::max(0.0f, std::min(1.0f, ((mx - p0.x) * ex + (my - p0.y) * ey) / l2)) : 0.0f;
+            float dx = p0.x + t * ex - mx, dy = p0.y + t * ey - my, d = std::sqrt(dx * dx + dy * dy);
+
+            if (d < bd) {
+                bd = d;
+                best = a;
+            }
+        }
+    }
+    float p[3], ax[3][3], cx, cy;
+    if (best >= 0 && joint_frame(sel_joint, p, ax) && vp.project(p, cx, cy)) {
+        angle = std::atan2(my - cy, mx - cx);
+    }
+    return best;
+}
+
+int SceneTab::pick_joint(float mx, float my, float radius) const
+{
+    const SceneObject* o = cur();
+    int best = -1;
+    float bd = radius;
+
+    if (o == nullptr || o->model == nullptr) {
+        return -1;
+    }
+    for (int j = 0; (size_t)(j + 1) * 16 <= worlds.size(); j++) {
+        float sx, sy;
+
+        if (!mv_model_joint_editable(o->model, j) || !vp.project(&worlds[(size_t)j * 16 + 12], sx, sy)) {
+            continue;
+        }
+        float d = std::sqrt((sx - mx) * (sx - mx) + (sy - my) * (sy - my));
+        if (d < bd) {
+            bd = d;
+            best = j;
+        }
+    }
+    return best;
+}
+
+/* Mouse on the view for the rings and the joint dots. True when it took the mouse (the camera leaves it alone). */
+bool SceneTab::overlay_input()
+{
+    ImGuiIO& io = ImGui::GetIO();
+    bool inside = io.MousePos.x >= vp.vx && io.MousePos.y >= vp.vy && io.MousePos.x < vp.vx + vp.vw && io.MousePos.y < vp.vy + vp.vh;
+    SceneObject* o = cur();
+
+    if (drag_axis >= 0) {
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || o == nullptr) {
+            drag_axis = -1;
+            return true;
+        }
+        float a = std::atan2(io.MousePos.y - drag_cy, io.MousePos.x - drag_cx);
+        float d = a - drag_a0;
+
+        while (d > kPi) {
+            d -= 2 * kPi;
+        }
+        while (d < -kPi) {
+            d += 2 * kPi;
+        }
+        /* screen angles grow clockwise (y down); a turn about an axis that points at the viewer shows counter-clockwise */
+        last_deg = drag_sign * d * 180.0f / kPi;
+        rotate_joint_about(drag_axis, last_deg, drag_e0);
+        return true;
+    }
+    if (o == nullptr || o->model == nullptr || io.WantCaptureMouse || !inside || !show_joints || cam_drag) {
+        return false;
+    }
+    if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        return false;
+    }
+    float ang;
+    int ring = (show_rings && sel_joint >= 0) ? pick_ring(io.MousePos.x, io.MousePos.y, ang) : -1;
+
+    if (ring >= 0) {
+        float p[3], ax[3][3];
+
+        joint_frame(sel_joint, p, ax);
+        vp.project(p, drag_cx, drag_cy);
+        float to_eye[3] = { vp.eye[0] - p[0], vp.eye[1] - p[1], vp.eye[2] - p[2] };
+        drag_sign = (ax[ring][0] * to_eye[0] + ax[ring][1] * to_eye[1] + ax[ring][2] * to_eye[2]) >= 0.0f ? -1.0f : 1.0f;
+        drag_axis = ring;
+        drag_a0 = ang;
+        drag_e0 = o->edits[(size_t)sel_joint];
+        return true;
+    }
+    int j = pick_joint(io.MousePos.x, io.MousePos.y, 7.0f);
+    if (j >= 0) {
+        sel_joint = j;
+        return true;
+    }
+    return false;
+}
+
+/* ---- drawing ----------------------------------------------------------------------------------------------------------------- */
+
+/* bg_mode: 0 the scene's background, 1 black, 2 white (the two passes of a transparent capture) */
+void SceneTab::draw_scene(int vp_x, int vp_y, int full_w, int full_h, int tile_x, int tile_y, int tile_w, int tile_h, bool native, int bg_mode)
+{
+    MvStageCam c{};
+    bool env = (S.bg == BG_ARENA || S.bg == BG_STAGE) && env_kind >= 0;
+
+    orbit_eye(S, c.eye);
+    std::memcpy(c.target, S.target, sizeof(c.target));
+    c.fov_deg = S.fov;
+    c.near_z = S.dist > 20.0f ? S.dist * 0.01f : 0.2f;
+    c.far_z = S.dist * 200.0f + 1000.0f;
+    if (env) {
+        c.far_z = std::max(c.far_z, 40000.0f);
+    }
+    c.full_w = full_w;
+    c.full_h = full_h;
+    c.tile_x = tile_x;
+    c.tile_y = tile_y;
+    c.tile_w = tile_w;
+    c.tile_h = tile_h;
+    c.vp_x = vp_x;
+    c.vp_y = vp_y;
+    c.native = native ? 1 : 0;
+    if (!mv_stage_begin(&c)) {
+        return;
+    }
+    static const float black[3] = { 0, 0, 0 }, white[3] = { 1, 1, 1 };
+    if (bg_mode == 1) {
+        mv_stage_bg_gradient(black, black);
+    } else if (bg_mode == 2) {
+        mv_stage_bg_gradient(white, white);
+    } else {
+        switch (S.bg) {
+        case BG_SOLID:
+        case BG_ARENA:
+        case BG_STAGE:
+            mv_stage_bg_gradient(S.bg_top, S.bg_top);
+            break;
+        case BG_GRADIENT:
+            mv_stage_bg_gradient(S.bg_top, S.bg_bottom);
+            break;
+        case BG_IMAGE:
+            mv_stage_bg_image(backdrop, S.bg_fit, S.bg_bottom);
+            break;
+        }
+    }
+    const MvEnv* e = env ? &envdef.env[S.time] : nullptr;
+    if (e != nullptr && S.env_lights) {
+        mv_stage_lights_env(e);
+    } else {
+        mv_stage_lights_viewer(S.lit ? 1 : 0, S.ambient, S.diffuse, S.light_yaw + (S.light_follows ? S.yaw : 0.0f), S.light_pitch);
+    }
+    bool fog_on = e != nullptr && S.env_fog && e->fog_type > 0;
+    bool obj_fog = fog_on && any_fog_placement();
+    for (int pass = 0; pass < 2; pass++) {
+        for (size_t k = 0; env && k < scenery.size(); k++) {
+            const MvPlacement& p = envdef.place[k];
+            int sh = p.shown[S.time];
+
+            if (scenery[k] == nullptr || !(sh == 1 || (sh == 2 && S.rare))) {
+                continue;
+            }
+            mv_stage_fog(fog_on && p.fog[S.time] ? e : nullptr);
+            mv_stage_draw(scenery[k], pass);
+        }
+        mv_stage_fog(obj_fog ? e : nullptr);
+        for (SceneObject& o : objs) {
+            if (o.model != nullptr && o.visible) {
+                mv_stage_draw(o.model, pass);
+            }
+        }
+    }
+    mv_stage_end();
+}
+
+void SceneTab::render(Context& ctx, int x, int y, int w, int h)
+{
+    if (ctx.engine_busy()) {
+        return;
+    }
+    if (!posed_this_frame) { /* the panel is drawn before this; without it (hidden UI) pose here */
+        update_poses(0);
+    }
+    posed_this_frame = false;
+    if (cap.running) {
+        capture_step(ctx);
+        return;
+    }
+    cap.req_w = w; /* the view's size, for "the view's size" captures */
+    cap.req_h = h;
+    draw_scene(x, y, w, h, 0, 0, w, h, false, 0);
+}
+
+/* ---- captures ---------------------------------------------------------------------------------------------------------------- */
+
+bool SceneTab::start_capture(Context& ctx, const std::string& path, int w, int h, bool transparent, bool cli)
+{
+    AuroraWindowSize ws = aurora_get_window_size();
+    int fb = (int)std::min(ws.fb_width, ws.fb_height);
+
+    if (cap.running || write_running) {
+        ctx.log(Level::Warn, "[scene] a capture is already running");
+        return false;
+    }
+    if (w < 16 || h < 16 || w > 7680 || h > 7680 || (long long)w * h > 7680LL * 4320LL) {
+        ctx.log(Level::Error, "[scene] capture size %dx%d refused: 16 to 7680 pixels a side, at most 7680x4320 in all", w, h);
+        return false;
+    }
+    if (fb < 64) {
+        ctx.log(Level::Error, "[scene] the window is too small to draw a capture in");
+        return false;
+    }
+    cap = Capture{};
+    cap.running = true;
+    cap.W = w;
+    cap.H = h;
+    cap.transparent = transparent;
+    cap.path = path;
+    cap.cli = cli;
+    cap.T = std::min(force_tile > 0 ? force_tile : 1024, fb) & ~7;
+    cap.nx = (w + cap.T - 1) / cap.T;
+    cap.ny = (h + cap.T - 1) / cap.T;
+    cap.a.assign((size_t)w * h * 3, 0);
+    if (transparent) {
+        cap.b.assign((size_t)w * h * 3, 0);
+    }
+    ctx.log(Level::Info, "[scene] capturing %dx%d%s in %d tile(s) of %d pixels", w, h, transparent ? " with a transparent background" : "", cap.nx * cap.ny, cap.T);
+    return true;
+}
+
+void SceneTab::capture_step(Context& ctx)
+{
+    std::string why;
+
+    cap.frames++;
+    if (cap.requested) {
+        std::vector<uint8_t> px;
+        int r = readback_poll(px, why);
+
+        if (r == 0) {
+            if (cap.frames > 2000) {
+                why = "the read-back did not finish";
+            } else {
+                /* keep the tile on screen while the read is in flight */
+                int tx = (cap.tile % cap.nx) * cap.T, ty = (cap.tile / cap.nx) * cap.T;
+                draw_scene(0, 0, cap.W, cap.H, tx, ty, std::min(cap.T, cap.W - tx), std::min(cap.T, cap.H - ty), true, cap.transparent ? 1 + cap.phase : 0);
+                return;
+            }
+        }
+        if (r < 0 || (r == 0 && !why.empty())) {
+            ctx.log(Level::Error, "[scene] capture failed: %s", why.c_str());
+            cap.running = false;
+            cap.last_ok = false;
+            cap.last_msg = "Capture failed: " + why;
+            if (cap.cli) {
+                ctx.request_exit(1);
+            }
+            return;
+        }
+        int tx = (cap.tile % cap.nx) * cap.T, ty = (cap.tile / cap.nx) * cap.T;
+        int tw = std::min(cap.T, cap.W - tx), th = std::min(cap.T, cap.H - ty);
+        std::vector<uint8_t>& dst = (cap.transparent && cap.phase == 1) ? cap.b : cap.a;
+
+        for (int yy = 0; yy < th; yy++) {
+            for (int xx = 0; xx < tw; xx++) {
+                const uint8_t* s = &px[((size_t)yy * tw + xx) * 4];
+                uint8_t* d = &dst[((size_t)(ty + yy) * cap.W + tx + xx) * 3];
+                d[0] = s[0];
+                d[1] = s[1];
+                d[2] = s[2];
+            }
+        }
+        cap.requested = false;
+        ctrace("[cap] stored tile %d phase %d", cap.tile, cap.phase);
+        if (cap.transparent && cap.phase == 0) {
+            cap.phase = 1;
+        } else {
+            cap.phase = 0;
+            cap.tile++;
+        }
+        if (cap.tile >= cap.nx * cap.ny) {
+            finish_capture(ctx);
+            return;
+        }
+    }
+    int tx = (cap.tile % cap.nx) * cap.T, ty = (cap.tile / cap.nx) * cap.T;
+    int tw = std::min(cap.T, cap.W - tx), th = std::min(cap.T, cap.H - ty);
+
+    ctrace("[cap] draw tile %d phase %d", cap.tile, cap.phase);
+    draw_scene(0, 0, cap.W, cap.H, tx, ty, tw, th, true, cap.transparent ? 1 + cap.phase : 0);
+    ctrace("[cap] drawn");
+    if (!readback_request(0, 0, tw, th, why)) {
+        ctx.log(Level::Error, "[scene] capture failed: %s", why.c_str());
+        cap.running = false;
+        cap.last_ok = false;
+        cap.last_msg = "Capture failed: " + why;
+        if (cap.cli) {
+            ctx.request_exit(1);
+        }
+        return;
+    }
+    cap.requested = true;
+    ctrace("[cap] requested tile %d phase %d (%dx%d)", cap.tile, cap.phase, tw, th);
+}
+
+void SceneTab::finish_capture(Context& ctx)
+{
+    int sw = 0, sh = 0;
+
+    readback_source_size(sw, sh);
+    cap.running = false;
+    write_running = true;
+    auto shared = std::make_shared<Capture>(std::move(cap));
+    cap = Capture{};
+    cap.W = shared->W;
+    cap.H = shared->H;
+    cap.done_count = shared->done_count + 1;
+    ctx.log(Level::Info, "[scene] %d tiles read (picture %dx%d), writing %s", shared->nx * shared->ny, sw, sh, shared->path.c_str());
+    JobSpec spec;
+    spec.title = "Writing the capture";
+    spec.engine = false;
+    spec.work = [shared](Job& job) {
+        const Capture& c = *shared;
+        std::vector<uint8_t> rgba((size_t)c.W * c.H * 4);
+
+        for (size_t i = 0; i < (size_t)c.W * c.H; i++) {
+            const uint8_t* a = &c.a[i * 3];
+            uint8_t* o = &rgba[i * 4];
+
+            if (!c.transparent) {
+                o[0] = a[0];
+                o[1] = a[1];
+                o[2] = a[2];
+                o[3] = 255;
+                continue;
+            }
+            /* over black: premultiplied colour P; over white: P + T (T = what lets the background through) */
+            const uint8_t* b = &c.b[i * 3];
+            int t = 0;
+            for (int k = 0; k < 3; k++) {
+                t += std::max(0, (int)b[k] - (int)a[k]);
+            }
+            int alpha = 255 - (t + 1) / 3;
+            o[3] = (uint8_t)std::max(0, std::min(255, alpha));
+            for (int k = 0; k < 3; k++) {
+                o[k] = alpha <= 0 ? 0 : (uint8_t)std::min(255, (a[k] * 255 + alpha / 2) / alpha);
+            }
+            if ((i & 0xFFFFF) == 0) {
+                job.progress((double)i / ((double)c.W * c.H));
+            }
+        }
+        if (!mv_png_write(c.path.c_str(), rgba.data(), c.W, c.H)) {
+            job.log(Level::Error, "cannot write " + c.path);
+            return false;
+        }
+        job.log(Level::Info, "wrote " + c.path + " (" + fmt_size(c.W, c.H) + (c.transparent ? ", transparent background)" : ")"));
+        return true;
+    };
+    bool cli = shared->cli;
+    std::string path = shared->path;
+    spec.done = [this, cli, path](Context& c, bool ok, bool, const std::vector<std::pair<Level, std::string>>&) {
+        write_running = false;
+        cap.last_ok = ok;
+        cap.last_msg = ok ? "Saved " + path : "Could not write " + path;
+        c.log(ok ? Level::Info : Level::Error, "[scene] capture %s: %s", ok ? "saved" : "FAILED", path.c_str());
+        if (cli) {
+            c.request_exit(ok ? 0 : 1);
+        }
+    };
+    if (!ctx.start_job(std::move(spec))) {
+        write_running = false;
+        ctx.log(Level::Error, "[scene] the capture could not be written");
+    }
+}
+
+void SceneTab::capture_dialog(Context& ctx)
+{
+    std::string start = ctx.setting("scene_capture_dir");
+    int w = S.cap_window ? cap.req_w : S.cap_w, h = S.cap_window ? cap.req_h : S.cap_h;
+    bool t = S.cap_transparent;
+
+    ctx.save_file_dialog("scene_capture", "Save the capture as", { { "PNG image", "png" } }, start, [this, w, h, t](Context& c, const std::string& p) {
+        std::string path = p;
+        if (u8path(path).extension().empty()) {
+            path += ".png";
+        }
+        c.set_setting("scene_capture_dir", path_u8(u8path(path).parent_path()));
+        start_capture(c, path, w, h, t, false);
+    });
+}
+
+/* ---- files ------------------------------------------------------------------------------------------------------------------- */
+
+void SceneTab::new_scene()
+{
+    free_models();
+    objs.clear();
+    S = SceneSettings{};
+    sel = -1;
+    sel_joint = -1;
+    scene_path.clear();
+    dirty = false;
+    if (backdrop != nullptr) {
+        mv_backdrop_free(backdrop);
+        backdrop = nullptr;
+    }
+    backdrop_path.clear();
+}
+
+bool SceneTab::open_scene(Context& ctx, const std::string& path)
+{
+    SceneSettings s;
+    std::vector<SceneObject> o;
+    std::string err;
+
+    if (!scene_load(path, s, o, err)) {
+        ctx.log(Level::Error, "[scene] %s", err.c_str());
+        return false;
+    }
+    new_scene();
+    S = s;
+    objs = std::move(o);
+    for (SceneObject& b : objs) {
+        load_object(ctx, b);
+    }
+    scene_path = path;
+    sel = objs.empty() ? -1 : 0;
+    if (S.bg == BG_IMAGE && !S.bg_image.empty()) {
+        set_bg_image(ctx, S.bg_image);
+    }
+    dirty = false;
+    ctx.log(Level::Info, "[scene] opened %s (%zu objects)", path.c_str(), objs.size());
+    return true;
+}
+
+bool SceneTab::save_scene(Context& ctx, const std::string& path)
+{
+    std::string err;
+
+    if (!scene_save(path, S, objs, err)) {
+        ctx.log(Level::Error, "[scene] %s", err.c_str());
+        return false;
+    }
+    scene_path = path;
+    dirty = false;
+    ctx.set_setting("scene_dir", path_u8(u8path(path).parent_path()));
+    ctx.log(Level::Info, "[scene] saved %s", path.c_str());
+    return true;
+}
+
+void SceneTab::save_as(Context& ctx)
+{
+    ctx.save_file_dialog("scene_save", "Save the scene as", { { "Scene", "fkscene" } }, ctx.setting("scene_dir"), [this](Context& c, const std::string& p) {
+        std::string path = p;
+        if (u8path(path).extension().empty()) {
+            path += ".fkscene";
+        }
+        save_scene(c, path);
+    });
+}
+
+void SceneTab::set_bg_image(Context& ctx, const std::string& path)
+{
+    int w = 0, h = 0;
+    char err[200] = "";
+    uint8_t* px = sc_image_read(path.c_str(), &w, &h, err, sizeof(err));
+
+    if (px == nullptr) {
+        bg_msg = std::string("Cannot read the image: ") + err;
+        ctx.log(Level::Error, "[scene] %s: %s", path.c_str(), err);
+        return;
+    }
+    if (backdrop != nullptr) {
+        mv_backdrop_free(backdrop);
+    }
+    backdrop = mv_backdrop_create(px, w, h);
+    sc_image_free(px);
+    backdrop_path = path;
+    S.bg_image = path;
+    S.bg = BG_IMAGE;
+    bg_msg = fmt_size(w, h);
+    ctx.set_setting("scene_image_dir", path_u8(u8path(path).parent_path()));
+    ctx.log(Level::Info, "[scene] background image %s (%dx%d)", path.c_str(), w, h);
+}
+
+std::string SceneTab::preset_dir(Context& ctx, const SceneObject& o) const
+{
+    char b[64];
+    std::snprintf(b, sizeof(b), "g%d_%03d", o.group, o.id);
+    return path_u8(u8path(ctx.user_dir()) / "scene_poses" / b);
+}
+
+void SceneTab::refresh_presets(Context& ctx)
+{
+    const SceneObject* o = cur();
+
+    presets.clear();
+    presets_for = sel;
+    if (o == nullptr) {
+        return;
+    }
+    std::error_code ec;
+    for (const auto& de : std::filesystem::directory_iterator(u8path(preset_dir(ctx, *o)), ec)) {
+        if (de.path().extension() == ".fkpose") {
+            presets.push_back(path_u8(de.path().stem()));
+        }
+    }
+    std::sort(presets.begin(), presets.end());
+}
+
+bool SceneTab::save_preset(Context& ctx, const std::string& name_in)
+{
+    SceneObject* o = cur();
+    std::string name;
+
+    for (char c : name_in) {
+        name += (std::isalnum((unsigned char)c) || c == '-' || c == '_' || c == ' ' || (unsigned char)c >= 0x80) ? c : '_';
+    }
+    if (o == nullptr || name.empty()) {
+        return false;
+    }
+    ScenePose p;
+    p.set = o->set;
+    p.frame = o->frame;
+    for (size_t i = 0; i < o->edits.size(); i++) {
+        if (!mv_edit_is_identity(&o->edits[i])) {
+            p.joints.push_back({ (int)i, o->edits[i] });
+        }
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(u8path(preset_dir(ctx, *o)), ec);
+    std::string err, path = path_u8(u8path(preset_dir(ctx, *o)) / u8path(name + ".fkpose"));
+    if (!pose_save(path, o->group, o->id, p, err)) {
+        ctx.log(Level::Error, "[scene] %s", err.c_str());
+        return false;
+    }
+    ctx.log(Level::Info, "[scene] pose preset \"%s\" saved (%zu edited joints)", name.c_str(), p.joints.size());
+    refresh_presets(ctx);
+    return true;
+}
+
+bool SceneTab::apply_preset(Context& ctx, const std::string& name)
+{
+    SceneObject* o = cur();
+
+    if (o == nullptr) {
+        return false;
+    }
+    std::string err, path = path_u8(u8path(preset_dir(ctx, *o)) / u8path(name + ".fkpose"));
+    int g = 0, id = 0;
+    ScenePose p;
+    if (!pose_load(path, g, id, p, err)) {
+        ctx.log(Level::Error, "[scene] %s", err.c_str());
+        return false;
+    }
+    o->set = p.set;
+    o->frame = p.frame;
+    o->playing = false;
+    std::fill(o->edits.begin(), o->edits.end(), kIdentity);
+    for (auto& j : p.joints) {
+        if (j.first >= 0 && j.first < (int)o->edits.size()) {
+            o->edits[(size_t)j.first] = j.second;
+        }
+    }
+    dirty = true;
+    ctx.log(Level::Info, "[scene] pose preset \"%s\" applied", name.c_str());
+    return true;
+}
+
+/* ---- tab events -------------------------------------------------------------------------------------------------------------- */
+
+void SceneTab::on_disc_opened(Context& ctx)
+{
+    ctx_ = &ctx;
+    for (SceneObject& o : objs) {
+        o.load_failed = false;
+        load_object(ctx, o);
+    }
+}
+
+void SceneTab::on_disc_closing(Context&)
+{
+    cap = Capture{};
+    free_models();
+}
+
+void SceneTab::frame(Context& ctx)
+{
+    ctx_ = &ctx;
+    const Options& o = options();
+
+    if (!ctx.has_disc() || ctx.engine_busy()) {
+        return;
+    }
+    if (!cli_loaded && !o.scene_file.empty()) {
+        cli_loaded = true;
+        ctx.select_tab("scene");
+        if (!open_scene(ctx, o.scene_file) && !o.scene_capture.empty()) {
+            ctx.request_exit(1);
+            return;
+        }
+    }
+    if (cli_loaded && !cli_started && !o.scene_capture.empty() && cap.req_w > 0) {
+        cli_started = true;
+        int w = o.capture_w > 0 ? o.capture_w : (S.cap_window ? cap.req_w : S.cap_w);
+        int h = o.capture_h > 0 ? o.capture_h : (S.cap_window ? cap.req_h : S.cap_h);
+        bool t = o.capture_transparent >= 0 ? o.capture_transparent != 0 : S.cap_transparent;
+        if (!start_capture(ctx, o.scene_capture, w, h, t, true)) {
+            ctx.request_exit(1);
+        }
+    }
+}
+
+bool SceneTab::navigate(Context& ctx, const std::string& target)
+{
+    /* "add:<group>:<id>:<set>:<frame>" from the Model Viewer's "Open in Scene" */
+    if (target.rfind("add:", 0) != 0) {
+        return false;
+    }
+    int g = 0, id = 0, set = -2;
+    float fr = 0;
+    if (std::sscanf(target.c_str() + 4, "%d:%d:%d:%f", &g, &id, &set, &fr) < 2) {
+        return false;
+    }
+    ctx_ = &ctx;
+    add_object(ctx, g, id, set, fr);
+    if (!objs.empty() && objs.back().group == g && objs.back().id == id) {
+        objs.back().playing = false;
+    }
+    return true;
+}
+
+void SceneTab::toolbar(Context& ctx)
+{
+    ImGui::SameLine();
+    if (ImGui::Button("New scene")) {
+        new_scene();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Open scene...")) {
+        ctx.open_file_dialog("scene_open", "Open a scene", { { "Scene", "fkscene" } }, ctx.setting("scene_dir"),
+                             [this](Context& c, const std::string& p) { open_scene(c, p); });
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Save scene")) {
+        if (scene_path.empty()) {
+            save_as(ctx);
+        } else {
+            save_scene(ctx, scene_path);
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Save as...")) {
+        save_as(ctx);
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(cap.running || write_running || objs.empty());
+    if (ImGui::Button("Capture...")) {
+        capture_dialog(ctx);
+    }
+    ImGui::EndDisabled();
+}
+
+void SceneTab::view_menu(Context&)
+{
+    ImGui::MenuItem("Joints", nullptr, &show_joints);
+    ImGui::MenuItem("Rotation rings", nullptr, &show_rings);
+    if (ImGui::MenuItem("Frame all")) {
+        frame_all();
+    }
+}
+
+/* ---- panel ------------------------------------------------------------------------------------------------------------------- */
+
+void SceneTab::add_popup(Context& ctx)
+{
+    if (add_open) {
+        ImGui::OpenPopup("Add a model");
+        add_open = false;
+    }
+    ImGui::SetNextWindowSize(ImVec2(420, 460), ImGuiCond_Appearing);
+    if (!ImGui::BeginPopupModal("Add a model", nullptr)) {
+        return;
+    }
+    const MvCatalog* c = ctx.disc().cat;
+    static const char* const groups[4] = { "Monsters", "Event scene models", "Battle arena scenery", "Map stage scenery" };
+
+    ImGui::SetNextItemWidth(-1);
+    ImGui::Combo("##g", &add_group, groups, 4);
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::IsWindowAppearing()) {
+        ImGui::SetKeyboardFocusHere();
+    }
+    ImGui::InputTextWithHint("##f", "filter (name or id)", add_filter, sizeof(add_filter));
+    if (ImGui::BeginChild("##list", ImVec2(0, -ImGui::GetFrameHeightWithSpacing()), ImGuiChildFlags_Borders)) {
+        std::string f = add_filter;
+        std::transform(f.begin(), f.end(), f.begin(), ::tolower);
+        for (int i = 0; i < c->n; i++) {
+            const MvEntry& e = c->e[i];
+
+            if (e.kind != MV_KIND_MODEL || e.group != add_group) {
+                continue;
+            }
+            std::string l = e.label;
+            std::transform(l.begin(), l.end(), l.begin(), ::tolower);
+            if (!f.empty() && l.find(f) == std::string::npos) {
+                continue;
+            }
+            if (ImGui::Selectable(e.label, false, ImGuiSelectableFlags_AllowDoubleClick) && ImGui::IsMouseDoubleClicked(0)) {
+                add_object(ctx, e.group, e.id, -2, 0);
+                ImGui::CloseCurrentPopup();
+            }
+        }
+    }
+    ImGui::EndChild();
+    ImGui::TextDisabled("Double-click to add.");
+    ImGui::SameLine(ImGui::GetContentRegionAvail().x - 60);
+    if (ImGui::Button("Close")) {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+void SceneTab::objects_ui(Context& ctx)
+{
+    ImGui::BeginDisabled(ctx.engine_busy());
+    if (ImGui::Button("Add...")) {
+        add_open = true;
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(cur() == nullptr);
+    if (ImGui::Button("Duplicate")) {
+        duplicate_selected();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Delete")) {
+        delete_selected();
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Frame all")) {
+        frame_all();
+    }
+    ImGui::EndDisabled();
+    add_popup(ctx);
+    float h = std::min(160.0f, ImGui::GetTextLineHeightWithSpacing() * (float)std::max<size_t>(3, objs.size() + 1));
+    if (ImGui::BeginChild("##objs", ImVec2(0, h), ImGuiChildFlags_Borders)) {
+        for (size_t i = 0; i < objs.size(); i++) {
+            SceneObject& o = objs[i];
+            ImGui::PushID((int)i);
+            ImGui::Checkbox("##vis", &o.visible);
+            ImGui::SameLine();
+            std::string l = std::to_string(i + 1) + ". " + (o.label.empty() ? "(not loaded)" : o.label);
+            if (ImGui::Selectable(l.c_str(), (int)i == sel)) {
+                select((int)i);
+            }
+            ImGui::PopID();
+        }
+        if (objs.empty()) {
+            ImGui::TextDisabled("No models yet: Add... picks a monster.");
+        }
+    }
+    ImGui::EndChild();
+}
+
+void SceneTab::object_ui(Context& ctx)
+{
+    SceneObject* o = cur();
+
+    if (o == nullptr || o->model == nullptr) {
+        return;
+    }
+    ImGui::PushID("obj");
+    ImGui::SetNextItemWidth(-60);
+    if (ImGui::DragFloat3("Position", o->pos, 1.0f, -100000.0f, 100000.0f, "%.1f")) {
+        dirty = true;
+    }
+    ImGui::SetNextItemWidth(-60);
+    if (ImGui::DragFloat3("Rotation", o->rot, 0.5f, -360.0f, 360.0f, "%.1f")) {
+        dirty = true;
+    }
+    ImGui::SetNextItemWidth(-60);
+    if (ImGui::DragFloat("Scale", &o->scale, 0.01f, 0.01f, 100.0f, "%.3f")) {
+        dirty = true;
+    }
+    if (ImGui::Button("Reset place")) {
+        o->pos[0] = o->pos[1] = o->pos[2] = 0;
+        o->rot[0] = o->rot[1] = o->rot[2] = 0;
+        o->scale = 1;
+        dirty = true;
+    }
+
+    int lens[MV_MAX_SETS];
+    char preview[64];
+    mv_model_anim_lengths(o->model, lens);
+    if (o->set < 0) {
+        std::snprintf(preview, sizeof(preview), "rest pose (of the file)");
+    } else {
+        std::snprintf(preview, sizeof(preview), "set %d (%d frames)", o->set, lens[o->set]);
+    }
+    ImGui::SetNextItemWidth(-60);
+    if (ImGui::BeginCombo("Start", preview)) {
+        if (ImGui::Selectable("rest pose (of the file)", o->set < 0)) {
+            o->set = -1;
+            dirty = true;
+        }
+        for (int i = 0; i < MV_MAX_SETS; i++) {
+            if (lens[i] > 0) {
+                char l[64];
+                std::snprintf(l, sizeof(l), "set %d (%d frames)", i, lens[i]);
+                if (ImGui::Selectable(l, o->set == i)) {
+                    o->set = i;
+                    o->frame = 0;
+                    dirty = true;
+                }
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (o->set >= 0) {
+        ImGui::Checkbox("Play", &o->playing);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-60);
+        if (ImGui::SliderFloat("Frame", &o->frame, 0.0f, (float)lens[o->set], "%.1f")) {
+            o->playing = false;
+            dirty = true;
+        }
+    }
+    ImGui::PopID();
+    (void)ctx;
+}
+
+void SceneTab::pose_ui(Context& ctx)
+{
+    SceneObject* o = cur();
+
+    if (o == nullptr || o->model == nullptr) {
+        return;
+    }
+    int n = mv_model_joint_count(o->model);
+    int edited = 0;
+    for (const MvJointEdit& e : o->edits) {
+        edited += !mv_edit_is_identity(&e);
+    }
+    ImGui::Checkbox("Show joints", &show_joints);
+    ImGui::SameLine();
+    ImGui::Checkbox("Rotation rings", &show_rings);
+    ImGui::TextDisabled("%d joints, %d edited. Click a joint dot in the view, drag a ring to turn it.", n, edited);
+
+    if (ImGui::BeginChild("##joints", ImVec2(0, 170), ImGuiChildFlags_Borders)) {
+        std::vector<int> depth((size_t)n, 0);
+        for (int j = 0; j < n; j++) {
+            int p = mv_model_joint_parent(o->model, j);
+            depth[(size_t)j] = p >= 0 && p < j ? depth[(size_t)p] + 1 : 0;
+            bool ed = mv_model_joint_editable(o->model, j) != 0;
+            char l[96];
+
+            std::snprintf(l, sizeof(l), "%*sjoint %d%s%s%s", depth[(size_t)j] * 2, "", j, mv_model_joint_has_mesh(o->model, j) ? "  [mesh]" : "",
+                          j < (int)o->edits.size() && !mv_edit_is_identity(&o->edits[(size_t)j]) ? "  *" : "", ed ? "" : "  (shared copy)");
+            ImGui::BeginDisabled(!ed);
+            if (ImGui::Selectable(l, j == sel_joint)) {
+                sel_joint = j;
+            }
+            ImGui::EndDisabled();
+            if (j == sel_joint && ImGui::IsWindowAppearing()) {
+                ImGui::SetScrollHereY();
+            }
+        }
+    }
+    ImGui::EndChild();
+    if (sel_joint >= 0 && sel_joint < (int)o->edits.size()) {
+        MvJointEdit& e = o->edits[(size_t)sel_joint];
+        ImGui::Text("Joint %d (parent %d)", sel_joint, mv_model_joint_parent(o->model, sel_joint));
+        ImGui::SetNextItemWidth(-60);
+        if (ImGui::DragFloat3("Turn", e.rot, 0.25f, -360.0f, 360.0f, "%.2f deg")) {
+            dirty = true;
+        }
+        ImGui::SetNextItemWidth(-60);
+        if (ImGui::DragFloat3("Scale##j", e.scale, 0.005f, 0.0f, 20.0f, "%.3f")) {
+            dirty = true;
+        }
+        if (ImGui::Button("Reset joint")) {
+            reset_joint(sel_joint);
+        }
+        ImGui::SameLine();
+    }
+    if (ImGui::Button("Reset all joints")) {
+        reset_all_joints();
+    }
+    ImGui::TextDisabled("Turns are in the joint's own frame, after the animation's.");
+
+    ImGui::SeparatorText("Pose presets");
+    if (presets_for != sel) {
+        refresh_presets(ctx);
+    }
+    ImGui::SetNextItemWidth(-80);
+    ImGui::InputTextWithHint("##pn", "preset name", preset_name, sizeof(preset_name));
+    ImGui::SameLine();
+    ImGui::BeginDisabled(preset_name[0] == '\0');
+    if (ImGui::Button("Save##preset")) {
+        save_preset(ctx, preset_name);
+    }
+    ImGui::EndDisabled();
+    for (size_t i = 0; i < presets.size(); i++) {
+        ImGui::PushID((int)i);
+        if (ImGui::SmallButton("Apply")) {
+            apply_preset(ctx, presets[i]);
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Delete")) {
+            std::error_code ec;
+            std::filesystem::remove(u8path(preset_dir(ctx, *o)) / u8path(presets[i] + ".fkpose"), ec);
+            presets_for = -2;
+        }
+        ImGui::SameLine();
+        ImGui::TextUnformatted(presets[i].c_str());
+        ImGui::PopID();
+    }
+    if (presets.empty()) {
+        ImGui::TextDisabled("None saved for this model yet.");
+    }
+    ImGui::SeparatorText("Expressions");
+    ImGui::TextWrapped("The game's monsters carry no facial animation (no eye or mouth texture swaps and no blend shapes), so there is "
+                       "nothing to offer here: pose a jaw or head joint where the model has one.");
+}
+
+void SceneTab::background_ui(Context& ctx)
+{
+    static const char* const kinds[5] = { "Solid colour", "Gradient", "Image", "Battle arena", "Map stage" };
+
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::Combo("##bgkind", &S.bg, kinds, 5)) {
+        dirty = true;
+    }
+    switch (S.bg) {
+    case BG_SOLID:
+        ImGui::ColorEdit3("Colour", S.bg_top);
+        break;
+    case BG_GRADIENT:
+        ImGui::ColorEdit3("Top", S.bg_top);
+        ImGui::ColorEdit3("Bottom", S.bg_bottom);
+        break;
+    case BG_IMAGE: {
+        static const char* const fits[3] = { "Fill (crop)", "Fit (borders)", "Stretch" };
+        if (ImGui::Button("Choose image...")) {
+            ctx.open_file_dialog("scene_bg_image", "Background image", { { "Images", "png;jpg;jpeg;bmp;tga;gif" } }, ctx.setting("scene_image_dir"),
+                                 [this](Context& c, const std::string& p) { set_bg_image(c, p); });
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", backdrop != nullptr ? bg_msg.c_str() : "none");
+        if (!S.bg_image.empty()) {
+            ImGui::TextWrapped("%s", S.bg_image.c_str());
+        }
+        ImGui::SetNextItemWidth(-60);
+        ImGui::Combo("Fit", &S.bg_fit, fits, 3);
+        ImGui::ColorEdit3("Borders", S.bg_bottom);
+        break;
+    }
+    case BG_ARENA:
+    case BG_STAGE: {
+        bool arena = S.bg == BG_ARENA;
+        int& idx = arena ? S.arena : S.stage;
+        int maxi = arena ? MV_ARENAS - 1 : MV_STAGES - 1;
+        ImGui::SetNextItemWidth(-60);
+        if (ImGui::SliderInt(arena ? "Arena" : "Stage", &idx, 0, maxi)) {
+            dirty = true;
+        }
+        ImGui::SetNextItemWidth(-60);
+        ImGui::Combo("Time", &S.time, kTimeNames, 3);
+        ImGui::Checkbox("Its lights", &S.env_lights);
+        ImGui::SameLine();
+        ImGui::Checkbox("Its fog", &S.env_fog);
+        if (arena) {
+            ImGui::SameLine();
+            ImGui::Checkbox("Rare objects", &S.rare);
+        }
+        ImGui::Checkbox("Animate the scenery", &S.animate_scenery);
+        ImGui::ColorEdit3("Behind", S.bg_top);
+        ImGui::TextDisabled("%s", env_msg.c_str());
+        break;
+    }
+    }
+}
+
+void SceneTab::lights_ui()
+{
+    bool env = (S.bg == BG_ARENA || S.bg == BG_STAGE) && S.env_lights;
+
+    if (env) {
+        const MvEnv& e = envdef.env[S.time];
+        int n = 0;
+        for (const MvEnvLight& l : e.light) {
+            n += l.type != 0;
+        }
+        ImGui::TextWrapped("The %s's own lights (%s): %d light(s)%s.", S.bg == BG_ARENA ? "arena" : "stage", kTimeNames[S.time], n,
+                           e.fog_type != 0 ? " and fog" : "");
+        return;
+    }
+    ImGui::Checkbox("Lit", &S.lit);
+    if (S.lit) {
+        ImGui::SetNextItemWidth(-1);
+        ImGui::SliderFloat("##amb", &S.ambient, 0.0f, 1.0f, "ambient %.2f");
+        ImGui::SetNextItemWidth(-1);
+        ImGui::SliderFloat("##dif", &S.diffuse, 0.0f, 1.0f, "light %.2f");
+        ImGui::Checkbox("Light follows the camera", &S.light_follows);
+        ImGui::SetNextItemWidth(-1);
+        ImGui::SliderFloat("##ly", &S.light_yaw, -3.14f, 3.14f, "light yaw %.2f");
+        ImGui::SetNextItemWidth(-1);
+        ImGui::SliderFloat("##lp", &S.light_pitch, -1.5f, 1.5f, "light pitch %.2f");
+    }
+}
+
+void SceneTab::camera_ui()
+{
+    ImGui::SetNextItemWidth(-1);
+    ImGui::SliderFloat("##fov", &S.fov, 10.0f, 90.0f, "field of view %.0f");
+    float yp[2] = { S.yaw * 180.0f / kPi, S.pitch * 180.0f / kPi };
+    ImGui::SetNextItemWidth(-60);
+    if (ImGui::DragFloat2("Yaw/pitch", yp, 0.5f, -360.0f, 360.0f, "%.1f")) {
+        S.yaw = yp[0] * kPi / 180.0f;
+        S.pitch = std::max(-1.5f, std::min(1.5f, yp[1] * kPi / 180.0f));
+    }
+    ImGui::SetNextItemWidth(-60);
+    ImGui::DragFloat("Distance", &S.dist, 1.0f, 1.0f, 100000.0f, "%.1f");
+    ImGui::SetNextItemWidth(-60);
+    ImGui::DragFloat3("Target", S.target, 1.0f, -100000.0f, 100000.0f, "%.1f");
+    ImGui::TextDisabled("Left drag: orbit. Right or middle drag: pan. Wheel: zoom.");
+}
+
+void SceneTab::capture_ui(Context& ctx)
+{
+    static const struct { const char* name; int w, h; } presets_[] = {
+        { "1280x720 (HD)", 1280, 720 }, { "1920x1080 (Full HD)", 1920, 1080 }, { "2560x1440", 2560, 1440 }, { "3840x2160 (4K)", 3840, 2160 },
+        { "7680x4320 (8K)", 7680, 4320 }, { "2048x2048", 2048, 2048 }, { "4096x4096", 4096, 4096 },
+    };
+    ImGui::Checkbox("The view's size", &S.cap_window);
+    if (S.cap_window) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", fmt_size(cap.req_w, cap.req_h).c_str());
+    } else {
+        ImGui::SetNextItemWidth(-60);
+        if (ImGui::BeginCombo("Preset", fmt_size(S.cap_w, S.cap_h).c_str())) {
+            for (const auto& p : presets_) {
+                if (ImGui::Selectable(p.name, S.cap_w == p.w && S.cap_h == p.h)) {
+                    S.cap_w = p.w;
+                    S.cap_h = p.h;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        int wh[2] = { S.cap_w, S.cap_h };
+        ImGui::SetNextItemWidth(-60);
+        if (ImGui::InputInt2("Size", wh)) {
+            S.cap_w = std::max(16, std::min(7680, wh[0]));
+            S.cap_h = std::max(16, std::min(7680, wh[1]));
+        }
+        if ((long long)S.cap_w * S.cap_h > 7680LL * 4320LL) {
+            ImGui::TextColored(ImVec4(1, 0.5f, 0.3f, 1), "Larger than 8K in all: refused.");
+        }
+        ImGui::TextDisabled("The view shows the middle of a wider or taller picture as the view's shape allows.");
+    }
+    ImGui::Checkbox("Transparent background", &S.cap_transparent);
+    ImGui::BeginDisabled(cap.running || write_running || objs.empty());
+    if (ImGui::Button("Capture...##c")) {
+        capture_dialog(ctx);
+    }
+    ImGui::EndDisabled();
+    if (cap.running) {
+        ImGui::SameLine();
+        ImGui::Text("tile %d of %d", cap.tile + 1, cap.nx * cap.ny);
+    } else if (write_running) {
+        ImGui::SameLine();
+        ImGui::TextUnformatted("writing...");
+    }
+    if (!cap.last_msg.empty()) {
+        ImGui::TextWrapped("%s", cap.last_msg.c_str());
+    }
+}
+
+void SceneTab::draw_panel(Context& ctx)
+{
+    ctx_ = &ctx;
+    if (!ctx.engine_busy()) {
+        for (SceneObject& o : objs) {
+            if (o.model == nullptr && !o.load_failed) {
+                load_object(ctx, o);
+            }
+        }
+        ensure_env(ctx);
+        double now = ImGui::GetTime();
+        float dt = last_time > 0 ? (float)std::min(0.1, now - last_time) : 0.0f;
+        last_time = now;
+        update_poses(cap.running ? 0.0f : dt);
+        posed_this_frame = true;
+    }
+    if (!scene_path.empty() || dirty) {
+        ImGui::TextDisabled("%s%s", scene_path.empty() ? "(unsaved scene)" : path_u8(u8path(scene_path).filename()).c_str(), dirty ? " *" : "");
+    }
+    ImGui::SeparatorText("Models");
+    objects_ui(ctx);
+    if (cur() != nullptr && cur()->model != nullptr) {
+        if (ImGui::CollapsingHeader("Place and animation", ImGuiTreeNodeFlags_DefaultOpen)) {
+            object_ui(ctx);
+        }
+        if (ImGui::CollapsingHeader("Pose", ImGuiTreeNodeFlags_DefaultOpen)) {
+            pose_ui(ctx);
+        }
+    }
+    if (ImGui::CollapsingHeader("Background", ImGuiTreeNodeFlags_DefaultOpen)) {
+        background_ui(ctx);
+    }
+    if (ImGui::CollapsingHeader("Lights")) {
+        lights_ui();
+    }
+    if (ImGui::CollapsingHeader("Camera")) {
+        camera_ui();
+    }
+    if (ImGui::CollapsingHeader("Capture", ImGuiTreeNodeFlags_DefaultOpen)) {
+        capture_ui(ctx);
+    }
+}
+
+void SceneTab::draw_viewport_ui(Context& ctx)
+{
+    float x, y, w, h;
+
+    ctx.viewport_rect(x, y, w, h);
+    vp = make_viewproj(S, x, y, w, h);
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+
+    if (cap.running) {
+        char b[96];
+        std::snprintf(b, sizeof(b), "Capturing %s: tile %d of %d", fmt_size(cap.W, cap.H).c_str(), cap.tile + 1, cap.nx * cap.ny);
+        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), IM_COL32(20, 20, 24, 255));
+        ImVec2 ts = ImGui::CalcTextSize(b);
+        dl->AddText(ImVec2(x + (w - ts.x) * 0.5f, y + h * 0.5f), IM_COL32(230, 230, 230, 255), b);
+        return;
+    }
+    if (ctx.engine_busy()) {
+        return;
+    }
+    if (!overlay_input()) {
+        camera_input(x, y, w, h);
+    }
+    if (objs.empty()) {
+        const char* t = "Add a monster (Models > Add...) or open a scene.";
+        ImVec2 ts = ImGui::CalcTextSize(t);
+        dl->AddText(ImVec2(x + (w - ts.x) * 0.5f, y + h * 0.5f), IM_COL32(220, 220, 220, 255), t);
+        return;
+    }
+    const SceneObject* o = cur();
+    if (o == nullptr || o->model == nullptr || !show_joints) {
+        return;
+    }
+    dl->PushClipRect(ImVec2(x, y), ImVec2(x + w, y + h), true);
+    for (int j = 0; (size_t)(j + 1) * 16 <= worlds.size(); j++) {
+        float sx, sy, px, py;
+        int p = mv_model_joint_parent(o->model, j);
+
+        if (!vp.project(&worlds[(size_t)j * 16 + 12], sx, sy)) {
+            continue;
+        }
+        if (p >= 0 && vp.project(&worlds[(size_t)p * 16 + 12], px, py)) {
+            dl->AddLine(ImVec2(px, py), ImVec2(sx, sy), IM_COL32(255, 255, 255, 70), 1.0f);
+        }
+    }
+    for (int j = 0; (size_t)(j + 1) * 16 <= worlds.size(); j++) {
+        float sx, sy;
+
+        if (!mv_model_joint_editable(o->model, j) || !vp.project(&worlds[(size_t)j * 16 + 12], sx, sy)) {
+            continue;
+        }
+        bool ed = j < (int)o->edits.size() && !mv_edit_is_identity(&o->edits[(size_t)j]);
+        ImU32 c = j == sel_joint ? IM_COL32(255, 220, 60, 255) : ed ? IM_COL32(255, 120, 200, 230) : IM_COL32(120, 220, 255, 200);
+        dl->AddCircleFilled(ImVec2(sx, sy), j == sel_joint ? 5.0f : 3.5f, c);
+        dl->AddCircle(ImVec2(sx, sy), j == sel_joint ? 5.0f : 3.5f, IM_COL32(0, 0, 0, 160));
+    }
+    if (show_rings && sel_joint >= 0) {
+        static const ImU32 cols[3] = { IM_COL32(240, 70, 70, 255), IM_COL32(70, 220, 90, 255), IM_COL32(80, 130, 255, 255) };
+        for (int a = 0; a < 3; a++) {
+            std::vector<ImVec2> pts;
+            bool front;
+            ring_points(a, pts, front);
+            if (pts.size() > 1) {
+                dl->AddPolyline(pts.data(), (int)pts.size(), cols[a], 0, drag_axis == a ? 3.5f : 2.0f);
+            }
+        }
+        if (drag_axis >= 0) {
+            char b[48];
+            std::snprintf(b, sizeof(b), "%c %+.1f deg", "XYZ"[drag_axis], last_deg);
+            dl->AddText(ImVec2(ImGui::GetIO().MousePos.x + 14, ImGui::GetIO().MousePos.y + 8), IM_COL32(255, 255, 255, 255), b);
+        }
+    }
+    dl->PopClipRect();
+}
+
+/* ---- test hooks -------------------------------------------------------------------------------------------------------------- */
+
+bool parse3(const std::string& s, float v[3])
+{
+    return std::sscanf(s.c_str(), "%f,%f,%f", &v[0], &v[1], &v[2]) == 3;
+}
+
+bool near3(const float* a, const float* b, float tol)
+{
+    return std::fabs(a[0] - b[0]) <= tol && std::fabs(a[1] - b[1]) <= tol && std::fabs(a[2] - b[2]) <= tol;
+}
+
+bool SceneTab::test_action(Context& ctx, const std::string& verb, const std::string& arg)
+{
+    ctx_ = &ctx;
+    SceneObject* o = cur();
+    auto need_obj = [&]() {
+        if (o == nullptr || o->model == nullptr) {
+            ctx.test_fail("scene." + verb + ": no model selected");
+            return false;
+        }
+        return true;
+    };
+    auto joint_arg = [&](const std::string& a, std::string& rest) {
+        size_t c = a.find(':');
+        rest = c == std::string::npos ? std::string() : a.substr(c + 1);
+        return std::atoi(a.substr(0, c).c_str());
+    };
+
+    if (verb == "add") { /* add:<group>:<id> or add:<monster id> */
+        int g = 0, id = 0;
+        if (std::sscanf(arg.c_str(), "%d:%d", &g, &id) != 2) {
+            g = 0;
+            id = (int)std::strtol(arg.c_str(), nullptr, 0);
+        }
+        size_t before = objs.size();
+        add_object(ctx, g, id, -2, 0);
+        if (objs.size() == before) {
+            ctx.test_fail("scene.add: nothing added for " + arg);
+        }
+    } else if (verb == "select") {
+        select(std::atoi(arg.c_str()));
+    } else if (verb == "duplicate") {
+        duplicate_selected();
+    } else if (verb == "delete") {
+        delete_selected();
+    } else if (verb == "new") {
+        new_scene();
+    } else if (verb == "pos" || verb == "rot") {
+        if (!need_obj()) {
+            return true;
+        }
+        if (!parse3(arg, verb == "pos" ? o->pos : o->rot)) {
+            return false;
+        }
+    } else if (verb == "scale") {
+        if (need_obj()) {
+            o->scale = (float)std::atof(arg.c_str());
+        }
+    } else if (verb == "visible") {
+        if (need_obj()) {
+            o->visible = std::atoi(arg.c_str()) != 0;
+        }
+    } else if (verb == "set") {
+        if (need_obj()) {
+            o->set = std::atoi(arg.c_str());
+            o->frame = 0;
+            o->playing = false;
+        }
+    } else if (verb == "frame") {
+        if (need_obj()) {
+            o->frame = (float)std::atof(arg.c_str());
+            o->playing = false;
+        }
+    } else if (verb == "play") {
+        if (need_obj()) {
+            o->playing = std::atoi(arg.c_str()) != 0;
+        }
+    } else if (verb == "joint") {
+        sel_joint = std::atoi(arg.c_str());
+    } else if (verb == "jrot" || verb == "jscale") { /* jrot:<joint>:x,y,z */
+        std::string rest;
+        int j = joint_arg(arg, rest);
+        if (!need_obj() || j < 0 || j >= (int)o->edits.size()) {
+            ctx.test_fail("scene." + verb + ": bad joint " + arg);
+            return true;
+        }
+        if (!parse3(rest, verb == "jrot" ? o->edits[(size_t)j].rot : o->edits[(size_t)j].scale)) {
+            return false;
+        }
+        sel_joint = j;
+        dirty = true;
+    } else if (verb == "resetjoint") {
+        reset_joint(arg.empty() ? sel_joint : std::atoi(arg.c_str()));
+    } else if (verb == "resetall") {
+        reset_all_joints();
+    } else if (verb == "ring") { /* ring:<axis 0-2>:<degrees>: what a drag of the ring does */
+        int a = 0;
+        float d = 0;
+        if (!need_obj() || std::sscanf(arg.c_str(), "%d:%f", &a, &d) != 2 || a < 0 || a > 2 || sel_joint < 0) {
+            ctx.test_fail("scene.ring: needs a selected joint and <axis>:<degrees>");
+            return true;
+        }
+        MvJointEdit from = o->edits[(size_t)sel_joint];
+        rotate_joint_about(a, d, from);
+    } else if (verb == "pickjoint") { /* a click on the joint's dot, through the same picking as the mouse */
+        int j = std::atoi(arg.c_str());
+        float sx, sy;
+        update_poses(0);
+        if (!need_obj() || (size_t)(j + 1) * 16 > worlds.size() || !vp.project(&worlds[(size_t)j * 16 + 12], sx, sy)) {
+            ctx.test_fail("scene.pickjoint: joint " + arg + " is not on screen");
+            return true;
+        }
+        int got = pick_joint(sx, sy, 7.0f);
+        sel_joint = got;
+        ctx.log(Level::Info, "[scene] picked joint %d at %.0f,%.0f", got, sx, sy);
+    } else if (verb == "pickring") { /* a click on the selected joint's ring <axis> (on its point at 45 degrees), then a drag by <deg> */
+        int a = 0;
+        float deg = 0;
+        if (!need_obj() || std::sscanf(arg.c_str(), "%d:%f", &a, &deg) != 2 || sel_joint < 0) {
+            ctx.test_fail("scene.pickring: needs a selected joint and <axis>:<degrees>");
+            return true;
+        }
+        update_poses(0);
+        std::vector<ImVec2> pts;
+        bool front;
+        ring_points(a, pts, front);
+        if (pts.size() < 8) {
+            ctx.test_fail("scene.pickring: the ring is not on screen");
+            return true;
+        }
+        float ang = 0;
+        ImVec2 p = pts[6];
+        int got = pick_ring(p.x, p.y, ang);
+        if (got != a) {
+            ctx.test_fail("scene.pickring: the click found ring " + std::to_string(got));
+            return true;
+        }
+        MvJointEdit from = o->edits[(size_t)sel_joint];
+        rotate_joint_about(a, deg, from);
+        ctx.log(Level::Info, "[scene] ring %d picked, turned by %.1f degrees", got, deg);
+    } else if (verb == "presetsave") {
+        if (!save_preset(ctx, arg)) {
+            ctx.test_fail("scene.presetsave failed");
+        }
+    } else if (verb == "presetapply") {
+        if (!apply_preset(ctx, arg)) {
+            ctx.test_fail("scene.presetapply failed");
+        }
+    } else if (verb == "bg") {
+        static const char* const k[5] = { "solid", "gradient", "image", "arena", "stage" };
+        int i = 0;
+        while (i < 5 && arg != k[i]) {
+            i++;
+        }
+        if (i == 5) {
+            return false;
+        }
+        S.bg = i;
+    } else if (verb == "bgtop" || verb == "bgbottom") {
+        if (!parse3(arg, verb == "bgtop" ? S.bg_top : S.bg_bottom)) {
+            return false;
+        }
+    } else if (verb == "bgimage") {
+        set_bg_image(ctx, arg);
+        if (backdrop == nullptr) {
+            ctx.test_fail("scene.bgimage: not loaded");
+        }
+    } else if (verb == "fit") {
+        S.bg_fit = std::atoi(arg.c_str());
+    } else if (verb == "arena" || verb == "stage") {
+        S.bg = verb == "arena" ? BG_ARENA : BG_STAGE;
+        (verb == "arena" ? S.arena : S.stage) = std::atoi(arg.c_str());
+        ensure_env(ctx);
+    } else if (verb == "time") {
+        S.time = std::max(0, std::min(2, std::atoi(arg.c_str())));
+    } else if (verb == "envlights") {
+        S.env_lights = std::atoi(arg.c_str()) != 0;
+    } else if (verb == "envfog") {
+        S.env_fog = std::atoi(arg.c_str()) != 0;
+    } else if (verb == "animscenery") {
+        S.animate_scenery = std::atoi(arg.c_str()) != 0;
+        scenery_time = 0;
+    } else if (verb == "cam") { /* cam:<yaw deg>,<pitch deg>,<distance> */
+        float v[3];
+        if (!parse3(arg, v)) {
+            return false;
+        }
+        S.yaw = v[0] * kPi / 180.0f;
+        S.pitch = v[1] * kPi / 180.0f;
+        S.dist = v[2];
+    } else if (verb == "target") {
+        if (!parse3(arg, S.target)) {
+            return false;
+        }
+    } else if (verb == "fov") {
+        S.fov = (float)std::atof(arg.c_str());
+    } else if (verb == "frameall") {
+        update_poses(0);
+        frame_all();
+    } else if (verb == "lights") { /* lights:<lit 0|1>,<ambient>,<diffuse> */
+        float v[3];
+        if (!parse3(arg, v)) {
+            return false;
+        }
+        S.lit = v[0] != 0;
+        S.ambient = v[1];
+        S.diffuse = v[2];
+    } else if (verb == "capture") { /* capture:<png>[:<W>x<H>|:view][:t] */
+        std::string path = arg, opt;
+        size_t c = arg.find(':', 3); /* skip a drive letter */
+        if (c != std::string::npos) {
+            path = arg.substr(0, c);
+            opt = arg.substr(c + 1);
+        }
+        int w = cap.req_w, h = cap.req_h;
+        bool t = false;
+        if (!opt.empty() && opt[0] != 'v' && opt[0] != 't') {
+            std::sscanf(opt.c_str(), "%dx%d", &w, &h);
+        }
+        t = opt.find(":t") != std::string::npos || opt == "t";
+        if (!start_capture(ctx, path, w, h, t, false)) {
+            ctx.test_fail("scene.capture refused");
+        }
+    } else if (verb == "tilesize") {
+        force_tile = std::atoi(arg.c_str());
+    } else if (verb == "save") {
+        if (!save_scene(ctx, arg)) {
+            ctx.test_fail("scene.save failed");
+        }
+    } else if (verb == "open") {
+        if (!open_scene(ctx, arg)) {
+            ctx.test_fail("scene.open failed");
+        }
+    } else if (verb == "expectobjects") {
+        if ((int)objs.size() != std::atoi(arg.c_str())) {
+            ctx.test_fail("scene has " + std::to_string(objs.size()) + " objects, expected " + arg);
+        }
+    } else if (verb == "expectlabel") {
+        if (o == nullptr || o->label.find(arg) == std::string::npos) {
+            ctx.test_fail("selected object is " + (o != nullptr ? o->label : std::string("nothing")) + ", expected " + arg);
+        }
+    } else if (verb == "expectjoint") {
+        if (sel_joint != std::atoi(arg.c_str())) {
+            ctx.test_fail("selected joint " + std::to_string(sel_joint) + ", expected " + arg);
+        }
+    } else if (verb == "expectjrot" || verb == "expectjscale") { /* expectjrot:<joint>:x,y,z (0.05 tolerance) */
+        std::string rest;
+        int j = joint_arg(arg, rest);
+        float v[3];
+        if (!need_obj() || j < 0 || j >= (int)o->edits.size() || !parse3(rest, v)) {
+            ctx.test_fail("scene." + verb + ": bad argument " + arg);
+            return true;
+        }
+        const float* got = verb == "expectjrot" ? o->edits[(size_t)j].rot : o->edits[(size_t)j].scale;
+        if (!near3(got, v, 0.05f)) {
+            char b[160];
+            std::snprintf(b, sizeof(b), "joint %d %s is %.3f,%.3f,%.3f, expected %s", j, verb == "expectjrot" ? "turn" : "scale", got[0], got[1], got[2],
+                          rest.c_str());
+            ctx.test_fail(b);
+        }
+    } else if (verb == "expectedited") {
+        int n = 0;
+        if (o != nullptr) {
+            for (const MvJointEdit& e : o->edits) {
+                n += !mv_edit_is_identity(&e);
+            }
+        }
+        if (n != std::atoi(arg.c_str())) {
+            ctx.test_fail("edited joints " + std::to_string(n) + ", expected " + arg);
+        }
+    } else if (verb == "expectjointmoved") { /* expectjointmoved:<joint>:1|0 - its world position differs from the unedited pose */
+        std::string rest;
+        int j = joint_arg(arg, rest);
+        if (!need_obj() || (size_t)(j + 1) * 16 > worlds.size()) {
+            ctx.test_fail("scene.expectjointmoved: bad joint");
+            return true;
+        }
+        update_poses(0);
+        std::vector<float> edited_w = worlds;
+        std::vector<MvJointEdit> keep = o->edits;
+        std::fill(o->edits.begin(), o->edits.end(), kIdentity);
+        update_poses(0);
+        std::vector<float> plain_w = worlds;
+        o->edits = keep;
+        update_poses(0);
+        float d = 0;
+        for (int k = 0; k < 3; k++) {
+            d = std::max(d, std::fabs(edited_w[(size_t)j * 16 + 12 + k] - plain_w[(size_t)j * 16 + 12 + k]));
+        }
+        bool moved = d > 0.01f;
+        ctx.log(Level::Info, "[scene] joint %d moved by %.3f", j, d);
+        if (moved != (std::atoi(rest.c_str()) != 0)) {
+            ctx.test_fail("joint " + std::to_string(j) + (moved ? " moved" : " did not move"));
+        }
+    } else if (verb == "expectcapture") { /* expectcapture:ok|fail */
+        if (cap.last_ok != (arg == "ok")) {
+            ctx.test_fail("last capture: " + cap.last_msg);
+        }
+    } else if (verb == "expectpresets") {
+        refresh_presets(ctx);
+        if ((int)presets.size() != std::atoi(arg.c_str())) {
+            ctx.test_fail("presets " + std::to_string(presets.size()) + ", expected " + arg);
+        }
+    } else if (verb == "expectenv") { /* expectenv:<pieces loaded> */
+        int n = 0;
+        for (MvModel* m : scenery) {
+            n += m != nullptr;
+        }
+        if (n != std::atoi(arg.c_str())) {
+            ctx.test_fail("scenery pieces " + std::to_string(n) + ", expected " + arg);
+        }
+    } else {
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+TK_REGISTER_TAB(SceneTab, 15);
+
+} // namespace tk

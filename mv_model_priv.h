@@ -17,7 +17,19 @@ struct MvModel {
     HSD_JObj* root;
     int cur_set;
     int rate_zero;
+    /* posing (mv_pose.c): the tree's generation (mv_model_build counts up), the joint of every scene node in it, the pose values the
+     * animation left before the edits were applied (restored before the next pose so that edits never pile up), the model's place */
+    int gen;
+    int map_gen;
+    HSD_JObj** node_jobj;   /* n_nodes; NULL for a node of an instance copy */
+    float* base;            /* n_nodes * 10: rotate (4), scale (3), translate (3) */
+    int base_gen;
+    int has_xf;
+    float xf_t[3], xf_r[3], xf_s[3];
 };
+
+/* mv_pose.c: puts the model's own transform on the root joint (after mv_model_build made a new root). */
+void mv_pose_apply_root(MvModel* m);
 
 /* One baked animation clip of an animation set: for each sample, each node's translation (3), rotation quaternion (4) and scale (3). */
 typedef struct MvAnimClip {

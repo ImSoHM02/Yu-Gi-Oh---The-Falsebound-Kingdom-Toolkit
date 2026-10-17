@@ -123,6 +123,8 @@ void usage()
                 "                               import a model onto the donor's skeleton and animations (IMPORT.md); with\n"
                 "                               --screenshot the result is drawn; --tex-format cmpr|rgb5a3|rgba8, --keep-matanim\n"
                 "  --override <id>=<file.dat>   show this archive for monster <id> instead of the disc's (repeatable)\n"
+                "  --scene <file.fkscene>       open a scene in the Scene tab; with --scene-capture <png> capture it and exit\n"
+                "                               (--capture-size WxH, --capture-transparent or --capture-opaque override the file's settings)\n"
                 "  --anim-census <txt> [--census-pngs <dir>] [--census-all]   material, texture-swap and shape animations of every\n"
                 "                               monster (--census-all: every model archive), the swap images as PNG\n"
                 "  --arcdump <sel>              print the joints, DObjs, PObjs and vertex formats of an archive\n"
@@ -500,6 +502,11 @@ int main(int argc, char* argv[])
         else if (s == "--info" && i + 1 < argc) o.info_ids = argv[++i];
         else if (s == "--roundtrip" && i + 1 < argc) o.roundtrip = argv[++i];
         else if (s == "--arcdump" && i + 1 < argc) o.arcdump = argv[++i];
+        else if (s == "--scene" && i + 1 < argc) o.scene_file = argv[++i];
+        else if (s == "--scene-capture" && i + 1 < argc) o.scene_capture = argv[++i];
+        else if (s == "--capture-size" && i + 1 < argc) std::sscanf(argv[++i], "%dx%d", &o.capture_w, &o.capture_h);
+        else if (s == "--capture-transparent") o.capture_transparent = 1;
+        else if (s == "--capture-opaque") o.capture_transparent = 0;
         else if (s == "--anim-census" && i + 1 < argc) o.anim_census = argv[++i];
         else if (s == "--census-pngs" && i + 1 < argc) o.census_pngs = argv[++i];
         else if (s == "--census-all") o.census_all = true;

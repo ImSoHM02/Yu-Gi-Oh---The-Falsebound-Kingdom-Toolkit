@@ -62,7 +62,7 @@ if (AURORA_LIBS)
   add_library(mv_core STATIC
     mv_disc.c mv_catalog.c mv_scene.c mv_model.c mv_export.c
     mv_texdec.c mv_tpl.c mv_glue.c
-    mv_hsdarc.c mv_arctest.c mv_arcwalk.c mv_json.c mv_texenc.c mv_import.c mv_census.c
+    mv_hsdarc.c mv_arctest.c mv_arcwalk.c mv_json.c mv_texenc.c mv_import.c mv_census.c mv_pose.c mv_stage.c
     "${MV_PORT_DIR}/src/gx_chan.c" "${MV_PORT_DIR}/src/sdk_gx.c" "${MV_PORT_DIR}/src/sdk_os.c")
   # zlib: the PNG reader of the importer (mv_texenc.c)
   target_link_libraries(mv_core PUBLIC decomp_env port_dat ${AURORA_LIBS} ZLIB::ZLIB)
