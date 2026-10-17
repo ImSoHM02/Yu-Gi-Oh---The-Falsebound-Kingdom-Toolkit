@@ -142,6 +142,7 @@ struct Capture {
     int req_w = 0, req_h = 0;
     std::vector<uint8_t> a, b;   /* W * H * 3: the background (or black) pass, the white pass */
     int frames = 0;
+    int warmup = 0;
     bool cli = false;            /* --scene-capture: exit when done */
     std::string last_msg;
     int done_count = 0;
@@ -267,6 +268,7 @@ private:
 
     /* camera */
     void frame_all();
+    void frame_env();
     void camera_input(float x, float y, float w, float h);
     bool overlay_input();
     int pick_joint(float mx, float my, float radius) const;
@@ -669,6 +671,44 @@ void SceneTab::frame_all()
     S.dist = std::max(1.0f, r * 2.4f);
 }
 
+/* The middle of an arena (where the battle's camera looks: 0, 15, 0) or the pieces of a stage that are not its sky. */
+void SceneTab::frame_env()
+{
+    if (env_kind == 0) {
+        S.target[0] = 0;
+        S.target[1] = 30;
+        S.target[2] = 0;
+        S.dist = 380;
+        S.pitch = 0.2f;
+        return;
+    }
+    float bmin[3] = { 1e30f, 1e30f, 1e30f }, bmax[3] = { -1e30f, -1e30f, -1e30f };
+    bool any = false;
+    for (size_t k = 0; k < scenery.size(); k++) {
+        if (scenery[k] == nullptr || envdef.place[k].shown[S.time] == 0) {
+            continue;
+        }
+        const MvModelInfo* in = mv_model_info(scenery[k]);
+        if (in->bmax[0] - in->bmin[0] > 3000.0f) {
+            continue; /* a sky or a far backdrop */
+        }
+        for (int i = 0; i < 3; i++) {
+            bmin[i] = std::min(bmin[i], in->bmin[i] + envdef.place[k].pos[i]);
+            bmax[i] = std::max(bmax[i], in->bmax[i] + envdef.place[k].pos[i]);
+        }
+        any = true;
+    }
+    if (!any) {
+        return;
+    }
+    float dx = bmax[0] - bmin[0], dy = bmax[1] - bmin[1], dz = bmax[2] - bmin[2];
+    for (int i = 0; i < 3; i++) {
+        S.target[i] = (bmin[i] + bmax[i]) * 0.5f;
+    }
+    S.dist = std::max(50.0f, 0.5f * std::sqrt(dx * dx + dy * dy + dz * dz) * 2.0f);
+    S.pitch = 0.6f;
+}
+
 void SceneTab::camera_input(float x, float y, float w, float h)
 {
     ImGuiIO& io = ImGui::GetIO();
@@ -980,6 +1020,7 @@ bool SceneTab::start_capture(Context& ctx, const std::string& path, int w, int h
     cap.transparent = transparent;
     cap.path = path;
     cap.cli = cli;
+    cap.warmup = 3;
     cap.T = std::min(force_tile > 0 ? force_tile : 1024, fb) & ~7;
     cap.nx = (w + cap.T - 1) / cap.T;
     cap.ny = (h + cap.T - 1) / cap.T;
@@ -1052,6 +1093,10 @@ void SceneTab::capture_step(Context& ctx)
     ctrace("[cap] draw tile %d phase %d", cap.tile, cap.phase);
     draw_scene(0, 0, cap.W, cap.H, tx, ty, tw, th, true, cap.transparent ? 1 + cap.phase : 0);
     ctrace("[cap] drawn");
+    if (cap.warmup > 0) { /* the first frames of a capture only draw: a big window switches GX to pixel coordinates, which takes a frame to apply */
+        cap.warmup--;
+        return;
+    }
     if (!readback_request(0, 0, tw, th, why)) {
         ctx.log(Level::Error, "[scene] capture failed: %s", why.c_str());
         cap.running = false;
@@ -1738,6 +1783,9 @@ void SceneTab::background_ui(Context& ctx)
             ImGui::Checkbox("Rare objects", &S.rare);
         }
         ImGui::Checkbox("Animate the scenery", &S.animate_scenery);
+        if (ImGui::Button("Camera to the middle")) {
+            frame_env();
+        }
         ImGui::ColorEdit3("Behind", S.bg_top);
         ImGui::TextDisabled("%s", env_msg.c_str());
         break;
@@ -2154,6 +2202,8 @@ bool SceneTab::test_action(Context& ctx, const std::string& verb, const std::str
         }
     } else if (verb == "fov") {
         S.fov = (float)std::atof(arg.c_str());
+    } else if (verb == "frameenv") {
+        frame_env();
     } else if (verb == "frameall") {
         update_poses(0);
         frame_all();
