@@ -208,5 +208,18 @@ int mv_anim_census(MvModel* m, FILE* out, const char* png_dir, const char* base,
         }
     }
     counts->pngs = x.pngs;
+    /* the game's own IK: joints whose turn its solver sets (JOBJ_JOINT1/JOINT2) and the targets (effectors) it aims them at */
+    for (i = 0; m->sc != NULL && i < m->sc->n_nodes; i++) {
+        uint32_t f = m->sc->nodes[i].flags & JOBJ_JOINT;
+
+        if (m->sc->nodes[i].dup) {
+            continue;
+        }
+        counts->ik_joints += f == JOBJ_JOINT1 || f == JOBJ_JOINT2;
+        counts->ik_effectors += f == JOBJ_EFFECTOR;
+    }
+    if (counts->ik_joints != 0) {
+        fprintf(out, "    game IK: %d joints, %d targets\n", counts->ik_joints, counts->ik_effectors);
+    }
     return 1;
 }

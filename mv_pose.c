@@ -12,9 +12,12 @@
 #include <string.h>
 
 #include <sysdolphin/baselib/jobj.h>
+#include <sysdolphin/baselib/robj.h>
 
 #define DEG2RAD 0.017453292519943295f
 #define RAD2DEG 57.29577951308232f
+
+static int ensure_map(MvModel* m);
 
 /* ---- rotation helpers ----------------------------------------------------------------------------------------------------- */
 
@@ -171,6 +174,28 @@ int mv_model_joint_game_ik(const MvModel* m, int i)
     uint32_t f = mv_model_joint_flags(m, i) & JOBJ_JOINT;
 
     return f == JOBJ_JOINT1 || f == JOBJ_JOINT2 ? 1 : f == JOBJ_EFFECTOR ? 2 : 0;
+}
+
+int mv_model_joint_ik_goal(MvModel* m, int i)
+{
+    const HSD_RObj* rp;
+    HSD_JObj* j;
+    int k;
+
+    if (mv_model_joint_game_ik(m, i) != 2 || !ensure_map(m) || (j = m->node_jobj[i]) == NULL) {
+        return -1;
+    }
+    /* the effector's position constraint (HSD_RObjGetGlobalPosition type 1, which the IK solve copies into its translation) */
+    for (rp = j->robj; rp != NULL; rp = rp->next) {
+        if ((rp->flags & ROBJ_TYPE_MASK) == REFTYPE_JOBJ && (rp->flags & 0x80000000u) && (rp->flags & 0x0FFFFFFF) == 1 && rp->u.jobj != NULL) {
+            for (k = 0; k < m->sc->n_nodes; k++) {
+                if (m->node_jobj[k] == rp->u.jobj) {
+                    return k;
+                }
+            }
+        }
+    }
+    return -1;
 }
 
 int mv_model_joint_has_mesh(const MvModel* m, int i)

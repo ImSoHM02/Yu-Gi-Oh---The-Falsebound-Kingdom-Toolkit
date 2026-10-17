@@ -35,6 +35,9 @@ int mv_model_joint_has_mesh(const MvModel* m, int i);
  * JOBJ_JOINT1/JOINT2), 2 an IK target (effector) the game aims the chain at. */
 uint32_t mv_model_joint_flags(const MvModel* m, int i);
 int mv_model_joint_game_ik(const MvModel* m, int i);
+/* For a game IK target: the joint whose place it takes every frame (its position constraint), or -1. Moving that joint (Move in the
+ * joint list) is how the game's own IK chains are steered: a Move of the target itself is overwritten by the game's solve. */
+int mv_model_joint_ik_goal(MvModel* m, int i);
 
 /* The model's place in the scene: translation, rotation (degrees, Rz * Ry * Rx) and scale of its root. */
 void mv_model_set_transform(MvModel* m, const float t[3], const float r_deg[3], const float s[3]);

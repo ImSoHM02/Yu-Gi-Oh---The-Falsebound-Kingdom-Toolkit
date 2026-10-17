@@ -204,7 +204,7 @@ int run_no_window(const tk::Options& o)
     } else if (!o.anim_census.empty()) { /* material, texture and shape animations of every monster (README.md "Expressions") */
         FILE* f = std::fopen(o.anim_census.c_str(), "w");
         MvCensusCounts all{};
-        int with_swap = 0, with_shape = 0, with_mat = 0, n = 0;
+        int with_swap = 0, with_shape = 0, with_mat = 0, with_ik = 0, n = 0;
 
         if (f == nullptr) {
             std::fprintf(stderr, "fk_toolkit: cannot write %s\n", o.anim_census.c_str());
@@ -242,13 +242,15 @@ int run_no_window(const tk::Options& o)
                 with_swap += c.tex_swap != 0;
                 with_shape += c.shape != 0;
                 with_mat += (c.mat_color + c.tex_swap + c.tex_scroll + c.tex_other + c.render_anim) != 0;
+                with_ik += c.ik_joints != 0;
+                all.ik_joints += c.ik_joints;
                 n++;
                 mv_model_free(m);
             }
             std::fprintf(f,
                          "TOTAL %d archives: %d with material/texture animation, %d with texture swaps, %d with shape animation; tracks: colour %d, swap %d, "
-                         "scroll %d, other %d, render %d, shape %d; %d swap images written\n",
-                         n, with_mat, with_swap, with_shape, all.mat_color, all.tex_swap, all.tex_scroll, all.tex_other, all.render_anim, all.shape, all.pngs);
+                         "scroll %d, other %d, render %d, shape %d; %d swap images written; %d with the game's own IK (%d IK joints)\n",
+                         n, with_mat, with_swap, with_shape, all.mat_color, all.tex_swap, all.tex_scroll, all.tex_other, all.render_anim, all.shape, all.pngs, with_ik, all.ik_joints);
             std::fclose(f);
             std::printf("census of %d archives written to %s (%d with texture swaps, %d with shape animation)\n", n, o.anim_census.c_str(), with_swap,
                         with_shape);

@@ -20,6 +20,8 @@ typedef struct MvCensusCounts {
     int sets_with_mat;  /* bit per animation set that has a material animation tree */
     int sets_with_shape;
     int pngs;           /* swap images written */
+    int ik_joints;      /* joints of the game's own IK chains (JOBJ_JOINT1/JOINT2) */
+    int ik_effectors;   /* their targets (JOBJ_EFFECTOR) */
 } MvCensusCounts;
 
 /* Writes one line per animated material, texture layer and shape of the model to `out`; with `png_dir`, the images of every texture-swap

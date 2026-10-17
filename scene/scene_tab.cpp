@@ -1122,6 +1122,13 @@ void SceneTab::capture_step(Context& ctx)
 
     cap.frames++;
     if (cap.anim && (cap.cancel || (cap.cancel_at >= 0 && cap.frame >= cap.cancel_at))) {
+        if (cap.requested) { /* let the read in flight finish first: the next capture needs the read-back free */
+            std::vector<uint8_t> px;
+            if (readback_poll(px, why) == 0 && cap.frames < 100000) {
+                return;
+            }
+            cap.requested = false;
+        }
         if (cap.writer) {
             cap.writer->abort();
         }
@@ -1812,9 +1819,15 @@ void SceneTab::pose_ui(Context& ctx)
             char l[96];
 
             int gik = mv_model_joint_game_ik(o->model, j);
+            char gtxt[48] = "";
+            if (gik == 1) {
+                std::snprintf(gtxt, sizeof(gtxt), "  (game IK)");
+            } else if (gik == 2) {
+                int goal = mv_model_joint_ik_goal(o->model, j);
+                std::snprintf(gtxt, sizeof(gtxt), goal >= 0 ? "  (game IK target: joint %d)" : "  (game IK target)", goal);
+            }
             std::snprintf(l, sizeof(l), "%*sjoint %d%s%s%s%s", depth[(size_t)j] * 2, "", j, mv_model_joint_has_mesh(o->model, j) ? "  [mesh]" : "",
-                          j < (int)o->edits.size() && !mv_edit_is_identity(&o->edits[(size_t)j]) ? "  *" : "", ed ? "" : "  (shared copy)",
-                          gik == 1 ? "  (game IK)" : gik == 2 ? "  (game IK target)" : "");
+                          j < (int)o->edits.size() && !mv_edit_is_identity(&o->edits[(size_t)j]) ? "  *" : "", ed ? "" : "  (shared copy)", gtxt);
             ImGui::BeginDisabled(!ed);
             if (ImGui::Selectable(l, j == sel_joint)) {
                 sel_joint = j;
@@ -1837,6 +1850,20 @@ void SceneTab::pose_ui(Context& ctx)
         ImGui::SetNextItemWidth(-60);
         if (ImGui::DragFloat3("Scale##j", e.scale, 0.005f, 0.0f, 20.0f, "%.3f")) {
             dirty = true;
+        }
+        if (mv_model_joint_game_ik(o->model, sel_joint) != 0) {
+            int goal = mv_model_joint_game_ik(o->model, sel_joint) == 2 ? mv_model_joint_ik_goal(o->model, sel_joint) : -1;
+            ImGui::TextWrapped("This joint is part of the game's own IK: its turn comes from the game's solver.%s", goal >= 0 ? "" : " Turn the joints above it, or "
+                               "move the joint its chain aims at.");
+            if (goal >= 0) {
+                char b[64];
+                std::snprintf(b, sizeof(b), "Select joint %d (the IK aims at it)", goal);
+                if (ImGui::Button(b)) {
+                    sel_joint = goal;
+                    scroll_joint = true;
+                    show_move = true;
+                }
+            }
         }
         ImGui::Checkbox("Move", &show_move);
         if (show_move) {
@@ -2804,6 +2831,24 @@ bool SceneTab::test_action(Context& ctx, const std::string& verb, const std::str
     } else if (verb == "expectikchains") {
         if (o == nullptr || (int)o->ik.size() != std::atoi(arg.c_str())) {
             ctx.test_fail("IK chains " + std::to_string(o != nullptr ? o->ik.size() : 0) + ", expected " + arg);
+        }
+    } else if (verb == "expectikgoal") { /* expectikgoal:<target joint>:<goal joint> */
+        std::string rest;
+        int j = joint_arg(arg, rest);
+        int g = need_obj() ? mv_model_joint_ik_goal(o->model, j) : -2;
+        ctx.log(Level::Info, "[scene] game IK target %d follows joint %d", j, g);
+        if (g != std::atoi(rest.c_str())) {
+            ctx.test_fail("game IK target " + std::to_string(j) + " follows joint " + std::to_string(g) + ", expected " + rest);
+        }
+    } else if (verb == "ikgoals") { /* logs every game IK target and the joint it follows */
+        if (need_obj()) {
+            std::string t;
+            for (int j = 0; j < mv_model_joint_count(o->model); j++) {
+                if (mv_model_joint_game_ik(o->model, j) == 2) {
+                    t += " " + std::to_string(j) + "->" + std::to_string(mv_model_joint_ik_goal(o->model, j));
+                }
+            }
+            ctx.log(Level::Info, "[scene] game IK targets:%s", t.c_str());
         }
     } else if (verb == "jmove") { /* jmove:<joint>:x,y,z */
         std::string rest;
