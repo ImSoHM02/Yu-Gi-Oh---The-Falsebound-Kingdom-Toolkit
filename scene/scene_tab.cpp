@@ -642,17 +642,17 @@ void SceneTab::frame_all()
     bool any = false;
 
     for (SceneObject& o : objs) {
-        float a[3], b[3];
-
-        if (o.model == nullptr || !o.visible || !mv_model_pose_bounds(o.model, a, b)) {
+        if (o.model == nullptr || !o.visible) {
             continue;
         }
-        /* the joints are a loose box: widen it to the model's rest size */
-        float r = object_radius(o) * 0.6f;
+        /* the geometry's box (of the file's pose) around the object's place; the joints of a pose are a poor box (a model's root joint
+         * often sits on the ground far from the body) */
+        const MvModelInfo* in = mv_model_info(o.model);
+        float r = object_radius(o) * 0.5f;
         for (int k = 0; k < 3; k++) {
-            float c = (a[k] + b[k]) * 0.5f;
-            bmin[k] = std::min({ bmin[k], a[k], c - r });
-            bmax[k] = std::max({ bmax[k], b[k], c + r });
+            float c = o.pos[k] + (in->bmin[k] + in->bmax[k]) * 0.5f * o.scale;
+            bmin[k] = std::min(bmin[k], c - r);
+            bmax[k] = std::max(bmax[k], c + r);
         }
         any = true;
     }
@@ -2248,7 +2248,12 @@ bool SceneTab::test_action(Context& ctx, const std::string& verb, const std::str
             d = std::max(d, std::fabs(edited_w[(size_t)j * 16 + 12 + k] - plain_w[(size_t)j * 16 + 12 + k]));
         }
         bool moved = d > 0.01f;
-        ctx.log(Level::Info, "[scene] joint %d moved by %.3f", j, d);
+        int chain = 0;
+        for (int p = j; p >= 0; p = mv_model_joint_parent(o->model, p)) {
+            chain++;
+        }
+        ctx.log(Level::Info, "[scene] joint %d moved by %.3f (at %.2f %.2f %.2f, %d joints up to the root, parent %d)", j, d, edited_w[(size_t)j * 16 + 12],
+                edited_w[(size_t)j * 16 + 13], edited_w[(size_t)j * 16 + 14], chain, mv_model_joint_parent(o->model, j));
         if (moved != (std::atoi(rest.c_str()) != 0)) {
             ctx.test_fail("joint " + std::to_string(j) + (moved ? " moved" : " did not move"));
         }
@@ -2260,6 +2265,27 @@ bool SceneTab::test_action(Context& ctx, const std::string& verb, const std::str
         refresh_presets(ctx);
         if ((int)presets.size() != std::atoi(arg.c_str())) {
             ctx.test_fail("presets " + std::to_string(presets.size()) + ", expected " + arg);
+        }
+    } else if (verb == "envinfo") { /* logs the environment's placements, lights and fog */
+        for (size_t k = 0; k < scenery.size(); k++) {
+            const MvPlacement& p = envdef.place[k];
+            const MvModelInfo* in = scenery[k] != nullptr ? mv_model_info(scenery[k]) : nullptr;
+            ctx.log(Level::Info, "[scene] piece %zu: id %d %s at %.0f %.0f %.0f rot %.0f %.0f %.0f shown %d%d%d fog %d%d%d bounds %.0f..%.0f %.0f..%.0f %.0f..%.0f", k,
+                    p.model_id, scenery[k] != nullptr ? "loaded" : "-", p.pos[0], p.pos[1], p.pos[2], p.rot_deg[0], p.rot_deg[1], p.rot_deg[2], p.shown[0], p.shown[1],
+                    p.shown[2], p.fog[0], p.fog[1], p.fog[2], in ? in->bmin[0] : 0, in ? in->bmax[0] : 0, in ? in->bmin[1] : 0, in ? in->bmax[1] : 0,
+                    in ? in->bmin[2] : 0, in ? in->bmax[2] : 0);
+        }
+        for (int t = 0; t < 3; t++) {
+            const MvEnv& e = envdef.env[t];
+            ctx.log(Level::Info, "[scene] time %d: fog type %d colour %02X%02X%02X%02X %.0f..%.0f", t, e.fog_type, e.fog_color[0], e.fog_color[1], e.fog_color[2],
+                    e.fog_color[3], e.fog_start, e.fog_end);
+            for (int l = 0; l < 8; l++) {
+                const MvEnvLight& li = e.light[l];
+                if (li.type != 0) {
+                    ctx.log(Level::Info, "[scene]   light %d type %d flags %X colour %02X%02X%02X%02X pos %.0f %.0f %.0f", l, li.type, li.flags, li.color[0], li.color[1],
+                            li.color[2], li.color[3], li.pos[0], li.pos[1], li.pos[2]);
+                }
+            }
         }
     } else if (verb == "expectenv") { /* expectenv:<pieces loaded> */
         int n = 0;
