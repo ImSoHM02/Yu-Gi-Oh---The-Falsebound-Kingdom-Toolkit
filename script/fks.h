@@ -1,7 +1,7 @@
 /*
  * fk_script engine: mission script (.lsc) disassembler, assembler and validator for Yu-Gi-Oh! The Falsebound Kingdom (USA, GYFEA4).
  * Plain C, no Aurora, no game code. The file format is the game's own (docs/game-engine.md 3.3; MissionScript in include/game/map.h);
- * the meaning of every field is taken from the two interpreters (fn_8002066C for the map, fn_8002E738 for the story hub). See SCRIPTS.md.
+ * the meaning of every field is taken from the two interpreters (fn_8002066C for the map, hub_script_step for the story hub). See SCRIPTS.md.
  */
 #ifndef FKS_H
 #define FKS_H

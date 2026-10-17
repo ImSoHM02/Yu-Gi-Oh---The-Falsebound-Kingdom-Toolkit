@@ -3,8 +3,8 @@
  *
  * The layouts are the game's own (the same table the port's mod loader uses, port/src/port_mods_layouts.c; docs/game-engine.md
  * section 5.1): MONSTER.MRG is 187 records of 0x80000 bytes, the other model archives are cut by offset tables in the DOL's
- * data (lbl_8018CD94 SCENE.MRG, lbl_8018B69C BATTLEnn.MRG, lbl_8018C0C4 LOCALnn.MRG), the texture archives are cut by a fixed
- * stride or by offset tables (lbl_8018ADE0 SYSTEM, lbl_8018AE00 EVENT, lbl_8018AE28 EFFECT). The addresses are those of the
+ * data (lbl_8018CD94 SCENE.MRG, g_arena_scene_offsets BATTLEnn.MRG, g_stage_scene_offsets LOCALnn.MRG), the texture archives are cut by a fixed
+ * stride or by offset tables (asset_system_offsets SYSTEM, asset_event_offsets EVENT, asset_effect_offsets EFFECT). The addresses are those of the
  * USA main.dol (GYFEA4).
  */
 #include "mv_core.h"

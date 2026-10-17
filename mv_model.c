@@ -3,8 +3,8 @@
  *
  * Loading is what the port does at game load (port/src/model_host.c): validate the header, convert the object graph of the
  * public symbol scene_data to host layout with the generated type descriptors, keep the big-endian raw buffer for the display
- * lists, vertex arrays and texels. Drawing is what the game's model code does (src/game/model.c fn_8009AE68 builds the joint
- * tree, fn_80098308 attaches an animation set, fn_8009927C draws with HSD_JObjDispAll), reduced to a camera, two lights and
+ * lists, vertex arrays and texels. Drawing is what the game's model code does (src/game/model.c model_build_joints builds the joint
+ * tree, model_attach_anim attaches an animation set, model_draw draws with HSD_JObjDispAll), reduced to a camera, two lights and
  * the joint tree; no game scene, no model slots.
  */
 #include "mv_model_priv.h"
@@ -38,7 +38,7 @@ static uint32_t be32(const uint8_t* p)
     return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
 }
 
-/* ---- the longest frame of each animation set (src/game/model.c fn_8009AF68) ----------------------------------------- */
+/* ---- the longest frame of each animation set (src/game/model.c model_parse_archive) ----------------------------------------- */
 
 static void len_joint(const HSD_AnimJoint* j, float* max)
 {
@@ -447,7 +447,7 @@ static void anim_args(HSD_AObj* aobj, f32* args)
     }
 }
 
-/* Attaches animation set `set` of every model set to the joint tree (fn_80098308). */
+/* Attaches animation set `set` of every model set to the joint tree (model_attach_anim). */
 static int attach_set(MvModel* m, int set)
 {
     HSD_JObj* cur = m->root != NULL ? m->root->child : NULL;
