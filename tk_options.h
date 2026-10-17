@@ -23,6 +23,8 @@ struct Options {
     std::string test_ui_file;                 /* --test-ui-file <file>: one action per line */
     std::string roundtrip, roundtrip_groups;  /* archive writer round trip (mv_arctest.c) */
     std::string arcdump;                      /* --arcdump */
+    std::string anim_census, census_pngs;     /* --anim-census <txt> [--census-pngs <dir>]: material/shape animation census */
+    bool census_all = false;                  /* --census-all: every model archive, not only the monsters */
     std::string dump_joints, dump_out;        /* --dump-joints <sel,..|all> --dump-out <dir>: joint matrices as drawn (test option) */
     int dump_step = 1;                        /* --dump-step N: every Nth frame */
     std::string import_gltf, import_donor, import_out; /* --import (IMPORT.md) */
