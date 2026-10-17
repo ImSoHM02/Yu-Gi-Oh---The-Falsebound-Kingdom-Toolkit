@@ -23,7 +23,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -176,7 +178,7 @@ public:
     const char* id() const override { return "scene"; }
     const char* title() const override { return "Scene"; }
     bool wants_viewport() const override { return true; }
-    bool idle() const override { return !cap.running && !write_running; }
+    bool idle() const override { return !cap.running && !write_running && mouse_q.empty(); }
 
     void on_disc_opened(Context& ctx) override;
     void on_disc_closing(Context& ctx) override;
@@ -196,6 +198,7 @@ private:
     int sel_joint = -1;
     bool show_joints = true;
     bool show_rings = true;
+    bool scroll_joint = false;           /* the joint list scrolls to a joint picked in the view */
     std::string scene_path;
     bool dirty = false;
     double last_time = 0;
@@ -243,6 +246,7 @@ private:
     bool cli_loaded = false, cli_started = false;
 
     Context* ctx_ = nullptr;
+    std::deque<std::function<void()>> mouse_q; /* test hook scene.ringdrag */
 
     /* objects */
     int find_entry_index(Context& ctx, int group, int id) const;
@@ -894,6 +898,7 @@ bool SceneTab::overlay_input()
     int j = pick_joint(io.MousePos.x, io.MousePos.y, 7.0f);
     if (j >= 0) {
         sel_joint = j;
+        scroll_joint = true;
         return true;
     }
     return false;
@@ -1395,6 +1400,10 @@ void SceneTab::on_disc_closing(Context&)
 void SceneTab::frame(Context& ctx)
 {
     ctx_ = &ctx;
+    if (!mouse_q.empty()) { /* test hook: mouse events as the user makes them, one step per frame */
+        mouse_q.front()();
+        mouse_q.pop_front();
+    }
     const Options& o = options();
 
     if (!ctx.has_disc() || ctx.engine_busy()) {
@@ -1670,7 +1679,8 @@ void SceneTab::pose_ui(Context& ctx)
                 sel_joint = j;
             }
             ImGui::EndDisabled();
-            if (j == sel_joint && ImGui::IsWindowAppearing()) {
+            if (j == sel_joint && (ImGui::IsWindowAppearing() || scroll_joint)) {
+                scroll_joint = false;
                 ImGui::SetScrollHereY();
             }
         }
@@ -2120,6 +2130,7 @@ bool SceneTab::test_action(Context& ctx, const std::string& verb, const std::str
         }
         int got = pick_joint(sx, sy, 7.0f);
         sel_joint = got;
+        scroll_joint = true;
         ctx.log(Level::Info, "[scene] picked joint %d at %.0f,%.0f", got, sx, sy);
     } else if (verb == "pickring") { /* a click on the selected joint's ring <axis> (on its point at 45 degrees), then a drag by <deg> */
         int a = 0;
@@ -2146,6 +2157,47 @@ bool SceneTab::test_action(Context& ctx, const std::string& verb, const std::str
         MvJointEdit from = o->edits[(size_t)sel_joint];
         rotate_joint_about(a, deg, from);
         ctx.log(Level::Info, "[scene] ring %d picked, turned by %.1f degrees", got, deg);
+    } else if (verb == "ringdrag") { /* ringdrag:<axis>:<screen degrees>: a mouse drag along the selected joint's ring, through ImGui's input queue */
+        int a = 0;
+        float deg = 0;
+        if (!need_obj() || std::sscanf(arg.c_str(), "%d:%f", &a, &deg) != 2 || sel_joint < 0) {
+            ctx.test_fail("scene.ringdrag: needs a selected joint and <axis>:<degrees>");
+            return true;
+        }
+        update_poses(0);
+        std::vector<ImVec2> pts;
+        bool front;
+        float jp[3], ax[3][3], cx, cy;
+        ring_points(a, pts, front);
+        if (pts.size() < 8 || !joint_frame(sel_joint, jp, ax) || !vp.project(jp, cx, cy)) {
+            ctx.test_fail("scene.ringdrag: the ring is not on screen");
+            return true;
+        }
+        ImVec2 p = pts[6];
+        float a0 = std::atan2(p.y - cy, p.x - cx), r = std::sqrt((p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy));
+        auto at = [cx, cy, r](float ang) { return ImVec2(cx + r * std::cos(ang), cy + r * std::sin(ang)); };
+        auto ev = [](ImVec2 q, bool down) {
+            return [q, down]() {
+                ImGuiIO& io = ImGui::GetIO();
+                io.AddMousePosEvent(q.x, q.y);
+                io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+            };
+        };
+        mouse_q.push_back(ev(p, false));
+        mouse_q.push_back(ev(p, true));
+        for (int i = 1; i <= 10; i++) {
+            mouse_q.push_back(ev(at(a0 + deg * kPi / 180.0f * (float)i / 10.0f), true));
+        }
+        mouse_q.push_back(ev(at(a0 + deg * kPi / 180.0f), false));
+        mouse_q.push_back([]() {});
+        mouse_q.push_back([this]() {
+            const SceneObject* s = cur();
+            if (s != nullptr && sel_joint >= 0 && ctx_ != nullptr) {
+                const float* r3 = s->edits[(size_t)sel_joint].rot;
+                ctx_->log(Level::Info, "[scene] after the drag joint %d turn is %.2f %.2f %.2f", sel_joint, r3[0], r3[1], r3[2]);
+            }
+        });
+        ctx.log(Level::Info, "[scene] dragging ring %d by %.1f degrees on screen (its axis points %s the camera)", a, deg, front ? "at" : "away from");
     } else if (verb == "presetsave") {
         if (!save_preset(ctx, arg)) {
             ctx.test_fail("scene.presetsave failed");

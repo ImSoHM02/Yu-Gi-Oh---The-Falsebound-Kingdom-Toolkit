@@ -47,7 +47,7 @@ restart: running jobs are cancelled first, the tabs free what they hold, and the
 * **Menu bar.** File (Open ISO... `Ctrl+O`, Recent, Close ISO, Exit), View (the log window, the panel width, the current tab's view
   options), Tools (switch tabs, the current tab's tools, open the settings folder), Help (About, where the documentation is).
 * **Toolbar row.** Open ISO / Close ISO, then the current tab's common actions.
-* **Tabs.** Model Viewer, Import, Patch, Scripts, Text & Data (and every tab that registers itself, see "Writing a tab").
+* **Tabs.** Model Viewer, Scene, Import, Patch, Scripts, Cut-scenes, Text & Data (and every tab that registers itself, see "Writing a tab").
 * **Status bar.** Every running job with its progress bar and a Cancel button, and the last log line (click it for the log window).
   Nothing blocks the window: loading, exports, imports, image writes and checks run on worker threads. While a job that uses the
   game's HSD library runs (an export or an import), the 3D view pauses and says so.
@@ -89,6 +89,55 @@ Everything the former `fk_modelview` window did:
   `--export-dir` overrides it for a run.
 
 What the glTF export contains, and how it was verified: "glTF export" and "Verification" below.
+
+**Open in Scene** (under the animation controls) puts the shown model into the Scene tab at its animation set and frame.
+
+## Scene tab
+
+Monsters (and any other model of the catalogue: event scene models, arena and stage pieces) placed together, posed joint by joint, in front
+of a background, and captured as PNG up to 8K, opaque or with a transparent background. The models are drawn by the game's own model
+library, as in the Model Viewer.
+
+* **Models.** Add... (a list with a filter, double-click to add; new models are lined up along x), Duplicate, Delete, a visibility tick per
+  model, Frame all. Per model: position, rotation (degrees) and scale, and the animation set and frame the pose starts from (or the file's
+  rest pose), with Play.
+* **Pose.** The joint list (the export's `joint_N` numbering, indented by parent; `[mesh]` marks joints with mesh parts of their own,
+  `*` edited ones; joints of shared copies cannot be edited) and, for the selected joint, its turn (X, Y, Z degrees, in the joint's own frame
+  after the animation's: local = pose x Rz x Ry x Rx, the game's own rotation order) and scale. Reset joint, Reset all joints. In the view
+  the joints of the selected model are dots (cyan, pink when edited, yellow when selected) joined by lines to their parents; a click on a
+  dot selects the joint, and three rings around it (red X, green Y, blue Z, the joint's own axes) turn it when dragged. Edits stay on top of
+  any frame: change the frame or play the set and the edit rides along. The game's matrix code builds the result, so IK chains, classical
+  scaling and skinning behave as in the game. Moving a hand or foot with the limb following (IK) is planned.
+* **Pose presets.** Save the selected model's set, frame and joint edits under a name; Apply or Delete them later. Presets are per model
+  (monster id), in `scene_poses/g<group>_<id>/<name>.fkpose` in the user folder.
+* **Expressions.** The game's models have no facial animation data: no eye or mouth texture swaps and no blend shapes on any monster (the
+  census below), so the tab offers none. Pose a jaw or head joint where a model has one.
+* **Background.** A solid colour, a vertical gradient, an image (PNG, JPG, BMP, TGA or GIF; fill and crop, fit with borders, or stretch;
+  any size: images larger than 1024 pixels are drawn as several textures), or one of the game's own places: a **battle arena** (20) or a
+  **map stage** (27), at morning, day or night, with the lights and fog the game uses there (read from the disc's `main.dol`): the arena's
+  scenery pieces placed as in a battle (with the objects shown at that time of day; Rare objects adds the ones a battle shows one time in
+  ten), all eight of its lights by their type, and its fog on the pieces that take fog (the models take it when any piece does); a stage
+  as the map shows it (its first three lights as ambient, infinite and point light). Its own lights and fog can be switched off (the
+  viewer's lights then light everything). Animate the scenery plays the pieces' own animations (water, texture scrolls). Camera to the middle
+  looks at the arena's centre (where the battle camera looks) or over the stage. No ground shadows are drawn.
+* **Lights.** The viewer's ambient and infinite light (sliders, optionally following the camera), or the place's own.
+* **Camera.** Orbit (left drag), pan (right or middle drag), zoom (wheel) over the view; field of view, yaw, pitch, distance and target
+  as numbers.
+* **Capture.** The view's size or a preset or typed size (16 to 7680 pixels a side, at most 7680x4320 in all), Transparent background, and
+  Capture... (a save dialog). The picture is drawn tile by tile (tiles of up to 1024 pixels, each with its own part of the camera's frustum,
+  so the tiles join without a seam) and read back from the GPU; the panels never end up in it. A transparent capture draws every tile twice,
+  on black and on white, and takes each pixel's opacity from the difference and its colour from the black pass: exact for everything the
+  game blends over the background (translucent parts, alpha-tested edges, anti-aliased edges). Additive glows, which only add light, come
+  out see-through, as they would over any background. The PNG is written in the background.
+* **Scene files** (`.fkscene`, JSON): New scene, Open scene..., Save scene, Save as... in the toolbar. A file holds the models by catalogue
+  group and id with their place, animation set, frame and edited joints, the camera, background (an image by its path), lights and
+  capture settings, and no game data: anyone with the game's disc can open a shared scene.
+
+Captures can be scripted: `fk_toolkit --disc <iso> --scene <file.fkscene> --scene-capture <png> [--capture-size WxH]
+[--capture-transparent | --capture-opaque]` opens the scene, captures it and exits (status 0 when the PNG was written).
+
+Animated captures (a looping APNG/GIF or video of an animation or a turntable) are planned; the capture already draws the scene's current
+state on demand, so a frame sequence is a loop over it.
 
 ## Import tab
 
@@ -380,6 +429,8 @@ Settings: the view and the folder of the dialogs are remembered. Edits live unti
 | `--roundtrip <ids\|all>`, `--roundtrip-groups g,g` | archive writer test: write back byte for byte, and with every block moved (no window) |
 | `--arcdump <sel>` | joints, DObjs, PObjs, vertex formats and envelopes of an archive as the importer sees them |
 | `--dump-joints <sel,..\|all> --dump-out <dir> [--dump-step N]` | test option: every joint's matrix as the model is drawn (after the animation and the game's matrix setup, instance copies included; not taken from the export), at the rest pose and at every Nth game frame of every animation set; `<dir>/joints_monster_042.bin`: u32 `FKJ1`, u32 joints, u32 records, u32 0, then per record i32 set (-1 = rest), i32 frame and a row-major 3x4 float matrix per joint, in the export's `joint_N` order. `all` = the 187 monsters. Opens a window while it runs |
+| `--scene <file.fkscene>` | open a scene in the Scene tab; with `--scene-capture <png>` capture it and exit (`--capture-size WxH`, `--capture-transparent` or `--capture-opaque` override the file's capture settings) |
+| `--anim-census <txt> [--census-pngs <dir>] [--census-all]` | material, texture-swap and shape animations of every monster (`--census-all`: every model archive), one line per animated material, texture layer and shape, with the swap tables' images as PNG; no window |
 | `--test-ui <a,..>`, `--test-ui-file <f>` | test hooks (below) |
 
 The screenshot is the window as the compositor shows it (PrintWindow); a capture the compositor
@@ -399,7 +450,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
   several answers for repeated dialogs are separated by `|` (the last one repeats); `cancel` answers like a cancelled dialog. During a test
   run a dialog without an answer is cancelled and logged, never opened. `MV_TEST_PICK` still answers the export folder dialog.
   Dialog ids: `data_export`, `data_import`, `data_dump`, `scripts_save_txt`, `scripts_save_lsc`, `scripts_open_txt`, `scripts_export_dir`, `events_save_txt`, `events_open_txt`, `events_save_block`, `open_iso`, `export_dir`, `import_gltf`, `import_save_dat`, `patch_repl_file`, `patch_extract`, `patch_out_iso`,
-  `patch_mod_dir`, `patch_fkp_save`, `patch_fkp_open`, `patch_verify_iso`.
+  `patch_mod_dir`, `patch_fkp_save`, `patch_fkp_open`, `patch_verify_iso`, `scene_open`, `scene_save`, `scene_capture`, `scene_bg_image`.
 * **Actions** (`verb:arg`):
   * app: `open` (the Open ISO dialog) or `open:<path>`, `recent:<n>`, `close`, `tab:<id>`, `wait:<frames>`, `shot:<png>` (the
     toolkit's own window capture), `expect:<text>` (a log line since the last expect contains the text; consecutive expects match in
@@ -441,6 +492,18 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     (offered), `expectcompsel:<item>` (chosen), `expectautocomplete:1|0`, `expectundo:<steps>`, `expectproblems:<line>:<text>` (the
     squiggle's hover text). The mouse position goes in with every button event, because the platform layer sets the real pointer
     position each frame while the window has the focus.
+  * Scene (`scene.`): models `add:<monster id>|<group>:<id>`, `select:<i>`, `duplicate`, `delete`, `new`, `pos:x,y,z`, `rot:x,y,z`,
+    `scale:<s>`, `visible:1|0`, `set:<n>`, `frame:<f>`, `play:1|0`; posing `joint:<j>`, `jrot:<j>:x,y,z`, `jscale:<j>:x,y,z`,
+    `resetjoint[:<j>]`, `resetall`, `ring:<axis>:<degrees>` (what a drag of a ring does), `pickjoint:<j>` (a click on the joint's dot,
+    through the view's picking), `pickring:<axis>:<degrees>` (a click on the selected joint's ring, through the picking, then that turn),
+    `presetsave:<name>`, `presetapply:<name>`; background `bg:solid|gradient|image|arena|stage`, `bgtop:r,g,b`, `bgbottom:r,g,b`,
+    `bgimage:<path>`, `fit:0|1|2`, `arena:<n>`, `stage:<n>`, `time:0|1|2`, `envlights:1|0`, `envfog:1|0`, `animscenery:1|0`, `envinfo`
+    (logs the placements, lights and fog); camera `cam:<yaw deg>,<pitch deg>,<distance>`, `target:x,y,z`, `fov:<deg>`, `frameall`,
+    `frameenv`, `lights:<lit>,<ambient>,<diffuse>`; `capture:<png>[:<W>x<H>|:view][:t]` (`t` = transparent background), `tilesize:<n>`
+    (test: tiles of n pixels), `save:<path>`, `open:<path>`; checks `expectobjects:<n>`, `expectlabel:<text>`, `expectjoint:<j>`,
+    `expectjrot:<j>:x,y,z`, `expectjscale:<j>:x,y,z` (0.05 tolerance), `expectedited:<n>`, `expectjointmoved:<j>:1|0` (the joint's
+    position differs from the unedited pose), `expectcapture:ok|fail`, `expectpresets:<n>`, `expectenv:<pieces loaded>`. Model Viewer:
+    `viewer.openinscene`.
   * Cut-scenes (`events.`): `select:<number>` (-1..50), `navigate:event:<group>/<number>|script:<n>` (as the Scripts tab's link),
     `edit:<line>:<text>`, `insert:<after line>:<text>`, `delete:<line>`, `find:<text>` (the caret to the first line with it),
     `setcaret:<line>:<col>`, `focus`, `key:<chord>` (`ctrl+f`, `enter`), `type:<text>`, `jumplabel:<label>`, `back`, `undo`, `redo`,
@@ -533,6 +596,12 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `event/fke_patch.c/.h` | the "More cut-scene numbers" code patch: its 15 instructions, the area at the end of the text region, reading and writing them (`fke_patch`, no dependencies; the data engine uses it to keep its text below the area) |
 | `data/fkd*.c/.h` | the data engine: table descriptors (`fkd_tables.c`), values, text bank, layouts and output (`fkd_core.c`), the edits file (`fkd_toml.c`) (`fkd_core`); `data/fk_data.c` is the command-line tool; `DATA.md` |
 | `script/fks_*.c/.h` | the script engine: opcode table, disassembler, assembler, validator, disc and text-bank reader, byte map, hex listing and byte changes (`fks_bytes.c`) (`fks_core`); `script/fk_script.c` is the command-line tool; `SCRIPTS.md` |
+| `scene/scene_tab.cpp`, `scene/tk_tab.cmake` | Scene tab (models, posing, backgrounds, captures, scene files, presets) |
+| `scene/sc_doc.cpp/.h` | scene files (`.fkscene`) and pose presets (`.fkpose`) |
+| `scene/sc_readback.cpp/.h` | GPU read-back of the 3D picture for captures (Aurora's encoder-task extension point and one of its internal headers) |
+| `scene/sc_image.c/.h`, `third_party/stb/` | background images through stb_image v2.29 (public domain or MIT, `third_party/stb/LICENSE`) |
+| `mv_stage.c/.h`, `mv_pose.c` | drawing several models in one picture (camera tiles, backgrounds, the viewer's or a game place's lights and fog), the game's arena and stage tables, joint edits on a pose |
+| `mv_census.c/.h` | the animation census (`--anim-census`) |
 | `tk_modelpane.cpp/.h` | a model in the view (camera, light, animation, view options), shared by the viewer and the import preview |
 | `tk_options.h` | the command-line options |
 | `isotool/fk_iso.c/.h` | the disc patcher library; `isotool/fk_isotool.c` its command-line front end |
@@ -602,6 +671,28 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### The Scene tab (2026-10-17)
+
+* **Captures.** The same 640x480 picture (Blue-Eyes, Jellyfish, Pumpking) drawn as one tile and as twelve 200-pixel tiles: identical on
+  every tile border (largest difference 0), 3 of 307,200 pixels differ elsewhere (sub-pixel rasterisation inside a model); with a gradient
+  or an image background the borders differ by at most 1 level. A transparent capture composited over magenta and over green against the
+  picture drawn on that colour: largest difference 1 level of 255 (0.55% of the pixels partly transparent: edges and the Jellyfish), the
+  same for a tiled transparent capture. Captures of 7680x4320 (66 tiles), 3840x2160 transparent and 2500x1500 written; a window wider than
+  the 11-bit scissor limit (1800x950: the view runs in logical units) captures correctly after the first frames of a capture only draw (the
+  switch to pixel units takes a frame).
+* **Posing.** A turn of a joint moves its descendants and nothing else (world positions of the joints before and after); the edit stays
+  on top of another frame of the set; a click on a joint's projected dot selects it; a click on a ring finds that ring; turns about a
+  joint's own axes compose as expected (90 about x, then 45 about the new y: Rz(45) Rx(90)); presets and scene files read back the same
+  values.
+* **Backgrounds.** Arena 4 at its three times of day, arena 6 at night, arena 1 by day, stages 0 and 5, the viewer's lights in an arena,
+  an image background in fill and fit modes (2500x1500, six textures) and tiled.
+* **Facial animation census** (`--anim-census --census-all`): of the 601 model archives none animates a material colour or alpha, 120
+  scroll textures, 7 swap textures (Moisture Creature's radar screens, smoke and flame flipbooks of event scenes 16, 19 and 22 and arena
+  pieces 6/1, 7/2 and 13/0) and 4 have blend shapes (event scenes 01, 11, 14 and arena 8 piece 3). No monster has a facial texture swap or a
+  blend shape. The images of every swap table were looked at.
+* The earlier tabs' flows (Scripts editor e1-e5, Cut-scenes ev1-ev2, Text & Data data1, find_test1) give the same results as the build
+  without the Scene tab.
 
 ### More cut-scene numbers (2026-10-17)
 
