@@ -15,10 +15,11 @@ extern "C" {
 /* ---- posing ------------------------------------------------------------------------------------------------------------ */
 
 /* A joint's change on top of the pose: a rotation in the joint's own frame after the pose's (local = pose * Rz * Ry * Rx, the angles
- * in degrees, the order of the game's own joint rotation) and a scale that multiplies the pose's. */
+ * in degrees, the order of the game's own joint rotation), a scale that multiplies the pose's and a move added to its translation. */
 typedef struct MvJointEdit {
     float rot[3];
     float scale[3];
+    float trans[3];            /* added to the pose's translation (the joint's offset in its parent's frame, model units before the parent's scale) */
 } MvJointEdit;
 
 int mv_edit_is_identity(const MvJointEdit* e);
@@ -30,6 +31,10 @@ int mv_model_joint_parent(const MvModel* m, int i);
 int mv_model_joint_editable(MvModel* m, int i);
 /* Whether a mesh part hangs on the joint (DObjs of the joint itself; skinned meshes hang on the skeleton root). */
 int mv_model_joint_has_mesh(const MvModel* m, int i);
+/* The joint's HSD_Joint flags, and its part in the game's own IK: 0 none, 1 an IK joint (its turn comes from the game's solver,
+ * JOBJ_JOINT1/JOINT2), 2 an IK target (effector) the game aims the chain at. */
+uint32_t mv_model_joint_flags(const MvModel* m, int i);
+int mv_model_joint_game_ik(const MvModel* m, int i);
 
 /* The model's place in the scene: translation, rotation (degrees, Rz * Ry * Rx) and scale of its root. */
 void mv_model_set_transform(MvModel* m, const float t[3], const float r_deg[3], const float s[3]);

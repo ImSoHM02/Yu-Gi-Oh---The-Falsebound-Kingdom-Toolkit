@@ -30,7 +30,9 @@
 #include <string>
 #include <vector>
 
+#include "sc_animenc.h"
 #include "sc_doc.h"
+#include "sc_ik.h"
 #include "sc_image.h"
 #include "sc_readback.h"
 
@@ -149,7 +151,50 @@ struct Capture {
     std::string last_msg;
     int done_count = 0;
     bool last_ok = false;
+    /* animated captures: every frame is drawn tile by tile like a still, then handed to the writer */
+    bool anim = false;
+    int nframes = 0, frame = 0;
+    int cancel_at = -1;          /* test hook: cancel when this frame is reached */
+    bool cancel = false;
+    std::shared_ptr<AnimWriter> writer;
+    std::vector<uint8_t> rgba;
+    double t0 = 0;
 };
+
+/* What an animated capture changes and puts back afterwards. */
+struct AnimSaved {
+    std::vector<float> frames;
+    std::vector<bool> playing;
+    float yaw = 0, scenery_time = 0;
+};
+
+/* The RGBA picture of a capture: opaque, or for a transparent capture from its pass on black (a) and on white (b): over black the
+ * colour is premultiplied P, over white P + T, T being what lets the background through. */
+void assemble_rgba(const Capture& c, uint8_t* rgba)
+{
+    for (size_t i = 0; i < (size_t)c.W * c.H; i++) {
+        const uint8_t* a = &c.a[i * 3];
+        uint8_t* o = &rgba[i * 4];
+
+        if (!c.transparent) {
+            o[0] = a[0];
+            o[1] = a[1];
+            o[2] = a[2];
+            o[3] = 255;
+            continue;
+        }
+        const uint8_t* b = &c.b[i * 3];
+        int t = 0;
+        for (int k = 0; k < 3; k++) {
+            t += std::max(0, (int)b[k] - (int)a[k]);
+        }
+        int alpha = 255 - (t + 1) / 3;
+        o[3] = (uint8_t)std::max(0, std::min(255, alpha));
+        for (int k = 0; k < 3; k++) {
+            o[k] = alpha <= 0 ? 0 : (uint8_t)std::min(255, (a[k] * 255 + alpha / 2) / alpha);
+        }
+    }
+}
 
 void ctrace(const char* fmt, ...)
 {
@@ -242,11 +287,29 @@ private:
     char cap_path[512] = "";
     int force_tile = 0;                  /* test hook scene.tilesize */
 
-    /* --scene / --scene-capture */
+    /* --scene / --scene-capture / --scene-anim */
     bool cli_loaded = false, cli_started = false;
+
+    /* animated captures */
+    AnimSaved anim_saved;
+    int anim_cancel_at = -1;             /* test hook scene.cancelat */
+    std::string anim_msg;
+
+    /* IK */
+    bool ik_drag = false;
+    float ik_drag_depth = 0;
+    IkResult ik_last;
+    bool show_move = false;              /* the joint list's Move field */
 
     Context* ctx_ = nullptr;
     std::deque<std::function<void()>> mouse_q; /* test hook scene.ringdrag */
+    /* the view's mouse: ImGui's, or a test's stand-in (scene.ringdrag, scene.ikdrag) */
+    bool tm_on = false, tm_down = false, tm_prev = false, tm_clicked = false;
+    ImVec2 tm_pos;
+    ImVec2 mpos() const { return tm_on ? tm_pos : ImGui::GetIO().MousePos; }
+    bool mdown() const { return tm_on ? tm_down : ImGui::IsMouseDown(ImGuiMouseButton_Left); }
+    bool mclicked() const { return tm_on ? tm_clicked : ImGui::IsMouseClicked(ImGuiMouseButton_Left); }
+    bool mcaptured() const { return tm_on ? false : ImGui::GetIO().WantCaptureMouse; }
 
     /* objects */
     int find_entry_index(Context& ctx, int group, int id) const;
@@ -269,6 +332,13 @@ private:
     void reset_joint(int j);
     void reset_all_joints();
     void rotate_joint_about(int axis, float deg, const MvJointEdit& from);
+    /* IK */
+    IkPoseFn pose_fn(SceneObject& o);
+    IkResult solve_chain(SceneObject& o, IkChain& c);
+    bool add_chain(SceneObject& o, int end);
+    void ik_ui(SceneObject& o);
+    bool ik_input();
+    bool pin_solves(SceneObject& o);
 
     /* camera */
     void frame_all();
@@ -299,6 +369,12 @@ private:
     void capture_step(Context& ctx);
     void finish_capture(Context& ctx);
     void capture_dialog(Context& ctx);
+    int anim_plan(std::string& why) const;
+    bool start_anim(Context& ctx, const std::string& path, int w, int h, bool transparent, bool cli);
+    void anim_apply_frame(int k);
+    void anim_restore();
+    void anim_dialog(Context& ctx);
+    void anim_ui(Context& ctx);
 
     /* panel */
     void objects_ui(Context& ctx);
@@ -565,6 +641,9 @@ void SceneTab::update_poses(float dt)
             o.edits.resize((size_t)mv_model_joint_count(o.model), kIdentity);
         }
         mv_model_apply_pose(o.model, o.set, o.frame, o.edits.empty() ? nullptr : o.edits.data());
+        if (!o.ik.empty()) {
+            pin_solves(o);
+        }
     }
     if (S.animate_scenery) {
         scenery_time += dt * 30.0f;
@@ -852,15 +931,15 @@ int SceneTab::pick_joint(float mx, float my, float radius) const
 bool SceneTab::overlay_input()
 {
     ImGuiIO& io = ImGui::GetIO();
-    bool inside = io.MousePos.x >= vp.vx && io.MousePos.y >= vp.vy && io.MousePos.x < vp.vx + vp.vw && io.MousePos.y < vp.vy + vp.vh;
+    bool inside = mpos().x >= vp.vx && mpos().y >= vp.vy && mpos().x < vp.vx + vp.vw && mpos().y < vp.vy + vp.vh;
     SceneObject* o = cur();
 
     if (drag_axis >= 0) {
-        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || o == nullptr) {
+        if (!mdown() || o == nullptr) {
             drag_axis = -1;
             return true;
         }
-        float a = std::atan2(io.MousePos.y - drag_cy, io.MousePos.x - drag_cx);
+        float a = std::atan2(mpos().y - drag_cy, mpos().x - drag_cx);
         float d = a - drag_a0;
 
         while (d > kPi) {
@@ -874,14 +953,14 @@ bool SceneTab::overlay_input()
         rotate_joint_about(drag_axis, last_deg, drag_e0);
         return true;
     }
-    if (o == nullptr || o->model == nullptr || io.WantCaptureMouse || !inside || !show_joints || cam_drag) {
+    if (o == nullptr || o->model == nullptr || mcaptured() || !inside || !show_joints || cam_drag) {
         return false;
     }
-    if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (!mclicked()) {
         return false;
     }
     float ang;
-    int ring = (show_rings && sel_joint >= 0) ? pick_ring(io.MousePos.x, io.MousePos.y, ang) : -1;
+    int ring = (show_rings && sel_joint >= 0) ? pick_ring(mpos().x, mpos().y, ang) : -1;
 
     if (ring >= 0) {
         float p[3], ax[3][3];
@@ -895,7 +974,7 @@ bool SceneTab::overlay_input()
         drag_e0 = o->edits[(size_t)sel_joint];
         return true;
     }
-    int j = pick_joint(io.MousePos.x, io.MousePos.y, 7.0f);
+    int j = pick_joint(mpos().x, mpos().y, 7.0f);
     if (j >= 0) {
         sel_joint = j;
         scroll_joint = true;
@@ -1042,6 +1121,20 @@ void SceneTab::capture_step(Context& ctx)
     std::string why;
 
     cap.frames++;
+    if (cap.anim && (cap.cancel || (cap.cancel_at >= 0 && cap.frame >= cap.cancel_at))) {
+        if (cap.writer) {
+            cap.writer->abort();
+        }
+        anim_restore();
+        cap.running = false;
+        cap.last_ok = false;
+        cap.last_msg = "Cancelled after " + std::to_string(cap.frame) + " of " + std::to_string(cap.nframes) + " frames; nothing was kept.";
+        ctx.log(Level::Warn, "[scene] animated capture cancelled at frame %d of %d: the partial output was deleted", cap.frame, cap.nframes);
+        if (cap.cli) {
+            ctx.request_exit(1);
+        }
+        return;
+    }
     if (cap.requested) {
         std::vector<uint8_t> px;
         int r = readback_poll(px, why);
@@ -1088,8 +1181,40 @@ void SceneTab::capture_step(Context& ctx)
             cap.tile++;
         }
         if (cap.tile >= cap.nx * cap.ny) {
-            finish_capture(ctx);
-            return;
+            if (!cap.anim) {
+                finish_capture(ctx);
+                return;
+            }
+            /* a whole frame: to the writer, then the next frame's state */
+            cap.rgba.resize((size_t)cap.W * cap.H * 4);
+            assemble_rgba(cap, cap.rgba.data());
+            bool ok = cap.writer->add(cap.rgba.data());
+            cap.frame++;
+            if (!ok || cap.frame >= cap.nframes) {
+                if (ok) {
+                    ok = cap.writer->finish();
+                }
+                std::string err = cap.writer->error();
+                uint64_t bytes = cap.writer->bytes();
+                if (!ok) {
+                    cap.writer->abort();
+                }
+                cap.writer.reset();
+                anim_restore();
+                cap.running = false;
+                cap.last_ok = ok;
+                cap.last_msg = ok ? "Saved " + cap.path + " (" + std::to_string(cap.nframes) + " frames, " + std::to_string((bytes + 1023) / 1024) + " KB)"
+                                  : "Could not write " + cap.path + ": " + err;
+                ctx.log(ok ? Level::Info : Level::Error, "[scene] animated capture %s: %s, %d frames, %llu bytes", ok ? "saved" : "FAILED", cap.path.c_str(),
+                        cap.nframes, (unsigned long long)bytes);
+                if (cap.cli) {
+                    ctx.request_exit(ok ? 0 : 1);
+                }
+                return;
+            }
+            cap.tile = 0;
+            cap.phase = 0;
+            anim_apply_frame(cap.frame);
         }
     }
     int tx = (cap.tile % cap.nx) * cap.T, ty = (cap.tile / cap.nx) * cap.T;
@@ -1136,32 +1261,8 @@ void SceneTab::finish_capture(Context& ctx)
         const Capture& c = *shared;
         std::vector<uint8_t> rgba((size_t)c.W * c.H * 4);
 
-        for (size_t i = 0; i < (size_t)c.W * c.H; i++) {
-            const uint8_t* a = &c.a[i * 3];
-            uint8_t* o = &rgba[i * 4];
-
-            if (!c.transparent) {
-                o[0] = a[0];
-                o[1] = a[1];
-                o[2] = a[2];
-                o[3] = 255;
-                continue;
-            }
-            /* over black: premultiplied colour P; over white: P + T (T = what lets the background through) */
-            const uint8_t* b = &c.b[i * 3];
-            int t = 0;
-            for (int k = 0; k < 3; k++) {
-                t += std::max(0, (int)b[k] - (int)a[k]);
-            }
-            int alpha = 255 - (t + 1) / 3;
-            o[3] = (uint8_t)std::max(0, std::min(255, alpha));
-            for (int k = 0; k < 3; k++) {
-                o[k] = alpha <= 0 ? 0 : (uint8_t)std::min(255, (a[k] * 255 + alpha / 2) / alpha);
-            }
-            if ((i & 0xFFFFF) == 0) {
-                job.progress((double)i / ((double)c.W * c.H));
-            }
-        }
+        job.progress(0.1);
+        assemble_rgba(c, rgba.data());
         if (!mv_png_write(c.path.c_str(), rgba.data(), c.W, c.H)) {
             job.log(Level::Error, "cannot write " + c.path);
             return false;
@@ -1409,12 +1510,50 @@ void SceneTab::frame(Context& ctx)
     if (!ctx.has_disc() || ctx.engine_busy()) {
         return;
     }
-    if (!cli_loaded && !o.scene_file.empty()) {
+    const std::string& file = !o.scene_anim.empty() ? o.scene_anim : o.scene_file;
+    if (!cli_loaded && !file.empty()) {
         cli_loaded = true;
         ctx.select_tab("scene");
-        if (!open_scene(ctx, o.scene_file) && !o.scene_capture.empty()) {
+        if (!open_scene(ctx, file) && (!o.scene_capture.empty() || !o.scene_anim.empty())) {
             ctx.request_exit(1);
             return;
+        }
+        /* --scene-anim options override the file's animation settings */
+        if (!o.anim_format.empty()) {
+            S.anim_format = o.anim_format == "gif" ? ANIM_GIF : o.anim_format == "png" ? ANIM_PNGSEQ : ANIM_APNG;
+        }
+        if (o.anim_fps > 0) {
+            S.anim_fps = o.anim_fps == 60 ? 60 : 30;
+        }
+        if (o.anim_set >= 0 && cur() != nullptr) {
+            cur()->set = o.anim_set;
+            S.anim_play = true;
+        }
+        if (!o.anim_frames.empty()) {
+            size_t d = o.anim_frames.find('-');
+            S.anim_play = true;
+            S.anim_start = (float)std::atof(o.anim_frames.substr(0, d).c_str());
+            S.anim_end = d == std::string::npos || d + 1 >= o.anim_frames.size() ? -1.0f : (float)std::atof(o.anim_frames.substr(d + 1).c_str());
+            S.anim_loop = false;
+        }
+        if (o.turntable_set) {
+            S.turn_deg = o.turntable_deg;
+            if (o.anim_frames.empty() && o.anim_set < 0) {
+                S.anim_play = false;
+            }
+        }
+        if (o.turntable_frames > 0) {
+            S.turn_frames = o.turntable_frames;
+        }
+    }
+    if (cli_loaded && !cli_started && !o.scene_anim.empty() && cap.req_w > 0) {
+        cli_started = true;
+        int w = o.capture_w > 0 ? o.capture_w : (S.cap_window ? cap.req_w : S.cap_w);
+        int h = o.capture_h > 0 ? o.capture_h : (S.cap_window ? cap.req_h : S.cap_h);
+        bool t = o.capture_transparent >= 0 ? o.capture_transparent != 0 : S.cap_transparent;
+        if (o.anim_out.empty() || !start_anim(ctx, o.anim_out, w, h, t, true)) {
+            std::fprintf(stderr, "fk_toolkit: the animated capture did not start (--anim-out <path> needed)\n");
+            ctx.request_exit(1);
         }
     }
     if (cli_loaded && !cli_started && !o.scene_capture.empty() && cap.req_w > 0) {
@@ -1672,8 +1811,10 @@ void SceneTab::pose_ui(Context& ctx)
             bool ed = mv_model_joint_editable(o->model, j) != 0;
             char l[96];
 
-            std::snprintf(l, sizeof(l), "%*sjoint %d%s%s%s", depth[(size_t)j] * 2, "", j, mv_model_joint_has_mesh(o->model, j) ? "  [mesh]" : "",
-                          j < (int)o->edits.size() && !mv_edit_is_identity(&o->edits[(size_t)j]) ? "  *" : "", ed ? "" : "  (shared copy)");
+            int gik = mv_model_joint_game_ik(o->model, j);
+            std::snprintf(l, sizeof(l), "%*sjoint %d%s%s%s%s", depth[(size_t)j] * 2, "", j, mv_model_joint_has_mesh(o->model, j) ? "  [mesh]" : "",
+                          j < (int)o->edits.size() && !mv_edit_is_identity(&o->edits[(size_t)j]) ? "  *" : "", ed ? "" : "  (shared copy)",
+                          gik == 1 ? "  (game IK)" : gik == 2 ? "  (game IK target)" : "");
             ImGui::BeginDisabled(!ed);
             if (ImGui::Selectable(l, j == sel_joint)) {
                 sel_joint = j;
@@ -1697,6 +1838,15 @@ void SceneTab::pose_ui(Context& ctx)
         if (ImGui::DragFloat3("Scale##j", e.scale, 0.005f, 0.0f, 20.0f, "%.3f")) {
             dirty = true;
         }
+        ImGui::Checkbox("Move", &show_move);
+        if (show_move) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(-60);
+            if (ImGui::DragFloat3("##move", e.trans, 0.05f, -10000.0f, 10000.0f, "%.2f")) {
+                dirty = true;
+            }
+            ImGui::TextDisabled("Moves the joint from its place in the pose (its parent's units). The game's IK targets move this way.");
+        }
         if (ImGui::Button("Reset joint")) {
             reset_joint(sel_joint);
         }
@@ -1706,6 +1856,8 @@ void SceneTab::pose_ui(Context& ctx)
         reset_all_joints();
     }
     ImGui::TextDisabled("Turns are in the joint's own frame, after the animation's.");
+
+    ik_ui(*o);
 
     ImGui::SeparatorText("Pose presets");
     if (presets_for != sel) {
@@ -1896,6 +2048,7 @@ void SceneTab::capture_ui(Context& ctx)
     if (!cap.last_msg.empty()) {
         ImGui::TextWrapped("%s", cap.last_msg.c_str());
     }
+    anim_ui(ctx);
 }
 
 void SceneTab::draw_panel(Context& ctx)
@@ -1951,7 +2104,11 @@ void SceneTab::draw_viewport_ui(Context& ctx)
 
     if (cap.running) {
         char b[96];
-        std::snprintf(b, sizeof(b), "Capturing %s: tile %d of %d", fmt_size(cap.W, cap.H).c_str(), cap.tile + 1, cap.nx * cap.ny);
+        if (cap.anim) {
+            std::snprintf(b, sizeof(b), "Capturing %s: frame %d of %d", fmt_size(cap.W, cap.H).c_str(), cap.frame + 1, cap.nframes);
+        } else {
+            std::snprintf(b, sizeof(b), "Capturing %s: tile %d of %d", fmt_size(cap.W, cap.H).c_str(), cap.tile + 1, cap.nx * cap.ny);
+        }
         dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), IM_COL32(20, 20, 24, 255));
         ImVec2 ts = ImGui::CalcTextSize(b);
         dl->AddText(ImVec2(x + (w - ts.x) * 0.5f, y + h * 0.5f), IM_COL32(230, 230, 230, 255), b);
@@ -1960,7 +2117,9 @@ void SceneTab::draw_viewport_ui(Context& ctx)
     if (ctx.engine_busy()) {
         return;
     }
-    if (!overlay_input()) {
+    tm_clicked = tm_on && tm_down && !tm_prev;
+    tm_prev = tm_down;
+    if (!ik_input() && !overlay_input()) {
         camera_input(x, y, w, h);
     }
     if (objs.empty()) {
@@ -1996,6 +2155,20 @@ void SceneTab::draw_viewport_ui(Context& ctx)
         dl->AddCircleFilled(ImVec2(sx, sy), j == sel_joint ? 5.0f : 3.5f, c);
         dl->AddCircle(ImVec2(sx, sy), j == sel_joint ? 5.0f : 3.5f, IM_COL32(0, 0, 0, 160));
     }
+    if (o->ik_sel >= 0 && o->ik_sel < (int)o->ik.size()) {
+        const IkChain& c = o->ik[(size_t)o->ik_sel];
+        float tx, ty, px, py, ex, ey;
+        if (vp.project(c.target, tx, ty)) {
+            ImU32 col = c.pinned ? IM_COL32(255, 90, 60, 255) : IM_COL32(60, 230, 120, 255);
+            if ((size_t)(c.end + 1) * 16 <= worlds.size() && vp.project(&worlds[(size_t)c.end * 16 + 12], ex, ey)) {
+                dl->AddLine(ImVec2(ex, ey), ImVec2(tx, ty), IM_COL32(255, 255, 255, 120), 1.0f);
+            }
+            dl->AddRect(ImVec2(tx - 7, ty - 7), ImVec2(tx + 7, ty + 7), col, 0.0f, 0, ik_drag ? 3.0f : 2.0f);
+            if (c.solver == IK_TWO_BONE && vp.project(c.pole, px, py)) {
+                dl->AddCircle(ImVec2(px, py), 5.0f, IM_COL32(200, 160, 255, 220), 12, 1.5f);
+            }
+        }
+    }
     if (show_rings && sel_joint >= 0) {
         static const ImU32 cols[3] = { IM_COL32(240, 70, 70, 255), IM_COL32(70, 220, 90, 255), IM_COL32(80, 130, 255, 255) };
         for (int a = 0; a < 3; a++) {
@@ -2014,6 +2187,8 @@ void SceneTab::draw_viewport_ui(Context& ctx)
     }
     dl->PopClipRect();
 }
+
+#include "scene_ik_anim.inc" /* stage 2: IK and animated captures (methods of SceneTab) */
 
 /* ---- test hooks -------------------------------------------------------------------------------------------------------------- */
 
@@ -2176,11 +2351,11 @@ bool SceneTab::test_action(Context& ctx, const std::string& verb, const std::str
         ImVec2 p = pts[6];
         float a0 = std::atan2(p.y - cy, p.x - cx), r = std::sqrt((p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy));
         auto at = [cx, cy, r](float ang) { return ImVec2(cx + r * std::cos(ang), cy + r * std::sin(ang)); };
-        auto ev = [](ImVec2 q, bool down) {
-            return [q, down]() {
-                ImGuiIO& io = ImGui::GetIO();
-                io.AddMousePosEvent(q.x, q.y);
-                io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+        auto ev = [this](ImVec2 q, bool down) {
+            return [this, q, down]() {
+                tm_on = true;
+                tm_pos = q;
+                tm_down = down;
             };
         };
         mouse_q.push_back(ev(p, false));
@@ -2191,6 +2366,7 @@ bool SceneTab::test_action(Context& ctx, const std::string& verb, const std::str
         mouse_q.push_back(ev(at(a0 + deg * kPi / 180.0f), false));
         mouse_q.push_back([]() {});
         mouse_q.push_back([this]() {
+            tm_on = false;
             const SceneObject* s = cur();
             if (s != nullptr && sel_joint >= 0 && ctx_ != nullptr) {
                 const float* r3 = s->edits[(size_t)sel_joint].rot;
@@ -2367,6 +2543,331 @@ bool SceneTab::test_action(Context& ctx, const std::string& verb, const std::str
         refresh_presets(ctx);
         if ((int)presets.size() != std::atoi(arg.c_str())) {
             ctx.test_fail("presets " + std::to_string(presets.size()) + ", expected " + arg);
+        }
+    } else if (verb == "ikadd") { /* ikadd:<end joint> */
+        if (!need_obj() || !add_chain(*o, std::atoi(arg.c_str()))) {
+            ctx.test_fail("scene.ikadd: no chain for joint " + arg);
+            return true;
+        }
+        ctx.log(Level::Info, "[scene] IK chain: joint %d from joint %d", o->ik.back().end, o->ik.back().root);
+    } else if (verb == "ikselect") {
+        if (need_obj()) {
+            o->ik_sel = std::atoi(arg.c_str());
+        }
+    } else if (verb == "ikroot" || verb == "iksolver" || verb == "iktarget" || verb == "iktargetrel" || verb == "ikpole" || verb == "ikpin" ||
+               verb == "iksolve" || verb == "ikpolenow") {
+        if (!need_obj() || o->ik_sel < 0 || o->ik_sel >= (int)o->ik.size()) {
+            ctx.test_fail("scene." + verb + ": no IK chain selected");
+            return true;
+        }
+        IkChain& c = o->ik[(size_t)o->ik_sel];
+        bool solve = true;
+        if (verb == "ikroot") {
+            c.root = std::atoi(arg.c_str());
+        } else if (verb == "iksolver") {
+            c.solver = arg == "ccd" ? IK_CCD : IK_TWO_BONE;
+        } else if (verb == "iktarget") {
+            if (!parse3(arg, c.target)) {
+                return false;
+            }
+        } else if (verb == "iktargetrel") { /* relative to where the end joint is now */
+            float d[3];
+            std::vector<float> w;
+            if (!parse3(arg, d) || !pose_fn(*o)(o->edits, w)) {
+                return false;
+            }
+            for (int k = 0; k < 3; k++) {
+                c.target[k] = w[(size_t)c.end * 16 + 12 + (size_t)k] + d[k];
+            }
+        } else if (verb == "ikpole") {
+            if (!parse3(arg, c.pole)) {
+                return false;
+            }
+        } else if (verb == "ikpolenow") {
+            std::vector<float> w;
+            pose_fn(*o)(o->edits, w);
+            ik_default_pole(o->model, c, w, vp.eye, c.pole);
+            solve = false;
+        } else if (verb == "ikpin") {
+            c.pinned = std::atoi(arg.c_str()) != 0;
+            solve = false;
+        }
+        if (solve) {
+            ik_last = solve_chain(*o, c);
+            ctx.log(Level::Info, "[scene] IK solve: %.4f from the target, reach %.2f%s, %d steps%s%s", ik_last.error, ik_last.reach,
+                    ik_last.out_of_reach ? ", out of reach" : "", ik_last.steps, ik_last.note.empty() ? "" : ", ", ik_last.note.c_str());
+        }
+        update_poses(0);
+    } else if (verb == "expectikerror") { /* the end joint is within <arg> of the target (for a target in reach) */
+        if (!need_obj() || o->ik_sel < 0) {
+            return true;
+        }
+        if (!(ik_last.error <= (float)std::atof(arg.c_str())) || !ik_last.ok) {
+            ctx.test_fail("IK error " + std::to_string(ik_last.error) + ", expected at most " + arg);
+        }
+    } else if (verb == "expectikreach") { /* expectikreach:1 = the target was in reach */
+        if (ik_last.out_of_reach == (std::atoi(arg.c_str()) != 0)) {
+            ctx.test_fail(std::string("IK target ") + (ik_last.out_of_reach ? "out of reach" : "in reach"));
+        }
+    } else if (verb == "expectikend") { /* the end joint's distance from the target after a fresh pose (pins included) is at most <arg> */
+        if (!need_obj() || o->ik_sel < 0) {
+            return true;
+        }
+        update_poses(0);
+        const IkChain& c = o->ik[(size_t)o->ik_sel];
+        std::vector<float> w((size_t)mv_model_joint_count(o->model) * 16);
+        mv_model_joint_worlds(o->model, w.data());
+        const float* e = &w[(size_t)c.end * 16 + 12];
+        float d = std::sqrt((e[0] - c.target[0]) * (e[0] - c.target[0]) + (e[1] - c.target[1]) * (e[1] - c.target[1]) + (e[2] - c.target[2]) * (e[2] - c.target[2]));
+        ctx.log(Level::Info, "[scene] joint %d is %.4f from its target", c.end, d);
+        if (!(d <= (float)std::atof(arg.c_str()))) {
+            ctx.test_fail("IK end " + std::to_string(d) + " from the target, expected at most " + arg);
+        }
+    } else if (verb == "expectpoleside") { /* the middle joint lies on the bend point's side of the root-target line */
+        if (!need_obj() || o->ik_sel < 0) {
+            return true;
+        }
+        const IkChain& c = o->ik[(size_t)o->ik_sel];
+        std::vector<float> w;
+        pose_fn(*o)(o->edits, w);
+        int mid = ik_middle(o->model, c, w);
+        if (mid < 0) {
+            ctx.test_fail("no middle joint");
+            return true;
+        }
+        const float* a = &w[(size_t)c.root * 16 + 12];
+        const float* b = &w[(size_t)mid * 16 + 12];
+        float dir[3], kb[3], kp[3], l = 0;
+        for (int k = 0; k < 3; k++) {
+            dir[k] = c.target[k] - a[k];
+            l += dir[k] * dir[k];
+        }
+        l = std::sqrt(l);
+        for (int k = 0; k < 3; k++) {
+            dir[k] /= std::max(l, 1e-9f);
+        }
+        float db = 0, dp = 0;
+        for (int k = 0; k < 3; k++) {
+            db += (b[k] - a[k]) * dir[k];
+            dp += (c.pole[k] - a[k]) * dir[k];
+        }
+        float side = 0;
+        for (int k = 0; k < 3; k++) {
+            kb[k] = b[k] - a[k] - dir[k] * db;
+            kp[k] = c.pole[k] - a[k] - dir[k] * dp;
+            side += kb[k] * kp[k];
+        }
+        ctx.log(Level::Info, "[scene] middle joint %d on the bend side: %s (%.3f)", mid, side > 0 ? "yes" : "no", side);
+        if ((side > 0) != (std::atoi(arg.c_str()) != 0)) {
+            ctx.test_fail("the middle joint is on the wrong side");
+        }
+    } else if (verb == "ikstress") { /* every joint as the end of a chain, a target 0.3 of the reach away: finite poses, close for reachable targets */
+        if (!need_obj()) {
+            return true;
+        }
+        std::vector<MvJointEdit> keep = o->edits;
+        std::vector<IkChain> keep_ik = o->ik;
+        int keep_sel = o->ik_sel;
+        int n = mv_model_joint_count(o->model), chains = 0, bad = 0, far = 0, game_ik = 0;
+        float worst = 0, maxerr = (float)std::atof(arg.c_str());
+        for (int solver = 0; solver < 2; solver++) {
+            for (int j = 0; j < n; j++) {
+                o->edits = keep;
+                std::vector<float> w;
+                pose_fn(*o)(o->edits, w);
+                IkChain c;
+                c.end = j;
+                c.solver = solver;
+                c.root = ik_suggest_root(o->model, j, 2, w);
+                if (c.root < 0 || !mv_model_joint_editable(o->model, j)) {
+                    continue;
+                }
+                bool through_game_ik = false;
+                for (int q : ik_chain(o->model, c.root, j)) {
+                    through_game_ik = through_game_ik || mv_model_joint_game_ik(o->model, q) != 0;
+                }
+                if (through_game_ik) {
+                    game_ik++;
+                    continue;
+                }
+                ik_default_pole(o->model, c, w, vp.eye, c.pole);
+                float reach = 0;
+                std::vector<int> ch = ik_chain(o->model, c.root, j);
+                for (size_t q = 1; q < ch.size(); q++) {
+                    float d2 = 0;
+                    for (int k = 0; k < 3; k++) {
+                        float d = w[(size_t)ch[q] * 16 + 12 + (size_t)k] - w[(size_t)ch[q - 1] * 16 + 12 + (size_t)k];
+                        d2 += d * d;
+                    }
+                    reach += std::sqrt(d2);
+                }
+                for (int k = 0; k < 3; k++) {
+                    c.target[k] = w[(size_t)j * 16 + 12 + (size_t)k] + (k == 0 ? 0.3f : k == 1 ? 0.2f : -0.1f) * reach;
+                }
+                IkResult r = ik_solve(o->model, o->edits, c, pose_fn(*o));
+                chains++;
+                bool finite_pose = r.ok;
+                for (const MvJointEdit& e : o->edits) {
+                    finite_pose = finite_pose && std::isfinite(e.rot[0]) && std::isfinite(e.rot[1]) && std::isfinite(e.rot[2]);
+                }
+                if (!finite_pose) {
+                    bad++;
+                    ctx.log(Level::Error, "[scene] IK stress: joint %d (root %d, solver %d) gave no finite pose", j, c.root, solver);
+                } else if (r.reach > 1e-3f && !r.out_of_reach) {
+                    worst = std::max(worst, r.error / r.reach);
+                    if (r.error / r.reach > maxerr) {
+                        far++;
+                        ctx.log(Level::Info, "[scene] IK stress: joint %d from %d (%s): %.3f of its reach %.2f from the target, %d steps", j, c.root, solver ? "joint by joint" : "two bones", r.error / r.reach, r.reach, r.steps);
+                    }
+                }
+            }
+        }
+        std::string gj, ge;
+        for (int j = 0; j < n; j++) {
+            int g = mv_model_joint_game_ik(o->model, j);
+            (g == 1 ? gj : g == 2 ? ge : gj) += g != 0 ? " " + std::to_string(j) : std::string();
+        }
+        if (!gj.empty() || !ge.empty()) {
+            ctx.log(Level::Info, "[scene] the game's own IK: joints%s; targets%s", gj.c_str(), ge.c_str());
+        }
+        o->edits = keep;
+        o->ik = keep_ik;
+        o->ik_sel = keep_sel;
+        update_poses(0);
+        ctx.log(Level::Info, "[scene] IK stress: %d chains, %d without a finite pose, %d off by more than %.3f of their reach, worst %.4f; %d chains through the "
+                "game's own IK joints left out", chains, bad, far, maxerr, worst, game_ik);
+        if (bad != 0) {
+            ctx.test_fail("IK stress: chains without a finite pose");
+        }
+    } else if (verb == "ikdrag") { /* ikdrag:<dx>,<dy>: a mouse drag of the target square by that many pixels, through ImGui's input queue */
+        float dx = 0, dy = 0, tx, ty;
+        if (!need_obj() || o->ik_sel < 0 || std::sscanf(arg.c_str(), "%f,%f", &dx, &dy) != 2 || !vp.project(o->ik[(size_t)o->ik_sel].target, tx, ty)) {
+            ctx.test_fail("scene.ikdrag: no target on screen");
+            return true;
+        }
+        auto ev = [this](ImVec2 q, bool down) {
+            return [this, q, down]() {
+                tm_on = true;
+                tm_pos = q;
+                tm_down = down;
+            };
+        };
+        mouse_q.push_back(ev(ImVec2(tx, ty), false));
+        mouse_q.push_back(ev(ImVec2(tx, ty), true));
+        for (int i = 1; i <= 8; i++) {
+            mouse_q.push_back(ev(ImVec2(tx + dx * (float)i / 8.0f, ty + dy * (float)i / 8.0f), true));
+        }
+        mouse_q.push_back(ev(ImVec2(tx + dx, ty + dy), false));
+        mouse_q.push_back([]() {});
+        mouse_q.push_back([this]() { tm_on = false; });
+    } else if (verb == "expectikstable") { /* solving again changes no joint by more than <arg> degrees */
+        if (!need_obj() || o->ik_sel < 0) {
+            return true;
+        }
+        std::vector<MvJointEdit> before = o->edits;
+        IkResult r = solve_chain(*o, o->ik[(size_t)o->ik_sel]);
+        float d = 0;
+        for (size_t i = 0; i < before.size() && i < o->edits.size(); i++) {
+            for (int k = 0; k < 3; k++) {
+                float x = std::fabs(before[i].rot[k] - o->edits[i].rot[k]);
+                d = std::max(d, std::min(x, 360.0f - x));
+            }
+        }
+        ctx.log(Level::Info, "[scene] IK solved again: joints moved by up to %.4f degrees, %.4f from the target", d, r.error);
+        if (!(d <= (float)std::atof(arg.c_str()))) {
+            ctx.test_fail("IK not stable: " + std::to_string(d) + " degrees");
+        }
+    } else if (verb == "ikpoleflip") { /* the bend point mirrored across the root-target line, then a solve */
+        if (!need_obj() || o->ik_sel < 0) {
+            return true;
+        }
+        IkChain& c = o->ik[(size_t)o->ik_sel];
+        std::vector<float> w;
+        pose_fn(*o)(o->edits, w);
+        const float* a = &w[(size_t)c.root * 16 + 12];
+        float dir[3], l = 0, dp = 0;
+        for (int k = 0; k < 3; k++) {
+            dir[k] = c.target[k] - a[k];
+            l += dir[k] * dir[k];
+        }
+        l = std::sqrt(l);
+        for (int k = 0; k < 3; k++) {
+            dir[k] /= std::max(l, 1e-9f);
+            dp += (c.pole[k] - a[k]) * dir[k];
+        }
+        for (int k = 0; k < 3; k++) {
+            float on = a[k] + dir[k] * dp;
+            c.pole[k] = 2.0f * on - c.pole[k];
+        }
+        ik_last = solve_chain(*o, c);
+        update_poses(0);
+    } else if (verb == "expectikchains") {
+        if (o == nullptr || (int)o->ik.size() != std::atoi(arg.c_str())) {
+            ctx.test_fail("IK chains " + std::to_string(o != nullptr ? o->ik.size() : 0) + ", expected " + arg);
+        }
+    } else if (verb == "jmove") { /* jmove:<joint>:x,y,z */
+        std::string rest;
+        int j = joint_arg(arg, rest);
+        if (!need_obj() || j < 0 || j >= (int)o->edits.size() || !parse3(rest, o->edits[(size_t)j].trans)) {
+            ctx.test_fail("scene.jmove: bad argument " + arg);
+        }
+    } else if (verb == "animformat") {
+        S.anim_format = arg == "gif" ? ANIM_GIF : arg == "png" ? ANIM_PNGSEQ : ANIM_APNG;
+    } else if (verb == "animfps") {
+        S.anim_fps = std::atoi(arg.c_str()) == 60 ? 60 : 30;
+    } else if (verb == "animplay") {
+        S.anim_play = std::atoi(arg.c_str()) != 0;
+    } else if (verb == "animscene") {
+        S.anim_scene = std::atoi(arg.c_str()) != 0;
+    } else if (verb == "animloop") {
+        S.anim_loop = std::atoi(arg.c_str()) != 0;
+    } else if (verb == "animrange") { /* animrange:<a>-<b> (b empty = the set's end) */
+        size_t d = arg.find('-');
+        S.anim_start = (float)std::atof(arg.substr(0, d).c_str());
+        S.anim_end = d == std::string::npos || d + 1 >= arg.size() ? -1.0f : (float)std::atof(arg.substr(d + 1).c_str());
+    } else if (verb == "turntable") { /* turntable:<degrees>[:<frames>] */
+        float deg = 0;
+        int fr = S.turn_frames;
+        std::sscanf(arg.c_str(), "%f:%d", &deg, &fr);
+        S.turn_deg = deg;
+        S.turn_frames = std::max(1, fr);
+    } else if (verb == "gifbg") { /* gifbg:transparent | gifbg:r,g,b */
+        if (arg == "transparent") {
+            S.gif_transparent = true;
+        } else if (parse3(arg, S.gif_bg)) {
+            S.gif_transparent = false;
+        } else {
+            return false;
+        }
+    } else if (verb == "cancelat") {
+        anim_cancel_at = std::atoi(arg.c_str());
+    } else if (verb == "anim") { /* anim:<path>[:<W>x<H>|:view][:t] */
+        std::string path = arg, opt;
+        size_t c = arg.find(':', 3);
+        if (c != std::string::npos) {
+            path = arg.substr(0, c);
+            opt = arg.substr(c + 1);
+        }
+        int w = cap.req_w, h = cap.req_h;
+        if (!opt.empty() && opt[0] != 'v' && opt[0] != 't') {
+            std::sscanf(opt.c_str(), "%dx%d", &w, &h);
+        }
+        bool t = opt.find(":t") != std::string::npos || opt == "t";
+        if (!start_anim(ctx, path, w, h, t, false)) {
+            ctx.test_fail("scene.anim refused");
+        }
+        anim_cancel_at = -1;
+    } else if (verb == "expectanimframes") {
+        std::string why;
+        int n = anim_plan(why);
+        if (n != std::atoi(arg.c_str())) {
+            ctx.test_fail("the animation has " + std::to_string(n) + " frames, expected " + arg + (why.empty() ? "" : " (" + why + ")"));
+        }
+    } else if (verb == "expectfile" || verb == "expectnofile") {
+        std::error_code ec;
+        bool there = std::filesystem::exists(u8path(arg), ec);
+        if (there != (verb == "expectfile")) {
+            ctx.test_fail(arg + (there ? " exists" : " does not exist"));
         }
     } else if (verb == "envinfo") { /* logs the environment's placements, lights and fog */
         for (size_t k = 0; k < scenery.size(); k++) {

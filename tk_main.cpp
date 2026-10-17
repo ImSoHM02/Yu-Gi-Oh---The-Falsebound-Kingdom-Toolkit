@@ -125,6 +125,8 @@ void usage()
                 "  --override <id>=<file.dat>   show this archive for monster <id> instead of the disc's (repeatable)\n"
                 "  --scene <file.fkscene>       open a scene in the Scene tab; with --scene-capture <png> capture it and exit\n"
                 "                               (--capture-size WxH, --capture-transparent or --capture-opaque override the file's settings)\n"
+                "  --scene-anim <file.fkscene> --anim-out <path> [--anim-format apng|gif|png] [--anim-frames A-B] [--anim-set N]\n"
+                "               [--anim-fps 30|60] [--turntable <deg> [--turntable-frames N]]   an animated capture of a scene, then exit\n"
                 "  --anim-census <txt> [--census-pngs <dir>] [--census-all]   material, texture-swap and shape animations of every\n"
                 "                               monster (--census-all: every model archive), the swap images as PNG\n"
                 "  --arcdump <sel>              print the joints, DObjs, PObjs and vertex formats of an archive\n"
@@ -507,6 +509,14 @@ int main(int argc, char* argv[])
         else if (s == "--capture-size" && i + 1 < argc) std::sscanf(argv[++i], "%dx%d", &o.capture_w, &o.capture_h);
         else if (s == "--capture-transparent") o.capture_transparent = 1;
         else if (s == "--capture-opaque") o.capture_transparent = 0;
+        else if (s == "--scene-anim" && i + 1 < argc) o.scene_anim = argv[++i];
+        else if (s == "--anim-out" && i + 1 < argc) o.anim_out = argv[++i];
+        else if (s == "--anim-format" && i + 1 < argc) o.anim_format = argv[++i];
+        else if (s == "--anim-frames" && i + 1 < argc) o.anim_frames = argv[++i];
+        else if (s == "--anim-set" && i + 1 < argc) o.anim_set = std::atoi(argv[++i]);
+        else if (s == "--anim-fps" && i + 1 < argc) o.anim_fps = std::atoi(argv[++i]);
+        else if (s == "--turntable" && i + 1 < argc) { o.turntable_deg = (float)std::atof(argv[++i]); o.turntable_set = true; }
+        else if (s == "--turntable-frames" && i + 1 < argc) o.turntable_frames = std::atoi(argv[++i]);
         else if (s == "--anim-census" && i + 1 < argc) o.anim_census = argv[++i];
         else if (s == "--census-pngs" && i + 1 < argc) o.census_pngs = argv[++i];
         else if (s == "--census-all") o.census_all = true;

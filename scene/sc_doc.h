@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "mv_stage.h"
+#include "sc_ik.h"
 
 namespace tk {
 
@@ -25,6 +26,8 @@ struct SceneObject {
     bool playing = false;
     float speed = 1.0f;
     std::vector<MvJointEdit> edits; /* one per joint (sized when the model is loaded) */
+    std::vector<IkChain> ik;       /* IK chains (hands, feet) */
+    int ik_sel = -1;
 
     /* runtime */
     MvModel* model = nullptr;
@@ -59,6 +62,17 @@ struct SceneSettings {
     int cap_w = 1920, cap_h = 1080;
     bool cap_window = true;        /* the view's own size */
     bool cap_transparent = false;
+    /* animated capture */
+    int anim_format = 0;           /* AnimFormat: 0 APNG, 1 GIF, 2 PNG frames */
+    int anim_fps = 30;             /* 30 (the game's rate) or 60 (poses at half frames, the game's own keyframe interpolation) */
+    bool anim_scene = true;        /* every model plays (from its own frame), or only the selected model */
+    bool anim_play = true;         /* the selected model plays its set from anim_start to anim_end */
+    float anim_start = 0, anim_end = -1; /* -1 = the set's last frame */
+    bool anim_loop = true;         /* leave out the last frame (it equals the first in a loop) */
+    float turn_deg = 0;            /* turntable: the camera orbits this far over the capture (0 = still camera) */
+    int turn_frames = 60;          /* frames of a turntable without an animation */
+    bool gif_transparent = true;
+    float gif_bg[3] = { 1, 1, 1 };
 };
 
 struct ScenePose {

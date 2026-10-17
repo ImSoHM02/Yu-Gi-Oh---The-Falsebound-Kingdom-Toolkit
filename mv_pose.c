@@ -145,7 +145,8 @@ static void mtx_to_quat(const float r[9], float q[4])
 
 int mv_edit_is_identity(const MvJointEdit* e)
 {
-    return e->rot[0] == 0.0f && e->rot[1] == 0.0f && e->rot[2] == 0.0f && e->scale[0] == 1.0f && e->scale[1] == 1.0f && e->scale[2] == 1.0f;
+    return e->rot[0] == 0.0f && e->rot[1] == 0.0f && e->rot[2] == 0.0f && e->scale[0] == 1.0f && e->scale[1] == 1.0f && e->scale[2] == 1.0f &&
+           e->trans[0] == 0.0f && e->trans[1] == 0.0f && e->trans[2] == 0.0f;
 }
 
 /* ---- joints ------------------------------------------------------------------------------------------------------------------ */
@@ -158,6 +159,18 @@ int mv_model_joint_count(const MvModel* m)
 int mv_model_joint_parent(const MvModel* m, int i)
 {
     return i >= 0 && i < mv_model_joint_count(m) ? m->sc->nodes[i].parent : -1;
+}
+
+uint32_t mv_model_joint_flags(const MvModel* m, int i)
+{
+    return i >= 0 && i < mv_model_joint_count(m) ? m->sc->nodes[i].flags : 0;
+}
+
+int mv_model_joint_game_ik(const MvModel* m, int i)
+{
+    uint32_t f = mv_model_joint_flags(m, i) & JOBJ_JOINT;
+
+    return f == JOBJ_JOINT1 || f == JOBJ_JOINT2 ? 1 : f == JOBJ_EFFECTOR ? 2 : 0;
 }
 
 int mv_model_joint_has_mesh(const MvModel* m, int i)
@@ -338,6 +351,9 @@ static void edit_joint(HSD_JObj* j, const MvJointEdit* e)
     j->scale.x *= e->scale[0];
     j->scale.y *= e->scale[1];
     j->scale.z *= e->scale[2];
+    j->translate.x += e->trans[0];
+    j->translate.y += e->trans[1];
+    j->translate.z += e->trans[2];
 }
 
 void mv_model_apply_pose(MvModel* m, int set, float frame, const MvJointEdit* edits)

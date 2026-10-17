@@ -14,6 +14,7 @@
  */
 #include "sc_doc.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -70,13 +71,34 @@ std::string joints_json(const std::vector<std::pair<int, MvJointEdit>>& js, cons
     for (size_t i = 0; i < js.size(); i++) {
         o += i == 0 ? "\n" : ",\n";
         o += indent;
-        o += "{ \"joint\": " + std::to_string(js[i].first) + ", \"rotation\": " + vec3(js[i].second.rot) + ", \"scale\": " + vec3(js[i].second.scale) + " }";
+        o += "{ \"joint\": " + std::to_string(js[i].first) + ", \"rotation\": " + vec3(js[i].second.rot) + ", \"scale\": " + vec3(js[i].second.scale);
+        const float* t = js[i].second.trans;
+        if (t[0] != 0.0f || t[1] != 0.0f || t[2] != 0.0f) {
+            o += ", \"translation\": " + vec3(t);
+        }
+        o += " }";
     }
     if (!js.empty()) {
         o += "\n";
         o += std::string(indent).substr(0, std::strlen(indent) > 2 ? std::strlen(indent) - 2 : 0);
     }
     return o + "]";
+}
+
+std::string ik_json(const std::vector<IkChain>& ik)
+{
+    if (ik.empty()) {
+        return "";
+    }
+    std::string o = ",\n      \"ik\": [";
+    for (size_t i = 0; i < ik.size(); i++) {
+        const IkChain& c = ik[i];
+        o += i == 0 ? "\n" : ",\n";
+        o += "        { \"end\": " + std::to_string(c.end) + ", \"root\": " + std::to_string(c.root) + ", \"solver\": \"" +
+             (c.solver == IK_CCD ? "ccd" : "two_bone") + "\", \"target\": " + vec3(c.target) + ", \"pole\": " + vec3(c.pole) +
+             ", \"pinned\": " + tf(c.pinned) + " }";
+    }
+    return o + "\n      ]";
 }
 
 std::vector<std::pair<int, MvJointEdit>> edited(const std::vector<MvJointEdit>& e)
@@ -162,6 +184,7 @@ void rd_joints(const MjVal* arr, std::vector<std::pair<int, MvJointEdit>>& out)
         }
         rd3(mj_get(j, "rotation"), e.rot);
         rd3(mj_get(j, "scale"), e.scale);
+        rd3(mj_get(j, "translation"), e.trans);
         out.push_back({ idx, e });
     }
 }
@@ -183,6 +206,10 @@ bool scene_save(const std::string& path, const SceneSettings& s, const std::vect
          ", \"yaw\": " + num(s.light_yaw) + ", \"pitch\": " + num(s.light_pitch) + ", \"follow_camera\": " + tf(s.light_follows) + " },\n";
     o += "  \"capture\": { \"window\": " + std::string(tf(s.cap_window)) + ", \"width\": " + std::to_string(s.cap_w) + ", \"height\": " +
          std::to_string(s.cap_h) + ", \"transparent\": " + tf(s.cap_transparent) + " },\n";
+    o += "  \"animation\": { \"format\": " + std::to_string(s.anim_format) + ", \"fps\": " + std::to_string(s.anim_fps) + ", \"whole_scene\": " +
+         tf(s.anim_scene) + ", \"play\": " + tf(s.anim_play) + ", \"start\": " + num(s.anim_start) + ", \"end\": " + num(s.anim_end) +
+         ", \"loop\": " + tf(s.anim_loop) + ", \"turntable\": " + num(s.turn_deg) + ", \"turntable_frames\": " + std::to_string(s.turn_frames) +
+         ", \"gif_transparent\": " + tf(s.gif_transparent) + ", \"gif_background\": " + vec3(s.gif_bg) + " },\n";
     o += "  \"objects\": [";
     for (size_t i = 0; i < objs.size(); i++) {
         const SceneObject& b = objs[i];
@@ -191,7 +218,7 @@ bool scene_save(const std::string& path, const SceneSettings& s, const std::vect
         o += "    { \"group\": " + std::to_string(b.group) + ", \"id\": " + std::to_string(b.id) + ", \"position\": " + vec3(b.pos) +
              ", \"rotation\": " + vec3(b.rot) + ", \"scale\": " + num(b.scale) + ", \"visible\": " + tf(b.visible) + ", \"set\": " +
              std::to_string(b.set) + ", \"frame\": " + num(b.frame) + ", \"playing\": " + tf(b.playing) + ", \"speed\": " + num(b.speed) +
-             ",\n      \"joints\": " + joints_json(edited(b.edits), "        ") + " }";
+             ",\n      \"joints\": " + joints_json(edited(b.edits), "        ") + ik_json(b.ik) + " }";
     }
     o += objs.empty() ? "]\n}\n" : "\n  ]\n}\n";
     return write_file(path, o, err);
@@ -236,6 +263,18 @@ bool scene_load(const std::string& path, SceneSettings& s, std::vector<SceneObje
     n.light_yaw = (float)mj_num(mj_get(l, "yaw"), n.light_yaw);
     n.light_pitch = (float)mj_num(mj_get(l, "pitch"), n.light_pitch);
     n.light_follows = rdb(mj_get(l, "follow_camera"), n.light_follows);
+    const MjVal* an = mj_get(v, "animation");
+    n.anim_format = std::max(0, std::min(2, mj_int(mj_get(an, "format"), n.anim_format)));
+    n.anim_fps = mj_int(mj_get(an, "fps"), n.anim_fps) == 60 ? 60 : 30;
+    n.anim_scene = rdb(mj_get(an, "whole_scene"), n.anim_scene);
+    n.anim_play = rdb(mj_get(an, "play"), n.anim_play);
+    n.anim_start = (float)mj_num(mj_get(an, "start"), n.anim_start);
+    n.anim_end = (float)mj_num(mj_get(an, "end"), n.anim_end);
+    n.anim_loop = rdb(mj_get(an, "loop"), n.anim_loop);
+    n.turn_deg = (float)mj_num(mj_get(an, "turntable"), n.turn_deg);
+    n.turn_frames = std::max(1, mj_int(mj_get(an, "turntable_frames"), n.turn_frames));
+    n.gif_transparent = rdb(mj_get(an, "gif_transparent"), n.gif_transparent);
+    rd3(mj_get(an, "gif_background"), n.gif_bg);
     const MjVal* cp = mj_get(v, "capture");
     n.cap_window = rdb(mj_get(cp, "window"), n.cap_window);
     n.cap_w = mj_int(mj_get(cp, "width"), n.cap_w);
@@ -269,6 +308,20 @@ bool scene_load(const std::string& path, SceneSettings& s, std::vector<SceneObje
         x.playing = rdb(mj_get(o, "playing"), false);
         x.speed = (float)mj_num(mj_get(o, "speed"), 1.0);
         rd_joints(mj_get(o, "joints"), js);
+        const MjVal* ik = mj_get(o, "ik");
+        for (int k = 0; k < mj_len(ik); k++) {
+            const MjVal* c = mj_at(ik, k);
+            IkChain ch;
+            ch.end = mj_int(mj_get(c, "end"), -1);
+            ch.root = mj_int(mj_get(c, "root"), -1);
+            ch.solver = std::strcmp(mj_str(mj_get(c, "solver"), ""), "ccd") == 0 ? IK_CCD : IK_TWO_BONE;
+            rd3(mj_get(c, "target"), ch.target);
+            rd3(mj_get(c, "pole"), ch.pole);
+            ch.pinned = rdb(mj_get(c, "pinned"), false);
+            if (ch.end >= 0 && ch.root >= 0) {
+                x.ik.push_back(ch);
+            }
+        }
         for (auto& j : js) {
             if (j.first >= (int)x.edits.size()) {
                 x.edits.resize((size_t)j.first + 1, MvJointEdit{ { 0, 0, 0 }, { 1, 1, 1 } });
