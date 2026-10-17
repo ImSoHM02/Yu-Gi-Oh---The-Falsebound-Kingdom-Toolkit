@@ -106,8 +106,21 @@ library, as in the Model Viewer.
   after the animation's: local = pose x Rz x Ry x Rx, the game's own rotation order) and scale. Reset joint, Reset all joints. In the view
   the joints of the selected model are dots (cyan, pink when edited, yellow when selected) joined by lines to their parents; a click on a
   dot selects the joint, and three rings around it (red X, green Y, blue Z, the joint's own axes) turn it when dragged. Edits stay on top of
-  any frame: change the frame or play the set and the edit rides along. The game's matrix code builds the result, so IK chains, classical
-  scaling and skinning behave as in the game. Moving a hand or foot with the limb following (IK) is planned.
+  any frame: change the frame or play the set and the edit rides along. The game's matrix code builds the result, so the game's own IK
+  chains, classical scaling and skinning behave as in the game. **Move** (a tick under the joint's values, off by default) adds an offset
+  to the joint's place in its parent's frame; Reset joint clears it too.
+* **IK.** Select a hand or foot joint and make a chain for it: the root is suggested two real bones up the skeleton (joints sitting on
+  their child at the same place are not counted) and can be changed to any joint above. The **two bones** solver bends the chain at its
+  middle joint (the one farthest from the root-end line, so twist and helper joints between are skipped) on the side of a **bend point**
+  (the circle in the view; "Bend as now" puts it where the limb bends now). **Joint by joint** (CCD) turns every joint of a longer chain,
+  for tails and necks. Drag the green square in the view (it moves on a plane facing the camera) or type the target. A target out of reach
+  stretches the limb straight towards it, the same pose every time (no flip); a target too close to bend to is treated the same way.
+  **Pinned** chains are solved again whenever their end has left the target, so a planted foot stays when the model moves, plays or
+  another limb changes. The solver only writes ordinary joint turns (measured against the pose the game's matrix code builds after every
+  step), so the result saves in scene files and presets, shows in the joint list and can be fine-tuned with the rings. Joints of the game's
+  own IK chains (marked "game IK" in the list) are left alone: the game's solve sets their turns every frame. To steer such a chain, move
+  the joint its target follows (the list names it, "game IK target: joint N", and a button selects it). Joints scaled to nothing (Larvae
+  Moth's joint 33) cannot be turned and are skipped; bones of no length (two joints at one place) fall back to joint by joint.
 * **Pose presets.** Save the selected model's set, frame and joint edits under a name; Apply or Delete them later. Presets are per model
   (monster id), in `scene_poses/g<group>_<id>/<name>.fkpose` in the user folder.
 * **Expressions.** The game's models have no facial animation data: no eye or mouth texture swaps and no blend shapes on any monster (the
@@ -136,8 +149,21 @@ library, as in the Model Viewer.
 Captures can be scripted: `fk_toolkit --disc <iso> --scene <file.fkscene> --scene-capture <png> [--capture-size WxH]
 [--capture-transparent | --capture-opaque]` opens the scene, captures it and exits (status 0 when the PNG was written).
 
-Animated captures (a looping APNG/GIF or video of an animation or a turntable) are planned; the capture already draws the scene's current
-state on demand, so a frame sequence is a loop over it.
+* **Animation** (under Capture). Play the selected model's set over a range of frames (or the whole set), with the other models playing
+  too or holding still, and/or turn the camera round the target by a number of degrees (a turntable: over the animation, or over a
+  chosen number of frames). 30 fps is the game's rate; 60 fps poses the models at half frames, which the game's own keyframe
+  interpolation evaluates (no pictures are blended). Loop leaves out the last frame (it would repeat the first). Formats: **APNG** (one
+  file, RGBA, transparency kept, each frame's delay 1/30 or 1/60 s), **GIF** (one file, its own 256-colour palette per frame by median
+  cut, no dithering; with a transparent background either 1-bit transparency (alpha below half is clear) or composited over a chosen
+  colour; delays in hundredths of a second, so 30 fps alternates 3, 3 and 4 and 60 fps plays at 50, the fastest players honour), and
+  **PNG frames** (`name_0000.png` ...). The panel shows the frame count, the size and an estimate of the file and the time before it runs,
+  then a progress bar with Cancel. Frames are written one at a time as they are captured (only the frame in hand is in memory); animations
+  are limited to 3840x2160 in all. The file is written as `name.partial` and renamed at the end; Cancel (or a failure) deletes it, and the
+  PNG frames already written. The scene's own frames, playing state and camera are put back afterwards.
+
+`fk_toolkit --disc <iso> --scene-anim <file.fkscene> --anim-out <path> [--anim-format apng|gif|png] [--anim-frames A-B] [--anim-set N]
+[--anim-fps 30|60] [--turntable <degrees> [--turntable-frames N]] [--capture-size WxH] [--capture-transparent]` makes an animated capture of
+a scene and exits (status 0 when the file was written). Without these options the file's own animation settings are used.
 
 ## Import tab
 
@@ -430,6 +456,7 @@ Settings: the view and the folder of the dialogs are remembered. Edits live unti
 | `--arcdump <sel>` | joints, DObjs, PObjs, vertex formats and envelopes of an archive as the importer sees them |
 | `--dump-joints <sel,..\|all> --dump-out <dir> [--dump-step N]` | test option: every joint's matrix as the model is drawn (after the animation and the game's matrix setup, instance copies included; not taken from the export), at the rest pose and at every Nth game frame of every animation set; `<dir>/joints_monster_042.bin`: u32 `FKJ1`, u32 joints, u32 records, u32 0, then per record i32 set (-1 = rest), i32 frame and a row-major 3x4 float matrix per joint, in the export's `joint_N` order. `all` = the 187 monsters. Opens a window while it runs |
 | `--scene <file.fkscene>` | open a scene in the Scene tab; with `--scene-capture <png>` capture it and exit (`--capture-size WxH`, `--capture-transparent` or `--capture-opaque` override the file's capture settings) |
+| `--scene-anim <file.fkscene> --anim-out <path>` | an animated capture of a scene, then exit (`--anim-format apng\|gif\|png`, `--anim-frames A-B`, `--anim-set N`, `--anim-fps 30\|60`, `--turntable <deg>`, `--turntable-frames N`, `--capture-size WxH`, `--capture-transparent`) |
 | `--anim-census <txt> [--census-pngs <dir>] [--census-all]` | material, texture-swap and shape animations of every monster (`--census-all`: every model archive), one line per animated material, texture layer and shape, with the swap tables' images as PNG; no window |
 | `--test-ui <a,..>`, `--test-ui-file <f>` | test hooks (below) |
 
@@ -502,8 +529,19 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `frameenv`, `lights:<lit>,<ambient>,<diffuse>`; `capture:<png>[:<W>x<H>|:view][:t]` (`t` = transparent background), `tilesize:<n>`
     (test: tiles of n pixels), `save:<path>`, `open:<path>`; checks `expectobjects:<n>`, `expectlabel:<text>`, `expectjoint:<j>`,
     `expectjrot:<j>:x,y,z`, `expectjscale:<j>:x,y,z` (0.05 tolerance), `expectedited:<n>`, `expectjointmoved:<j>:1|0` (the joint's
-    position differs from the unedited pose), `expectcapture:ok|fail`, `expectpresets:<n>`, `expectenv:<pieces loaded>`. Model Viewer:
-    `viewer.openinscene`.
+    position differs from the unedited pose), `expectcapture:ok|fail`, `expectpresets:<n>`, `expectenv:<pieces loaded>`. Joint moves
+    `jmove:<j>:x,y,z`; IK `ikadd:<end>`, `ikselect:<i>`, `ikroot:<j>`, `iksolver:twobone|ccd`, `iktarget:x,y,z`, `iktargetrel:dx,dy,dz`
+    (from where the end is now), `ikpole:x,y,z`, `ikpolenow`, `ikpoleflip` (the bend point mirrored across the root-target line), `ikpin:1|0`,
+    `iksolve`, `ikdrag:<dx>,<dy>` (a drag of the target square by that many pixels, through the view's own drag code with a stand-in
+    mouse: the platform layer would put the real pointer into ImGui every frame), `ringdrag` now uses the same stand-in, `ikstress:<max>`
+    (every joint as the end of a chain, both solvers, a target 0.37 of the chain's reach away: fails on any pose that is not finite,
+    logs the chains that stay farther than `max` of their reach and the game's own IK joints), `ikgoals`, and the checks
+    `expectikerror:<d>`, `expectikreach:1|0`, `expectikend:<d>` (after a fresh pose, pins included), `expectpoleside:1|0`,
+    `expectikstable:<deg>` (solving again changes no turn by more), `expectikchains:<n>`, `expectikgoal:<target>:<joint>`; animation
+    `animformat:apng|gif|png`, `animfps:30|60`, `animplay:1|0`, `animscene:1|0`, `animrange:<a>-[<b>]`, `animloop:1|0`,
+    `turntable:<deg>[:<frames>]`, `gifbg:transparent|r,g,b`, `cancelat:<frame>` (the next animation cancels itself there),
+    `anim:<path>[:<W>x<H>|:view][:t]`, and the checks `expectanimframes:<n>`, `expectfile:<path>`, `expectnofile:<path>`. Model Viewer:
+    `viewer.openinscene`. Dialog id `scene_anim`.
   * Cut-scenes (`events.`): `select:<number>` (-1..50), `navigate:event:<group>/<number>|script:<n>` (as the Scripts tab's link),
     `edit:<line>:<text>`, `insert:<after line>:<text>`, `delete:<line>`, `find:<text>` (the caret to the first line with it),
     `setcaret:<line>:<col>`, `focus`, `key:<chord>` (`ctrl+f`, `enter`), `type:<text>`, `jumplabel:<label>`, `back`, `undo`, `redo`,
@@ -598,6 +636,8 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `script/fks_*.c/.h` | the script engine: opcode table, disassembler, assembler, validator, disc and text-bank reader, byte map, hex listing and byte changes (`fks_bytes.c`) (`fks_core`); `script/fk_script.c` is the command-line tool; `SCRIPTS.md` |
 | `scene/scene_tab.cpp`, `scene/tk_tab.cmake` | Scene tab (models, posing, backgrounds, captures, scene files, presets) |
 | `scene/sc_doc.cpp/.h` | scene files (`.fkscene`) and pose presets (`.fkpose`) |
+| `scene/sc_ik.cpp/.h`, `scene/scene_ik_anim.inc` | IK solvers (two bones, joint by joint); the tab's IK and animated-capture parts |
+| `scene/sc_animenc.cpp/.h` | animated capture writers: APNG, GIF (median cut, LZW) and PNG frames |
 | `scene/sc_readback.cpp/.h` | GPU read-back of the 3D picture for captures (Aurora's encoder-task extension point and one of its internal headers) |
 | `scene/sc_image.c/.h`, `third_party/stb/` | background images through stb_image v2.29 (public domain or MIT, `third_party/stb/LICENSE`) |
 | `mv_stage.c/.h`, `mv_pose.c` | drawing several models in one picture (camera tiles, backgrounds, the viewer's or a game place's lights and fog), the game's arena and stage tables, joint edits on a pose |
@@ -671,6 +711,25 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### The Scene tab, stage 2: IK and animated captures (2026-10-17)
+
+* **IK.** Blue-Eyes' wing chain (end joint 22, root 14, two bones): a reachable target is reached (0.0000 from it), the middle joint
+  stays on the bend point's side and moves to the other side when the bend point is mirrored, solving again changes no turn, a target
+  out of reach (400 units away) gives the straight limb and the same pose on every solve, joint by joint reaches its target (0.011 after
+  16 sweeps), a pinned chain keeps its end on the target (0.0000) when the model moves and when the frame changes, a mouse drag of the
+  target square ends within 0.1, and the chain and turns come back from a scene file. Every joint as the end of a chain with both
+  solvers (a target 0.37 of the chain's reach away): Blue-Eyes 260 chains, Larvae Moth (a joint scaled to 0) 138, Rocket Warrior (joints
+  0.008 apart) 62, Dark Magician 58: no pose that is not finite; 98-100% end within 2% of their reach (the rest: chains through a joint
+  scaled to nothing or rebuilt by the game, logged). Chains through the game's own IK joints (128 in Rocket Warrior, 230 in Dark
+  Magician) are not turned there; moving Dark Magician's goal joints 130 and 131 turns its staff arm, moving the targets themselves does
+  nothing, as the game's solve says.
+* **Animated captures.** APNG of 21 frames (set 0, frames 0-20) with a transparent background: every frame composited over magenta and
+  over green matches the frame drawn on that colour within 1 level of 255; delays 33.3 ms (16.7 at 60 fps, 21 frames for 10 game frames,
+  the half-frame poses differ); GIF of 21 frames decodes (Pillow), its opaque pixels are the APNG's (100.00% agree), 92% clear; the GIF
+  over a colour is opaque on that colour; 21 PNG frames, the first equal to the APNG's; a 24-frame 360-degree turntable; a cancel at
+  frame 5 of 24 leaves neither the file nor the `.partial`, and the next capture starts normally. The command line wrote a 36-frame
+  transparent turntable APNG.
 
 ### The Scene tab (2026-10-17)
 
