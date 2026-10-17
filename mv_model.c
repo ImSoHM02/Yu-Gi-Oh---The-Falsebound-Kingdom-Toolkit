@@ -316,6 +316,8 @@ void mv_model_free(MvModel* m)
         HSD_JObjRemoveAll(m->root);
     }
     mv_scene_free(m->sc);
+    free(m->node_jobj);
+    free(m->base);
     if (m->ctx != NULL) {
         dat_close(m->ctx);
     }
@@ -414,6 +416,8 @@ int mv_model_build(MvModel* m)
     }
     m->root = root;
     m->cur_set = -2;
+    m->gen++;
+    mv_pose_apply_root(m);
     return 1;
 }
 
@@ -771,11 +775,11 @@ static void orbit_eye(const MvView* v, Vec3* eye, Vec3* target)
 static int g_logical_k = 1;           /* 1 = native pixel coordinates */
 static uint32_t g_logical_w, g_logical_h;
 
-static float logical_scale(void)
+static float logical_scale_ex(int force_native)
 {
     AuroraWindowSize ws = aurora_get_window_size();
     uint32_t fw = ws.fb_width, fh = ws.fb_height, big = fw > fh ? fw : fh;
-    int k = big > MV_GX_COORD_MAX ? (int)((big + MV_GX_COORD_MAX - 1) / MV_GX_COORD_MAX) : 1;
+    int k = big > MV_GX_COORD_MAX && !force_native ? (int)((big + MV_GX_COORD_MAX - 1) / MV_GX_COORD_MAX) : 1;
 
     if (fw == 0 || fh == 0) {
         return 1.0f;
@@ -804,6 +808,23 @@ static float logical_scale(void)
         g_logical_k = k;
     }
     return (float)g_logical_w / (float)fw;
+}
+
+static float logical_scale(void)
+{
+    return logical_scale_ex(0);
+}
+
+/* For mv_stage.c (the Scene tab): the camera object, and the GX coordinate scale (force_native: pixel coordinates even in a big window,
+ * for captures drawn in a corner of the framebuffer, whose scissor never reaches the 11-bit limit). */
+HSD_CObj* mv_gfx_cobj(void)
+{
+    return g_gfx_ready ? g_cobj : NULL;
+}
+
+float mv_gfx_coord_scale(int force_native)
+{
+    return logical_scale_ex(force_native);
 }
 
 static int setup_camera(const MvView* v)

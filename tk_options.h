@@ -23,6 +23,8 @@ struct Options {
     std::string test_ui_file;                 /* --test-ui-file <file>: one action per line */
     std::string roundtrip, roundtrip_groups;  /* archive writer round trip (mv_arctest.c) */
     std::string arcdump;                      /* --arcdump */
+    std::string anim_census, census_pngs;     /* --anim-census <txt> [--census-pngs <dir>]: material/shape animation census */
+    bool census_all = false;                  /* --census-all: every model archive, not only the monsters */
     std::string dump_joints, dump_out;        /* --dump-joints <sel,..|all> --dump-out <dir>: joint matrices as drawn (test option) */
     int dump_step = 1;                        /* --dump-step N: every Nth frame */
     std::string import_gltf, import_donor, import_out; /* --import (IMPORT.md) */
@@ -30,6 +32,14 @@ struct Options {
     int tex_format = -1;
     bool keep_matanim = false;
     bool no_reopen = false;                   /* --no-reopen: do not reopen the last ISO at start */
+    std::string scene_file;                   /* --scene <file.fkscene>: open it in the Scene tab at start */
+    std::string scene_capture;                /* --scene-capture <png>: capture the scene, then exit */
+    int capture_w = 0, capture_h = 0;         /* --capture-size WxH (0 = the scene file's) */
+    int capture_transparent = -1;             /* --capture-transparent / --capture-opaque (-1 = the scene file's) */
+    std::string scene_anim, anim_out, anim_format, anim_frames; /* --scene-anim <file> --anim-out <path> [--anim-format apng|gif|png] [--anim-frames A-B] */
+    int anim_set = -1, anim_fps = 0, turntable_frames = 0;      /* --anim-set N, --anim-fps 30|60, --turntable-frames N */
+    float turntable_deg = 0;                                    /* --turntable <degrees> */
+    bool turntable_set = false;
 };
 
 Options& options();

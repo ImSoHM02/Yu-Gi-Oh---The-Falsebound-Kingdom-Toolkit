@@ -363,6 +363,23 @@ private:
     }
     void browse(Context& ctx);
     void request_action(Context& ctx, int act);
+    /* The Scene tab gets the shown model at its animation set and frame (Tab::navigate "add:<group>:<id>:<set>:<frame>"). */
+    bool open_in_scene(Context& ctx)
+    {
+        Tab* scene = ctx.find_tab("scene");
+
+        if (scene == nullptr || pane.model == nullptr) {
+            return false;
+        }
+        const MvEntry* e = mv_model_entry(pane.model);
+        char t[96];
+        std::snprintf(t, sizeof(t), "add:%d:%d:%d:%g", e->group, e->id, pane.anim_set, pane.frame);
+        if (!scene->navigate(ctx, t)) {
+            return false;
+        }
+        ctx.select_tab("scene");
+        return true;
+    }
     void start_batch(Context& ctx, bool gltf, const std::string& dir, std::vector<int> items, bool cli);
 };
 
@@ -832,6 +849,10 @@ void ViewerTab::draw_panel(Context& ctx)
         pane.info_ui();
         ImGui::SeparatorText("Animation");
         pane.anim_ui();
+        Tab* scene = ctx.find_tab("scene");
+        if (scene != nullptr && ImGui::Button("Open in Scene")) {
+            open_in_scene(ctx);
+        }
     }
     if (tpl != nullptr) {
         int n = mv_tpl_count(tpl);
@@ -1018,6 +1039,10 @@ bool ViewerTab::test_action(Context& ctx, const std::string& verb, const std::st
     } else if (verb == "frame") {
         pane.frame = (float)std::atof(arg.c_str());
         pane.playing = false;
+    } else if (verb == "openinscene") {
+        if (!open_in_scene(ctx)) {
+            ctx.test_fail("viewer.openinscene: no model shown or no Scene tab");
+        }
     } else if (verb == "expectmodel") { /* the selected model's label contains `arg` */
         if (pane.model == nullptr || std::strstr(mv_model_entry(pane.model)->label, arg.c_str()) == nullptr) {
             ctx.test_fail("viewer shows " + std::string(pane.model != nullptr ? mv_model_entry(pane.model)->label : "nothing") + ", expected " + arg);

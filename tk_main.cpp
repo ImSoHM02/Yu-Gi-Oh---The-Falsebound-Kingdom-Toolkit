@@ -30,6 +30,7 @@
 #include "mv_core.h"
 #include "mv_import.h"
 #include "mv_arcwalk.h"
+#include "mv_census.h"
 #include "mv_hsdarc.h"
 #include "tk_app.h"
 #include "tk_options.h"
@@ -122,6 +123,12 @@ void usage()
                 "                               import a model onto the donor's skeleton and animations (IMPORT.md); with\n"
                 "                               --screenshot the result is drawn; --tex-format cmpr|rgb5a3|rgba8, --keep-matanim\n"
                 "  --override <id>=<file.dat>   show this archive for monster <id> instead of the disc's (repeatable)\n"
+                "  --scene <file.fkscene>       open a scene in the Scene tab; with --scene-capture <png> capture it and exit\n"
+                "                               (--capture-size WxH, --capture-transparent or --capture-opaque override the file's settings)\n"
+                "  --scene-anim <file.fkscene> --anim-out <path> [--anim-format apng|gif|png] [--anim-frames A-B] [--anim-set N]\n"
+                "               [--anim-fps 30|60] [--turntable <deg> [--turntable-frames N]]   an animated capture of a scene, then exit\n"
+                "  --anim-census <txt> [--census-pngs <dir>] [--census-all]   material, texture-swap and shape animations of every\n"
+                "                               monster (--census-all: every model archive), the swap images as PNG\n"
                 "  --arcdump <sel>              print the joints, DObjs, PObjs and vertex formats of an archive\n"
                 "  --dump-joints <sel,..|all> --dump-out <dir> [--dump-step N]   test option: every joint's matrix as drawn, at the rest\n"
                 "                               pose and every Nth frame of every animation set, one binary file per model (README.md)\n"
@@ -132,7 +139,7 @@ void usage()
 /* The command-line modes without a window. Returns -1 when none was asked for. */
 int run_no_window(const tk::Options& o)
 {
-    if (o.dump_text.empty() && !o.list && o.arcdump.empty() && o.roundtrip.empty() && o.info_ids.empty()) {
+    if (o.dump_text.empty() && !o.list && o.arcdump.empty() && o.roundtrip.empty() && o.info_ids.empty() && o.anim_census.empty()) {
         return -1;
     }
     char err[300] = "";
@@ -193,6 +200,60 @@ int run_no_window(const tk::Options& o)
                 ha_free(arc);
             }
             mv_model_free(m);
+        }
+    } else if (!o.anim_census.empty()) { /* material, texture and shape animations of every monster (README.md "Expressions") */
+        FILE* f = std::fopen(o.anim_census.c_str(), "w");
+        MvCensusCounts all{};
+        int with_swap = 0, with_shape = 0, with_mat = 0, with_ik = 0, n = 0;
+
+        if (f == nullptr) {
+            std::fprintf(stderr, "fk_toolkit: cannot write %s\n", o.anim_census.c_str());
+            rc = 1;
+        } else {
+            if (!o.census_pngs.empty()) {
+                mv_mkdir(o.census_pngs.c_str());
+            }
+            for (int i = 0; i < cat->n; i++) {
+                const MvEntry& en = cat->e[i];
+                char err2[200] = "", base[64];
+
+                if (en.kind != MV_KIND_MODEL || (en.group != 0 && !o.census_all)) {
+                    continue;
+                }
+                MvModel* m = mv_model_load(disc, &en, err2, sizeof(err2));
+
+                if (m == nullptr) {
+                    std::fprintf(f, "%s: cannot load: %s\n", en.label, err2);
+                    continue;
+                }
+                tk::entry_base(en, base, sizeof(base));
+                std::fprintf(f, "%s\n", en.label);
+                MvCensusCounts c{};
+                mv_anim_census(m, f, o.census_pngs.empty() ? nullptr : o.census_pngs.c_str(), base, &c);
+                std::fprintf(f, "  = material colour %d, texture swaps %d, texture scrolls %d, other texture tracks %d, render %d, shape %d\n", c.mat_color,
+                             c.tex_swap, c.tex_scroll, c.tex_other, c.render_anim, c.shape);
+                all.mat_color += c.mat_color;
+                all.tex_swap += c.tex_swap;
+                all.tex_scroll += c.tex_scroll;
+                all.tex_other += c.tex_other;
+                all.render_anim += c.render_anim;
+                all.shape += c.shape;
+                all.pngs += c.pngs;
+                with_swap += c.tex_swap != 0;
+                with_shape += c.shape != 0;
+                with_mat += (c.mat_color + c.tex_swap + c.tex_scroll + c.tex_other + c.render_anim) != 0;
+                with_ik += c.ik_joints != 0;
+                all.ik_joints += c.ik_joints;
+                n++;
+                mv_model_free(m);
+            }
+            std::fprintf(f,
+                         "TOTAL %d archives: %d with material/texture animation, %d with texture swaps, %d with shape animation; tracks: colour %d, swap %d, "
+                         "scroll %d, other %d, render %d, shape %d; %d swap images written; %d with the game's own IK (%d IK joints)\n",
+                         n, with_mat, with_swap, with_shape, all.mat_color, all.tex_swap, all.tex_scroll, all.tex_other, all.render_anim, all.shape, all.pngs, with_ik, all.ik_joints);
+            std::fclose(f);
+            std::printf("census of %d archives written to %s (%d with texture swaps, %d with shape animation)\n", n, o.anim_census.c_str(), with_swap,
+                        with_shape);
         }
     } else if (!o.roundtrip.empty()) { /* the archive writer's round trip (IMPORT.md) */
         std::vector<int> ids = o.roundtrip == "all" ? std::vector<int>() : parse_ids(o.roundtrip);
@@ -445,6 +506,22 @@ int main(int argc, char* argv[])
         else if (s == "--info" && i + 1 < argc) o.info_ids = argv[++i];
         else if (s == "--roundtrip" && i + 1 < argc) o.roundtrip = argv[++i];
         else if (s == "--arcdump" && i + 1 < argc) o.arcdump = argv[++i];
+        else if (s == "--scene" && i + 1 < argc) o.scene_file = argv[++i];
+        else if (s == "--scene-capture" && i + 1 < argc) o.scene_capture = argv[++i];
+        else if (s == "--capture-size" && i + 1 < argc) std::sscanf(argv[++i], "%dx%d", &o.capture_w, &o.capture_h);
+        else if (s == "--capture-transparent") o.capture_transparent = 1;
+        else if (s == "--capture-opaque") o.capture_transparent = 0;
+        else if (s == "--scene-anim" && i + 1 < argc) o.scene_anim = argv[++i];
+        else if (s == "--anim-out" && i + 1 < argc) o.anim_out = argv[++i];
+        else if (s == "--anim-format" && i + 1 < argc) o.anim_format = argv[++i];
+        else if (s == "--anim-frames" && i + 1 < argc) o.anim_frames = argv[++i];
+        else if (s == "--anim-set" && i + 1 < argc) o.anim_set = std::atoi(argv[++i]);
+        else if (s == "--anim-fps" && i + 1 < argc) o.anim_fps = std::atoi(argv[++i]);
+        else if (s == "--turntable" && i + 1 < argc) { o.turntable_deg = (float)std::atof(argv[++i]); o.turntable_set = true; }
+        else if (s == "--turntable-frames" && i + 1 < argc) o.turntable_frames = std::atoi(argv[++i]);
+        else if (s == "--anim-census" && i + 1 < argc) o.anim_census = argv[++i];
+        else if (s == "--census-pngs" && i + 1 < argc) o.census_pngs = argv[++i];
+        else if (s == "--census-all") o.census_all = true;
         else if (s == "--dump-joints" && i + 1 < argc) o.dump_joints = argv[++i];
         else if (s == "--dump-out" && i + 1 < argc) o.dump_out = argv[++i];
         else if (s == "--dump-step" && i + 1 < argc) o.dump_step = std::max(1, std::atoi(argv[++i]));
