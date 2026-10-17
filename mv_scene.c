@@ -18,7 +18,9 @@
 #include <sysdolphin/baselib/displayfunc.h>
 #include <sysdolphin/baselib/dobj.h>
 #include <sysdolphin/baselib/mobj.h>
+#include <sysdolphin/baselib/mtx.h>
 #include <sysdolphin/baselib/pobj.h>
+#include <sysdolphin/baselib/robj.h>
 #include <sysdolphin/baselib/tobj.h>
 
 /* ---- growable arrays ---------------------------------------------------------------------------------------------- */
@@ -1309,6 +1311,97 @@ void mv_scene_chain(const MvScene* sc, const float* trs, float* world_out)
     }
 }
 
+/* The runtime joint of every node, in rt_walk's order (NULL for the nodes of an instance's copy). */
+static void rt_map(const MvScene* sc, const HSD_JObj* j, int* idx, int dup_root, const HSD_JObj** out)
+{
+    for (; j != NULL; j = dup_root ? NULL : j->next) {
+        int i = (*idx)++;
+
+        if (i >= sc->n_nodes) {
+            return;
+        }
+        out[i] = sc->nodes[i].dup ? NULL : j;
+        if (j->flags & JOBJ_INSTANCE) {
+            if (*idx < sc->n_nodes && sc->nodes[*idx].dup_root && sc->nodes[*idx].parent == i) {
+                rt_map(sc, j->child, idx, 1, out);
+            }
+        } else {
+            rt_map(sc, j->child, idx, 0, out);
+        }
+    }
+}
+
+/* 1 when the joint description has a position constraint (an RObj of type REFTYPE_JOBJ, constraint 1) that is on in the file: the
+ * game then puts the joint at the constraint's joint in the rest pose (HSD_JObjSetupMatrixSub, HSD_RObjUpdateAll, jobj update 0x38),
+ * away from where its own translation would put it. Animation sets switch such constraints on and off through RObj animations
+ * (Dark Magician's staff, joint 88: on to the hidden joint 144 in the file and while set 1 throws it, off in every other set). */
+static int rest_position_constrained(const HSD_Joint* j)
+{
+    const HSD_RObjDesc* r;
+
+    for (r = j != NULL ? j->robjdesc : NULL; r != NULL; r = r->next) {
+        if ((r->flags & ROBJ_TYPE_MASK) == REFTYPE_JOBJ && (r->flags & 0x80000000u) && (r->flags & 0x0FFFFFFF) == 1) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The animation joint matching `target` in the tree pair (joint description d, animation joint a), or NULL. */
+static const HSD_AnimJoint* anim_joint_of(const HSD_Joint* d, const HSD_AnimJoint* a, const HSD_Joint* target)
+{
+    for (; d != NULL && a != NULL; d = d->next, a = a->next) {
+        const HSD_AnimJoint* r;
+
+        if (d == target) {
+            return a;
+        }
+        if ((r = anim_joint_of(d->child, a->child, target)) != NULL) {
+            return r;
+        }
+    }
+    return NULL;
+}
+
+static void robj_value(void* obj, enum_t type, HSD_ObjData* val)
+{
+    if (type == TYPE_ROBJ) {
+        *(float*)obj = val->fv;
+    }
+}
+
+/* 1 when the first animation set switches the joint's position constraint off at its first frame: the set's RObj animation
+ * (the one in the same place of the joint's list) gives a value below 0.5 there (robj.c RObjUpdateFunc), read with HSD's own
+ * key decoder. 0 when it keeps the constraint on or does not animate it. */
+static int constraint_off_in_first_set(const SceneData* sd, int model_set, const HSD_Joint* target)
+{
+    const ModelSetDesc* m;
+    const HSD_AnimJoint* a;
+    const HSD_RObjDesc* r;
+    const HSD_RObjAnimJoint* ra;
+
+    if (sd == NULL || sd->models == NULL || model_set < 0 || (m = sd->models[model_set]) == NULL || m->anim == NULL ||
+        m->anim[0] == NULL || (a = anim_joint_of(m->joint, m->anim[0], target)) == NULL)
+    {
+        return 0;
+    }
+    for (r = target->robjdesc, ra = a->robj_anim; r != NULL && ra != NULL; r = r->next, ra = ra->next) {
+        if ((r->flags & ROBJ_TYPE_MASK) == REFTYPE_JOBJ && (r->flags & 0x0FFFFFFF) == 1 && ra->aobjdesc != NULL) {
+            HSD_AObj* ao = HSD_AObjLoadDesc(ra->aobjdesc);
+            float v = 1.0f;
+
+            if (ao == NULL) {
+                return 0;
+            }
+            HSD_AObjReqAnim(ao, 0.0f);
+            HSD_AObjInterpretAnim(ao, &v, robj_value);
+            HSD_AObjRemove(ao);
+            return v < 0.5f;
+        }
+    }
+    return 0;
+}
+
 void mv_scene_pose(const MvScene* sc, const HSD_JObj* first, float* trs_out, float* world_out)
 {
     RtCtx c;
@@ -1377,6 +1470,13 @@ MvScene* mv_scene_build(const SceneData* sd, const HSD_JObj* runtime_first)
      * armature's rest) then holds the whole model together, near the origin at the skeleton's own scale. */
     {
         unsigned char* done = (unsigned char*)calloc((size_t)(sc->n_nodes > 0 ? sc->n_nodes : 1), 1);
+        const HSD_JObj** rt = (const HSD_JObj**)calloc((size_t)(sc->n_nodes > 0 ? sc->n_nodes : 1), sizeof(HSD_JObj*));
+
+        if (runtime_first != NULL) {
+            int idx = 0;
+
+            rt_map(sc, runtime_first, &idx, 0, rt);
+        }
 
         for (i = 0; i < sc->n_nodes; i++) {
             MvNode* n = &sc->nodes[i];
@@ -1428,8 +1528,23 @@ MvScene* mv_scene_build(const SceneData* sd, const HSD_JObj* runtime_first)
                 float pb[16], pinv[16], local[16], bind[16];
 
                 invert_affine(sc->nodes[n->parent].ibm4, pb);
-                invert_affine(sc->nodes[n->parent].world, pinv);
-                mul44(pinv, n->world, local);
+                if (rt[i] != NULL && !(n->flags & (JOBJ_USE_QUATERNION | JOBJ_PTCL | JOBJ_SPLINE)) && n->joint->u.dobjdesc != NULL &&
+                    rest_position_constrained(n->joint) && constraint_off_in_first_set(sd, n->model_set, n->joint)) {
+                    /* A mesh whose rest place comes from a position constraint that the first animation set switches off:
+                     * take the place the joint's own description gives it relative to its parent (HSD_JObjMakeMatrix:
+                     * HSD_MtxSRT with the parent's scale compensated), where the model holds it while the constraint is off
+                     * (Dark Magician's staff in the hand, not on the hidden joint 144 that set 1 throws it along). Only the
+                     * bind pose changes; the rest pose and every animated pose stay the game's. */
+                    const HSD_JObj* jo = rt[i];
+                    Vec3 sc3 = n->joint->scale, rot = n->joint->rotation, pos = n->joint->position;
+                    Mtx m;
+
+                    HSD_MtxSRT(m, &sc3, &rot, &pos, jo->parent != NULL && jo->parent->scl != NULL ? jo->parent->scl : NULL);
+                    mtx34_to_44(m, local);
+                } else {
+                    invert_affine(sc->nodes[n->parent].world, pinv);
+                    mul44(pinv, n->world, local);
+                }
                 mul44(pb, local, bind);
                 invert_affine(bind, n->ibm4);
             } else {
@@ -1437,6 +1552,7 @@ MvScene* mv_scene_build(const SceneData* sd, const HSD_JObj* runtime_first)
             }
             done[i] = 1;
         }
+        free((void*)rt);
         free(done);
     }
     walk_dobjs(&b);

@@ -671,7 +671,10 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   file's matrices are relative to the skeleton root's own space, so a joint without one gets a bind pose in that space: the identity for
   a skeleton root, its ancestors above it by their rest-pose local matrices, any other joint (a rigid piece's joint, for instance) its
   rest-pose place relative to its parent's bind pose. The bind pose (the armature's rest in Blender's Edit Mode) then holds the whole
-  model together, staffs in the hands, near the origin at the skeleton's own scale.
+  model together, staffs in the hands, near the origin at the skeleton's own scale. A mesh joint whose rest place comes from a
+  position constraint that the first animation set switches off (the game moves such a joint onto another joint while the constraint
+  is on) gets the place its own description gives it instead: Dark Magician's staff (joint 88) is on in the file, on a hidden joint
+  about 6 units from the hand, and sits in the hand in the bind pose (3 monsters: 24, 131, 175; only their inverse bind matrices change).
   Vertices that the game skins with the joint's own matrix (first weight 1 on the skeleton root) are moved into the space the inverse bind
   matrix expects.
 * **Bind matrices with a scale** (the game's envelope matrices of scaled joints; 1,312 joints in 56 monsters): glTF allows them, but tools that build the
@@ -712,6 +715,25 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
 
 ## Verification
 
+### Dark Magician's staff and staff arm (2026-10-17)
+
+In animation set 1 (the attack) Dark Magician lets go of his staff at frame 1, it flies forward and up, hangs in the air (frames
+51-80) and comes back to the hand at frame 107. That is the model's own animation: the staff joint 88 has a position constraint to a
+hidden joint (144) that the set switches on from frame 0 to 106, and that joint starts on the grip and meets it again at frame 107
+within 0.001 units, which only holds when the arm's IK solve is the one the animation was made with. Checked:
+
+* **Joint matrices against the game's own drawing**: the game's model code, playing every set frame by frame as a battle does, and
+  the toolkit's `--dump-joints` give the same matrices bit for bit for all 187 monsters (every set, every frame, and the rest pose).
+* **IK sweep** of the 71 monsters with the game's IK (1,700 IK joints): the 400 targets a solve reads land on their goals within 0.002
+  units at every frame, apart from goals out of the chain's reach; one-frame turns of up to 174 degrees come from goals that jump
+  (or joints that no solve turns). Rigid pieces that leave their joint: Dark Magician's staff (24, 175) and monster 131's piece 37,
+  thrown along a constraint in set 1; the others (126, 152, 174, 183) move by their own keys or constraints in every set.
+* **Bind pose**: the staff now sits in the hand in the glTF bind pose (Blender 5.1.1: 1.260 units from the hand bone, was 6.463);
+  every joint of the Dark Magician export still matches the game's matrices in Blender through all 771 frames (largest 1.5e-6);
+  the export of the other 184 monsters is byte-identical; re-importing the new export onto Dark Magician draws the same as before
+  (10 pixels differ by 1 level).
+* The Model Viewer's rest pose (no animation) keeps the staff on the hidden joint, as the game's own code places it.
+
 ### The Scene tab, stage 2: IK and animated captures (2026-10-17)
 
 * **IK.** Blue-Eyes' wing chain (end joint 22, root 14, two bones): a reachable target is reached (0.0000 from it), the middle joint
@@ -722,8 +744,8 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   solvers (a target 0.37 of the chain's reach away): Blue-Eyes 260 chains, Larvae Moth (a joint scaled to 0) 138, Rocket Warrior (joints
   0.008 apart) 62, Dark Magician 58: no pose that is not finite; 98-100% end within 2% of their reach (the rest: chains through a joint
   scaled to nothing or rebuilt by the game, logged). Chains through the game's own IK joints (128 in Rocket Warrior, 230 in Dark
-  Magician) are not turned there; moving Dark Magician's goal joints 130 and 131 turns its staff arm, moving the targets themselves does
-  nothing, as the game's solve says.
+  Magician) are not turned there; moving Dark Magician's goal joint 131 turns its staff arm (130 turns the other arm), moving the
+  targets themselves does nothing, as the game's solve says.
 * **Animated captures.** APNG of 21 frames (set 0, frames 0-20) with a transparent background: every frame composited over magenta and
   over green matches the frame drawn on that colour within 1 level of 255; delays 33.3 ms (16.7 at 60 fps, 21 frames for 10 game frames,
   the half-frame poses differ); GIF of 21 frames decodes (Pillow), its opaque pixels are the APNG's (100.00% agree), 92% clear; the GIF
