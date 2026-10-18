@@ -168,8 +168,8 @@ A model's joints can be listed without opening a scene: `fk_toolkit --disc <iso>
 [--out <file>]` (the model as a monster id or `group:id`; `--set -1` is the file's rest pose, the default the first animation set) prints
 one line per joint: index, parent, the joint's flags, its place in the world at that pose, and what it does: `game-IK` (the game's IK solve
 sets its turn), `IK-target(follows N)` (an IK chain aims at it, and it sits on joint N: move N to steer the chain), `constrained(on N)`
-(its position is put on joint N; `held-item` when an animation set switches that on and off), `mesh` (mesh parts hang on it) and `copy`
-(a part of an instance copy). For example `--scene-joints 24 --set 1 --frame 30` shows Dark Magician's staff, joint 88, `constrained(on
+(its position is put on joint N; `held-item` when an animation set switches that on and off), `mesh` (mesh parts hang on it), `copy`
+(a part of an instance copy), and on the joints others follow `goal-of(IK target N)` and `followed-by(N)`. For example `--scene-joints 24 --set 1 --frame 30` shows Dark Magician's staff, joint 88, `constrained(on
 144) held-item mesh` and 19 units from the hand, and with `--keep-held` 1.2 units from it.
 
 * **Animation** (under Capture). Play the selected model's set over a range of frames (or the whole set), with the other models playing

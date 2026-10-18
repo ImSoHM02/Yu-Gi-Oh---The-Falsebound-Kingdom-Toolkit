@@ -441,14 +441,27 @@ int run_cli_scene_joints(const tk::Options& o, MvDisc* disc, MvCatalog* cat)
     out += line;
     out += "# notes: game-IK = the game's IK solve sets the joint's turn; IK-target(follows N) = the chain aims at it and it sits on joint N;\n"
            "#        constrained(on N) = its position is put on joint N; held-item = an animation set switches that on and off;\n"
-           "#        mesh = mesh parts hang on it; copy = a part of an instance copy (shares its joint)\n";
+           "#        mesh = mesh parts hang on it; copy = a part of an instance copy (shares its joint);\n"
+           "#        goal-of(IK target N) = moving this joint steers that IK chain; followed-by(N) = joint N is put on this one\n";
     out += "# joint parent flags    x          y          z          notes\n";
+    /* who follows whom: IK targets on their goal joints, constrained joints on theirs */
+    std::vector<std::string> followed((size_t)std::max(n, 1));
+    for (int i = 0; i < n; i++) {
+        int g = mv_model_joint_game_ik(m, i) == 2 ? mv_model_joint_ik_goal(m, i) : -1;
+        int c = mv_model_joint_held_goal(m, i);
+        if (g >= 0) {
+            followed[(size_t)g] += " goal-of(IK target " + std::to_string(i) + ")";
+        }
+        if (c >= 0) {
+            followed[(size_t)c] += " followed-by(" + std::to_string(i) + ")";
+        }
+    }
     for (int i = 0; i < n; i++) {
         uint32_t f = mv_model_joint_flags(m, i);
         int ik = mv_model_joint_game_ik(m, i);
         int goal = ik == 2 ? mv_model_joint_ik_goal(m, i) : -1;
         int held = mv_model_joint_held_goal(m, i);
-        std::string notes;
+        std::string notes = followed[(size_t)i];
 
         if (ik == 1) {
             notes += " game-IK";
