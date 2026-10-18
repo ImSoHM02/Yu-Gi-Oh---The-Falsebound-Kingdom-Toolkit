@@ -320,6 +320,7 @@ private:
     void delete_selected();
     void select(int i);
     float object_radius(const SceneObject& o) const;
+    void object_center(const SceneObject& o, float c[3]) const;
 
     /* environment */
     void ensure_env(Context& ctx);
@@ -1039,25 +1040,60 @@ void SceneTab::draw_scene(int vp_x, int vp_y, int full_w, int full_h, int tile_x
     }
     bool fog_on = e != nullptr && S.env_fog && e->fog_type > 0;
     bool obj_fog = fog_on && any_fog_placement();
-    for (int pass = 0; pass < 2; pass++) {
-        for (size_t k = 0; env && k < scenery.size(); k++) {
-            const MvPlacement& p = envdef.place[k];
+    /* The game's order (the battle's ordering table): the scenery pieces first, each drawn whole (opaque, then translucent parts),
+     * the last placement first and the first one last (they go into one bucket, which is drawn in the reverse order they were put
+     * in), then the models from the farthest to the nearest (sorted by the depth of their middle). Pieces such as the torch glows
+     * and window glows of arena 6 write depth where they are clear, so the walls must be drawn before them. */
+    if (env && !S.hide_place) {
+        for (size_t n = scenery.size(); n-- > 0;) {
+            const MvPlacement& p = envdef.place[n];
             int sh = p.shown[S.time];
 
-            if (scenery[k] == nullptr || !(sh == 1 || (sh == 2 && S.rare))) {
+            if (scenery[n] == nullptr || !(sh == 1 || (sh == 2 && S.rare))) {
                 continue;
             }
             mv_stage_fog(fog_on && p.fog[S.time] ? e : nullptr);
-            mv_stage_draw(scenery[k], pass);
-        }
-        mv_stage_fog(obj_fog ? e : nullptr);
-        for (SceneObject& o : objs) {
-            if (o.model != nullptr && o.visible) {
-                mv_stage_draw(o.model, pass);
-            }
+            mv_stage_draw_masked(scenery[n], 0, p.pobj_mask[S.time]);
+            mv_stage_draw_masked(scenery[n], 1, p.pobj_mask[S.time]);
         }
     }
+    if (S.fill_on) {
+        mv_stage_light_fill(S.fill_color, S.fill_strength, S.fill_yaw + (S.fill_follows ? S.yaw : 0.0f), S.fill_pitch);
+    }
+    mv_stage_fog(obj_fog ? e : nullptr);
+    std::vector<std::pair<float, SceneObject*>> order;
+    float eye[3];
+    orbit_eye(S, eye);
+    float fwd[3] = { S.target[0] - eye[0], S.target[1] - eye[1], S.target[2] - eye[2] };
+    normalize(fwd);
+    for (SceneObject& o : objs) {
+        if (o.model != nullptr && o.visible) {
+            float c[3];
+            object_center(o, c);
+            order.push_back({ (c[0] - eye[0]) * fwd[0] + (c[1] - eye[1]) * fwd[1] + (c[2] - eye[2]) * fwd[2], &o });
+        }
+    }
+    std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (auto& d : order) {
+        mv_stage_draw(d.second->model, 0);
+        mv_stage_draw(d.second->model, 1);
+    }
     mv_stage_end();
+}
+
+/* The middle of an object's geometry (the file's pose) in the scene: its box centre moved by the object's rotation, scale and place. */
+void SceneTab::object_center(const SceneObject& o, float c[3]) const
+{
+    const MvModelInfo* in = mv_model_info(o.model);
+    float m[3], r[9];
+
+    for (int k = 0; k < 3; k++) {
+        m[k] = (in->bmin[k] + in->bmax[k]) * 0.5f * o.scale;
+    }
+    mv_euler_to_mtx(o.rot, r);
+    for (int k = 0; k < 3; k++) {
+        c[k] = o.pos[k] + r[k * 3 + 0] * m[0] + r[k * 3 + 1] * m[1] + r[k * 3 + 2] * m[2];
+    }
 }
 
 void SceneTab::render(Context& ctx, int x, int y, int w, int h)
@@ -2488,6 +2524,11 @@ bool SceneTab::test_action(Context& ctx, const std::string& verb, const std::str
         }
     } else if (verb == "tilesize") {
         force_tile = std::atoi(arg.c_str());
+    } else if (verb == "piecemask") { /* piecemask:<piece>:<hex mask> (test: hide parts of a scenery piece at every time of day) */
+        unsigned k = 0, mask = 0;
+        if (std::sscanf(arg.c_str(), "%u:%x", &k, &mask) == 2 && k < 20) {
+            envdef.place[k].pobj_mask[0] = envdef.place[k].pobj_mask[1] = envdef.place[k].pobj_mask[2] = mask;
+        }
     } else if (verb == "save") {
         if (!save_scene(ctx, arg)) {
             ctx.test_fail("scene.save failed");
@@ -2918,10 +2959,13 @@ bool SceneTab::test_action(Context& ctx, const std::string& verb, const std::str
         for (size_t k = 0; k < scenery.size(); k++) {
             const MvPlacement& p = envdef.place[k];
             const MvModelInfo* in = scenery[k] != nullptr ? mv_model_info(scenery[k]) : nullptr;
-            ctx.log(Level::Info, "[scene] piece %zu: id %d %s at %.0f %.0f %.0f rot %.0f %.0f %.0f shown %d%d%d fog %d%d%d bounds %.0f..%.0f %.0f..%.0f %.0f..%.0f", k,
+            ctx.log(Level::Info, "[scene] piece %zu: id %d %s at %.0f %.0f %.0f rot %.0f %.0f %.0f shown %d%d%d fog %d%d%d hidden parts %X %X %X bounds %.0f..%.0f %.0f..%.0f %.0f..%.0f", k,
                     p.model_id, scenery[k] != nullptr ? "loaded" : "-", p.pos[0], p.pos[1], p.pos[2], p.rot_deg[0], p.rot_deg[1], p.rot_deg[2], p.shown[0], p.shown[1],
-                    p.shown[2], p.fog[0], p.fog[1], p.fog[2], in ? in->bmin[0] : 0, in ? in->bmax[0] : 0, in ? in->bmin[1] : 0, in ? in->bmax[1] : 0,
-                    in ? in->bmin[2] : 0, in ? in->bmax[2] : 0);
+                    p.shown[2], p.fog[0], p.fog[1], p.fog[2], (unsigned)p.pobj_mask[0], (unsigned)p.pobj_mask[1], (unsigned)p.pobj_mask[2],
+                    in ? in->bmin[0] : 0, in ? in->bmax[0] : 0, in ? in->bmin[1] : 0, in ? in->bmax[1] : 0, in ? in->bmin[2] : 0, in ? in->bmax[2] : 0);
+            if (arg == "materials" && scenery[k] != nullptr) {
+                mv_model_dump_materials(scenery[k], [](void* u, const char* line) { static_cast<Context*>(u)->log(Level::Info, "[scene]     %s", line); }, &ctx);
+            }
         }
         for (int t = 0; t < 3; t++) {
             const MvEnv& e = envdef.env[t];

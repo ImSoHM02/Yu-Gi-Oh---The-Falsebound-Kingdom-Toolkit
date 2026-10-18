@@ -104,10 +104,17 @@ void mv_stage_bg_image(MvBackdrop* b, int fit, const float fill[3]);
 /* Lights: the viewer's own (an ambient light and one infinite light from the yaw/pitch direction, radians) or a game environment's. */
 void mv_stage_lights_viewer(int lit, float ambient, float diffuse, float yaw, float pitch);
 void mv_stage_lights_env(const MvEnv* env);
+/* Adds a second infinite light (colour 0..1 times strength, from the yaw/pitch direction) to the lights set by one of the above,
+ * for what is drawn after it. */
+void mv_stage_light_fill(const float color[3], float strength, float yaw, float pitch);
 /* Fog for the models drawn after it (NULL = none). */
 void mv_stage_fog(const MvEnv* env);
 /* Draws one pass of a model: 0 opaque, 1 translucent. */
 void mv_stage_draw(MvModel* m, int pass);
+/* The same with the PObjs of `mask` hidden (a placement's pobj_mask, counted as the game counts them). */
+void mv_stage_draw_masked(MvModel* m, int pass, uint32_t mask);
+/* Diagnostics: one line per material of the model (render mode, pixel engine description, textures). */
+void mv_model_dump_materials(MvModel* m, void (*out)(void* u, const char* line), void* u);
 void mv_stage_end(void);
 
 /* The camera's matrices of the current picture (after mv_stage_begin): view (3x4 row-major) and projection (4x4 row-major, GX). */
@@ -124,6 +131,7 @@ typedef struct MvPlacement {
     float rot_deg[3];
     int shown[3];              /* per time of day: 0 hidden, 1 shown, 2 shown in one battle of ten (arenas) */
     int fog[3];                /* takes fog, per time of day */
+    uint32_t pobj_mask[3];     /* per time of day: the model's first 32 PObjs that are hidden (bit n = PObj n; 0 = all shown) */
 } MvPlacement;
 
 typedef struct MvEnvDef {

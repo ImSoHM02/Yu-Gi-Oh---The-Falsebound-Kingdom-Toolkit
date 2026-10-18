@@ -25,6 +25,7 @@ struct SceneObject {
     float frame = 0.0f;
     bool playing = false;
     float speed = 1.0f;
+    bool keep_held = false;        /* the position constraints of ordinary joints off (a thrown staff stays in the hand) */
     std::vector<MvJointEdit> edits; /* one per joint (sized when the model is loaded) */
     std::vector<IkChain> ik;       /* IK chains (hands, feet) */
     int ik_sel = -1;
@@ -54,10 +55,19 @@ struct SceneSettings {
     bool env_fog = true;
     bool rare = false;             /* an arena's "one battle in ten" objects */
     bool animate_scenery = true;
+    bool hide_place = false;       /* the arena or stage is not drawn, its lights and fog still light the models */
     /* the viewer's lights */
     bool lit = true;
     float ambient = 0.55f, diffuse = 0.75f, light_yaw = -0.6f, light_pitch = 0.7f;
     bool light_follows = true;
+    /* a second light on the models (fill or rim), added to the viewer's or the place's lights */
+    bool fill_on = false;
+    float fill_color[3] = { 0.80f, 0.86f, 1.0f };
+    float fill_strength = 0.6f;
+    float fill_yaw = 2.6f, fill_pitch = 0.35f; /* radians; with fill_follows relative to the camera (yaw 0 = from the camera, pi = from behind) */
+    bool fill_follows = true;
+    /* camera */
+    bool frame_all_on_open = false; /* frame every visible model whenever the scene is opened or captured from the command line */
     /* capture */
     int cap_w = 1920, cap_h = 1080;
     bool cap_window = true;        /* the view's own size */

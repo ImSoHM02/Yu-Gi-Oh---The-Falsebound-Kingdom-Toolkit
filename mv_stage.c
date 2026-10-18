@@ -9,6 +9,7 @@
 #include "mv_stage.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -16,10 +17,14 @@
 #include <dolphin/gx.h>
 #include <dolphin/mtx.h>
 #include <sysdolphin/baselib/cobj.h>
+#include <sysdolphin/baselib/dobj.h>
 #include <sysdolphin/baselib/fog.h>
 #include <sysdolphin/baselib/jobj.h>
 #include <sysdolphin/baselib/lobj.h>
+#include <sysdolphin/baselib/mobj.h>
+#include <sysdolphin/baselib/pobj.h>
 #include <sysdolphin/baselib/state.h>
+#include <sysdolphin/baselib/tobj.h>
 #include <sysdolphin/baselib/wobj.h>
 
 #include "mv_texenc.h"
@@ -390,6 +395,46 @@ void mv_stage_lights_viewer(int lit, float ambient, float diffuse, float yaw, fl
     HSD_LObjSetupInit(HSD_CObjGetCurrent());
 }
 
+/* A second light for the models (fill or rim): an infinite light from the yaw/pitch direction, added to the lights already current. */
+static HSD_LObj* g_fill;
+static HSD_LightDesc g_fill_desc;
+static HSD_WObjDesc g_fill_pos;
+
+void mv_stage_light_fill(const float color[3], float strength, float yaw, float pitch)
+{
+    GXColor c;
+    Vec3 lp;
+    float cp = cosf(pitch);
+
+    if (!g_st.active) {
+        return;
+    }
+    if (g_fill == NULL) {
+        g_fill_pos.pos.x = 0.0f;
+        g_fill_pos.pos.y = 1000.0f;
+        g_fill_pos.pos.z = 0.0f;
+        g_fill_desc.flags = LOBJ_INFINITE | 0x4; /* diffuse only: a fill adds no highlight */
+        g_fill_desc.color.r = g_fill_desc.color.g = g_fill_desc.color.b = 0x80;
+        g_fill_desc.color.a = 0xFF;
+        g_fill_desc.position = &g_fill_pos;
+        g_fill = HSD_LObjLoadDesc(&g_fill_desc);
+        if (g_fill == NULL) {
+            return;
+        }
+    }
+    lp.x = 1000.0f * cp * sinf(yaw);
+    lp.y = 1000.0f * sinf(pitch);
+    lp.z = 1000.0f * cp * cosf(yaw);
+    HSD_LObjSetPosition(g_fill, &lp);
+    c.r = c8(color[0] * strength);
+    c.g = c8(color[1] * strength);
+    c.b = c8(color[2] * strength);
+    c.a = 255;
+    HSD_LObjSetColor(g_fill, c);
+    HSD_LObjAddCurrent(g_fill);
+    HSD_LObjSetupInit(HSD_CObjGetCurrent());
+}
+
 /* The environment's lights, made once per environment (kept until another one is asked for). */
 typedef struct EnvLightObj {
     HSD_LObj* lobj;
@@ -607,6 +652,8 @@ int mv_env_read(MvDisc* disc, int stage, int i, MvEnvDef* out)
                 pl->shown[t] = (v & (1 << (t * 2))) ? 1 : (v & (2 << (t * 2))) ? 2 : 0;
                 pl->fog[t] = ((((int)fe << 8) | ff) >> 6) & 7 & (1 << t) ? 1 : 0;
             }
+            /* the parts hidden at that time of day (the map uses the first mask only) */
+            pl->pobj_mask[t] = rd32(q + 0x10 + 4 * (stage ? 0 : t));
         }
         if (!stage && k == 19) { /* the battle hides slot 0x27 (fn_80096FB8(0x27, 0) in the arena set-up) */
             pl->shown[0] = pl->shown[1] = pl->shown[2] = 0;
@@ -641,4 +688,136 @@ int mv_env_read(MvDisc* disc, int stage, int i, MvEnvDef* out)
         }
     }
     return 1;
+}
+
+/* ---- a placement's hidden parts (the arena table's mask per time of day) -------------------------------------------------- */
+
+/* The battle hides the PObjs whose bit is set in the placement's mask for the time of day (effect.c's arena set-up ->
+ * model_set_pobj_mask; model_draw sets both cull flags, 0xC000, on those PObjs for the draw and puts the file's flags back after).
+ * The PObjs are counted as model_for_each_pobj counts them: from the first model set's root joint, DObjs and their PObjs in order,
+ * children depth first, no descent below an instance joint. */
+#define MV_MASK_MAX 32
+
+typedef struct MaskWalk {
+    uint32_t mask;
+    int index;
+    int n;
+    HSD_PObj* pobj[MV_MASK_MAX];
+    u16 flags[MV_MASK_MAX];
+} MaskWalk;
+
+static void mask_walk(HSD_JObj* j, MaskWalk* w)
+{
+    HSD_JObj* c;
+
+    if (j == NULL) {
+        return;
+    }
+    if (union_type_dobj(j)) {
+        HSD_DObj* d;
+
+        for (d = j->u.dobj; d != NULL; d = d->next) {
+            HSD_PObj* p;
+
+            for (p = d->pobj; p != NULL; p = p->next) {
+                if (w->index < MV_MASK_MAX && (w->mask & (1u << w->index)) && w->n < MV_MASK_MAX) {
+                    w->pobj[w->n] = p;
+                    w->flags[w->n] = p->flags;
+                    w->n++;
+                }
+                w->index++;
+            }
+        }
+    }
+    if (j->flags & JOBJ_INSTANCE) {
+        return;
+    }
+    for (c = j->child; c != NULL; c = c->next) {
+        mask_walk(c, w);
+    }
+}
+
+void mv_stage_draw_masked(MvModel* m, int pass, uint32_t mask)
+{
+    MaskWalk w;
+    int i;
+
+    if (mask == 0 || m == NULL || m->root == NULL) {
+        mv_stage_draw(m, pass);
+        return;
+    }
+    memset(&w, 0, sizeof(w));
+    w.mask = mask;
+    mask_walk(m->root->child, &w);
+    for (i = 0; i < w.n; i++) {
+        w.pobj[i]->flags |= 0xC000; /* POBJ_CULLFRONT | POBJ_CULLBACK: not drawn */
+    }
+    mv_stage_draw(m, pass);
+    for (i = 0; i < w.n; i++) {
+        w.pobj[i]->flags = w.flags[i];
+    }
+}
+
+/* ---- diagnostics: the materials of a model ------------------------------------------------------------------------------- */
+
+static void mat_walk(HSD_JObj* j, int* jn, void (*out)(void* u, const char* line), void* u)
+{
+    char b[400];
+    int me = (*jn)++;
+    HSD_JObj* c;
+
+    if (union_type_dobj(j)) {
+        HSD_DObj* d;
+        int dn = 0;
+
+        for (d = j->u.dobj; d != NULL; d = d->next, dn++) {
+            HSD_MObj* mo = d->mobj;
+            HSD_PObj* p;
+            HSD_TObj* t;
+            int np = 0, tn = 0;
+
+            for (p = d->pobj; p != NULL; p = p->next) {
+                np++;
+            }
+            if (mo == NULL) {
+                continue;
+            }
+            snprintf(b, sizeof(b), "joint %d dobj %d: %d pobj(s), joint flags %08X, rendermode %08X, diffuse %02X%02X%02X, alpha %.2f", me, dn, np,
+                     (unsigned)j->flags, (unsigned)mo->rendermode, mo->mat ? mo->mat->diffuse.r : 0, mo->mat ? mo->mat->diffuse.g : 0,
+                     mo->mat ? mo->mat->diffuse.b : 0, mo->mat ? mo->mat->alpha : 0.0f);
+            out(u, b);
+            if (mo->pe != NULL) {
+                const HSD_PEDesc* pe = mo->pe;
+
+                snprintf(b, sizeof(b), "    pe flags %02X type %d src %d dst %d logic %d z %d alpha %d/%d/%d refs %d %d", pe->flags, pe->type,
+                         pe->src_factor, pe->dst_factor, pe->logic_op, pe->z_comp, pe->alpha_comp0, pe->alpha_op, pe->alpha_comp1, pe->ref0, pe->ref1);
+                out(u, b);
+            }
+            for (t = mo->tobj; t != NULL; t = t->next, tn++) {
+                snprintf(b, sizeof(b), "    tobj %d flags %08X blending %.2f format %d %dx%d", tn, (unsigned)t->flags, t->blending,
+                         t->imagedesc ? (int)t->imagedesc->format : -1, t->imagedesc ? (int)t->imagedesc->width : 0,
+                         t->imagedesc ? (int)t->imagedesc->height : 0);
+                out(u, b);
+            }
+        }
+    }
+    if (j->flags & JOBJ_INSTANCE) {
+        return;
+    }
+    for (c = j->child; c != NULL; c = c->next) {
+        mat_walk(c, jn, out, u);
+    }
+}
+
+void mv_model_dump_materials(MvModel* m, void (*out)(void* u, const char* line), void* u)
+{
+    int jn = 0;
+    HSD_JObj* c;
+
+    if (m == NULL || m->root == NULL) {
+        return;
+    }
+    for (c = m->root->child; c != NULL; c = c->next) {
+        mat_walk(c, &jn, out, u);
+    }
 }

@@ -381,6 +381,82 @@ static void edit_joint(HSD_JObj* j, const MvJointEdit* e)
     j->translate.z += e->trans[2];
 }
 
+/* ---- held items ------------------------------------------------------------------------------------------------------------- */
+
+/* A position constraint of an ordinary joint (not one of the game's IK joints or targets): an RObj of type REFTYPE_JOBJ, constraint 1,
+ * that puts the joint's world position on another joint (Dark Magician's staff on hidden joint 144 while the attack throws it). */
+static int is_held_constraint(const HSD_JObj* j, const HSD_RObj* rp)
+{
+    return (j->flags & JOBJ_JOINT) == 0 && (rp->flags & ROBJ_TYPE_MASK) == REFTYPE_JOBJ && (rp->flags & 0x0FFFFFFF) == 1 && rp->u.jobj != NULL;
+}
+
+int mv_model_held_count(MvModel* m)
+{
+    int i, n = 0;
+
+    if (!ensure_map(m)) {
+        return 0;
+    }
+    for (i = 0; i < m->sc->n_nodes; i++) {
+        const HSD_JObj* j = m->node_jobj[i];
+        const HSD_RObj* rp;
+
+        for (rp = j != NULL ? j->robj : NULL; rp != NULL; rp = rp->next) {
+            n += is_held_constraint(j, rp);
+        }
+    }
+    return n;
+}
+
+void mv_model_set_keep_held(MvModel* m, int on)
+{
+    if (m != NULL) {
+        m->keep_held = on != 0;
+    }
+}
+
+/* After the animation set the frame's values: with "keep held items in hand" every such constraint is switched off (the state the
+ * other animation sets put it in with their RObj animation); without, the states saved when it was switched off are put back (an
+ * animation that drives the constraint sets it again on its own; the rest pose and sets without such a track keep the file's state). */
+static void apply_keep_held(MvModel* m)
+{
+    int i;
+
+    if (m->held_gen != m->gen) { /* a new tree: the file's own state again */
+        m->n_held = 0;
+        m->held_gen = m->gen;
+    }
+    if (!m->keep_held) {
+        for (i = 0; i < m->n_held; i++) {
+            m->held_robj[i]->flags = (m->held_robj[i]->flags & ~0x80000000u) | (m->held_flags[i] & 0x80000000u);
+        }
+        m->n_held = 0;
+        return;
+    }
+    for (i = 0; i < m->sc->n_nodes; i++) {
+        HSD_JObj* j = m->node_jobj[i];
+        HSD_RObj* rp;
+
+        for (rp = j != NULL ? j->robj : NULL; rp != NULL; rp = rp->next) {
+            if (!is_held_constraint(j, rp)) {
+                continue;
+            }
+            if (m->n_held < (int)(sizeof(m->held_robj) / sizeof(m->held_robj[0]))) {
+                int k;
+
+                for (k = 0; k < m->n_held && m->held_robj[k] != rp; k++) {
+                }
+                if (k == m->n_held) {
+                    m->held_robj[k] = rp;
+                    m->held_flags[k] = rp->flags;
+                    m->n_held++;
+                }
+            }
+            rp->flags &= ~0x80000000u;
+        }
+    }
+}
+
 void mv_model_apply_pose(MvModel* m, int set, float frame, const MvJointEdit* edits)
 {
     int i;
@@ -395,6 +471,7 @@ void mv_model_apply_pose(MvModel* m, int set, float frame, const MvJointEdit* ed
     if (!ensure_map(m)) {
         return;
     }
+    apply_keep_held(m);
     save_base(m);
     mv_pose_apply_root(m);
     if (edits != NULL) {
