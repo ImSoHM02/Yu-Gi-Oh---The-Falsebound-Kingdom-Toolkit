@@ -385,27 +385,102 @@ static void edit_joint(HSD_JObj* j, const MvJointEdit* e)
 
 /* A position constraint of an ordinary joint (not one of the game's IK joints or targets): an RObj of type REFTYPE_JOBJ, constraint 1,
  * that puts the joint's world position on another joint (Dark Magician's staff on hidden joint 144 while the attack throws it). */
-static int is_held_constraint(const HSD_JObj* j, const HSD_RObj* rp)
+static int is_pos_constraint(const HSD_JObj* j, const HSD_RObj* rp)
 {
     return (j->flags & JOBJ_JOINT) == 0 && (rp->flags & ROBJ_TYPE_MASK) == REFTYPE_JOBJ && (rp->flags & 0x0FFFFFFF) == 1 && rp->u.jobj != NULL;
 }
 
-int mv_model_held_count(MvModel* m)
+static int is_held_joint(const MvModel* m, int i)
 {
-    int i, n = 0;
+    int k;
 
-    if (!ensure_map(m)) {
-        return 0;
+    for (k = 0; k < m->n_held_joints; k++) {
+        if (m->held_joint[k] == i) {
+            return 1;
+        }
     }
-    for (i = 0; i < m->sc->n_nodes; i++) {
+    return 0;
+}
+
+/* Which of those constraints are held items: the ones some animation set switches on and off (an RObj animation track, robj.c
+ * RObjUpdateFunc). Constraints no set animates are part of the rig and always on (Dark Magician's root joint 1 and his hidden joints
+ * 127 to 129, which the staff arm's IK goal hangs below); they are left alone. Found once per model by attaching every set. */
+static void scan_held(MvModel* m)
+{
+    int s, i, any = 0;
+
+    m->held_scanned = 1;
+    m->n_held_joints = 0;
+    if (!ensure_map(m)) {
+        return;
+    }
+    for (i = 0; i < m->sc->n_nodes && !any; i++) {
         const HSD_JObj* j = m->node_jobj[i];
         const HSD_RObj* rp;
 
         for (rp = j != NULL ? j->robj : NULL; rp != NULL; rp = rp->next) {
-            n += is_held_constraint(j, rp);
+            any |= is_pos_constraint(j, rp);
         }
     }
-    return n;
+    if (!any) {
+        return;
+    }
+    for (s = 0; s < MV_MAX_SETS; s++) {
+        if (m->anim_len[s] <= 0) {
+            continue;
+        }
+        mv_model_pose(m, s, 0.0f);
+        if (!ensure_map(m)) {
+            return;
+        }
+        for (i = 0; i < m->sc->n_nodes; i++) {
+            const HSD_JObj* j = m->node_jobj[i];
+            const HSD_RObj* rp;
+
+            for (rp = j != NULL ? j->robj : NULL; rp != NULL; rp = rp->next) {
+                if (is_pos_constraint(j, rp) && rp->aobj != NULL && !is_held_joint(m, i) &&
+                    m->n_held_joints < (int)(sizeof(m->held_joint) / sizeof(m->held_joint[0]))) {
+                    m->held_joint[m->n_held_joints++] = i;
+                }
+            }
+        }
+    }
+}
+
+static int is_held_constraint(const MvModel* m, int i, const HSD_JObj* j, const HSD_RObj* rp)
+{
+    return is_pos_constraint(j, rp) && is_held_joint(m, i);
+}
+
+int mv_model_held_count(MvModel* m)
+{
+    return m != NULL && m->held_scanned ? m->n_held_joints : 0;
+}
+
+int mv_model_joint_held_goal(MvModel* m, int i)
+{
+    const HSD_JObj* j;
+    const HSD_RObj* rp;
+    int k;
+
+    if (!ensure_map(m) || i < 0 || i >= m->sc->n_nodes || (j = m->node_jobj[i]) == NULL) {
+        return -1;
+    }
+    for (rp = j->robj; rp != NULL; rp = rp->next) {
+        if (is_pos_constraint(j, rp)) {
+            for (k = 0; k < m->sc->n_nodes; k++) {
+                if (m->node_jobj[k] == rp->u.jobj) {
+                    return k;
+                }
+            }
+        }
+    }
+    return -1;
+}
+
+int mv_model_joint_is_held(MvModel* m, int i)
+{
+    return m != NULL && m->held_scanned && is_held_joint(m, i);
 }
 
 void mv_model_set_keep_held(MvModel* m, int on)
@@ -438,7 +513,7 @@ static void apply_keep_held(MvModel* m)
         HSD_RObj* rp;
 
         for (rp = j != NULL ? j->robj : NULL; rp != NULL; rp = rp->next) {
-            if (!is_held_constraint(j, rp)) {
+            if (!is_held_constraint(m, i, j, rp)) {
                 continue;
             }
             if (m->n_held < (int)(sizeof(m->held_robj) / sizeof(m->held_robj[0]))) {
@@ -463,6 +538,9 @@ void mv_model_apply_pose(MvModel* m, int set, float frame, const MvJointEdit* ed
 
     if (m == NULL || m->root == NULL) {
         return;
+    }
+    if (!m->held_scanned) {
+        scan_held(m); /* builds the tree of every set once: the restore below is skipped (a new tree) */
     }
     if (ensure_map(m) && m->base_gen == m->gen) {
         restore_base(m);

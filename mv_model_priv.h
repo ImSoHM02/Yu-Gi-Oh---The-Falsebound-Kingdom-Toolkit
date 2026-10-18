@@ -28,6 +28,9 @@ struct MvModel {
     float xf_t[3], xf_r[3], xf_s[3];
     /* "keep held items in hand" (mv_pose.c): the position constraints of ordinary joints switched off, with their state before */
     int keep_held;
+    int held_scanned;       /* the joints below found (once per model) */
+    int n_held_joints;
+    int held_joint[16];     /* joints whose position constraint an animation set switches on and off */
     int held_gen;           /* the tree generation the saved states belong to */
     int n_held;
     struct HSD_RObj* held_robj[32];

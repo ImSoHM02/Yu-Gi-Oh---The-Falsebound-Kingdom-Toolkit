@@ -32,6 +32,7 @@
 #include "mv_arcwalk.h"
 #include "mv_census.h"
 #include "mv_hsdarc.h"
+#include "mv_stage.h"
 #include "tk_app.h"
 #include "tk_options.h"
 #include "tk_viewer.h"
@@ -127,6 +128,10 @@ void usage()
                 "                               (--capture-size WxH, --capture-transparent or --capture-opaque override the file's settings)\n"
                 "  --scene-anim <file.fkscene> --anim-out <path> [--anim-format apng|gif|png] [--anim-frames A-B] [--anim-set N]\n"
                 "               [--anim-fps 30|60] [--turntable <deg> [--turntable-frames N]]   an animated capture of a scene, then exit\n"
+                "  --scene-frame-all            with --scene: frame every visible model before the capture (camera direction and field of view kept)\n"
+                "  --scene-joints <model> [--set N] [--frame F] [--keep-held] [--out <file>]\n"
+                "                               one line per joint of a model at a pose: index, parent, flags, world position and what it\n"
+                "                               does (game IK joint, IK target and the joint it follows, held item, mesh); --set -1 = rest pose\n"
                 "  --anim-census <txt> [--census-pngs <dir>] [--census-all]   material, texture-swap and shape animations of every\n"
                 "                               monster (--census-all: every model archive), the swap images as PNG\n"
                 "  --arcdump <sel>              print the joints, DObjs, PObjs and vertex formats of an archive\n"
@@ -389,6 +394,103 @@ int run_cli_dump_joints(const tk::Options& o, MvDisc* disc, MvCatalog* cat)
     return failed ? 1 : 0;
 }
 
+/* --scene-joints: one line per joint of a model at a pose, as the Scene tab poses it (README.md "Command line"). */
+int run_cli_scene_joints(const tk::Options& o, MvDisc* disc, MvCatalog* cat)
+{
+    std::string sel = o.scene_joints;
+    int e = find_entry(cat, sel.find(':') == std::string::npos ? "monster:" + sel : sel);
+    char err2[400] = "";
+
+    if (e < 0) {
+        std::fprintf(stderr, "fk_toolkit: --scene-joints: no model %s\n", sel.c_str());
+        return 1;
+    }
+    MvModel* m = mv_model_load(disc, &cat->e[e], err2, sizeof(err2));
+    if (m == nullptr || !mv_model_build(m)) {
+        std::fprintf(stderr, "fk_toolkit: --scene-joints: %s: %s\n", cat->e[e].label, m == nullptr ? err2 : "no joint tree");
+        mv_model_free(m);
+        return 1;
+    }
+    int lens[MV_MAX_SETS];
+    mv_model_anim_lengths(m, lens);
+    int set = o.joints_set;
+    if (set == -2) {
+        set = -1;
+        for (int i = 0; i < MV_MAX_SETS; i++) {
+            if (lens[i] > 0) {
+                set = i;
+                break;
+            }
+        }
+    }
+    if (set >= MV_MAX_SETS || (set >= 0 && lens[set] <= 0)) {
+        std::fprintf(stderr, "fk_toolkit: --scene-joints: %s has no animation set %d\n", cat->e[e].label, set);
+        mv_model_free(m);
+        return 1;
+    }
+    int n = mv_model_joint_count(m);
+    mv_model_set_keep_held(m, o.joints_keep_held ? 1 : 0);
+    mv_model_apply_pose(m, set, o.joints_frame, nullptr);
+    std::vector<float> w((size_t)std::max(n, 1) * 16);
+    mv_model_joint_worlds(m, w.data());
+
+    std::string out;
+    char line[400];
+    std::snprintf(line, sizeof(line), "# %s, %s frame %g%s: %d joints\n", cat->e[e].label, set < 0 ? "rest pose" : ("set " + std::to_string(set)).c_str(),
+                  set < 0 ? 0.0 : (double)o.joints_frame, o.joints_keep_held ? ", held items kept in hand" : "", n);
+    out += line;
+    out += "# notes: game-IK = the game's IK solve sets the joint's turn; IK-target(follows N) = the chain aims at it and it sits on joint N;\n"
+           "#        constrained(on N) = its position is put on joint N; held-item = an animation set switches that on and off;\n"
+           "#        mesh = mesh parts hang on it; copy = a part of an instance copy (shares its joint)\n";
+    out += "# joint parent flags    x          y          z          notes\n";
+    for (int i = 0; i < n; i++) {
+        uint32_t f = mv_model_joint_flags(m, i);
+        int ik = mv_model_joint_game_ik(m, i);
+        int goal = ik == 2 ? mv_model_joint_ik_goal(m, i) : -1;
+        int held = mv_model_joint_held_goal(m, i);
+        std::string notes;
+
+        if (ik == 1) {
+            notes += " game-IK";
+        } else if (ik == 2) {
+            notes += " IK-target";
+            if (goal >= 0) {
+                notes += "(follows " + std::to_string(goal) + ")";
+            }
+        }
+        if (held >= 0) {
+            notes += " constrained(on " + std::to_string(held) + ")";
+            if (mv_model_joint_is_held(m, i)) {
+                notes += " held-item";
+            }
+        }
+        if (mv_model_joint_has_mesh(m, i)) {
+            notes += " mesh";
+        }
+        if (!mv_model_joint_editable(m, i)) {
+            notes += " copy";
+        }
+        const float* p = &w[(size_t)i * 16 + 12];
+        std::snprintf(line, sizeof(line), "%5d %6d %08X %10.4f %10.4f %10.4f%s\n", i, mv_model_joint_parent(m, i), (unsigned)f, p[0], p[1], p[2],
+                      notes.c_str());
+        out += line;
+    }
+    mv_model_free(m);
+    if (o.out_dir.empty()) {
+        std::fwrite(out.data(), 1, out.size(), stdout);
+        return 0;
+    }
+    FILE* fo = std::fopen(o.out_dir.c_str(), "wb");
+    if (fo == nullptr) {
+        std::fprintf(stderr, "fk_toolkit: --scene-joints: cannot write %s\n", o.out_dir.c_str());
+        return 1;
+    }
+    std::fwrite(out.data(), 1, out.size(), fo);
+    std::fclose(fo);
+    std::printf("wrote %s (%d joints)\n", o.out_dir.c_str(), n);
+    return 0;
+}
+
 int run_cli_import(tk::Options& o, MvDisc* disc, MvCatalog* cat)
 {
     int e = find_entry(cat, "monster:" + (o.import_donor.empty() ? std::string("0") : o.import_donor));
@@ -519,6 +621,11 @@ int main(int argc, char* argv[])
         else if (s == "--anim-fps" && i + 1 < argc) o.anim_fps = std::atoi(argv[++i]);
         else if (s == "--turntable" && i + 1 < argc) { o.turntable_deg = (float)std::atof(argv[++i]); o.turntable_set = true; }
         else if (s == "--turntable-frames" && i + 1 < argc) o.turntable_frames = std::atoi(argv[++i]);
+        else if (s == "--scene-frame-all") o.scene_frame_all = true;
+        else if (s == "--scene-joints" && i + 1 < argc) o.scene_joints = argv[++i];
+        else if (s == "--set" && i + 1 < argc) o.joints_set = std::atoi(argv[++i]);
+        else if (s == "--frame" && i + 1 < argc) o.joints_frame = (float)std::atof(argv[++i]);
+        else if (s == "--keep-held") o.joints_keep_held = true;
         else if (s == "--anim-census" && i + 1 < argc) o.anim_census = argv[++i];
         else if (s == "--census-pngs" && i + 1 < argc) o.census_pngs = argv[++i];
         else if (s == "--census-all") o.census_all = true;
@@ -549,7 +656,7 @@ int main(int argc, char* argv[])
         }
     }
     const bool cli_window = !o.import_gltf.empty() || !o.export_all.empty() || !o.export_textures_dir.empty() || !o.screenshot.empty() ||
-                            !o.shot_dir.empty() || !o.dump_joints.empty();
+                            !o.shot_dir.empty() || !o.dump_joints.empty() || !o.scene_joints.empty();
     if (cli_window && o.disc.empty()) {
         std::fprintf(stderr, "fk_toolkit: pass --disc <GYFEA4 image> (or set YUGIOH_DISC). --help lists the options.\n");
         return 2;
@@ -608,6 +715,13 @@ int main(int argc, char* argv[])
                 return 1;
             }
             mv_model_set_override(cat->e[e].path, cat->e[e].offset, bytes.data(), bytes.size());
+        }
+        if (!o.scene_joints.empty()) {
+            int rc = run_cli_scene_joints(o, tk::App::preloaded_mv(pre), cat);
+
+            pre.reset();
+            aurora_shutdown();
+            return rc;
         }
         if (!o.dump_joints.empty()) {
             int rc = run_cli_dump_joints(o, tk::App::preloaded_mv(pre), cat);

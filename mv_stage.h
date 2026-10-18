@@ -46,6 +46,17 @@ void mv_model_set_transform(MvModel* m, const float t[3], const float r_deg[3], 
  * NULL for none). Edits of a previous call never pile up: the animation's values are put back first. */
 void mv_model_apply_pose(MvModel* m, int set, float frame, const MvJointEdit* edits);
 
+/* Held items: position constraints of ordinary joints (not the game's IK joints and targets) that put a joint on another joint, such as
+ * Dark Magician's staff (joint 88) on hidden joint 144 while his attack throws it. mv_model_held_count counts them; with keep on
+ * (mv_model_set_keep_held, applied by the next mv_model_apply_pose) they are switched off after the animation, the state the model's
+ * other animation sets put them in, so the item stays where its own joint puts it (in the hand). */
+int mv_model_held_count(MvModel* m);
+void mv_model_set_keep_held(MvModel* m, int on);
+/* For a joint with a position constraint (an ordinary joint put on another joint): the joint it follows, or -1. Only some of them are
+ * held items (mv_model_joint_is_held: an animation set switches it; known after the model's first mv_model_apply_pose). */
+int mv_model_joint_held_goal(MvModel* m, int i);
+int mv_model_joint_is_held(MvModel* m, int i);
+
 /* World matrices of the current pose, column-major 4x4 per joint (n_joints * 16), as the game computes them (the model's transform
  * included). Returns 0 when the model has no tree. */
 int mv_model_joint_worlds(MvModel* m, float* world);
