@@ -40,6 +40,11 @@ struct Options {
     int anim_set = -1, anim_fps = 0, turntable_frames = 0;      /* --anim-set N, --anim-fps 30|60, --turntable-frames N */
     float turntable_deg = 0;                                    /* --turntable <degrees> */
     bool turntable_set = false;
+    bool scene_frame_all = false;             /* --scene-frame-all: frame every visible model before the capture */
+    std::string scene_joints, joints_out;     /* --scene-joints <model> [--set N] [--frame F] [--keep-held] [--out <file>] */
+    int joints_set = -2;                      /* -2 = the first animation set the model has, -1 = the file's rest pose */
+    float joints_frame = 0;
+    bool joints_keep_held = false;
 };
 
 Options& options();

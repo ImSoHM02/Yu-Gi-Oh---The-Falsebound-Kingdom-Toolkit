@@ -46,6 +46,17 @@ void mv_model_set_transform(MvModel* m, const float t[3], const float r_deg[3], 
  * NULL for none). Edits of a previous call never pile up: the animation's values are put back first. */
 void mv_model_apply_pose(MvModel* m, int set, float frame, const MvJointEdit* edits);
 
+/* Held items: position constraints of ordinary joints (not the game's IK joints and targets) that put a joint on another joint, such as
+ * Dark Magician's staff (joint 88) on hidden joint 144 while his attack throws it. mv_model_held_count counts them; with keep on
+ * (mv_model_set_keep_held, applied by the next mv_model_apply_pose) they are switched off after the animation, the state the model's
+ * other animation sets put them in, so the item stays where its own joint puts it (in the hand). */
+int mv_model_held_count(MvModel* m);
+void mv_model_set_keep_held(MvModel* m, int on);
+/* For a joint with a position constraint (an ordinary joint put on another joint): the joint it follows, or -1. Only some of them are
+ * held items (mv_model_joint_is_held: an animation set switches it; known after the model's first mv_model_apply_pose). */
+int mv_model_joint_held_goal(MvModel* m, int i);
+int mv_model_joint_is_held(MvModel* m, int i);
+
 /* World matrices of the current pose, column-major 4x4 per joint (n_joints * 16), as the game computes them (the model's transform
  * included). Returns 0 when the model has no tree. */
 int mv_model_joint_worlds(MvModel* m, float* world);
@@ -104,10 +115,17 @@ void mv_stage_bg_image(MvBackdrop* b, int fit, const float fill[3]);
 /* Lights: the viewer's own (an ambient light and one infinite light from the yaw/pitch direction, radians) or a game environment's. */
 void mv_stage_lights_viewer(int lit, float ambient, float diffuse, float yaw, float pitch);
 void mv_stage_lights_env(const MvEnv* env);
+/* Adds a second infinite light (colour 0..1 times strength, from the yaw/pitch direction) to the lights set by one of the above,
+ * for what is drawn after it. */
+void mv_stage_light_fill(const float color[3], float strength, float yaw, float pitch);
 /* Fog for the models drawn after it (NULL = none). */
 void mv_stage_fog(const MvEnv* env);
 /* Draws one pass of a model: 0 opaque, 1 translucent. */
 void mv_stage_draw(MvModel* m, int pass);
+/* The same with the PObjs of `mask` hidden (a placement's pobj_mask, counted as the game counts them). */
+void mv_stage_draw_masked(MvModel* m, int pass, uint32_t mask);
+/* Diagnostics: one line per material of the model (render mode, pixel engine description, textures). */
+void mv_model_dump_materials(MvModel* m, void (*out)(void* u, const char* line), void* u);
 void mv_stage_end(void);
 
 /* The camera's matrices of the current picture (after mv_stage_begin): view (3x4 row-major) and projection (4x4 row-major, GX). */
@@ -124,6 +142,7 @@ typedef struct MvPlacement {
     float rot_deg[3];
     int shown[3];              /* per time of day: 0 hidden, 1 shown, 2 shown in one battle of ten (arenas) */
     int fog[3];                /* takes fog, per time of day */
+    uint32_t pobj_mask[3];     /* per time of day: the model's first 32 PObjs that are hidden (bit n = PObj n; 0 = all shown) */
 } MvPlacement;
 
 typedef struct MvEnvDef {

@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <array>
 #include <deque>
 #include <filesystem>
 #include <functional>
@@ -320,6 +321,7 @@ private:
     void delete_selected();
     void select(int i);
     float object_radius(const SceneObject& o) const;
+    void object_center(const SceneObject& o, float c[3]) const;
 
     /* environment */
     void ensure_env(Context& ctx);
@@ -342,6 +344,8 @@ private:
 
     /* camera */
     void frame_all();
+    bool frame_fit(float aspect);
+    bool pending_frame_fit = false;      /* the scene asks to be framed (frame_all_on_open) once its models are loaded */
     void frame_env();
     void camera_input(float x, float y, float w, float h);
     bool overlay_input();
@@ -598,8 +602,22 @@ void SceneTab::ensure_env(Context& ctx)
         scenery[(size_t)k] = m;
         loaded++;
     }
-    char b[128];
-    std::snprintf(b, sizeof(b), "%d scenery pieces", loaded);
+    char b[200];
+    int placed = 0, lights = 0;
+    for (int k = 0; k < 20; k++) {
+        placed += envdef.place[k].model_id < 0x270F;
+    }
+    for (int t = 0; t < 3; t++) {
+        for (const MvEnvLight& l : envdef.env[t].light) {
+            lights += l.type != 0;
+        }
+    }
+    if (placed == 0 && lights == 0) {
+        /* arena 19: its table entry places nothing and has no lights or fog, and its model file (Model/BATTLE19.MRG) is empty */
+        std::snprintf(b, sizeof(b), "Nothing to show: this %s places no scenery and has no lights or fog in the game's data.", kind == 0 ? "arena" : "stage");
+    } else {
+        std::snprintf(b, sizeof(b), "%d scenery pieces", loaded);
+    }
     env_msg = b;
 }
 
@@ -637,6 +655,7 @@ void SceneTab::update_poses(float dt)
         }
         float rot[3] = { o.rot[0], o.rot[1], o.rot[2] }, sc[3] = { o.scale, o.scale, o.scale };
         mv_model_set_transform(o.model, o.pos, rot, sc);
+        mv_model_set_keep_held(o.model, o.keep_held ? 1 : 0);
         if (o.edits.size() < (size_t)mv_model_joint_count(o.model)) {
             o.edits.resize((size_t)mv_model_joint_count(o.model), kIdentity);
         }
@@ -752,6 +771,78 @@ void SceneTab::frame_all()
         S.target[k] = (bmin[k] + bmax[k]) * 0.5f;
     }
     S.dist = std::max(1.0f, r * 2.4f);
+}
+
+/* Frames every visible model for a picture of the given aspect (width / height): the camera keeps its direction and field of view
+ * and moves so that a sphere around the models (their geometry's box in the file's pose, turned, scaled and placed like the object,
+ * and the joints of the current pose) fits the picture. Returns false when no model is visible. */
+bool SceneTab::frame_fit(float aspect)
+{
+    std::vector<std::array<float, 3>> pts;
+
+    for (SceneObject& o : objs) {
+        if (o.model == nullptr || !o.visible) {
+            continue;
+        }
+        const MvModelInfo* in = mv_model_info(o.model);
+        float r[9];
+        mv_euler_to_mtx(o.rot, r);
+        for (int c = 0; c < 8; c++) {
+            float l[3] = { (c & 1 ? in->bmax[0] : in->bmin[0]) * o.scale, (c & 2 ? in->bmax[1] : in->bmin[1]) * o.scale,
+                           (c & 4 ? in->bmax[2] : in->bmin[2]) * o.scale };
+            std::array<float, 3> p;
+            for (int k = 0; k < 3; k++) {
+                p[(size_t)k] = o.pos[k] + r[k * 3 + 0] * l[0] + r[k * 3 + 1] * l[1] + r[k * 3 + 2] * l[2];
+            }
+            pts.push_back(p);
+        }
+        int n = mv_model_joint_count(o.model);
+        if (n > 0) {
+            std::vector<float> w((size_t)n * 16);
+            if (mv_model_joint_worlds(o.model, w.data())) {
+                for (int j = 0; j < n; j++) {
+                    const float* t = &w[(size_t)j * 16 + 12];
+                    if (std::isfinite(t[0]) && std::isfinite(t[1]) && std::isfinite(t[2])) {
+                        pts.push_back({ t[0], t[1], t[2] });
+                    }
+                }
+            }
+        }
+    }
+    if (pts.empty()) {
+        return false;
+    }
+    float bmin[3] = { 1e30f, 1e30f, 1e30f }, bmax[3] = { -1e30f, -1e30f, -1e30f };
+    for (auto& p : pts) {
+        for (int k = 0; k < 3; k++) {
+            bmin[k] = std::min(bmin[k], p[(size_t)k]);
+            bmax[k] = std::max(bmax[k], p[(size_t)k]);
+        }
+    }
+    float c[3];
+    for (int k = 0; k < 3; k++) {
+        c[k] = (bmin[k] + bmax[k]) * 0.5f;
+    }
+    /* the camera looks at the middle from its own direction; the distance is the smallest that keeps every point inside the frustum
+     * (a point at offset q from the middle needs |q.right| <= depth * tan(half width) and |q.up| <= depth * tan(half height), with
+     * depth = distance + q.forward), with a small margin */
+    float tv = std::tan(S.fov * 0.5f * kPi / 180.0f), th = tv * std::max(0.05f, aspect);
+    float eye_dir[3] = { std::cos(S.pitch) * std::sin(S.yaw), std::sin(S.pitch), std::cos(S.pitch) * std::cos(S.yaw) }; /* target -> eye */
+    float fwd[3] = { -eye_dir[0], -eye_dir[1], -eye_dir[2] };
+    float right[3] = { fwd[2], 0.0f, -fwd[0] }; /* fwd x up(0,1,0) */
+    normalize(right);
+    float up[3] = { right[1] * fwd[2] - right[2] * fwd[1], right[2] * fwd[0] - right[0] * fwd[2], right[0] * fwd[1] - right[1] * fwd[0] };
+    float d = 1.0f;
+    for (auto& p : pts) {
+        float q[3] = { p[0] - c[0], p[1] - c[1], p[2] - c[2] };
+        float x = q[0] * right[0] + q[1] * right[1] + q[2] * right[2];
+        float y = q[0] * up[0] + q[1] * up[1] + q[2] * up[2];
+        float z = q[0] * fwd[0] + q[1] * fwd[1] + q[2] * fwd[2];
+        d = std::max(d, std::max(std::fabs(x) / th, std::fabs(y) / tv) - z);
+    }
+    std::memcpy(S.target, c, sizeof(c));
+    S.dist = d * 1.06f;
+    return true;
 }
 
 /* The middle of an arena (where the battle's camera looks: 0, 15, 0) or the pieces of a stage that are not its sky. */
@@ -1032,32 +1123,71 @@ void SceneTab::draw_scene(int vp_x, int vp_y, int full_w, int full_h, int tile_x
         }
     }
     const MvEnv* e = env ? &envdef.env[S.time] : nullptr;
-    if (e != nullptr && S.env_lights) {
+    bool e_lit = false;
+    for (int l = 0; e != nullptr && l < 8; l++) {
+        e_lit = e_lit || e->light[l].type != 0;
+    }
+    if (e != nullptr && S.env_lights && e_lit) { /* a place without any light (arena 19) leaves the viewer's lights on */
         mv_stage_lights_env(e);
     } else {
         mv_stage_lights_viewer(S.lit ? 1 : 0, S.ambient, S.diffuse, S.light_yaw + (S.light_follows ? S.yaw : 0.0f), S.light_pitch);
     }
     bool fog_on = e != nullptr && S.env_fog && e->fog_type > 0;
     bool obj_fog = fog_on && any_fog_placement();
-    for (int pass = 0; pass < 2; pass++) {
-        for (size_t k = 0; env && k < scenery.size(); k++) {
-            const MvPlacement& p = envdef.place[k];
+    /* The game's order (the battle's ordering table): the scenery pieces first, each drawn whole (opaque, then translucent parts),
+     * the last placement first and the first one last (they go into one bucket, which is drawn in the reverse order they were put
+     * in), then the models from the farthest to the nearest (sorted by the depth of their middle). Pieces such as the torch glows
+     * and window glows of arena 6 write depth where they are clear, so the walls must be drawn before them. */
+    if (env && !S.hide_place) {
+        for (size_t n = scenery.size(); n-- > 0;) {
+            const MvPlacement& p = envdef.place[n];
             int sh = p.shown[S.time];
 
-            if (scenery[k] == nullptr || !(sh == 1 || (sh == 2 && S.rare))) {
+            if (scenery[n] == nullptr || !(sh == 1 || (sh == 2 && S.rare))) {
                 continue;
             }
             mv_stage_fog(fog_on && p.fog[S.time] ? e : nullptr);
-            mv_stage_draw(scenery[k], pass);
-        }
-        mv_stage_fog(obj_fog ? e : nullptr);
-        for (SceneObject& o : objs) {
-            if (o.model != nullptr && o.visible) {
-                mv_stage_draw(o.model, pass);
-            }
+            mv_stage_draw_masked(scenery[n], 0, p.pobj_mask[S.time]);
+            mv_stage_draw_masked(scenery[n], 1, p.pobj_mask[S.time]);
         }
     }
+    if (S.fill_on) {
+        mv_stage_light_fill(S.fill_color, S.fill_strength, S.fill_yaw + (S.fill_follows ? S.yaw : 0.0f), S.fill_pitch);
+    }
+    mv_stage_fog(obj_fog ? e : nullptr);
+    std::vector<std::pair<float, SceneObject*>> order;
+    float eye[3];
+    orbit_eye(S, eye);
+    float fwd[3] = { S.target[0] - eye[0], S.target[1] - eye[1], S.target[2] - eye[2] };
+    normalize(fwd);
+    for (SceneObject& o : objs) {
+        if (o.model != nullptr && o.visible) {
+            float c[3];
+            object_center(o, c);
+            order.push_back({ (c[0] - eye[0]) * fwd[0] + (c[1] - eye[1]) * fwd[1] + (c[2] - eye[2]) * fwd[2], &o });
+        }
+    }
+    std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (auto& d : order) {
+        mv_stage_draw(d.second->model, 0);
+        mv_stage_draw(d.second->model, 1);
+    }
     mv_stage_end();
+}
+
+/* The middle of an object's geometry (the file's pose) in the scene: its box centre moved by the object's rotation, scale and place. */
+void SceneTab::object_center(const SceneObject& o, float c[3]) const
+{
+    const MvModelInfo* in = mv_model_info(o.model);
+    float m[3], r[9];
+
+    for (int k = 0; k < 3; k++) {
+        m[k] = (in->bmin[k] + in->bmax[k]) * 0.5f * o.scale;
+    }
+    mv_euler_to_mtx(o.rot, r);
+    for (int k = 0; k < 3; k++) {
+        c[k] = o.pos[k] + r[k * 3 + 0] * m[0] + r[k * 3 + 1] * m[1] + r[k * 3 + 2] * m[2];
+    }
 }
 
 void SceneTab::render(Context& ctx, int x, int y, int w, int h)
@@ -1350,6 +1480,7 @@ bool SceneTab::open_scene(Context& ctx, const std::string& path)
         set_bg_image(ctx, S.bg_image);
     }
     dirty = false;
+    pending_frame_fit = S.frame_all_on_open;
     ctx.log(Level::Info, "[scene] opened %s (%zu objects)", path.c_str(), objs.size());
     return true;
 }
@@ -1525,6 +1656,9 @@ void SceneTab::frame(Context& ctx)
             ctx.request_exit(1);
             return;
         }
+        if (o.scene_frame_all) {
+            pending_frame_fit = true; /* --scene-frame-all: framed in draw_panel once the models are loaded, before the capture starts */
+        }
         /* --scene-anim options override the file's animation settings */
         if (!o.anim_format.empty()) {
             S.anim_format = o.anim_format == "gif" ? ANIM_GIF : o.anim_format == "png" ? ANIM_PNGSEQ : ANIM_APNG;
@@ -1553,7 +1687,7 @@ void SceneTab::frame(Context& ctx)
             S.turn_frames = o.turntable_frames;
         }
     }
-    if (cli_loaded && !cli_started && !o.scene_anim.empty() && cap.req_w > 0) {
+    if (cli_loaded && !cli_started && !o.scene_anim.empty() && cap.req_w > 0 && !pending_frame_fit) {
         cli_started = true;
         int w = o.capture_w > 0 ? o.capture_w : (S.cap_window ? cap.req_w : S.cap_w);
         int h = o.capture_h > 0 ? o.capture_h : (S.cap_window ? cap.req_h : S.cap_h);
@@ -1563,7 +1697,7 @@ void SceneTab::frame(Context& ctx)
             ctx.request_exit(1);
         }
     }
-    if (cli_loaded && !cli_started && !o.scene_capture.empty() && cap.req_w > 0) {
+    if (cli_loaded && !cli_started && !o.scene_capture.empty() && cap.req_w > 0 && !pending_frame_fit) {
         cli_started = true;
         int w = o.capture_w > 0 ? o.capture_w : (S.cap_window ? cap.req_w : S.cap_w);
         int h = o.capture_h > 0 ? o.capture_h : (S.cap_window ? cap.req_h : S.cap_h);
@@ -1789,6 +1923,16 @@ void SceneTab::object_ui(Context& ctx)
             dirty = true;
         }
     }
+    if (mv_model_held_count(o->model) > 0) {
+        if (ImGui::Checkbox("Keep held items in hand", &o->keep_held)) {
+            dirty = true;
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Some animations let go of an item the model holds: Dark Magician's attack (set 1, frames 0 to 106)\n"
+                              "throws his staff and catches it again. With this ticked the item stays where the hand puts it,\n"
+                              "as in the model's other animations.");
+        }
+    }
     ImGui::PopID();
     (void)ctx;
 }
@@ -1972,6 +2116,13 @@ void SceneTab::background_ui(Context& ctx)
             ImGui::Checkbox("Rare objects", &S.rare);
         }
         ImGui::Checkbox("Animate the scenery", &S.animate_scenery);
+        if (ImGui::Checkbox("Only the models, in its light", &S.hide_place)) {
+            dirty = true;
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("The place is not drawn, but its lights and fog still light the models. With a transparent\n"
+                              "capture this gives the models alone, lit as they are in the full picture.");
+        }
         if (ImGui::Button("Camera to the middle")) {
             frame_env();
         }
@@ -1994,19 +2145,42 @@ void SceneTab::lights_ui()
         }
         ImGui::TextWrapped("The %s's own lights (%s): %d light(s)%s.", S.bg == BG_ARENA ? "arena" : "stage", kTimeNames[S.time], n,
                            e.fog_type != 0 ? " and fog" : "");
-        return;
+    } else {
+        ImGui::Checkbox("Lit", &S.lit);
+        if (S.lit) {
+            ImGui::SetNextItemWidth(-1);
+            ImGui::SliderFloat("##amb", &S.ambient, 0.0f, 1.0f, "ambient %.2f");
+            ImGui::SetNextItemWidth(-1);
+            ImGui::SliderFloat("##dif", &S.diffuse, 0.0f, 1.0f, "light %.2f");
+            ImGui::Checkbox("Light follows the camera", &S.light_follows);
+            ImGui::SetNextItemWidth(-1);
+            ImGui::SliderFloat("##ly", &S.light_yaw, -3.14f, 3.14f, "light yaw %.2f");
+            ImGui::SetNextItemWidth(-1);
+            ImGui::SliderFloat("##lp", &S.light_pitch, -1.5f, 1.5f, "light pitch %.2f");
+        }
     }
-    ImGui::Checkbox("Lit", &S.lit);
-    if (S.lit) {
+    ImGui::Spacing();
+    if (ImGui::Checkbox("Fill or rim light", &S.fill_on)) {
+        dirty = true;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("A second light on the models only (the place keeps its own lights), added to the lights above.\n"
+                          "Turn it towards the camera's back (yaw near 180) for a rim light that outlines the models.");
+    }
+    if (S.fill_on) {
+        ImGui::ColorEdit3("Colour##fill", S.fill_color);
         ImGui::SetNextItemWidth(-1);
-        ImGui::SliderFloat("##amb", &S.ambient, 0.0f, 1.0f, "ambient %.2f");
+        ImGui::SliderFloat("##fs", &S.fill_strength, 0.0f, 2.0f, "strength %.2f");
+        ImGui::Checkbox("Follows the camera##fill", &S.fill_follows);
+        float yd = S.fill_yaw * 180.0f / kPi, pd = S.fill_pitch * 180.0f / kPi;
         ImGui::SetNextItemWidth(-1);
-        ImGui::SliderFloat("##dif", &S.diffuse, 0.0f, 1.0f, "light %.2f");
-        ImGui::Checkbox("Light follows the camera", &S.light_follows);
+        if (ImGui::SliderFloat("##fy", &yd, -180.0f, 180.0f, S.fill_follows ? "from %.0f deg (0 = the camera's side)" : "yaw %.0f deg")) {
+            S.fill_yaw = yd * kPi / 180.0f;
+        }
         ImGui::SetNextItemWidth(-1);
-        ImGui::SliderFloat("##ly", &S.light_yaw, -3.14f, 3.14f, "light yaw %.2f");
-        ImGui::SetNextItemWidth(-1);
-        ImGui::SliderFloat("##lp", &S.light_pitch, -1.5f, 1.5f, "light pitch %.2f");
+        if (ImGui::SliderFloat("##fp", &pd, -89.0f, 89.0f, "height %.0f deg")) {
+            S.fill_pitch = pd * kPi / 180.0f;
+        }
     }
 }
 
@@ -2024,6 +2198,13 @@ void SceneTab::camera_ui()
     ImGui::DragFloat("Distance", &S.dist, 1.0f, 1.0f, 100000.0f, "%.1f");
     ImGui::SetNextItemWidth(-60);
     ImGui::DragFloat3("Target", S.target, 1.0f, -100000.0f, 100000.0f, "%.1f");
+    if (ImGui::Checkbox("Frame every model when the scene opens", &S.frame_all_on_open)) {
+        dirty = true;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Saved in the scene file: whoever opens it (or captures it from the command line) gets every\n"
+                          "visible model in the picture, seen from this direction with this field of view.");
+    }
     ImGui::TextDisabled("Left drag: orbit. Right or middle drag: pan. Wheel: zoom.");
 }
 
@@ -2093,6 +2274,24 @@ void SceneTab::draw_panel(Context& ctx)
         last_time = now;
         update_poses(cap.running ? 0.0f : dt);
         posed_this_frame = true;
+        if (pending_frame_fit && !cap.running) {
+            bool loaded = true;
+            for (const SceneObject& o : objs) {
+                loaded = loaded && (o.model != nullptr || o.load_failed);
+            }
+            /* the picture the framing is for: a command-line capture's size, the scene's capture size, or the view */
+            const Options& op = options();
+            bool cli_cap = (!op.scene_capture.empty() || !op.scene_anim.empty()) && !cli_started;
+            int w = cli_cap && op.capture_w > 0 ? op.capture_w : (S.cap_window || !cli_cap) ? cap.req_w : S.cap_w;
+            int h = cli_cap && op.capture_h > 0 ? op.capture_h : (S.cap_window || !cli_cap) ? cap.req_h : S.cap_h;
+            if (loaded && w > 0 && h > 0) {
+                pending_frame_fit = false;
+                if (frame_fit((float)w / (float)h)) {
+                    ctx.log(Level::Info, "[scene] framed every model for %dx%d: target %.1f %.1f %.1f, distance %.1f", w, h, S.target[0], S.target[1],
+                            S.target[2], S.dist);
+                }
+            }
+        }
     }
     if (!scene_path.empty() || dirty) {
         ImGui::TextDisabled("%s%s", scene_path.empty() ? "(unsaved scene)" : path_u8(u8path(scene_path).filename()).c_str(), dirty ? " *" : "");
@@ -2488,6 +2687,100 @@ bool SceneTab::test_action(Context& ctx, const std::string& verb, const std::str
         }
     } else if (verb == "tilesize") {
         force_tile = std::atoi(arg.c_str());
+    } else if (verb == "keepheld") {
+        if (cur() != nullptr) {
+            cur()->keep_held = std::atoi(arg.c_str()) != 0;
+            update_poses(0);
+        }
+    } else if (verb == "expectkeepheld") {
+        if (cur() == nullptr || cur()->keep_held != (std::atoi(arg.c_str()) != 0)) {
+            ctx.test_fail("keep held items: " + std::string(cur() && cur()->keep_held ? "1" : "0") + ", expected " + arg);
+        }
+    } else if (verb == "expectheld") { /* expectheld:<n>: held items of the selected model */
+        int n = cur() != nullptr && cur()->model != nullptr ? mv_model_held_count(cur()->model) : -1;
+        if (n != std::atoi(arg.c_str())) {
+            ctx.test_fail("held items " + std::to_string(n) + ", expected " + arg);
+        }
+    } else if (verb == "expectjointdist") { /* expectjointdist:<a>:<b>:<min>:<max>: world distance of two joints of the selected model */
+        int a = -1, b = -1;
+        float lo = 0, hi = 0;
+        update_poses(0);
+        SceneObject* o = cur();
+        int n = o != nullptr && o->model != nullptr ? mv_model_joint_count(o->model) : 0;
+        if (std::sscanf(arg.c_str(), "%d:%d:%f:%f", &a, &b, &lo, &hi) != 4 || a < 0 || b < 0 || a >= n || b >= n) {
+            ctx.test_fail("scene.expectjointdist: bad argument " + arg);
+        } else {
+            std::vector<float> w((size_t)n * 16);
+            mv_model_joint_worlds(o->model, w.data());
+            float d = 0;
+            for (int k = 0; k < 3; k++) {
+                float t = w[(size_t)a * 16 + 12 + (size_t)k] - w[(size_t)b * 16 + 12 + (size_t)k];
+                d += t * t;
+            }
+            d = std::sqrt(d);
+            ctx.log(Level::Info, "[scene] joints %d and %d are %.3f apart", a, b, d);
+            if (!(d >= lo && d <= hi)) {
+                ctx.test_fail("joints " + std::to_string(a) + " and " + std::to_string(b) + " are " + std::to_string(d) + " apart, expected " +
+                              std::to_string(lo) + " to " + std::to_string(hi));
+            }
+        }
+    } else if (verb == "hideplace") {
+        S.hide_place = std::atoi(arg.c_str()) != 0;
+    } else if (verb == "expecthideplace") {
+        if (S.hide_place != (std::atoi(arg.c_str()) != 0)) {
+            ctx.test_fail("hide place " + std::string(S.hide_place ? "1" : "0") + ", expected " + arg);
+        }
+    } else if (verb == "fill") {
+        S.fill_on = std::atoi(arg.c_str()) != 0;
+    } else if (verb == "fillcolor") {
+        parse3(arg, S.fill_color);
+    } else if (verb == "fillstrength") {
+        S.fill_strength = (float)std::atof(arg.c_str());
+    } else if (verb == "filldir") { /* filldir:<yaw deg>,<pitch deg> */
+        float y = 0, p = 0;
+        if (std::sscanf(arg.c_str(), "%f,%f", &y, &p) == 2) {
+            S.fill_yaw = y * kPi / 180.0f;
+            S.fill_pitch = p * kPi / 180.0f;
+        }
+    } else if (verb == "fillfollows") {
+        S.fill_follows = std::atoi(arg.c_str()) != 0;
+    } else if (verb == "expectfill") { /* expectfill:<on>,<r>,<g>,<b>,<strength>,<yaw deg>,<pitch deg>,<follows> */
+        float v[8] = { 0 };
+        if (std::sscanf(arg.c_str(), "%f,%f,%f,%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]) != 8) {
+            ctx.test_fail("scene.expectfill: bad argument " + arg);
+        } else {
+            float h[8] = { S.fill_on ? 1.0f : 0.0f, S.fill_color[0], S.fill_color[1], S.fill_color[2], S.fill_strength, S.fill_yaw * 180.0f / kPi,
+                           S.fill_pitch * 180.0f / kPi, S.fill_follows ? 1.0f : 0.0f };
+            for (int k = 0; k < 8; k++) {
+                if (std::fabs(h[k] - v[k]) > 0.01f) {
+                    char b[300];
+                    std::snprintf(b, sizeof(b), "fill light %g,%g,%g,%g,%g,%g,%g,%g, expected %s", h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], arg.c_str());
+                    ctx.test_fail(b);
+                    break;
+                }
+            }
+        }
+    } else if (verb == "frameopen") {
+        S.frame_all_on_open = std::atoi(arg.c_str()) != 0;
+    } else if (verb == "framefit") { /* framefit:<W>x<H> */
+        int w = 0, h = 0;
+        update_poses(0);
+        if (std::sscanf(arg.c_str(), "%dx%d", &w, &h) != 2 || h <= 0 || !frame_fit((float)w / (float)h)) {
+            ctx.test_fail("scene.framefit failed");
+        }
+    } else if (verb == "camlog") {
+        ctx.log(Level::Info, "[scene] camera yaw %.2f pitch %.2f distance %.1f target %.1f %.1f %.1f fov %.0f", S.yaw * 180.0f / kPi, S.pitch * 180.0f / kPi,
+                S.dist, S.target[0], S.target[1], S.target[2], S.fov);
+    } else if (verb == "expectdist") { /* expectdist:<min>:<max> the camera's distance */
+        float lo = 0, hi = 0;
+        if (std::sscanf(arg.c_str(), "%f:%f", &lo, &hi) != 2 || !(S.dist >= lo && S.dist <= hi)) {
+            ctx.test_fail("camera distance " + std::to_string(S.dist) + ", expected " + arg);
+        }
+    } else if (verb == "piecemask") { /* piecemask:<piece>:<hex mask> (test: hide parts of a scenery piece at every time of day) */
+        unsigned k = 0, mask = 0;
+        if (std::sscanf(arg.c_str(), "%u:%x", &k, &mask) == 2 && k < 20) {
+            envdef.place[k].pobj_mask[0] = envdef.place[k].pobj_mask[1] = envdef.place[k].pobj_mask[2] = mask;
+        }
     } else if (verb == "save") {
         if (!save_scene(ctx, arg)) {
             ctx.test_fail("scene.save failed");
@@ -2918,10 +3211,13 @@ bool SceneTab::test_action(Context& ctx, const std::string& verb, const std::str
         for (size_t k = 0; k < scenery.size(); k++) {
             const MvPlacement& p = envdef.place[k];
             const MvModelInfo* in = scenery[k] != nullptr ? mv_model_info(scenery[k]) : nullptr;
-            ctx.log(Level::Info, "[scene] piece %zu: id %d %s at %.0f %.0f %.0f rot %.0f %.0f %.0f shown %d%d%d fog %d%d%d bounds %.0f..%.0f %.0f..%.0f %.0f..%.0f", k,
+            ctx.log(Level::Info, "[scene] piece %zu: id %d %s at %.0f %.0f %.0f rot %.0f %.0f %.0f shown %d%d%d fog %d%d%d hidden parts %X %X %X bounds %.0f..%.0f %.0f..%.0f %.0f..%.0f", k,
                     p.model_id, scenery[k] != nullptr ? "loaded" : "-", p.pos[0], p.pos[1], p.pos[2], p.rot_deg[0], p.rot_deg[1], p.rot_deg[2], p.shown[0], p.shown[1],
-                    p.shown[2], p.fog[0], p.fog[1], p.fog[2], in ? in->bmin[0] : 0, in ? in->bmax[0] : 0, in ? in->bmin[1] : 0, in ? in->bmax[1] : 0,
-                    in ? in->bmin[2] : 0, in ? in->bmax[2] : 0);
+                    p.shown[2], p.fog[0], p.fog[1], p.fog[2], (unsigned)p.pobj_mask[0], (unsigned)p.pobj_mask[1], (unsigned)p.pobj_mask[2],
+                    in ? in->bmin[0] : 0, in ? in->bmax[0] : 0, in ? in->bmin[1] : 0, in ? in->bmax[1] : 0, in ? in->bmin[2] : 0, in ? in->bmax[2] : 0);
+            if (arg == "materials" && scenery[k] != nullptr) {
+                mv_model_dump_materials(scenery[k], [](void* u, const char* line) { static_cast<Context*>(u)->log(Level::Info, "[scene]     %s", line); }, &ctx);
+            }
         }
         for (int t = 0; t < 3; t++) {
             const MvEnv& e = envdef.env[t];

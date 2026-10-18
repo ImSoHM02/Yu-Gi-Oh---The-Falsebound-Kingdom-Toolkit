@@ -2,12 +2,13 @@
  * Scene files and pose presets (sc_doc.h). JSON written by hand, read with the importer's small JSON reader (mv_json.h).
  *
  *   { "format": "fk_scene", "version": 1,
- *     "camera": { "yaw", "pitch", "distance", "target": [x, y, z], "fov" },
+ *     "camera": { "yaw", "pitch", "distance", "target": [x, y, z], "fov", "frame_all" },
  *     "background": { "kind": "solid|gradient|image|arena|stage", "top": [r, g, b], "bottom": [r, g, b], "image": "path",
- *                     "fit": "cover|contain|stretch", "arena", "stage", "time", "env_lights", "env_fog", "rare", "animate" },
- *     "lights": { "lit", "ambient", "diffuse", "yaw", "pitch", "follow_camera" },
+ *                     "fit": "cover|contain|stretch", "arena", "stage", "time", "env_lights", "env_fog", "rare", "animate", "hide_place" },
+ *     "lights": { "lit", "ambient", "diffuse", "yaw", "pitch", "follow_camera",
+ *                 "fill": { "on", "color": [r, g, b], "strength", "yaw", "pitch", "follow_camera" } },
  *     "capture": { "window", "width", "height", "transparent" },
- *     "objects": [ { "group", "id", "position": [..], "rotation": [..], "scale", "visible", "set", "frame", "playing", "speed",
+ *     "objects": [ { "group", "id", "position": [..], "rotation": [..], "scale", "visible", "set", "frame", "playing", "speed", "keep_held",
  *                    "joints": [ { "joint", "rotation": [..], "scale": [..] } ] } ] }
  *
  * A pose preset: { "format": "fk_pose", "version": 1, "group", "id", "set", "frame", "joints": [ ... ] }.
@@ -197,13 +198,16 @@ bool scene_save(const std::string& path, const SceneSettings& s, const std::vect
 
     o += "{\n  \"format\": \"fk_scene\",\n  \"version\": 1,\n";
     o += "  \"camera\": { \"yaw\": " + num(s.yaw) + ", \"pitch\": " + num(s.pitch) + ", \"distance\": " + num(s.dist) + ", \"target\": " + vec3(s.target) +
-         ", \"fov\": " + num(s.fov) + " },\n";
+         ", \"fov\": " + num(s.fov) + ", \"frame_all\": " + tf(s.frame_all_on_open) + " },\n";
     o += "  \"background\": { \"kind\": \"" + std::string(k_bg_names[s.bg]) + "\", \"top\": " + vec3(s.bg_top) + ", \"bottom\": " + vec3(s.bg_bottom) +
          ", \"image\": " + jstr(s.bg_image) + ", \"fit\": \"" + k_fit_names[s.bg_fit] + "\", \"arena\": " + std::to_string(s.arena) +
          ", \"stage\": " + std::to_string(s.stage) + ", \"time\": " + std::to_string(s.time) + ", \"env_lights\": " + tf(s.env_lights) +
-         ", \"env_fog\": " + tf(s.env_fog) + ", \"rare\": " + tf(s.rare) + ", \"animate\": " + tf(s.animate_scenery) + " },\n";
+         ", \"env_fog\": " + tf(s.env_fog) + ", \"rare\": " + tf(s.rare) + ", \"animate\": " + tf(s.animate_scenery) +
+         ", \"hide_place\": " + tf(s.hide_place) + " },\n";
     o += "  \"lights\": { \"lit\": " + std::string(tf(s.lit)) + ", \"ambient\": " + num(s.ambient) + ", \"diffuse\": " + num(s.diffuse) +
-         ", \"yaw\": " + num(s.light_yaw) + ", \"pitch\": " + num(s.light_pitch) + ", \"follow_camera\": " + tf(s.light_follows) + " },\n";
+         ", \"yaw\": " + num(s.light_yaw) + ", \"pitch\": " + num(s.light_pitch) + ", \"follow_camera\": " + tf(s.light_follows) +
+         ",\n    \"fill\": { \"on\": " + tf(s.fill_on) + ", \"color\": " + vec3(s.fill_color) + ", \"strength\": " + num(s.fill_strength) +
+         ", \"yaw\": " + num(s.fill_yaw) + ", \"pitch\": " + num(s.fill_pitch) + ", \"follow_camera\": " + tf(s.fill_follows) + " } },\n";
     o += "  \"capture\": { \"window\": " + std::string(tf(s.cap_window)) + ", \"width\": " + std::to_string(s.cap_w) + ", \"height\": " +
          std::to_string(s.cap_h) + ", \"transparent\": " + tf(s.cap_transparent) + " },\n";
     o += "  \"animation\": { \"format\": " + std::to_string(s.anim_format) + ", \"fps\": " + std::to_string(s.anim_fps) + ", \"whole_scene\": " +
@@ -218,7 +222,7 @@ bool scene_save(const std::string& path, const SceneSettings& s, const std::vect
         o += "    { \"group\": " + std::to_string(b.group) + ", \"id\": " + std::to_string(b.id) + ", \"position\": " + vec3(b.pos) +
              ", \"rotation\": " + vec3(b.rot) + ", \"scale\": " + num(b.scale) + ", \"visible\": " + tf(b.visible) + ", \"set\": " +
              std::to_string(b.set) + ", \"frame\": " + num(b.frame) + ", \"playing\": " + tf(b.playing) + ", \"speed\": " + num(b.speed) +
-             ",\n      \"joints\": " + joints_json(edited(b.edits), "        ") + ik_json(b.ik) + " }";
+             (b.keep_held ? ", \"keep_held\": true" : "") + ",\n      \"joints\": " + joints_json(edited(b.edits), "        ") + ik_json(b.ik) + " }";
     }
     o += objs.empty() ? "]\n}\n" : "\n  ]\n}\n";
     return write_file(path, o, err);
@@ -243,6 +247,7 @@ bool scene_load(const std::string& path, SceneSettings& s, std::vector<SceneObje
     n.dist = (float)mj_num(mj_get(c, "distance"), n.dist);
     rd3(mj_get(c, "target"), n.target);
     n.fov = (float)mj_num(mj_get(c, "fov"), n.fov);
+    n.frame_all_on_open = rdb(mj_get(c, "frame_all"), n.frame_all_on_open);
     const MjVal* b = mj_get(v, "background");
     n.bg = name_index(mj_str(mj_get(b, "kind"), nullptr), k_bg_names, 5, n.bg);
     rd3(mj_get(b, "top"), n.bg_top);
@@ -256,7 +261,15 @@ bool scene_load(const std::string& path, SceneSettings& s, std::vector<SceneObje
     n.env_fog = rdb(mj_get(b, "env_fog"), n.env_fog);
     n.rare = rdb(mj_get(b, "rare"), n.rare);
     n.animate_scenery = rdb(mj_get(b, "animate"), n.animate_scenery);
+    n.hide_place = rdb(mj_get(b, "hide_place"), n.hide_place);
     const MjVal* l = mj_get(v, "lights");
+    const MjVal* fl = mj_get(l, "fill");
+    n.fill_on = rdb(mj_get(fl, "on"), n.fill_on);
+    rd3(mj_get(fl, "color"), n.fill_color);
+    n.fill_strength = (float)mj_num(mj_get(fl, "strength"), n.fill_strength);
+    n.fill_yaw = (float)mj_num(mj_get(fl, "yaw"), n.fill_yaw);
+    n.fill_pitch = (float)mj_num(mj_get(fl, "pitch"), n.fill_pitch);
+    n.fill_follows = rdb(mj_get(fl, "follow_camera"), n.fill_follows);
     n.lit = rdb(mj_get(l, "lit"), n.lit);
     n.ambient = (float)mj_num(mj_get(l, "ambient"), n.ambient);
     n.diffuse = (float)mj_num(mj_get(l, "diffuse"), n.diffuse);
@@ -307,6 +320,7 @@ bool scene_load(const std::string& path, SceneSettings& s, std::vector<SceneObje
         x.frame = (float)mj_num(mj_get(o, "frame"), 0.0);
         x.playing = rdb(mj_get(o, "playing"), false);
         x.speed = (float)mj_num(mj_get(o, "speed"), 1.0);
+        x.keep_held = rdb(mj_get(o, "keep_held"), false);
         rd_joints(mj_get(o, "joints"), js);
         const MjVal* ik = mj_get(o, "ik");
         for (int k = 0; k < mj_len(ik); k++) {

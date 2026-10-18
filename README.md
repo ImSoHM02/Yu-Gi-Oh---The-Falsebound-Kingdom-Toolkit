@@ -100,7 +100,11 @@ library, as in the Model Viewer.
 
 * **Models.** Add... (a list with a filter, double-click to add; new models are lined up along x), Duplicate, Delete, a visibility tick per
   model, Frame all. Per model: position, rotation (degrees) and scale, and the animation set and frame the pose starts from (or the file's
-  rest pose), with Play.
+  rest pose), with Play. **Keep held items in hand** (shown for models that have one): some animations let go of an item the model
+  holds; Dark Magician's attack (set 1) throws his staff at frame 0 and catches it at frame 107 (the staff, joint 88, follows a hidden
+  joint, 144, while the attack runs). Ticked, the item stays where the hand puts it, as in the model's other animation sets, which switch
+  that link off. Only links an animation set switches on and off count as held items; links that every set keeps on are part of the
+  skeleton and are left alone (Dark Magician's root joint 1 and his hidden joints 127 to 129). Saved per model in scene files.
 * **Pose.** The joint list (the export's `joint_N` numbering, indented by parent; `[mesh]` marks joints with mesh parts of their own,
   `*` edited ones; joints of shared copies cannot be edited) and, for the selected joint, its turn (X, Y, Z degrees, in the joint's own frame
   after the animation's: local = pose x Rz x Ry x Rx, the game's own rotation order) and scale. Reset joint, Reset all joints. In the view
@@ -128,14 +132,24 @@ library, as in the Model Viewer.
 * **Background.** A solid colour, a vertical gradient, an image (PNG, JPG, BMP, TGA or GIF; fill and crop, fit with borders, or stretch;
   any size: images larger than 1024 pixels are drawn as several textures), or one of the game's own places: a **battle arena** (20) or a
   **map stage** (27), at morning, day or night, with the lights and fog the game uses there (read from the disc's `main.dol`): the arena's
-  scenery pieces placed as in a battle (with the objects shown at that time of day; Rare objects adds the ones a battle shows one time in
-  ten), all eight of its lights by their type, and its fog on the pieces that take fog (the models take it when any piece does); a stage
-  as the map shows it (its first three lights as ambient, infinite and point light). Its own lights and fog can be switched off (the
-  viewer's lights then light everything). Animate the scenery plays the pieces' own animations (water, texture scrolls). Camera to the middle
-  looks at the arena's centre (where the battle camera looks) or over the stage. No ground shadows are drawn.
-* **Lights.** The viewer's ambient and infinite light (sliders, optionally following the camera), or the place's own.
+  scenery pieces placed as in a battle (with the objects shown at that time of day, and the parts of a piece a battle hides at that time
+  hidden too (the sea of arena 2 has a sunset strip only by day); Rare objects adds the ones a battle shows one time in ten), all eight of
+  its lights by their type, and its fog on the pieces that take fog (the models take it when any piece does); a stage as the map shows it
+  (its first three lights as ambient, infinite and point light). The pieces are drawn in the battle's order: the last placement first and
+  the first one last, each piece whole, then the models from the farthest to the nearest. Glows, light pools, dust and reflections (arena
+  6's torches and windows, arena 7's coloured light on the floor, arena 4's dust, arena 8's light shaft) depend on that order. Its own
+  lights and fog can be switched off (the viewer's lights then light everything). **Only the models, in its light** leaves the place out
+  but keeps its lights and fog on the models: with a transparent capture this gives the models alone, lit exactly as in the full picture.
+  Animate the scenery plays the pieces' own animations (water, texture scrolls). Camera to the middle looks at the arena's centre (where
+  the battle camera looks) or over the stage. Arena 19 has nothing to show: the game's data places no scenery there and gives it no
+  lights or fog (the tab says so and keeps the viewer's lights). No ground shadows are drawn.
+* **Lights.** The viewer's ambient and infinite light (sliders, optionally following the camera), or the place's own. **Fill or rim
+  light** (off by default): a second infinite light with a colour, a strength and a direction (degrees round the target, 0 = from the
+  camera's side and 180 = from behind it for a rim, and a height; it follows the camera unless that is unticked). It lights the models
+  only, on top of the viewer's or the place's lights; the place itself keeps the game's lighting. Saved in scene files.
 * **Camera.** Orbit (left drag), pan (right or middle drag), zoom (wheel) over the view; field of view, yaw, pitch, distance and target
-  as numbers.
+  as numbers. **Frame every model when the scene opens** (saved in the scene file) moves the camera, keeping its direction and field of
+  view, until every visible model fits the picture (the view, or the capture's size for a command-line capture).
 * **Capture.** The view's size or a preset or typed size (16 to 7680 pixels a side, at most 7680x4320 in all), Transparent background, and
   Capture... (a save dialog). The picture is drawn tile by tile (tiles of up to 1024 pixels, each with its own part of the camera's frustum,
   so the tiles join without a seam) and read back from the GPU; the panels never end up in it. A transparent capture draws every tile twice,
@@ -147,7 +161,16 @@ library, as in the Model Viewer.
   capture settings, and no game data: anyone with the game's disc can open a shared scene.
 
 Captures can be scripted: `fk_toolkit --disc <iso> --scene <file.fkscene> --scene-capture <png> [--capture-size WxH]
-[--capture-transparent | --capture-opaque]` opens the scene, captures it and exits (status 0 when the PNG was written).
+[--capture-transparent | --capture-opaque] [--scene-frame-all]` opens the scene, captures it and exits (status 0 when the PNG was written).
+`--scene-frame-all` frames every visible model for the capture's size first, as the scene file's own "frame every model" does.
+
+A model's joints can be listed without opening a scene: `fk_toolkit --disc <iso> --scene-joints <model> [--set N] [--frame F] [--keep-held]
+[--out <file>]` (the model as a monster id or `group:id`; `--set -1` is the file's rest pose, the default the first animation set) prints
+one line per joint: index, parent, the joint's flags, its place in the world at that pose, and what it does: `game-IK` (the game's IK solve
+sets its turn), `IK-target(follows N)` (an IK chain aims at it, and it sits on joint N: move N to steer the chain), `constrained(on N)`
+(its position is put on joint N; `held-item` when an animation set switches that on and off), `mesh` (mesh parts hang on it), `copy`
+(a part of an instance copy), and on the joints others follow `goal-of(IK target N)` and `followed-by(N)`. For example `--scene-joints 24 --set 1 --frame 30` shows Dark Magician's staff, joint 88, `constrained(on
+144) held-item mesh` and 19 units from the hand, and with `--keep-held` 1.2 units from it.
 
 * **Animation** (under Capture). Play the selected model's set over a range of frames (or the whole set), with the other models playing
   too or holding still, and/or turn the camera round the target by a number of degrees (a turntable: over the animation, or over a
@@ -455,7 +478,8 @@ Settings: the view and the folder of the dialogs are remembered. Edits live unti
 | `--roundtrip <ids\|all>`, `--roundtrip-groups g,g` | archive writer test: write back byte for byte, and with every block moved (no window) |
 | `--arcdump <sel>` | joints, DObjs, PObjs, vertex formats and envelopes of an archive as the importer sees them |
 | `--dump-joints <sel,..\|all> --dump-out <dir> [--dump-step N]` | test option: every joint's matrix as the model is drawn (after the animation and the game's matrix setup, instance copies included; not taken from the export), at the rest pose and at every Nth game frame of every animation set; `<dir>/joints_monster_042.bin`: u32 `FKJ1`, u32 joints, u32 records, u32 0, then per record i32 set (-1 = rest), i32 frame and a row-major 3x4 float matrix per joint, in the export's `joint_N` order. `all` = the 187 monsters. Opens a window while it runs |
-| `--scene <file.fkscene>` | open a scene in the Scene tab; with `--scene-capture <png>` capture it and exit (`--capture-size WxH`, `--capture-transparent` or `--capture-opaque` override the file's capture settings) |
+| `--scene <file.fkscene>` | open a scene in the Scene tab; with `--scene-capture <png>` capture it and exit (`--capture-size WxH`, `--capture-transparent` or `--capture-opaque` override the file's capture settings; `--scene-frame-all` frames every visible model first) |
+| `--scene-joints <model> [--set N] [--frame F] [--keep-held] [--out <file>]` | one line per joint of a model at a pose: index, parent, flags, world position, game IK joint / IK target and the joint it follows / constrained joint and held item / mesh (Scene tab section); opens a window while it runs |
 | `--scene-anim <file.fkscene> --anim-out <path>` | an animated capture of a scene, then exit (`--anim-format apng\|gif\|png`, `--anim-frames A-B`, `--anim-set N`, `--anim-fps 30\|60`, `--turntable <deg>`, `--turntable-frames N`, `--capture-size WxH`, `--capture-transparent`) |
 | `--anim-census <txt> [--census-pngs <dir>] [--census-all]` | material, texture-swap and shape animations of every monster (`--census-all`: every model archive), one line per animated material, texture layer and shape, with the swap tables' images as PNG; no window |
 | `--test-ui <a,..>`, `--test-ui-file <f>` | test hooks (below) |
@@ -540,8 +564,13 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `expectikstable:<deg>` (solving again changes no turn by more), `expectikchains:<n>`, `expectikgoal:<target>:<joint>`; animation
     `animformat:apng|gif|png`, `animfps:30|60`, `animplay:1|0`, `animscene:1|0`, `animrange:<a>-[<b>]`, `animloop:1|0`,
     `turntable:<deg>[:<frames>]`, `gifbg:transparent|r,g,b`, `cancelat:<frame>` (the next animation cancels itself there),
-    `anim:<path>[:<W>x<H>|:view][:t]`, and the checks `expectanimframes:<n>`, `expectfile:<path>`, `expectnofile:<path>`. Model Viewer:
-    `viewer.openinscene`. Dialog id `scene_anim`.
+    `anim:<path>[:<W>x<H>|:view][:t]`, and the checks `expectanimframes:<n>`, `expectfile:<path>`, `expectnofile:<path>`. Held items,
+    lights, framing: `keepheld:1|0`, `hideplace:1|0`, `fill:1|0`, `fillcolor:r,g,b`, `fillstrength:<s>`, `filldir:<yaw deg>,<height deg>`,
+    `fillfollows:1|0`, `frameopen:1|0` (frame every model when the scene opens), `framefit:<W>x<H>` (frame every model for that picture),
+    `camlog`, `envinfo:materials` (also every piece's materials), `piecemask:<piece>:<hex>` (test: hide parts of a piece), and the checks
+    `expectheld:<n>` (held items of the selected model), `expectkeepheld:1|0`, `expectjointdist:<a>:<b>:<min>:<max>` (world distance of two
+    joints of the selected model), `expecthideplace:1|0`, `expectfill:<on>,<r>,<g>,<b>,<strength>,<yaw deg>,<height deg>,<follows>`,
+    `expectdist:<min>:<max>` (the camera's distance). Model Viewer: `viewer.openinscene`. Dialog id `scene_anim`.
   * Cut-scenes (`events.`): `select:<number>` (-1..50), `navigate:event:<group>/<number>|script:<n>` (as the Scripts tab's link),
     `edit:<line>:<text>`, `insert:<after line>:<text>`, `delete:<line>`, `find:<text>` (the caret to the first line with it),
     `setcaret:<line>:<col>`, `focus`, `key:<chord>` (`ctrl+f`, `enter`), `type:<text>`, `jumplabel:<label>`, `back`, `undo`, `redo`,
@@ -714,6 +743,34 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### The Scene tab: draw order, hidden parts, held items, fill light, framing (2026-10-18)
+
+* **Draw order.** The arenas' torch and window glows (arena 6 at night) drew as flat grey discs and squares that came out see-through in a
+  transparent capture, and with Rare objects on, arena 4's dust hid the sky or, depending on the frame of its animation, everything but a
+  few rocks (the "missing morning scenery"; it came and went because the dust pieces play an animation). Cause: those pieces write depth
+  where they are clear, and the tab drew them before the walls and the ground behind them, which then failed the depth test and left the
+  background showing. The battle puts the scenery into one bucket of its ordering table, which is drawn in the reverse order the pieces
+  were put in (the last placement first), each piece whole, and the monsters after it, sorted far to near; the tab now does the same.
+  The game's own battle demo (screenshots of arena 6 at night, arenas 7 and 2 in the morning, arena 8) shows the same
+  pictures as the tab after the change: warm torch glows on the wall, glowing windows, coloured light pools and reflections on arena 7's
+  floor, the light shaft of arena 8. The morning arenas (4, 5, 7 to 10) draw their full scenery at all three times of day, before and after;
+  arena 19 is empty in the game's data.
+* **Hidden parts.** One placement of all 20 arenas and 27 stages hides parts by time of day: arena 2's piece 1 hides its first, second and
+  fourth parts in the morning and at night and its third by day (the sunset strip on the sea). The tab hides them as the battle does
+  (counted as the game counts them); the morning and night sea now ends in blue as in the battle demo.
+* **Held items.** `--scene-joints 24 --set 1 --frame 30`: staff joint 88 is 19.0 units from the hand joint 87; with Keep held items in
+  hand 1.196 (the staff's own place, as in sets 0, 2 to 4); frames 60, 106 and 110 the same; after the catch both states agree. Dark
+  Magician has one held item; his root and hidden joints 127 to 129 are constrained in every set and are left alone. Flow s20.
+* **Fill light.** Flow s21 and `check_new.py`: off by default; a light from the camera's side changes the model by 17 levels on average,
+  a rim from behind by 1.3 (its edges); the background and, in arena 6, every pixel that is not the model stay identical; the reopened scene
+  draws the same light (largest difference 1, from the six digits the file keeps).
+* **Only the models.** Flow s22: the transparent capture composited over magenta and green equals the opaque captures on those colours
+  (99.9% within 1 level), the models' opaque pixels equal the full arena picture (99% within 0 levels), tiled and single-tile captures agree.
+* **Framing.** Flow s23: every model inside the picture for 800x450 and 300x600 (the tighter side touches within a few per cent); the
+  scene-file mode and `--scene-frame-all` give the same picture as the panel's framing.
+* All earlier Scene flows (s1, s2_verify, s4_pose, s6_env, s7_viewer_8k, s8_bigwin, s9_drag, s10_ik, s12_stress, s14_anim, s15_gameik)
+  pass, with the seam, transparency and animation checks.
 
 ### Dark Magician's staff and staff arm (2026-10-17)
 
