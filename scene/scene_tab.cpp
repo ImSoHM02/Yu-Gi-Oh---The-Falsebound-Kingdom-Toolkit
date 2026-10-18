@@ -602,8 +602,22 @@ void SceneTab::ensure_env(Context& ctx)
         scenery[(size_t)k] = m;
         loaded++;
     }
-    char b[128];
-    std::snprintf(b, sizeof(b), "%d scenery pieces", loaded);
+    char b[200];
+    int placed = 0, lights = 0;
+    for (int k = 0; k < 20; k++) {
+        placed += envdef.place[k].model_id < 0x270F;
+    }
+    for (int t = 0; t < 3; t++) {
+        for (const MvEnvLight& l : envdef.env[t].light) {
+            lights += l.type != 0;
+        }
+    }
+    if (placed == 0 && lights == 0) {
+        /* arena 19: its table entry places nothing and has no lights or fog, and its model file (Model/BATTLE19.MRG) is empty */
+        std::snprintf(b, sizeof(b), "Nothing to show: this %s places no scenery and has no lights or fog in the game's data.", kind == 0 ? "arena" : "stage");
+    } else {
+        std::snprintf(b, sizeof(b), "%d scenery pieces", loaded);
+    }
     env_msg = b;
 }
 
@@ -1109,7 +1123,11 @@ void SceneTab::draw_scene(int vp_x, int vp_y, int full_w, int full_h, int tile_x
         }
     }
     const MvEnv* e = env ? &envdef.env[S.time] : nullptr;
-    if (e != nullptr && S.env_lights) {
+    bool e_lit = false;
+    for (int l = 0; e != nullptr && l < 8; l++) {
+        e_lit = e_lit || e->light[l].type != 0;
+    }
+    if (e != nullptr && S.env_lights && e_lit) { /* a place without any light (arena 19) leaves the viewer's lights on */
         mv_stage_lights_env(e);
     } else {
         mv_stage_lights_viewer(S.lit ? 1 : 0, S.ambient, S.diffuse, S.light_yaw + (S.light_follows ? S.yaw : 0.0f), S.light_pitch);
