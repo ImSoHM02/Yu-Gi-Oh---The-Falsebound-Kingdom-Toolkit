@@ -1,7 +1,7 @@
 /*
  * fk_script: the opcode table. One row per opcode 12..65 of the mission script interpreters. The meaning of every argument comes
  * from the map interpreter (fn_8002066C, src/game/unit_800060C8.c: CB_066c(o) = byte, CW_066c(o) = u16, CS_066c(o) = s16 at command
- * offset o) and the hub's (fn_8002E738, src/game/unit_8002D674.c); the byte offsets agree with port/src/script_layout.c, which
+ * offset o) and the hub's (hub_script_step, src/game/unit_8002D674.c); the byte offsets agree with port/src/script_layout.c, which
  * port/tools/check_script_layout.py re-derives from those functions. Display order is the table order, not the byte order.
  */
 #include "fks.h"

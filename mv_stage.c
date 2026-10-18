@@ -516,7 +516,7 @@ static HSD_Fog* g_fog_cur;
 
 void mv_stage_fog(const MvEnv* env)
 {
-    static const u32 k_type[6] = { 0, 2, 4, 5, 6, 7 }; /* fn_800A4D38: the game's fog types to GXFogType */
+    static const u32 k_type[6] = { 0, 2, 4, 5, 6, 7 }; /* fog_set: the game's fog types to GXFogType */
 
     g_fog_cur = NULL;
     if (env == NULL || env->fog_type <= 0 || env->fog_type >= 6) {
