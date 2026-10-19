@@ -2616,7 +2616,9 @@ void SceneTab::draw_viewport_ui(Context& ctx)
     if (objs.empty()) {
         const char* t = "Add a monster (Models, Add" TK_ELLIPSIS ") or open a scene.";
         ImVec2 ts = ImGui::CalcTextSize(t);
-        dl->AddText(ImVec2(std::round(x + (w - ts.x) * 0.5f), std::round(y + h * 0.5f)), ui::pal().text, t);
+        ImVec2 at(std::round(x + (w - ts.x) * 0.5f), std::round(y + h * 0.5f));
+        dl->AddText(ImVec2(at.x + 1, at.y + 1), overlay::joint_outline, t); /* on the picture: light text with a shadow, readable on any background */
+        dl->AddText(at, overlay::label, t);
         return;
     }
     const SceneObject* o = cur();

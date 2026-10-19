@@ -691,7 +691,10 @@ void ImportTab::draw_viewport_ui(Context& ctx)
     const char* what = preview_shown == 1 ? "Imported archive" : preview_shown == 0 ? "Original, from the disc" : "";
     ImFont* f = ui::font(ui::Font::BodyBold);
 
-    ImGui::GetBackgroundDrawList()->AddText(f, f->FontSize, ImVec2(std::round(x + ui::px(10)), std::round(y + ui::px(8))), ui::pal().text, what);
+    /* on the picture: light text with a shadow, readable on any background colour of the view, in both themes */
+    ImVec2 at(std::round(x + ui::px(10)), std::round(y + ui::px(8)));
+    ImGui::GetBackgroundDrawList()->AddText(f, f->FontSize, ImVec2(at.x + 1, at.y + 1), IM_COL32(0, 0, 0, 160), what);
+    ImGui::GetBackgroundDrawList()->AddText(f, f->FontSize, at, IM_COL32(240, 240, 240, 255), what);
 }
 
 void ImportTab::render(Context& ctx, int x, int y, int w, int h)
