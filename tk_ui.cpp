@@ -4,6 +4,7 @@
 #include "tk_ui.h"
 
 #include <imgui_internal.h>
+#include <aurora/imgui.h>
 #ifdef IMGUI_ENABLE_FREETYPE
 #include <misc/freetype/imgui_freetype.h>
 #endif
@@ -119,6 +120,7 @@ float g_scale = 1.0f;
 float g_density = 1.0f;
 bool g_fonts_dirty = true;
 bool g_inited = false;
+bool g_atlas_uploaded = false;
 
 /* font files */
 struct Face {
@@ -383,6 +385,16 @@ void rebuild_fonts()
     g_fonts[(int)Font::MonoBold] = add_font(g_mono_bold, 12.5f);
     g_fonts[(int)Font::MonoCaption] = add_font(g_mono, 12.0f);
     io.FontDefault = g_fonts[(int)Font::Body];
+    if (g_atlas_uploaded) {
+        /* A rebuild while the program runs: Aurora draws the previous frame on its render thread, so the backend's font texture must not
+         * be recreated under it. The new atlas goes up as a texture of its own (the old one stays alive). */
+        unsigned char* px8 = nullptr;
+        int w = 0, h = 0, bpp = 0;
+        io.Fonts->Build();
+        io.Fonts->GetTexDataAsRGBA32(&px8, &w, &h, &bpp);
+        io.Fonts->SetTexID(aurora_imgui_add_texture((uint32_t)w, (uint32_t)h, px8));
+    }
+    g_atlas_uploaded = true; /* the first atlas is uploaded by the backend at the first frame */
     apply_sizes();
     g_fonts_dirty = false;
 }

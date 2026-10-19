@@ -368,15 +368,38 @@ struct App::Impl : public Context {
     std::vector<PendingInfo> superseded_;
     Tab* acting_tab = nullptr;                 /* the tab whose code runs now (add_pending's origin) */
     int out_of_date_n = 0;
-    std::vector<PendingInfo> info_cache;       /* pending_info results, per index */
-    unsigned info_gen = ~0u;
 
-    /* the start screen's "Apply someone's .fkp patch" TK_ELLIPSIS: the .fkp waits for the disc */
+    /* the start screen's "Apply someone's .fkp patch...": the .fkp waits for the disc */
     std::string fkp_after_open;
+
+    /* navkey: test action: keys through ImGui's input queue (press one frame, release the next) */
+    struct NavKey {
+        ImGuiKey key;
+        bool shift;
+    };
+    std::deque<NavKey> navkeys;
+    int navkey_phase = 0;
+    void step_navkeys()
+    {
+        if (navkeys.empty()) {
+            return;
+        }
+        ImGuiIO& io = ImGui::GetIO();
+        NavKey k = navkeys.front();
+        if (navkey_phase == 0) {
+            io.AddKeyEvent(ImGuiMod_Shift, k.shift);
+            io.AddKeyEvent(k.key, true);
+            navkey_phase = 1;
+        } else {
+            io.AddKeyEvent(k.key, false);
+            io.AddKeyEvent(ImGuiMod_Shift, false);
+            navkey_phase = 0;
+            navkeys.pop_front();
+        }
+    }
 
     /* the body of a full_body() tab: the viewport it placed this frame */
     bool vp_placed = false;
-    float body_x = 0, body_y_ = 0, body_w = 0, body_h_ = 0;
 
     std::vector<std::unique_ptr<JobImpl>> jobs;
     JobImpl* engine_job = nullptr;
@@ -2241,7 +2264,7 @@ void App::Impl::draw_error_popup()
 
 bool App::Impl::test_ready()
 {
-    if (!jobs.empty() || dlg_open || loading || closing || pending_install) {
+    if (!jobs.empty() || dlg_open || loading || closing || pending_install || !navkeys.empty()) {
         return false;
     }
     for (auto& t : tabs) {
@@ -2388,7 +2411,32 @@ bool App::Impl::run_test_action(const std::string& action)
         set_text_size(pct);
         return true;
     }
-    if (verb == "start.applyfkp") { /* the start screen's "Apply someone's .fkp patch" TK_ELLIPSIS: dialogs start_fkp, then open_iso */
+    if (verb == "navkey") { /* navkey:<tab|shift+tab|space|enter|esc|up|down|left|right>[*<n>]: keyboard navigation as typed */
+        std::string k = arg;
+        int n = 1;
+        size_t star = k.find('*');
+        if (star != std::string::npos) {
+            n = std::max(1, std::atoi(k.c_str() + star + 1));
+            k = k.substr(0, star);
+        }
+        bool shift = k.rfind("shift+", 0) == 0;
+        if (shift) {
+            k = k.substr(6);
+        }
+        static const std::pair<const char*, ImGuiKey> keys[] = { { "tab", ImGuiKey_Tab },     { "space", ImGuiKey_Space }, { "enter", ImGuiKey_Enter },
+                                                                 { "esc", ImGuiKey_Escape },  { "up", ImGuiKey_UpArrow },  { "down", ImGuiKey_DownArrow },
+                                                                 { "left", ImGuiKey_LeftArrow }, { "right", ImGuiKey_RightArrow } };
+        for (const auto& e : keys) {
+            if (k == e.first) {
+                for (int i = 0; i < n; i++) {
+                    navkeys.push_back({ e.second, shift });
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+    if (verb == "start.applyfkp") { /* the start screen's "Apply someone's .fkp patch...": dialogs start_fkp, then open_iso */
         start_apply_fkp();
         return true;
     }
@@ -2490,6 +2538,7 @@ int App::Impl::run_loop()
         poll_dialog();
         poll_jobs();
         update_freshness();
+        step_navkeys();
         test_step();
         for (auto& t : tabs) {
             as_tab(t.get(), [&] { t->frame(*this); });

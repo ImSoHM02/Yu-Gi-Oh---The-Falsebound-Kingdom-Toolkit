@@ -935,10 +935,10 @@ void PatchTab::draw_files(Context& ctx)
     if (ui::button("Save original" TK_ELLIPSIS, 0, nullptr, "Save the disc's own file (a new file of yours; the disc is not changed)", df != nullptr && !dlg)) {
         extract(ctx, df->path, -1);
     }
-    ImGui::SameLine(0, ui::px(12));
-    float hw = ImGui::GetContentRegionAvail().x;
-    if (hw > ui::px(120)) {
-        ui::rich("Acts on the selected file, or one record of the record archives.", hw, ui::Font::Caption, p.dim);
+    float hw = ImGui::GetContentRegionAvail().x - ui::px(12) - (ImGui::GetItemRectMax().x - ImGui::GetCursorScreenPos().x);
+    if (hw > ui::px(230)) { /* the hint only where it fits in two lines */
+        ImGui::SameLine(0, ui::px(12));
+        ui::rich("Acts on the selected file, or one record of the record archives.", ImGui::GetContentRegionAvail().x, ui::Font::Caption, p.dim);
     }
     if (ImGui::BeginPopup("##record")) {
         if (df != nullptr && stride != 0) {
@@ -1103,10 +1103,18 @@ void PatchTab::draw_pending(Context& ctx, float height)
                 from = s.rfind("patch ", 0) == 0 ? "From " + s : "From your file " + file_name_of(s);
             }
             float max_from = std::max(ui::px(40), rw - c_ord - c_fit - c_st - ui::px(30) - (pi.out_of_date ? ui::px(50) : 0.0f));
+            std::string from_full = from;
+            if (cap->CalcTextSizeA(cap->FontSize, FLT_MAX, 0, from.c_str()).x > max_from) { /* shortened, the whole line in the tooltip */
+                while (from.size() > 4 && cap->CalcTextSizeA(cap->FontSize, FLT_MAX, 0, (from + TK_ELLIPSIS).c_str()).x > max_from) {
+                    from.pop_back();
+                }
+                from += TK_ELLIPSIS;
+            }
             float fw = std::min(max_from, cap->CalcTextSizeA(cap->FontSize, FLT_MAX, 0, from.c_str()).x);
-            ImGui::PushClipRect(ImVec2(wx, rp.y), ImVec2(wx + max_from, rp.y + row_h), true);
             dl->AddText(cap, cap->FontSize, ImVec2(wx, y2 + ui::px(1)), p.dim, from.c_str());
-            ImGui::PopClipRect();
+            if (from != from_full) {
+                pi.source = from_full + "\n" + pi.source;
+            }
             if (!old && !pi.source.empty()) {
                 ImGui::SetCursorScreenPos(ImVec2(wx, y2));
                 ImGui::InvisibleButton("##from", ImVec2(std::max(1.0f, fw), cap->FontSize + ui::px(2)));
