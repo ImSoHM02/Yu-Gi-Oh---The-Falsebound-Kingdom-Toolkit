@@ -1851,6 +1851,13 @@ void gallery(bool* open)
             }
             ImGui::SameLine(0, px(10));
             checkbox("Edited rows only", &ck1);
+            {
+                static float g_speed = 1.0f;
+                static int g_arena = 6;
+                slider_float("##gspeed", &g_speed, 0.1f, 2.0f, "%.1fx", px(260));
+                ImGui::SameLine(0, px(10));
+                slider_int("##garena", &g_arena, 0, 19, "%d", px(200));
+            }
             if (begin_well("##gt", ImVec2(0, px(150)))) {
                 if (begin_table("##t", 4, ImGuiTableFlags_SizingStretchProp, ImVec2(0, -1))) {
                     ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, px(60));

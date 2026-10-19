@@ -267,6 +267,7 @@ private:
     float tree_w = 0;                          /* the tables column (a splitter; setting data_tree_w) */
     float bank_h = 0, used_h = 0, changes_h = 0, used_nat = 0; /* heights of the last frame (the frames above fill what they leave) */
     float insp_foot_h = 0;                                      /* the record's foot (raw bytes, row buttons), last frame */
+    bool insp_raw_compact = false;                              /* a short inspector: the raw bytes on hover only */
     bool open_more_cols = false;                                /* test hook data.columnsmenu: open the Columns... popup */
     std::string used_all;                                       /* Used by's "and N more": the group listed in full (popup) */
     std::string open_used_all;                                  /* test hook data.usedall: open that group's full list */
@@ -2625,6 +2626,8 @@ void DataTab::draw_inspector(Context& ctx, float height)
         } else {
             char name[200];
             fkd_row_name(db, t, r, name, sizeof(name));
+            /* a short inspector (a small window) shows the record's bytes on hover only, so its values keep room */
+            insp_raw_compact = ImGui::GetContentRegionAvail().y < ui::px(380);
             const float foot = insp_foot_h > 0 ? insp_foot_h : ui::px(220);
             const float vals_h = std::max(ui::px(60), std::floor(ImGui::GetContentRegionAvail().y - foot - ImGui::GetStyle().ItemSpacing.y));
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
@@ -2683,49 +2686,64 @@ void DataTab::draw_inspector(Context& ctx, float height)
             ImGui::BeginGroup();
             uint32_t a0 = 0, a1 = 0;
             if (record_span(t, r, a0, a1) && ui::begin_props("##raw", 96)) {
-                {
-                    ui::prop_heading("Raw bytes");
-                    char b[32];
-                    std::snprintf(b, sizeof(b), "0x%08X", a0);
-                    ui::prop_label("Address");
-                    ui::text_mono("%s", b);
-                    /* four rows of 8 at most: the record's values above keep their room; the rest in the last line's tooltip */
-                    size_t len = std::min<size_t>(a1 - a0, 32);
-                    const uint8_t* cur = fkd_db_cur_at(db, a0, len);
-                    const uint8_t* org = fkd_db_at(db, a0, len);
-                    if (cur != nullptr && org != nullptr) {
-                        ImFont* mc = ui::font(ui::Font::MonoCaption);
-                        for (size_t o = 0; o < len; o += 8) {
-                            ui::prop_label(o == 0 ? "Record" : "");
-                            ImGui::PushFont(mc);
-                            for (size_t k = o; k < std::min(len, o + 8); k++) {
-                                if (k > o) {
-                                    ImGui::SameLine(0, mc->CalcTextSizeA(mc->FontSize, FLT_MAX, 0, " ").x);
-                                }
-                                ImGui::TextColored(ui::v4(cur[k] != org[k] ? p.change : p.dim), "%02X", cur[k]);
-                            }
-                            ImGui::PopFont();
-                        }
-                        if ((size_t)(a1 - a0) > len) {
-                            ui::prop_label("");
-                            ui::text_dim("and %u more bytes", (unsigned)(a1 - a0 - len));
-                            size_t all = std::min<size_t>(a1 - a0, 512);
-                            const uint8_t* rest = fkd_db_cur_at(db, a0, all);
-                            if (rest != nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
-                                std::string t;
-                                for (size_t k = len; k < all; k++) {
-                                    char h[8];
-                                    std::snprintf(h, sizeof(h), (k - len) % 8 == 0 ? (k > len ? "\n%02X" : "%02X") : " %02X", rest[k]);
-                                    t += h;
-                                }
-                                ImGui::PushFont(mc);
-                                ImGui::SetTooltip("%s", t.c_str());
-                                ImGui::PopFont();
-                            }
-                        }
+                ImFont* mc = ui::font(ui::Font::MonoCaption);
+                const size_t total = (size_t)(a1 - a0);
+                /* every byte of the record as rows of 8, for a tooltip (from byte `from`) */
+                auto rows_text = [&](size_t from) {
+                    size_t all = std::min<size_t>(total, 512);
+                    const uint8_t* b = fkd_db_cur_at(db, a0, all);
+                    std::string s;
+                    for (size_t k = from; b != nullptr && k < all; k++) {
+                        char h[8];
+                        std::snprintf(h, sizeof(h), (k - from) % 8 == 0 ? (k > from ? "\n%02X" : "%02X") : " %02X", b[k]);
+                        s += h;
+                    }
+                    return s;
+                };
+                ui::prop_heading("Raw bytes");
+                char b[32];
+                std::snprintf(b, sizeof(b), "0x%08X", a0);
+                ui::prop_label("Address");
+                ui::text_mono("%s", b);
+                if (insp_raw_compact) {
+                    ui::prop_label("Record");
+                    ui::text_dim("%u bytes", (unsigned)total);
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                        ImGui::PushFont(mc);
+                        ImGui::SetTooltip("%s", rows_text(0).c_str());
+                        ImGui::PopFont();
                     }
                 }
                 ui::end_props();
+                /* four rows of 8 at most, across the frame's width (never cut at its edge); the rest in the last line's tooltip */
+                size_t len = insp_raw_compact ? 0 : std::min<size_t>(total, 32);
+                const uint8_t* cur = len > 0 ? fkd_db_cur_at(db, a0, len) : nullptr;
+                const uint8_t* org = len > 0 ? fkd_db_at(db, a0, len) : nullptr;
+                if (cur != nullptr && org != nullptr) {
+                    const float sp = mc->CalcTextSizeA(mc->FontSize, FLT_MAX, 0, " ").x;
+                    const float row_w = mc->CalcTextSizeA(mc->FontSize, FLT_MAX, 0, "00 00 00 00 00 00 00 00").x;
+                    const float indent = std::max(0.0f, std::min(ui::px(106), ImGui::GetContentRegionAvail().x - row_w));
+                    ImGui::PushFont(mc);
+                    for (size_t o = 0; o < len; o += 8) {
+                        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
+                        for (size_t k = o; k < std::min(len, o + 8); k++) {
+                            if (k > o) {
+                                ImGui::SameLine(0, sp);
+                            }
+                            ImGui::TextColored(ui::v4(cur[k] != org[k] ? p.change : p.dim), "%02X", cur[k]);
+                        }
+                    }
+                    ImGui::PopFont();
+                    if (total > len) {
+                        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
+                        ui::text_dim("and %u more bytes", (unsigned)(total - len));
+                        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                            ImGui::PushFont(mc);
+                            ImGui::SetTooltip("%s", rows_text(len).c_str());
+                            ImGui::PopFont();
+                        }
+                    }
+                }
             }
             bool any = false;
             for (int fi = 0; fi < t->nf && !any; fi++) {

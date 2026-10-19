@@ -56,10 +56,14 @@ restart: running jobs are cancelled first, the tabs free what they hold, and the
 * **Toolbar row.** A full-width row under the tabs with the current tab's actions in named clusters, and the tab's one primary action at
   the right end (on the Patch tab: Update all while entries are out of date, else Write .fkp patch…).
 * **Status bar.** The same order on every tab: what is selected, where it is, its size, then the pending patch ("Patch: 3 pending, 1 out
-  of date"). At the right, every running job with its progress bar and a Cancel button, and for a while the last warning or error (click
-  it for the log). Nothing blocks the window: loading, exports, imports, image writes and checks run on worker threads. While a job that
-  uses the game's HSD library runs (an export or an import), the 3D view pauses and says so.
-* **Log.** View > Log shows the log as a strip above the status bar (Copy, Clear, hide).
+  of date"). At the right, every running job with its progress bar and a Cancel button, then a message for 12 seconds: the last warning
+  or error of any tab, or else the current tab's last note, as a plain sentence that starts with the tab's name ("Import: 27 joints had
+  no mesh; 55 parts imported as rigid pieces."). A long one is cut at a word with "…" and shown whole in its tooltip; a click opens
+  View > Log with that line highlighted. Nothing blocks the window: loading, exports, imports, image writes and checks run on worker
+  threads. While a job that uses the game's HSD library runs (an export or an import), the 3D view pauses and says so.
+* **Log.** View > Log shows the log as a strip above the status bar (Copy, Clear, hide). It keeps every line as the tools wrote it.
+* **Lost edits.** Closing the disc drops what is not saved: Text & Data edits that were not exported, scripts and cut-scenes whose text
+  was not saved. The start screen then says so in an "Edits were not kept" banner (until a disc opens again, or Dismiss).
 * **Dividers.** The tabs with a side list (Model Viewer, Scene, Import, Text & Data) have a draggable divider between the list and the
   main area (the width is remembered per tab).
 
@@ -70,7 +74,10 @@ in titled frames, recessed wells for lists, tables and editors, property sheets 
 accent-coloured primary action per tab, amber only for warnings, teal only for "changed", and an icon next to every status. Text is set in
 Segoe UI (from the Windows fonts folder; without it the embedded Noto Sans), code, ids, offsets and bytes in Cascadia Mono (in `fonts/`
 next to the program, with its SIL Open Font License). View > Text size scales the whole interface. Tab and Shift+Tab move a visible focus
-ring over the controls, the arrow keys move it within a group, Space or Enter presses.
+ring over the controls (after a tab switch the first Tab lands on that tab's first control), the arrow keys move it within a group, Space
+or Enter presses. Text too long for its list or table cell ends in "…" with the whole text in a tooltip. Sliders show their value in a
+field beside a thin track, never under the grab: drag the track, or click the value (or Ctrl+click anywhere) to type one; with the
+keyboard, Space then the arrow keys move it.
 
 ### Settings
 
@@ -288,9 +295,11 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
   their tooltips. The Edit menu has Undo, Redo, Find, Replace, Go to line, Back, Duplicate, Delete line, Line below, Toggle comment,
   Insert command, Revert line and Revert file.
 * **Mission scripts** (left, in a frame behind a divider you can drag; 360 px by default, remembered): file, story, map number and the
-  first win condition of each script (cut with "…", the whole text in the tooltip), with a filter and a story switch. An edited script's
-  file cell is tinted with the change colour and a corner mark. Edits are kept while you look at other scripts and are dropped when the
-  disc is closed (save the text first).
+  first win condition of each script in a short form that leaves out the side named by the Story column ("Free MAKHAD" for "Yugi's
+  forces free MAKHAD.", "Take RIZ-PHONN" for "Kaiba's forces take control of RIZ-PHONN."; conditions about someone else keep their
+  words), in the rest of the list's width and cut with "…" when longer, the briefing's whole sentence in the tooltip; with a filter (it
+  searches the whole sentence) and a story switch. An edited script's file cell is tinted with the change colour and a corner mark.
+  Edits are kept while you look at other scripts and are dropped when the disc is closed (save the text first; the start screen warns).
 * **Editor** (the middle frame, titled with the file name, then story, mission, map and "N lines changed" in the change colour): the
   frame's border carries the view switch **Text | Bytes | Both** and the tick boxes **Original bytes**, **Unreachable code** and
   **Autocomplete** (on a row inside the frame when the window is narrow). The text is the disassembly as one document you edit like code in
@@ -460,10 +469,11 @@ The layout is the Scripts tab's: the list on the left behind a divider, the edit
   list, the cut-scenes go into that one (the Text & Data tab does the same the other way round). The Edit menu has Undo, Redo, Find,
   Replace, Go to line, Back, Duplicate, Delete line, Line below, Toggle comment, Insert command, Revert line, Revert script and Revert
   all; the Tools menu has New cut-scene…, Cut-scene room… and Remove every mark command.
-* **Cut-scene scripts** (left; 400 px by default, remembered): every script with its number, its id (`group/number`, what a mission's
-  `event` command names), the mission scripts or the part of the game that start it, and its first line of dialogue; an edited one's
-  number cell is tinted with the change colour. The filter takes a number, an id, a file name or words of the dialogue; hovering a row
-  shows size, offset and command counts.
+* **Cut-scene scripts** (left; 470 px by default, remembered): every script with its number, its id (`group/number`, what a mission's
+  `event` command names), the mission scripts or the part of the game that start it, and its first line of dialogue; Started by and
+  First line share the rest of the width, cut with "…" (the row's tooltip has both whole), and a list dragged narrow drops the Id column
+  first. An edited one's number cell is tinted with the change colour. The filter takes a number, an id, a file name or words of the
+  dialogue; hovering a row shows size, offset and command counts.
 * **The editor** (titled "Script N" with the id, the mission scripts, the size and offset and "N lines changed"; Autocomplete on its
   border, the same setting as the Scripts tab's): the code editor of the Scripts tab (same keys, Undo per script, label links with
   Ctrl+click and Back). The gutter shows each command's offset in the block (hex). Every `talk` line shows its message beside it, updated
@@ -519,9 +529,11 @@ image.
   Shared.
 * **The table** (the main frame): its name and row count, a one-line description (the whole text as a tooltip), **Filter rows** (a name or
   an id; scene and mission rows carry several ids, `4.2.6` = arena 4, time 2, light 6, and the filter takes `4.2`), **Edited rows only**,
-  and **Columns**: a tick per group of columns. The grid: the id (monospace) and the row's name stay on the left; a group row names each
-  group of columns over them, and the column names wrap to two lines; hovering one explains the member, its range and its key in edits
-  files. Enums show their meaning (`75 (z075)`, `4095 (none)`, a trait kind with the game's own description), floats with a point, masks
+  and **Columns**: a tick per group of columns, on one line; the groups that do not fit (the last ones first) move into a **Columns…**
+  popup. The grid: the id (monospace) and the row's name stay on the left; a group row names each group once over all its columns (the
+  name stays in view while the table scrolls sideways; lines only between groups), and the column names wrap to two lines (a column is as
+  wide as the wider line, so no name is cut in a word; one narrowed by hand ends in "…"); hovering one explains the member, its range and
+  its key in edits files. A value or name too long for its cell ends in "…" and the tooltip has it whole. Enums show their meaning (`75 (z075)`, `4095 (none)`, a trait kind with the game's own description), floats with a point, masks
   and flag bytes in hex (monospace), colours with a swatch (click it for a colour picker; the value is kept when the mouse is let go; or
   type `#RRGGBBAA` or `r g b a`), a light's six description words as its type reads them (the tooltip names the word: `cutoff`,
   `ref_dist`, `k2`...). Monsters, marshals and skill cards show by name and can be typed by name. Edited cells are tinted teal with a
@@ -530,11 +542,13 @@ image.
   previous column, Esc cancels. Numbers are decimal or `0x..`; enum names work too (`none`, `z075`, `yes`). A value outside the member's
   range is refused with the reason and the field stays open. A right click offers Revert this value, Revert the row, Copy the value and,
   for a text, Go to the message. A click on a row's id or name selects the row.
-* **The record** (on the right): the selected row as a property sheet, its members by group in the table's order, an edited value in
-  teal with "was …" beside it, and **Raw bytes**: the record's address and its bytes in main.dol in rows of eight (changed bytes in teal;
-  the first 64 of a longer record). **Open model** (monsters) shows the monster in the Model Viewer; **Revert row**.
+* **The record** (on the right): the selected row as a property sheet, its members by group in the table's order (they scroll), an
+  edited value in teal with "was …" beside it, and at the frame's foot, always in view, **Raw bytes**: the record's address and its bytes
+  in main.dol in rows of eight (changed bytes in teal; the first 32, the rest in the tooltip of "and N more bytes"; in a short window
+  only the size, every byte in its tooltip), then **Open model** (monsters, shows the monster in the Model Viewer) and **Revert row**.
 * **Used by**: what the tables say refers to the selection: a monster's, marshal's or skill card's rows in the enemy armies, start units
-  and debug duels, and the messages it owns; for a message, the rows that show it. Each is a link there.
+  and debug duels, and the messages it owns; for a message, the rows that show it. Each is a link there. Each kind takes two lines at
+  most: the links that fit, then **and N more**, a link that lists every one (a click there goes to it).
 * **Changes**: "N edits in M tables", **List changes…** (every change, old and new; a click goes there, Revert per change) and **Revert
   all** (Undo brings them back).
 * **Messages** (the Text group): every message with its id, what it is ("monster 42 name") and its text in the notation (`[100]` is the
@@ -613,7 +627,9 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     log strip), `about:1|0`, `exit`, `theme:dark|light`, `textsize:<percent>` (75 to 200; both saved like the View menu's),
     `navkey:<tab|shift+tab|space|enter|esc|up|down|left|right>[*<n>]` (keyboard navigation through ImGui's input queue),
     `expectpatchsummary:<text>` (the status bar's patch text contains it), `uigallery:1|0` (every component of `tk_ui.h` in one window, in the
-    current theme); the start screen: `start.applyfkp` (dialogs `start_fkp`, then
+    current theme), `expectnotice:<text>` (the status bar's message, as shown, contains it), `noticeclick` (a click on that message: View >
+    Log at its line), `expectdropped:<text>` (the start screen's "Edits were not kept" banner contains it), `mouse:<x>,<y>` (the pointer
+    held there, window pixels, for hover states) and `mouse:off`, `navinfo` (logs where the keyboard focus is); the start screen: `start.applyfkp` (dialogs `start_fkp`, then
     `open_iso`), `start.guide:<0..4>` (README, SCRIPTS, EVENTS, DATA, IMPORT; a test run only logs the path), `start.reopen:1|0`;
   * Model Viewer (`viewer.`): `select:<sel>`, `set:<n>`, `frame:<f>`, `expectmodel:<text>`, and `model`, `modeltex`, `tpl`,
     `allmonsters`, `alltextures`, `browse` (also without the `viewer.` prefix, as in the former viewer); the view with the real mouse
@@ -708,7 +724,8 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `canceledit`, `revert:<section>:<key>`, `text:<id>=<notation>`, `textwide:<id>=<notation>`, `selecttext:<id>`, `edittext:<text>`
     (the editor of the selected message, `\n` for a line break, then as if the box was left), `edittextwide:<text>`, `reverttext:<id>`,
     `revertall`, `undo`, `redo`, `addpatch`, `export[:<path>]`, `import[:<path>]`, `dump[:<path>]`, `filter:<text>`, `editedonly:1|0`,
-    `columns:<group>=1|0`, `opendiff`, `closepopups`, `gotochange:<n>`, `navigate:monster:<n>|marshal:<n>|skill:<n>|message:<id>` (as
+    `columns:<group>=1|0`, `columnsmenu` (the Columns… popup, when some groups do not fit), `usedall:<kind>` (Used by's "and N more" list of
+    that kind, e.g. `Enemy armies`), `opendiff`, `closepopups` (also closes those two), `gotochange:<n>`, `navigate:monster:<n>|marshal:<n>|skill:<n>|message:<id>` (as
     another tab's link: `Tab::navigate` with that target selects the row or message and scrolls to it), the find actions `findopen[:<query>]`, `findquery:<text>`,
     `findcase:1|0`, `findnext`, `findprev`, `findclose`, and the checks `expectvalue:<section>:<key>=<value>`,
     `expectorig:<section>:<key>=<value>`, `expecttext:<id>=<text>` (line breaks as `[100]`), `expectchanges:<n>`, `expectfits:0|1|2`,
@@ -751,7 +768,8 @@ What a tab gets through `tk::Context`:
 * the open disc (`disc()`: path, the nod reader `MvDisc`, the catalogue, the plain-image reader `FkDisc`, game id, SHA-1s) and the
   `on_disc_opened` / `on_disc_closing` notifications;
 * settings (`setting`, `set_setting`: saved at once in `fk_toolkit.ini`);
-* the log and status bar (`log(Level, fmt, ...)`);
+* the log and status bar (`log(Level, fmt, ...)`: start a tab's line with its name, "Scripts: …", and write a sentence for people; the
+  status bar shows it as "<Tab>: <sentence>", a note only on its own tab, a warning or error on every tab for 12 seconds);
 * background jobs (`start_job(JobSpec)`: `work` on a worker thread with `Job::progress`, `Job::cancelled`, `Job::log` and the
   `FkProgress`/`FkLog` adapters for `fk_iso.h`; `done` on the main thread with the job's report). `JobSpec::engine` marks a job that uses
   HSD or `MvDisc`: while it runs `engine_busy()` is true and the main thread leaves them alone;
@@ -762,7 +780,8 @@ What a tab gets through `tk::Context`:
   and places the view with `place_viewport`), the toolbar row (`toolbar`: `ui::toolbar_cluster`, `ui::toolbar_right`, `ui::primary_slot`),
   the status bar (`status`: selection, location, size) and the Edit, View and Tools menus (`edit_menu`, `view_menu`, `tools_menu`);
 * the design system (`tk_ui.h`: tokens, fonts, icons, frames, wells, tables, property sheets, buttons, checkboxes, segmented controls,
-  split buttons, banners, empty states, edited markers, the divider);
+  split buttons, banners, empty states, edited markers, the divider, sliders and drag fields, and `text_fit` for every list or table
+  cell whose text can be longer than the cell);
 * patch freshness: `patch_state(this, path, record)` gives the primary slot's state (Add to patch / In the patch / Update patch); a tab that
   adds entries reports `patch_version` (changes with its content), and `patch_rebuild` / `patch_stale_note` for the Patch tab's Update;
 * test hooks (`test_action(verb, arg)`, `test_fail`, `idle()`).
