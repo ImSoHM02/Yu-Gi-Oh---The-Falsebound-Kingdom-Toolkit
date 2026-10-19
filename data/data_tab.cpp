@@ -3019,14 +3019,18 @@ void DataTab::draw_changes_popup(Context& ctx)
                 ImGui::TableNextRow();
                 ImGui::PushID(k);
                 ImGui::TableSetColumnIndex(0);
-                if (ImGui::Selectable(where.c_str(), false, ImGuiSelectableFlags_None)) {
+                std::string where_shown = ui::fit(where, ImGui::GetContentRegionAvail().x);
+                if (ImGui::Selectable((where_shown + "##w").c_str(), false, ImGuiSelectableFlags_None)) {
                     go_to_change(v[k]);
                     ImGui::CloseCurrentPopup();
                 }
+                if (where_shown != where) {
+                    ui::tooltip(where.c_str());
+                }
                 ImGui::TableSetColumnIndex(1);
-                ui::text_dim("%s", was.c_str());
+                ui::text_fit(was, 0, p.dim);
                 ImGui::TableSetColumnIndex(2);
-                ui::text_colored(p.change, "%s", now.c_str());
+                ui::text_fit(now, 0, p.change);
                 ImGui::TableSetColumnIndex(3);
                 if (ui::button("Revert", ui::Button_Small)) {
                     revert = k;
