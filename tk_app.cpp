@@ -415,6 +415,24 @@ struct App::Impl : public Context {
     /* a tab just selected: its body takes the keyboard focus, so Tab / Shift+Tab walk its controls (else they stay on the tab strip,
      * which has none, and the focus ring never shows) */
     bool focus_body = false;
+    void take_body_focus()
+    {
+        /* the body window is shared by every tab: forget the item the last tab had focused, so the first Tab starts at this tab's
+         * first control */
+        ImGuiWindow* w = ImGui::GetCurrentWindow();
+        for (ImGuiID& id : w->NavLastIds) {
+            id = 0;
+        }
+        ImGui::FocusWindow(w);
+        if (GImGui->ActiveId != 0 && GImGui->ActiveIdWindow != nullptr && GImGui->ActiveIdWindow->RootWindow == w) {
+            ImGui::ClearActiveID(); /* a text field of the last tab that was still being edited */
+        }
+        GImGui->NavId = 0; /* also when the body already had the focus (the window stays the same from tab to tab) */
+        GImGui->NavFocusScopeId = w->ID; /* tabbing only walks the items of the focused scope: the window's own (its flattened children share it) */
+        GImGui->NavLayer = ImGuiNavLayer_Main;
+        GImGui->NavCursorVisible = false; /* so the next Tab is a "tab init": the first control (with the ring shown and no item, Tab finds none) */
+        focus_body = false;
+    }
     bool test_mouse = false; /* mouse: test action */
     float test_mouse_x = 0, test_mouse_y = 0;
     void step_navkeys()
@@ -1891,7 +1909,11 @@ std::string App::Impl::plain_message(const std::string& raw, Tab* source, bool& 
             }
         }
     }
-    if (!body.empty() && body[0] >= 'a' && body[0] <= 'z') {
+    /* a capital for a first word made of letters only (never a file name or an id: "y01.lsc", "main.dol") */
+    size_t w_end = body.find_first_of(" :;,", 0);
+    std::string first = body.substr(0, w_end);
+    if (!first.empty() && first[0] >= 'a' && first[0] <= 'z' &&
+        std::all_of(first.begin(), first.end(), [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '\'' || ch == '-'; })) {
         body[0] = (char)(body[0] - 'a' + 'A');
     }
     return who.empty() ? body : who + ": " + body;
@@ -2581,6 +2603,12 @@ bool App::Impl::run_test_action(const std::string& action)
         }
         return true;
     }
+    if (verb == "navinfo") { /* logs where the keyboard focus is (the window, the item, whether the ring shows) */
+        ImGuiContext& g = *GImGui;
+        log(Level::Info, "[nav] window %s, item %08X, ring %d, active %08X", g.NavWindow != nullptr ? g.NavWindow->Name : "(none)", g.NavId, g.NavCursorVisible ? 1 : 0,
+            g.ActiveId);
+        return true;
+    }
     if (verb == "mouse") { /* mouse:<x>,<y> moves the pointer there (window pixels) and keeps it there; mouse:off lets it go */
         float mx = 0, my = 0;
         if (arg == "off") {
@@ -2835,8 +2863,7 @@ int App::Impl::run_loop()
                     ImGui::Begin("##body", nullptr, panel_flags | ImGuiWindowFlags_NoBackground);
                     ImGui::PopStyleVar(3);
                     if (focus_body) {
-                        ImGui::SetWindowFocus();
-                        focus_body = false;
+                        take_body_focus();
                     }
                     ImGui::PushID(cur->id());
                     as_tab(cur, [&] { cur->draw_panel(*this); });
@@ -2863,8 +2890,7 @@ int App::Impl::run_loop()
                     ImGui::Begin("##panel", nullptr, panel_flags);
                     ImGui::PopStyleVar(3);
                     if (focus_body) {
-                        ImGui::SetWindowFocus();
-                        focus_body = false;
+                        take_body_focus();
                     }
                     ImGui::PushID(cur->id());
                     as_tab(cur, [&] { cur->draw_panel(*this); });
