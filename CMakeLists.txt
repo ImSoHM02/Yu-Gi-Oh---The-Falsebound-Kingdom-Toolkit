@@ -72,7 +72,7 @@ if (AURORA_LIBS)
   # more sources or libraries with a tk_tab.cmake file, included below with the target fk_toolkit defined.
   file(GLOB TK_TABS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tk_tab_*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/*/*_tab.cpp")
   file(GLOB TK_TAB_CMAKE CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*/tk_tab.cmake")
-  add_executable(fk_toolkit WIN32 tk_main.cpp tk_app.cpp tk_modelpane.cpp ${TK_TABS}
+  add_executable(fk_toolkit WIN32 tk_main.cpp tk_app.cpp tk_ui.cpp tk_modelpane.cpp ${TK_TABS}
     "${MV_PORT_DIR}/src/win_console.c" "${MV_PORT_DIR}/src/port_screenshot.c")
   set_target_properties(fk_toolkit PROPERTIES CXX_STANDARD 20 CXX_EXTENSIONS OFF
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
@@ -84,5 +84,15 @@ if (AURORA_LIBS)
   foreach (tk_cmake IN LISTS TK_TAB_CMAKE)
     include("${tk_cmake}")
   endforeach ()
+  # Next to the program: the bundled code face (fonts/, with its OFL licence) and the guides the start screen opens (guides/).
+  add_custom_command(TARGET fk_toolkit POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:fk_toolkit>/fonts" "$<TARGET_FILE_DIR:fk_toolkit>/guides"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/CascadiaMono-Regular.ttf" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/CascadiaMono-Bold.ttf"
+      "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/OFL-CascadiaMono.txt" "$<TARGET_FILE_DIR:fk_toolkit>/fonts"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${CMAKE_CURRENT_SOURCE_DIR}/README.md" "${CMAKE_CURRENT_SOURCE_DIR}/SCRIPTS.md" "${CMAKE_CURRENT_SOURCE_DIR}/EVENTS.md"
+      "${CMAKE_CURRENT_SOURCE_DIR}/DATA.md" "${CMAKE_CURRENT_SOURCE_DIR}/IMPORT.md" "$<TARGET_FILE_DIR:fk_toolkit>/guides"
+    VERBATIM)
   aurora_copy_runtime_dlls(fk_toolkit)
 endif ()

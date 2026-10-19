@@ -1,0 +1,239 @@
+/*
+ * The Falsebound Kingdom Toolkit: the design system ("Property Sheet"). Every tab draws with these tokens and components so the
+ * whole program reads as one tool. tk_ui.cpp holds the implementation; README.md "Look and layout" shows the screens.
+ *
+ * ---- Tokens ------------------------------------------------------------------------------------------------------------------
+ * Two themes (View > Theme, setting `ui_theme` = dark | light), read through ui::pal():
+ *   bg        window ground: menu bar, tab strip, status bar          dark #1F1E1C   light #E4E5E8
+ *   panel     the body of a tab, frame and tab backgrounds            dark #272624   light #F2F3F5
+ *   well      recessed lists, tables, editors, inputs, buttons        dark #171615   light #FFFFFF
+ *   line      frame, well, button and input borders                   dark #45423D   light #B4BAC2
+ *   line2     hairlines: row separators, the menu bar's lower edge    dark #34322F   light #DFE2E6
+ *   text      body text                                               dark #E9E7E3   light #1B1D21
+ *   dim       captions, hints, labels of property sheets              dark #A8A49D   light #515862
+ *   link      links, labels and jump targets in editors               dark #7DADFF   light #1F5BC2
+ *   accent    the one primary button per tab, selection marks, focus  dark #2F67D0   light #2563C9   (text on it: on_accent)
+ *   warn      warnings only (amber)                                   dark #EBB04F   light #855508
+ *   err       errors and scope-wide destructive buttons (outline)     dark #F27D73   light #AD2828
+ *   ok        success                                                 dark #6CC892   light #1D6E40
+ *   sel       selected rows, the "on" segment                         dark #2C3D5C   light #D3E2FA
+ *   change    "changed / edited" only (teal)                          dark #5CC2BD   light #0F7A75
+ *   warn_ground, err_ground   banner grounds; change_tint: an edited table cell
+ *   ref, str, comment, cur_line   code editor colours (ids/refs, strings, comments, the caret's line)
+ *   hover, press, accent_hover, accent_press   interaction states derived from the above
+ * Colour rules: amber = warnings only; teal = changed only; the accent only on the one primary action, selection and focus; a red
+ * outline only on scope-wide destructive actions (Revert file, Revert all, Clear list); every status carries an icon as well as colour.
+ *
+ * ---- Type ------------------------------------------------------------------------------------------------------------------
+ * UI face Segoe UI (Windows fonts folder; the embedded Noto Sans when it is missing), code face Cascadia Mono (bundled next to the
+ * program in fonts/, with its OFL licence). Sizes are CSS pixels as on the design boards, times the UI scale (View > Text size,
+ * setting `ui_text_size`, percent). ui::Font roles:
+ *   Body 13 regular, BodyBold 13 semibold, Caption 12 (captions and hints), CaptionBold 12 semibold, FrameTitle 12.5 semibold,
+ *   Title 18 semibold (the start screen), Mono 12.5, MonoBold 12.5 bold (editor directives), MonoCaption 12.
+ * Monospace only for file names, ids, hex values, offsets, bytes and code. ui::FontScope pushes a role for a block.
+ *
+ * ---- Components ------------------------------------------------------------------------------------------------------------
+ *   begin_frame / end_frame    titled frame: flat 1px rounded border, the title cut into the top border, a dim data-only subtitle,
+ *                              optional controls on the border at the right (FrameOpts::header). Sizes: auto height (0), fixed
+ *                              (> 0) or "fill the rest minus N" (< 0).
+ *   begin_well / end_well      recessed area (well colour and a 1px border) for lists, tables and editors.
+ *   begin_table / table_headers / selectable_row / end_table   well tables: header row in the panel colour, hairline rows.
+ *   begin_props / prop / prop_rich / prop_label / prop_heading / end_props   property sheet: right-aligned dim labels, values.
+ *   toolbar_cluster / toolbar_right / primary_slot   the tab toolbar row (the app opens and closes it around Tab::toolbar).
+ *   button / icon_button / split_button / checkbox / segmented / link   controls with hover, active, focus and disabled states.
+ *   status(Status, text)       icon plus coloured semibold text, no pill.
+ *   icon / draw_icon           the stroke icons (check, warning, info, error, superseded, chevrons, undo, redo, search, close).
+ *   rich(markup)               wrapped text with **bold**, `mono` and ~~dim~~ runs (status bar, report lines, values).
+ *   edited_bar / edited_cell / was   the edited markers: a teal gutter bar, a teal-tinted table cell with a corner mark, "was N".
+ *   banner                     a warning (or error) line in a frame: icon, bold title, then the sentence. Text only.
+ *   empty_state                a block that teaches what to do when a list is empty.
+ *   splitter                   a draggable divider between a side list and the main area.
+ * Keyboard: Tab / Shift+Tab and the arrow keys move a visible focus ring (the accent) over every control; Space or Enter presses.
+ */
+#ifndef TK_UI_H
+#define TK_UI_H
+
+#include <imgui.h>
+
+#include <functional>
+#include <string>
+
+namespace tk::ui {
+
+/* ---- tokens ---------------------------------------------------------------------------------------------------------------- */
+
+enum class Theme { Dark, Light };
+
+struct Palette {
+    ImU32 bg, panel, well, line, line2, text, dim, link, accent, on_accent, on_accent_dim, warn, err, ok, sel, change;
+    ImU32 warn_ground, err_ground, change_tint;
+    ImU32 ref, str, comment, cur_line;
+    ImU32 hover, press, accent_hover, accent_press, row_hover;
+};
+
+const Palette& pal();
+Theme theme();
+void set_theme(Theme t); /* applies the ImGuiStyle colours at once */
+ImVec4 v4(ImU32 c);
+ImU32 mix(ImU32 a, ImU32 b, float t); /* a..b */
+ImU32 with_alpha(ImU32 c, float a);
+
+/* ---- scale and fonts ------------------------------------------------------------------------------------------------------- */
+
+/* CSS pixels of the boards -> ImGui pixels at the current UI scale. */
+float px(float css);
+float scale();       /* the UI scale (View > Text size), 1 = 100 % */
+void set_scale(float s); /* fonts are rebuilt before the next frame */
+
+enum class Font { Body, BodyBold, Caption, CaptionBold, FrameTitle, Title, Mono, MonoBold, MonoCaption, Count };
+ImFont* font(Font f);
+
+struct FontScope {
+    explicit FontScope(Font f) { ImGui::PushFont(font(f)); }
+    ~FontScope() { ImGui::PopFont(); }
+    FontScope(const FontScope&) = delete;
+    FontScope& operator=(const FontScope&) = delete;
+};
+
+/* Called by the app: init once after the ImGui context exists (exe_dir: where fonts/ is), before_frame before every NewFrame
+ * (rebuilds the fonts when the scale or the display density changed). */
+void init(const std::string& exe_dir);
+void before_frame();
+const char* ui_face_name();   /* "Segoe UI" or "Noto Sans (embedded)" */
+const char* mono_face_name(); /* "Cascadia Mono" or what stood in */
+
+/* ---- icons ----------------------------------------------------------------------------------------------------------------- */
+
+enum class Icon { Check, Warning, Info, Error, Superseded, ChevronDown, ChevronRight, Undo, Redo, Search, Close };
+/* Draws into `dl` with its top-left corner at `pos`, `size` pixels square, one stroke weight. */
+void draw_icon(ImDrawList* dl, Icon ic, ImVec2 pos, float size, ImU32 col);
+/* As an item on the current text line (size 0 = the 13 px icon size). */
+void icon(Icon ic, ImU32 col, float size = 0);
+
+/* ---- text ------------------------------------------------------------------------------------------------------------------- */
+
+void text_dim(const char* fmt, ...);
+void text_mono(const char* fmt, ...);
+void text_colored(ImU32 col, const char* fmt, ...);
+/* Wrapped text with runs: **bold**, `mono`, ~~dim~~ (nothing nests). wrap_w: 0 = to the right edge, < 0 = no wrapping.
+ * base: the font of plain runs (Body or Caption). Returns the size it took. */
+ImVec2 rich(const std::string& markup, float wrap_w = 0, Font base = Font::Body, ImU32 col = 0);
+/* A text link (link colour, underline on hover, focusable). */
+bool link(const char* label, const char* tooltip = nullptr);
+
+enum class Status { Ok, Warn, Error, Info, Superseded, Changed };
+/* Icon plus coloured semibold text (Info and Superseded: regular dim). */
+void status(Status s, const char* text);
+ImU32 status_color(Status s);
+
+/* ---- controls --------------------------------------------------------------------------------------------------------------- */
+
+enum ButtonFlags_ {
+    Button_None = 0,
+    Button_Primary = 1 << 0, /* accent fill: the one primary action of a tab */
+    Button_Danger = 1 << 1,  /* red outline: scope-wide destructive actions only */
+    Button_Ghost = 1 << 2,   /* no fill until hovered (Delete line) */
+    Button_Large = 1 << 3,   /* the start screen's buttons */
+    Button_Small = 1 << 4,   /* inside rows and lists */
+};
+using ButtonFlags = int;
+
+/* `shortcut` is shown dim inside the button ("Ctrl+F"); `tooltip` on hover (also when disabled). */
+bool button(const char* label, ButtonFlags flags = 0, const char* shortcut = nullptr, const char* tooltip = nullptr, bool enabled = true);
+float button_width(const char* label, ButtonFlags flags = 0, const char* shortcut = nullptr);
+/* Icon-only button; the tooltip is required (it is the button's name). */
+bool icon_button(const char* id, Icon ic, const char* tooltip, bool enabled = true, ButtonFlags flags = 0);
+/* "Apply a .fkp patch..." plus a chevron that opens a menu of `n` items. Returns -1 (nothing), 0 (the main part) or 1..n (an item).
+ * disabled_items: optional array of n flags; item_hints: optional array of n tooltips. */
+int split_button(const char* label, const char* const* items, int n, const char* chevron_tooltip = nullptr, bool enabled = true,
+                 const bool* disabled_items = nullptr, const char* const* item_hints = nullptr);
+bool checkbox(const char* label, bool* v, const char* tooltip = nullptr, bool enabled = true);
+/* Text | Bytes | Both. Returns true when *current changed. */
+bool segmented(const char* id, int* current, const char* const* labels, int n);
+/* An input with a dim hint inside and an optional search icon (filters). Width < 0: to the right edge minus -w. */
+bool input_filter(const char* id, const char* hint, char* buf, size_t buf_size, float width = -1.0f, bool search_icon = true);
+
+/* ---- the toolbar row --------------------------------------------------------------------------------------------------------- */
+
+/* The app calls toolbar_begin before Tab::toolbar and toolbar_end after it; a tab only calls the functions below. Inside the row the
+ * item spacing is the cluster spacing (4 px): write `ImGui::SameLine();` between items as usual. */
+void toolbar_begin();
+void toolbar_end();
+/* Starts a cluster: a 1 px divider before it (not before the first), then its small dim caption ("Script", "Edit", "Find"). */
+void toolbar_cluster(const char* caption);
+/* A wider gap inside a cluster (before Delete line). */
+void toolbar_gap();
+/* Everything after this goes to the right end of the row (secondary actions, then the primary). */
+void toolbar_right();
+
+/* The primary slot's three states (tk_tab.h Context::patch_state gives them for a disc file). */
+enum class PatchSlot { Add, Update, InPatch };
+/* "Add to patch" / "Update patch" (accent buttons, true when clicked) / "In the patch" (an ok status and a disabled button). */
+bool primary_slot(PatchSlot s, const char* tooltip = nullptr, bool enabled = true, const char* add_label = "Add to patch",
+                  const char* update_label = "Update patch", const char* in_label = "In the patch");
+
+/* ---- frames, wells, tables, property sheets ---------------------------------------------------------------------------------- */
+
+struct FrameOpts {
+    const char* sub = nullptr;          /* dim subtitle after the title: data only ("56", "187 rows", "read only, never changed") */
+    ImU32 sub_color = 0;                /* 0 = dim */
+    float width = 0;                    /* 0 = the available width */
+    float height = 0;                   /* 0 = fit the content, > 0 fixed, < 0 = fill the rest of the column minus -height */
+    std::function<void()> header;       /* controls drawn on the border at the right (segmented control, checkboxes) */
+    bool scroll = false;                /* the frame scrolls its content (fixed or fill heights) */
+};
+/* Returns true when the content is visible (call end_frame either way). The title doubles as the id ("Title##id" works). */
+bool begin_frame(const char* title, const FrameOpts& o = FrameOpts());
+void end_frame();
+
+/* A recessed well. size: 0 = the available width / height, < 0 = to the edge minus -size. */
+bool begin_well(const char* id, ImVec2 size = ImVec2(0, 0), ImGuiWindowFlags flags = 0);
+void end_well();
+
+/* A table styled for a well (hairline rows, no outer border; the well draws it). Adds ScrollY when height != 0. */
+bool begin_table(const char* id, int columns, ImGuiTableFlags extra = 0, ImVec2 size = ImVec2(0, 0));
+void end_table();
+/* The header row: dim 12 px semibold labels; `right` marks right-aligned (numeric) columns, `tips` optional tooltips per column. */
+void table_headers(const char* const* names, int n, const bool* right = nullptr, const char* const* tips = nullptr);
+/* A row-wide selectable for the current row; true when clicked. Call in the row's first column. */
+bool selectable_row(const char* id, bool selected, float height = 0);
+/* Text right-aligned in the current cell. */
+void cell_right(const char* text, Font f = Font::Body, ImU32 col = 0);
+
+enum class PropsLook { Dim, Strong }; /* labels dim 12 px (tabs) or semibold 13 px (the start screen) */
+bool begin_props(const char* id, float label_w = 96, PropsLook look = PropsLook::Dim);
+void end_props();
+/* Label in the left column; the caller then draws the value (any widgets) and the row ends at the next prop_* call or end_props. */
+void prop_label(const char* label, Font label_font = Font::Count);
+void prop(const char* label, const char* fmt, ...);
+void prop_rich(const char* label, const std::string& markup);
+/* A plain semibold sub-heading with a hairline under it, across both columns. */
+void prop_heading(const char* title);
+
+/* ---- edited markers, banner, empty state, splitter ---------------------------------------------------------------------------- */
+
+void edited_bar(ImDrawList* dl, float x, float y0, float y1); /* the editor's teal gutter bar */
+void edited_cell();                                            /* in a table cell: teal tint and a corner mark */
+void was(const char* fmt, ...);                                /* " was N" after a value, on the same line */
+
+void banner(Status kind, const char* title, const std::string& markup);
+void empty_state(const char* title, const std::string& markup);
+
+/* A vertical divider between a side list and the main area: drag changes *size (clamped). Draw it where the divider goes, between
+ * the two children (it takes `thickness` px of width and the full available height). Returns true while it changed this frame. */
+bool splitter(const char* id, float* size, float min_size, float max_size, float height = 0);
+
+/* ---- small helpers ----------------------------------------------------------------------------------------------------------- */
+
+/* A tooltip for the last item (also when it is disabled). */
+void tooltip(const char* text);
+/* Draws the keyboard focus ring for the last item when it has the visible focus. */
+void focus_ring_last();
+/* Thousands separators: 16688 -> "16,688". */
+std::string thousands(unsigned long long n);
+/* "16.7 KB", "1.46 GB", "1,236 B". */
+std::string human_size(unsigned long long n);
+
+} // namespace tk::ui
+
+#endif
