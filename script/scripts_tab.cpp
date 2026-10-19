@@ -4089,7 +4089,7 @@ void ScriptsTab::draw_finder(Context& ctx)
         num = std::strtol(find_text, nullptr, 0);
     }
     int count = find_tab == 0 ? FKS_TEXT_MESSAGES : find_tab == 1 ? FKS_MONSTER_TABLE : find_tab == 2 ? FKS_MARSHAL_COUNT : FKS_SKILL_COUNT;
-    const float foot = ImGui::GetFrameHeightWithSpacing() + ui::font(ui::Font::Caption)->FontSize * 2.0f + ui::px(14);
+    const float foot = ImGui::GetFrameHeightWithSpacing() + ui::font(ui::Font::Caption)->FontSize * 2.0f + ui::px(26);
 
     ImGui::Dummy(ImVec2(1, ui::px(2)));
     if (names == nullptr) {
