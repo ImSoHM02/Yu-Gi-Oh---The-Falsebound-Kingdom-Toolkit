@@ -822,6 +822,25 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
 
 ## Verification
 
+### The redesign, phase 2: Model Viewer, Scene, Import, Text & Data (2026-10-19)
+
+Driven by the test hooks (no clicks; in-app captures only), window on the second monitor, a scratch user folder:
+
+* Captures of the four tabs in the dark and the light theme at 1600x900 and 1280x720 (the viewer with a model and a texture file, the
+  Scene empty, with a posed model and an IK chain, in arena 6 at night, Import before and after an import, Text & Data's monsters with
+  edits, the messages, the arena lights, the missions and the changes window), compared with the Data board and the Patch tab.
+* Every earlier flow of these tabs on the new build and on the build before it, with the same inputs: the Scene's 15 flows and their
+  capture checks (seams, transparency, the animated captures, the fill light, the place's light), Text & Data's four flows, the GUI flows
+  with an import, and three new ones (the viewer's exports and a texture file, an import with preview, save, patch and viewer override,
+  Text & Data edits, messages, find, undo and the patch state): the same results. Flows that fail on both need actions or files no
+  longer there (`patch.verifylast`, a written image).
+* The view takes the real mouse in the tabs that lay out their whole body: drags orbit and pan, the wheel zooms, a click on a joint's dot
+  selects it (`viewdrag`, `viewwheel`, `viewclickjoint`), while the window has no keyboard focus.
+* The command-line screenshots (`--screenshot`, with and without `--shot-ui`); `fk_script roundtrip` 56/56, `fk_event roundtrip`
+  byte-identical, `fk_data roundtrip` byte-identical.
+
+Not verified: real clicks, drags and hover by a person, the native dialogs, high-DPI.
+
 ### The redesign, phase 1: design system, shell, start screen, Patch tab (2026-10-19)
 
 Driven by the test hooks (no clicks; in-app captures only), window on the second monitor, a scratch user folder:
