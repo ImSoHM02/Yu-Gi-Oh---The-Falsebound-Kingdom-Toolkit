@@ -683,7 +683,7 @@ void ViewerTab::request_action(Context& ctx, int act)
                 items.push_back(i);
             }
         }
-        set_msg("Exporting...");
+        set_msg("Exporting" TK_ELLIPSIS);
         start_batch(ctx, act == ACT_ALL_MONSTERS, dir, items, false);
         return;
     }

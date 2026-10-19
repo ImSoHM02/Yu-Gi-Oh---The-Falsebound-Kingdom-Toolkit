@@ -388,6 +388,7 @@ int catalog_list(const char* id, const MvCatalog* cat, int group, const std::str
         if (rows.empty()) {
             ui::empty_state("Nothing matches", "Clear the filter to see the whole list.");
         } else if (ui::begin_table("##t", any_id ? 2 : 1, ImGuiTableFlags_SizingStretchProp, ImVec2(0, -1))) {
+            ImGui::TableSetupScrollFreeze(0, 0); /* no header row: nothing stays at the top */
             if (any_id) {
                 ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, ui::px(48));
             }

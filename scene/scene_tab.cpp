@@ -43,6 +43,23 @@ namespace tk {
 namespace {
 
 constexpr float kPi = 3.14159265358979f;
+
+/* The view's overlay (joint dots, bones, rotation rings, IK handles) is part of the picture, not of the panels: fixed colours that read on
+ * any background the scene has (a dark arena, a white backdrop), the same in both themes. X, Y and Z are red, green and blue as in every
+ * 3D tool. */
+namespace overlay {
+const ImU32 bone = IM_COL32(255, 255, 255, 70);
+const ImU32 joint = IM_COL32(120, 220, 255, 200);
+const ImU32 joint_edited = IM_COL32(255, 120, 200, 230);
+const ImU32 joint_selected = IM_COL32(255, 220, 60, 255);
+const ImU32 joint_outline = IM_COL32(0, 0, 0, 160);
+const ImU32 ik_target = IM_COL32(60, 230, 120, 255);
+const ImU32 ik_pinned = IM_COL32(255, 90, 60, 255);
+const ImU32 ik_line = IM_COL32(255, 255, 255, 120);
+const ImU32 ik_pole = IM_COL32(200, 160, 255, 220);
+const ImU32 axis[3] = { IM_COL32(240, 70, 70, 255), IM_COL32(70, 220, 90, 255), IM_COL32(80, 130, 255, 255) };
+const ImU32 label = IM_COL32(255, 255, 255, 255);
+} // namespace overlay
 const MvJointEdit kIdentity{ { 0, 0, 0 }, { 1, 1, 1 } };
 const char* const kTimeNames[3] = { "Morning", "Day", "Night" };
 
@@ -2615,7 +2632,7 @@ void SceneTab::draw_viewport_ui(Context& ctx)
             continue;
         }
         if (p >= 0 && vp.project(&worlds[(size_t)p * 16 + 12], px, py)) {
-            dl->AddLine(ImVec2(px, py), ImVec2(sx, sy), IM_COL32(255, 255, 255, 70), 1.0f);
+            dl->AddLine(ImVec2(px, py), ImVec2(sx, sy), overlay::bone, 1.0f);
         }
     }
     for (int j = 0; (size_t)(j + 1) * 16 <= worlds.size(); j++) {
@@ -2625,26 +2642,26 @@ void SceneTab::draw_viewport_ui(Context& ctx)
             continue;
         }
         bool ed = j < (int)o->edits.size() && !mv_edit_is_identity(&o->edits[(size_t)j]);
-        ImU32 c = j == sel_joint ? IM_COL32(255, 220, 60, 255) : ed ? IM_COL32(255, 120, 200, 230) : IM_COL32(120, 220, 255, 200);
+        ImU32 c = j == sel_joint ? overlay::joint_selected : ed ? overlay::joint_edited : overlay::joint;
         dl->AddCircleFilled(ImVec2(sx, sy), j == sel_joint ? 5.0f : 3.5f, c);
-        dl->AddCircle(ImVec2(sx, sy), j == sel_joint ? 5.0f : 3.5f, IM_COL32(0, 0, 0, 160));
+        dl->AddCircle(ImVec2(sx, sy), j == sel_joint ? 5.0f : 3.5f, overlay::joint_outline);
     }
     if (o->ik_sel >= 0 && o->ik_sel < (int)o->ik.size()) {
         const IkChain& c = o->ik[(size_t)o->ik_sel];
         float tx, ty, px, py, ex, ey;
         if (vp.project(c.target, tx, ty)) {
-            ImU32 col = c.pinned ? IM_COL32(255, 90, 60, 255) : IM_COL32(60, 230, 120, 255);
+            ImU32 col = c.pinned ? overlay::ik_pinned : overlay::ik_target;
             if ((size_t)(c.end + 1) * 16 <= worlds.size() && vp.project(&worlds[(size_t)c.end * 16 + 12], ex, ey)) {
-                dl->AddLine(ImVec2(ex, ey), ImVec2(tx, ty), IM_COL32(255, 255, 255, 120), 1.0f);
+                dl->AddLine(ImVec2(ex, ey), ImVec2(tx, ty), overlay::ik_line, 1.0f);
             }
             dl->AddRect(ImVec2(tx - 7, ty - 7), ImVec2(tx + 7, ty + 7), col, 0.0f, 0, ik_drag ? 3.0f : 2.0f);
             if (c.solver == IK_TWO_BONE && vp.project(c.pole, px, py)) {
-                dl->AddCircle(ImVec2(px, py), 5.0f, IM_COL32(200, 160, 255, 220), 12, 1.5f);
+                dl->AddCircle(ImVec2(px, py), 5.0f, overlay::ik_pole, 12, 1.5f);
             }
         }
     }
     if (show_rings && sel_joint >= 0) {
-        static const ImU32 cols[3] = { IM_COL32(240, 70, 70, 255), IM_COL32(70, 220, 90, 255), IM_COL32(80, 130, 255, 255) };
+        const ImU32* cols = overlay::axis;
         for (int a = 0; a < 3; a++) {
             std::vector<ImVec2> pts;
             bool front;
@@ -2656,7 +2673,7 @@ void SceneTab::draw_viewport_ui(Context& ctx)
         if (drag_axis >= 0) {
             char b[48];
             std::snprintf(b, sizeof(b), "%c %+.1f deg", "XYZ"[drag_axis], last_deg);
-            dl->AddText(ImVec2(ImGui::GetIO().MousePos.x + 14, ImGui::GetIO().MousePos.y + 8), IM_COL32(255, 255, 255, 255), b);
+            dl->AddText(ImVec2(ImGui::GetIO().MousePos.x + 14, ImGui::GetIO().MousePos.y + 8), overlay::label, b);
         }
     }
     dl->PopClipRect();

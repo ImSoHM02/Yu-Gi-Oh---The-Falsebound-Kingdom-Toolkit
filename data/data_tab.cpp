@@ -248,7 +248,7 @@ private:
     void draw_tree(Context& ctx, float height);
     void draw_bank(Context& ctx);
     void draw_inspector(Context& ctx, float height);
-    void draw_used_by(Context& ctx);
+    void draw_used_by(Context& ctx, float cap);
     void draw_changes_frame(Context& ctx);
     void compute_widths(const FkdTable* t);
     void refresh_counts();
@@ -263,7 +263,7 @@ private:
     /* layout */
     Context* ctx_ = nullptr;
     float tree_w = 0;                          /* the tables column (a splitter; setting data_tree_w) */
-    float bank_h = 0, used_h = 0, changes_h = 0; /* heights of the last frame (the frames above fill what they leave) */
+    float bank_h = 0, used_h = 0, changes_h = 0, used_nat = 0; /* heights of the last frame (the frames above fill what they leave) */
     bool cat_open[5] = { true, true, false, false, true };
     bool cat_seen[5] = {};
     std::vector<int> tcount;                   /* edits per table */
@@ -2482,13 +2482,14 @@ void DataTab::draw_inspector(Context& ctx, float height)
                 if (ui::begin_props("##msgp", 84)) {
                     ui::prop_label("Id");
                     ui::rich(std::to_string(text_sel) + ", `0x" + [&] { char b[8]; std::snprintf(b, sizeof(b), "%03X", text_sel); return std::string(b); }() + "`");
-                    ui::prop_label("Length");
-                    ImGui::TextColored(ui::v4(ch ? p.change : p.text), "%d glyphs, %d bytes", n, n * 2);
-                    if (ch && n != on) {
-                        ui::was("%d glyphs", on);
-                    }
-                    ui::prop("Lines", "%d, widest %d pixels", lines, w);
                     ui::prop_label("Glyphs");
+                    ImGui::TextColored(ui::v4(ch && n != on ? p.change : p.text), "%d", n);
+                    if (ch && n != on) {
+                        ui::was("%d", on);
+                    }
+                    ui::prop("Bytes", "%d", n * 2);
+                    ui::prop("Lines", "%d, widest %d pixels", lines, w);
+                    ui::prop_label("Glyph set");
                     if (ui::checkbox("Full-width", &text_wide, "The game has two ASCII glyph sets: half-width (12 pixels, almost every message) and full-width (24 pixels, some headings)",
                                      !locked)) {
                         apply_text_editor(ctx);
@@ -2632,14 +2633,20 @@ void DataTab::draw_inspector(Context& ctx, float height)
     ui::end_frame();
 }
 
-void DataTab::draw_used_by(Context& ctx)
+void DataTab::draw_used_by(Context& ctx, float cap)
 {
     const ui::Palette& p = ui::pal();
     refresh_refs();
     if (refs.empty()) {
         return;
     }
-    if (ui::begin_frame("Used by")) {
+    /* as tall as its content, at most `cap` (then it scrolls): the record above keeps its room */
+    ui::FrameOpts fo;
+    fo.scroll = true;
+    if (used_nat > 0) {
+        fo.height = std::min(cap, std::round(ui::font(ui::Font::FrameTitle)->FontSize + used_nat + ui::px(6)));
+    }
+    if (ui::begin_frame("Used by", fo)) {
         /* grouped by table: the count and the first rows as links */
         std::vector<std::string> groups;
         for (const Ref& r : refs) {
@@ -2699,6 +2706,7 @@ void DataTab::draw_used_by(Context& ctx)
             ui::end_props();
         }
         (void)p;
+        used_nat = ImGui::GetCursorPosY() + ImGui::GetScrollY();
     }
     ui::end_frame();
 }
@@ -2899,7 +2907,7 @@ void DataTab::draw_panel(Context& ctx)
         float y = y0 + insp_h + sp;
         if (!refs.empty()) {
             ImGui::SetCursorPosY(y);
-            draw_used_by(ctx);
+            draw_used_by(ctx, std::max(ui::px(90), std::round(avail.y * 0.3f)));
             used_h = ImGui::GetItemRectMax().y - ImGui::GetWindowPos().y - y + ImGui::GetScrollY();
             y += used_h + sp;
         }

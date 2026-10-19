@@ -226,7 +226,7 @@ void ImportTab::run_import(Context& ctx)
     io.keep_matanim = keep_matanim ? 1 : 0;
     io.pos_s16 = -1;
     io.size_cap = 0x80000;
-    status_text = "Importing " + file_name_of(gltf) + " onto " + entry.label + " ...";
+    status_text = "Importing " + file_name_of(gltf) + " onto " + entry.label + " " TK_ELLIPSIS;
     status_error = false;
     JobSpec s;
     std::string g = path;
