@@ -529,10 +529,11 @@ void ImportTab::draw_side(Context& ctx)
 
     if (ui::begin_frame("Options")) {
         if (ui::begin_props("##opt", 64)) {
-            static const char* const names[] = { "Automatic (CMPR, RGB5A3 with alpha)", "CMPR", "RGB5A3", "RGBA8" };
+            static const char* const names[] = { "Automatic: CMPR, RGB5A3 with alpha", "CMPR", "RGB5A3", "RGBA8" };
+            static const char* const shown[] = { "Automatic", "CMPR", "RGB5A3", "RGBA8" };
             int cur = tex_format == 14 ? 1 : tex_format == 5 ? 2 : tex_format == 6 ? 3 : 0;
             ui::prop_label("Textures");
-            if (ui::begin_combo("##texfmt", names[cur], ImGui::GetContentRegionAvail().x)) {
+            if (ui::begin_combo("##texfmt", shown[cur], ImGui::GetContentRegionAvail().x)) {
                 for (int i = 0; i < 4; i++) {
                     if (ImGui::Selectable(names[i], cur == i)) {
                         tex_format = i == 1 ? 14 : i == 2 ? 5 : i == 3 ? 6 : -1;
@@ -541,7 +542,7 @@ void ImportTab::draw_side(Context& ctx)
                 ImGui::EndCombo();
             }
             ui::prop_label("");
-            ui::checkbox("Keep the material animations of replaced meshes", &keep_matanim);
+            ui::checkbox("Keep material animations", &keep_matanim, "Keep the material animations of replaced meshes");
             ui::end_props();
         }
         ui::set_next_button_width(ImGui::GetContentRegionAvail().x);

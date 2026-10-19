@@ -182,11 +182,11 @@ void ModelPane::anim_ui()
         ImGui::EndCombo();
     }
     if (anim_set >= 0) {
-        ui::prop_label("Play");
-        ui::checkbox("##play", &playing, "Play the set at 30 frames per second");
+        ui::prop_label("Speed");
+        ui::checkbox("Play", &playing, "Play the set at 30 frames per second");
         ImGui::SameLine(0, ui::px(10));
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::SliderFloat("##speed", &speed, 0.1f, 2.0f, "speed %.1fx");
+        ImGui::SliderFloat("##speed", &speed, 0.1f, 2.0f, "%.1fx");
         ui::prop_label("Frame");
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::SliderFloat("##frame", &frame, 0.0f, (float)lens[anim_set], "%.1f");
@@ -442,7 +442,7 @@ bool begin_fold(const char* title, bool* open, const char* sub)
     ui::FrameOpts fo;
     fo.sub = sub;
     fo.header = [open]() {
-        if (ui::icon_button("##fold", *open ? ui::Icon::ChevronDown : ui::Icon::ChevronRight, *open ? "Hide" : "Show", true, ui::Button_Small)) {
+        if (ui::icon_button("##fold", *open ? ui::Icon::ChevronDown : ui::Icon::ChevronRight, *open ? "Hide" : "Show", true, ui::Button_Ghost | ui::Button_Small)) {
             *open = !*open;
         }
     };

@@ -849,7 +849,11 @@ void ViewerTab::draw_list(Context& ctx)
     fo.sub = sub;
     fo.height = -1.0f;
 
-    if (ui::begin_frame("Models", fo)) {
+    bool textures = false;
+    for (int i = 0; i < cat->n && !textures; i++) {
+        textures = cat->e[i].group == group && cat->e[i].kind == MV_KIND_TPL;
+    }
+    if (ui::begin_frame(textures ? "Texture files##list" : "Models##list", fo)) {
         float w = ImGui::GetContentRegionAvail().x;
         if (ui::begin_combo("##group", cat->group_name[group], w)) {
             for (int g = 0; g < cat->n_groups; g++) {

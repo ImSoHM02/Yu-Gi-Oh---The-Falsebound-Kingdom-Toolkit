@@ -2091,8 +2091,8 @@ void SceneTab::object_ui(Context& ctx)
         }
         if (o->set >= 0) {
             ui::prop_label("Frame");
-            ui::checkbox("##play", &o->playing, "Play the set");
-            ImGui::SameLine(0, ui::px(8));
+            ui::checkbox("Play", &o->playing, "Play the set");
+            ImGui::SameLine(0, ui::px(10));
             ImGui::SetNextItemWidth(-FLT_MIN);
             if (ImGui::SliderFloat("##frame", &o->frame, 0.0f, (float)lens[o->set], "%.1f")) {
                 o->playing = false;
