@@ -9,7 +9,9 @@
  * takes the alpha from the difference (exact for everything the game blends over the background).
  */
 #include "tk_tab.h"
+#include "tk_modelpane.h"
 #include "tk_options.h"
+#include "tk_ui.h"
 #include "tk_viewer.h"
 
 #include <imgui.h>
@@ -41,6 +43,23 @@ namespace tk {
 namespace {
 
 constexpr float kPi = 3.14159265358979f;
+
+/* The view's overlay (joint dots, bones, rotation rings, IK handles) is part of the picture, not of the panels: fixed colours that read on
+ * any background the scene has (a dark arena, a white backdrop), the same in both themes. X, Y and Z are red, green and blue as in every
+ * 3D tool. */
+namespace overlay {
+const ImU32 bone = IM_COL32(255, 255, 255, 70);
+const ImU32 joint = IM_COL32(120, 220, 255, 200);
+const ImU32 joint_edited = IM_COL32(255, 120, 200, 230);
+const ImU32 joint_selected = IM_COL32(255, 220, 60, 255);
+const ImU32 joint_outline = IM_COL32(0, 0, 0, 160);
+const ImU32 ik_target = IM_COL32(60, 230, 120, 255);
+const ImU32 ik_pinned = IM_COL32(255, 90, 60, 255);
+const ImU32 ik_line = IM_COL32(255, 255, 255, 120);
+const ImU32 ik_pole = IM_COL32(200, 160, 255, 220);
+const ImU32 axis[3] = { IM_COL32(240, 70, 70, 255), IM_COL32(70, 220, 90, 255), IM_COL32(80, 130, 255, 255) };
+const ImU32 label = IM_COL32(255, 255, 255, 255);
+} // namespace overlay
 const MvJointEdit kIdentity{ { 0, 0, 0 }, { 1, 1, 1 } };
 const char* const kTimeNames[3] = { "Morning", "Day", "Night" };
 
@@ -224,12 +243,14 @@ public:
     const char* id() const override { return "scene"; }
     const char* title() const override { return "Scene"; }
     bool wants_viewport() const override { return true; }
-    bool idle() const override { return !cap.running && !write_running && mouse_q.empty(); }
+    bool full_body() const override { return true; }
+    bool idle() const override { return !cap.running && !write_running && mouse_q.empty() && !mouse.busy(); }
 
     void on_disc_opened(Context& ctx) override;
     void on_disc_closing(Context& ctx) override;
     void toolbar(Context& ctx) override;
     void view_menu(Context& ctx) override;
+    void status(Context& ctx, std::vector<std::string>& parts) override;
     void draw_panel(Context& ctx) override;
     void draw_viewport_ui(Context& ctx) override;
     void render(Context& ctx, int x, int y, int w, int h) override;
@@ -310,7 +331,15 @@ private:
     ImVec2 mpos() const { return tm_on ? tm_pos : ImGui::GetIO().MousePos; }
     bool mdown() const { return tm_on ? tm_down : ImGui::IsMouseDown(ImGuiMouseButton_Left); }
     bool mclicked() const { return tm_on ? tm_clicked : ImGui::IsMouseClicked(ImGuiMouseButton_Left); }
-    bool mcaptured() const { return tm_on ? false : ImGui::GetIO().WantCaptureMouse; }
+    bool mcaptured() const { return tm_on ? false : !hole.mouse(); }
+
+    /* layout: the left column (a splitter; setting scene_list_w), the view's hole, the folds of the right column */
+    ViewHole hole;
+    float list_w = 0;
+    bool fold_obj = true, fold_joint = true, fold_ik = true, fold_presets = false, fold_bg = true, fold_lights = false, fold_cam = false,
+         fold_cap = true, fold_anim = true, fold_expr = false;
+    MouseScript mouse;                   /* test hooks viewdrag / viewwheel / viewclickjoint: real mouse events */
+    float cam_mark[6] = {};
 
     /* objects */
     int find_entry_index(Context& ctx, int group, int id) const;
@@ -382,8 +411,11 @@ private:
 
     /* panel */
     void objects_ui(Context& ctx);
+    void joints_ui(Context& ctx);
     void object_ui(Context& ctx);
-    void pose_ui(Context& ctx);
+    void joint_ui(Context& ctx);
+    void presets_ui(Context& ctx);
+    void draw_side(Context& ctx);
     void background_ui(Context& ctx);
     void lights_ui();
     void camera_ui();
@@ -891,7 +923,7 @@ void SceneTab::camera_input(float x, float y, float w, float h)
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
         cam_drag = false;
     }
-    if (io.WantCaptureMouse && !cam_drag) {
+    if (!hole.mouse() && !cam_drag) {
         return;
     }
     if (!inside && !cam_drag) {
@@ -1639,6 +1671,7 @@ void SceneTab::on_disc_closing(Context&)
 void SceneTab::frame(Context& ctx)
 {
     ctx_ = &ctx;
+    mouse.step();
     if (!mouse_q.empty()) { /* test hook: mouse events as the user makes them, one step per frame */
         mouse_q.front()();
         mouse_q.pop_front();
@@ -1729,17 +1762,19 @@ bool SceneTab::navigate(Context& ctx, const std::string& target)
 
 void SceneTab::toolbar(Context& ctx)
 {
-    ImGui::SameLine();
-    if (ImGui::Button("New scene")) {
+    bool dlg = ctx.dialog_open();
+
+    ui::toolbar_cluster("Scene");
+    if (ui::button("New scene", 0, nullptr, "An empty scene (the open one is closed without saving)")) {
         new_scene();
     }
     ImGui::SameLine();
-    if (ImGui::Button("Open scene...")) {
+    if (ui::button("Open scene" TK_ELLIPSIS, 0, nullptr, "Open a .fkscene file", !dlg)) {
         ctx.open_file_dialog("scene_open", "Open a scene", { { "Scene", "fkscene" } }, ctx.setting("scene_dir"),
                              [this](Context& c, const std::string& p) { open_scene(c, p); });
     }
     ImGui::SameLine();
-    if (ImGui::Button("Save scene")) {
+    if (ui::button("Save scene", 0, nullptr, scene_path.empty() ? "Save the scene as a .fkscene file" : scene_path.c_str(), !dlg)) {
         if (scene_path.empty()) {
             save_as(ctx);
         } else {
@@ -1747,15 +1782,18 @@ void SceneTab::toolbar(Context& ctx)
         }
     }
     ImGui::SameLine();
-    if (ImGui::Button("Save as...")) {
+    if (ui::button("Save as" TK_ELLIPSIS, 0, nullptr, "Save the scene under another name", !dlg)) {
         save_as(ctx);
     }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(cap.running || write_running || objs.empty());
-    if (ImGui::Button("Capture...")) {
+    ui::toolbar_cluster("View");
+    if (ui::button("Frame all", 0, nullptr, "Bring every model into the view", !objs.empty())) {
+        frame_all();
+    }
+    ui::toolbar_right();
+    if (ui::button("Capture" TK_ELLIPSIS, ui::Button_Primary, nullptr,
+                   objs.empty() ? "Add a model first" : "Save the scene as a PNG at the size set under Capture", !cap.running && !write_running && !objs.empty() && !dlg)) {
         capture_dialog(ctx);
     }
-    ImGui::EndDisabled();
 }
 
 void SceneTab::view_menu(Context&)
@@ -1767,7 +1805,69 @@ void SceneTab::view_menu(Context&)
     }
 }
 
+void SceneTab::status(Context& ctx, std::vector<std::string>& parts)
+{
+    (void)ctx;
+    const SceneObject* o = cur();
+    if (o != nullptr) {
+        std::string s = "**" + std::to_string(sel + 1) + ". " + (o->label.empty() ? std::string("(not loaded)") : o->label) + "**";
+        if (sel_joint >= 0) {
+            s += ", joint " + std::to_string(sel_joint);
+        }
+        parts.push_back(s);
+    }
+    std::string where = scene_path.empty() ? std::string("Unsaved scene") : "`" + path_u8(u8path(scene_path).filename()) + "`";
+    if (dirty && !scene_path.empty()) {
+        where += ", changed since saved";
+    }
+    parts.push_back(where);
+    parts.push_back(std::to_string(objs.size()) + (objs.size() == 1 ? " model" : " models"));
+}
+
 /* ---- panel ------------------------------------------------------------------------------------------------------------------- */
+
+namespace {
+
+bool prop_drag3(const char* label, const char* id, float* v, float speed, float lo, float hi, const char* fmt)
+{
+    ui::prop_label(label);
+    return ui::drag_floatn(id, v, 3, speed, lo, hi, fmt);
+}
+
+bool prop_drag(const char* label, const char* id, float* v, float speed, float lo, float hi, const char* fmt)
+{
+    ui::prop_label(label);
+    return ui::drag_float(id, v, speed, lo, hi, fmt);
+}
+
+bool prop_slider(const char* label, const char* id, float* v, float lo, float hi, const char* fmt)
+{
+    ui::prop_label(label);
+    return ui::slider_float(id, v, lo, hi, fmt);
+}
+
+bool prop_choice(const char* label, const char* id, int* v, const char* const* names, int n)
+{
+    bool changed = false;
+    ui::prop_label(label);
+    if (ui::begin_combo(id, names[std::clamp(*v, 0, n - 1)], ImGui::GetContentRegionAvail().x)) {
+        for (int i = 0; i < n; i++) {
+            if (ImGui::Selectable(names[i], *v == i)) {
+                *v = i;
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
+void caption(const std::string& text)
+{
+    ui::rich(text, 0, ui::Font::Caption, ui::pal().dim);
+}
+
+} // namespace
 
 void SceneTab::add_popup(Context& ctx)
 {
@@ -1775,44 +1875,38 @@ void SceneTab::add_popup(Context& ctx)
         ImGui::OpenPopup("Add a model");
         add_open = false;
     }
-    ImGui::SetNextWindowSize(ImVec2(420, 460), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(ui::px(440), ui::px(480)), ImGuiCond_Appearing);
     if (!ImGui::BeginPopupModal("Add a model", nullptr)) {
         return;
     }
     const MvCatalog* c = ctx.disc().cat;
     static const char* const groups[4] = { "Monsters", "Event scene models", "Battle arena scenery", "Map stage scenery" };
+    float w = ImGui::GetContentRegionAvail().x;
 
-    ImGui::SetNextItemWidth(-1);
-    ImGui::Combo("##g", &add_group, groups, 4);
-    ImGui::SetNextItemWidth(-1);
+    if (ui::begin_combo("##g", groups[std::clamp(add_group, 0, 3)], w)) {
+        for (int i = 0; i < 4; i++) {
+            if (ImGui::Selectable(groups[i], add_group == i)) {
+                add_group = i;
+            }
+        }
+        ImGui::EndCombo();
+    }
     if (ImGui::IsWindowAppearing()) {
         ImGui::SetKeyboardFocusHere();
     }
-    ImGui::InputTextWithHint("##f", "filter (name or id)", add_filter, sizeof(add_filter));
-    if (ImGui::BeginChild("##list", ImVec2(0, -ImGui::GetFrameHeightWithSpacing()), ImGuiChildFlags_Borders)) {
-        std::string f = add_filter;
-        std::transform(f.begin(), f.end(), f.begin(), ::tolower);
-        for (int i = 0; i < c->n; i++) {
-            const MvEntry& e = c->e[i];
-
-            if (e.kind != MV_KIND_MODEL || e.group != add_group) {
-                continue;
-            }
-            std::string l = e.label;
-            std::transform(l.begin(), l.end(), l.begin(), ::tolower);
-            if (!f.empty() && l.find(f) == std::string::npos) {
-                continue;
-            }
-            if (ImGui::Selectable(e.label, false, ImGuiSelectableFlags_AllowDoubleClick) && ImGui::IsMouseDoubleClicked(0)) {
-                add_object(ctx, e.group, e.id, -2, 0);
-                ImGui::CloseCurrentPopup();
-            }
-        }
+    ui::input_filter("##f", "Filter: name or id", add_filter, sizeof(add_filter), w);
+    std::string f = add_filter;
+    std::transform(f.begin(), f.end(), f.begin(), ::tolower);
+    int hit = catalog_list("##addlist", c, add_group, f, -1, -1, ImVec2(0, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() - ui::px(4)),
+                           true, MV_KIND_MODEL);
+    if (hit >= 0) {
+        add_object(ctx, c->e[hit].group, c->e[hit].id, -2, 0);
+        ImGui::CloseCurrentPopup();
     }
-    ImGui::EndChild();
-    ImGui::TextDisabled("Double-click to add.");
-    ImGui::SameLine(ImGui::GetContentRegionAvail().x - 60);
-    if (ImGui::Button("Close")) {
+    ImGui::AlignTextToFramePadding();
+    ui::text_dim("Double-click to add.");
+    ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - ui::button_width("Close"));
+    if (ui::button("Close")) {
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
@@ -1820,281 +1914,345 @@ void SceneTab::add_popup(Context& ctx)
 
 void SceneTab::objects_ui(Context& ctx)
 {
-    ImGui::BeginDisabled(ctx.engine_busy());
-    if (ImGui::Button("Add...")) {
-        add_open = true;
-    }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(cur() == nullptr);
-    if (ImGui::Button("Duplicate")) {
-        duplicate_selected();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Delete")) {
-        delete_selected();
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::Button("Frame all")) {
-        frame_all();
-    }
-    ImGui::EndDisabled();
-    add_popup(ctx);
-    float h = std::min(160.0f, ImGui::GetTextLineHeightWithSpacing() * (float)std::max<size_t>(3, objs.size() + 1));
-    if (ImGui::BeginChild("##objs", ImVec2(0, h), ImGuiChildFlags_Borders)) {
-        for (size_t i = 0; i < objs.size(); i++) {
-            SceneObject& o = objs[i];
-            ImGui::PushID((int)i);
-            ImGui::Checkbox("##vis", &o.visible);
-            ImGui::SameLine();
-            std::string l = std::to_string(i + 1) + ". " + (o.label.empty() ? "(not loaded)" : o.label);
-            if (ImGui::Selectable(l.c_str(), (int)i == sel)) {
-                select((int)i);
+    char sub[16];
+    std::snprintf(sub, sizeof(sub), "%zu", objs.size());
+    ui::FrameOpts fo;
+    fo.sub = sub;
+
+    if (ui::begin_frame("Models", fo)) {
+        bool busy = ctx.engine_busy();
+        if (ui::button("Add" TK_ELLIPSIS, 0, nullptr, "Pick a model of the disc to add", !busy)) {
+            add_open = true;
+        }
+        ImGui::SameLine(0, ui::px(6));
+        if (ui::button("Duplicate", 0, nullptr, "A copy of the selected model with its pose", !busy && cur() != nullptr)) {
+            duplicate_selected();
+        }
+        ImGui::SameLine(0, ui::px(6));
+        if (ui::button("Delete", 0, nullptr, "Take the selected model out of the scene", !busy && cur() != nullptr)) {
+            delete_selected();
+        }
+        add_popup(ctx);
+        float row_h = ImGui::GetFrameHeight();
+        float h = std::round(std::min(ui::px(170), row_h * (float)std::max<size_t>(3, objs.size()) + ui::px(4)));
+        if (ui::begin_well("##objs", ImVec2(0, h))) {
+            if (objs.empty()) {
+                ui::empty_state("No models yet", "**Add" TK_ELLIPSIS "** picks a monster, or open a scene.");
             }
-            ImGui::PopID();
+            for (size_t i = 0; i < objs.size(); i++) {
+                SceneObject& o = objs[i];
+                ImGui::PushID((int)i);
+                ImVec2 p = ImGui::GetCursorScreenPos();
+                if (ImGui::Selectable("##row", (int)i == sel, ImGuiSelectableFlags_AllowOverlap, ImVec2(0, row_h))) {
+                    select((int)i);
+                }
+                ImGui::SetCursorScreenPos(ImVec2(p.x + ui::px(6), p.y));
+                ui::checkbox("##vis", &o.visible, "Shown in the view and in captures");
+                ImGui::SameLine(0, ui::px(6));
+                ImGui::AlignTextToFramePadding();
+                std::string l = std::to_string(i + 1) + ". " + (o.label.empty() ? "(not loaded)" : o.label);
+                ui::text_fit(l, 0, o.visible ? 0 : ui::pal().dim);
+                ImGui::PopID();
+            }
         }
-        if (objs.empty()) {
-            ImGui::TextDisabled("No models yet: Add... picks a monster.");
+        ui::end_well();
+    }
+    ui::end_frame();
+}
+
+void SceneTab::joints_ui(Context& ctx)
+{
+    (void)ctx;
+    SceneObject* o = cur();
+    const ui::Palette& p = ui::pal();
+    char sub[48] = "";
+    int n = 0, edited = 0;
+
+    if (o != nullptr && o->model != nullptr) {
+        n = mv_model_joint_count(o->model);
+        for (const MvJointEdit& e : o->edits) {
+            edited += !mv_edit_is_identity(&e);
+        }
+        std::snprintf(sub, sizeof(sub), "%d, %d edited", n, edited);
+    }
+    ui::FrameOpts fo;
+    fo.sub = sub;
+    fo.height = -1.0f;
+    if (ui::begin_frame("Joints", fo)) {
+        if (o == nullptr || o->model == nullptr) {
+            ui::empty_state("No model selected", "Select a model in the list above to pose its joints.");
+        } else {
+            ui::checkbox("Show joints", &show_joints, "The joint dots and bones in the view");
+            ImGui::SameLine(0, ui::px(12));
+            ui::checkbox("Rotation rings", &show_rings, "Three rings around the selected joint turn it when dragged");
+            caption("Click a joint dot in the view; drag a ring to turn it.");
+            if (ui::begin_well("##joints", ImVec2(0, ImGui::GetContentRegionAvail().y - ui::px(2)))) {
+                std::vector<int> depth((size_t)n, 0);
+                float row_h = ImGui::GetTextLineHeightWithSpacing();
+                for (int j = 0; j < n; j++) {
+                    int par = mv_model_joint_parent(o->model, j);
+                    depth[(size_t)j] = par >= 0 && par < j ? depth[(size_t)par] + 1 : 0;
+                }
+                ImGuiListClipper clip;
+                clip.Begin(n, row_h);
+                if (scroll_joint && sel_joint >= 0 && sel_joint < n) {
+                    clip.IncludeItemByIndex(sel_joint);
+                }
+                while (clip.Step()) {
+                    for (int j = clip.DisplayStart; j < clip.DisplayEnd; j++) {
+                        bool ed = mv_model_joint_editable(o->model, j) != 0;
+                        bool changed = j < (int)o->edits.size() && !mv_edit_is_identity(&o->edits[(size_t)j]);
+                        int gik = mv_model_joint_game_ik(o->model, j);
+                        std::string tags;
+                        if (mv_model_joint_has_mesh(o->model, j)) {
+                            tags += "  mesh";
+                        }
+                        if (gik == 1) {
+                            tags += "  game IK";
+                        } else if (gik == 2) {
+                            int goal = mv_model_joint_ik_goal(o->model, j);
+                            tags += goal >= 0 ? "  game IK target: joint " + std::to_string(goal) : std::string("  game IK target");
+                        }
+                        if (!ed) {
+                            tags += "  shared copy";
+                        }
+                        ImGui::PushID(j);
+                        ImVec2 rp = ImGui::GetCursorScreenPos();
+                        ImGui::BeginDisabled(!ed);
+                        if (ImGui::Selectable("##j", j == sel_joint, ImGuiSelectableFlags_AllowOverlap, ImVec2(0, row_h - ImGui::GetStyle().ItemSpacing.y))) {
+                            sel_joint = j;
+                        }
+                        ImGui::EndDisabled();
+                        if (changed) {
+                            ui::edited_bar(ImGui::GetWindowDrawList(), rp.x + ui::px(2), rp.y, rp.y + row_h);
+                        }
+                        ImGui::SameLine(0, 0);
+                        ImGui::SetCursorScreenPos(ImVec2(rp.x + ui::px(10) + (float)depth[(size_t)j] * ui::px(10), rp.y));
+                        ImGui::TextColored(ui::v4(ed ? p.text : p.dim), "joint %d", j);
+                        if (!tags.empty()) {
+                            ImGui::SameLine(0, 0);
+                            ImGui::PushFont(ui::font(ui::Font::Caption));
+                            ui::text_fit(tags, 0, p.dim);
+                            ImGui::PopFont();
+                        }
+                        if (j == sel_joint && scroll_joint) {
+                            scroll_joint = false;
+                            ImGui::SetScrollHereY();
+                        }
+                        ImGui::PopID();
+                    }
+                }
+            }
+            ui::end_well();
         }
     }
-    ImGui::EndChild();
+    ui::end_frame();
 }
 
 void SceneTab::object_ui(Context& ctx)
 {
+    (void)ctx;
     SceneObject* o = cur();
 
     if (o == nullptr || o->model == nullptr) {
         return;
     }
     ImGui::PushID("obj");
-    ImGui::SetNextItemWidth(-60);
-    if (ImGui::DragFloat3("Position", o->pos, 1.0f, -100000.0f, 100000.0f, "%.1f")) {
-        dirty = true;
-    }
-    ImGui::SetNextItemWidth(-60);
-    if (ImGui::DragFloat3("Rotation", o->rot, 0.5f, -360.0f, 360.0f, "%.1f")) {
-        dirty = true;
-    }
-    ImGui::SetNextItemWidth(-60);
-    if (ImGui::DragFloat("Scale", &o->scale, 0.01f, 0.01f, 100.0f, "%.3f")) {
-        dirty = true;
-    }
-    if (ImGui::Button("Reset place")) {
-        o->pos[0] = o->pos[1] = o->pos[2] = 0;
-        o->rot[0] = o->rot[1] = o->rot[2] = 0;
-        o->scale = 1;
-        dirty = true;
-    }
-
-    int lens[MV_MAX_SETS];
-    char preview[64];
-    mv_model_anim_lengths(o->model, lens);
-    if (o->set < 0) {
-        std::snprintf(preview, sizeof(preview), "rest pose (of the file)");
-    } else {
-        std::snprintf(preview, sizeof(preview), "set %d (%d frames)", o->set, lens[o->set]);
-    }
-    ImGui::SetNextItemWidth(-60);
-    if (ImGui::BeginCombo("Start", preview)) {
-        if (ImGui::Selectable("rest pose (of the file)", o->set < 0)) {
-            o->set = -1;
+    ImGui::PushFont(ui::font(ui::Font::BodyBold));
+    ImGui::TextWrapped("%s", o->label.c_str());
+    ImGui::PopFont();
+    if (ui::begin_props("##place", 72)) {
+        dirty |= prop_drag3("Position", "##pos", o->pos, 1.0f, -100000.0f, 100000.0f, "%.1f");
+        dirty |= prop_drag3("Rotation", "##rot", o->rot, 0.5f, -360.0f, 360.0f, "%.1f");
+        dirty |= prop_drag("Scale", "##scale", &o->scale, 0.01f, 0.01f, 100.0f, "%.3f");
+        ui::prop_label("");
+        if (ui::button("Reset place", ui::Button_Small, nullptr, "Position 0, no rotation, scale 1")) {
+            o->pos[0] = o->pos[1] = o->pos[2] = 0;
+            o->rot[0] = o->rot[1] = o->rot[2] = 0;
+            o->scale = 1;
             dirty = true;
         }
-        for (int i = 0; i < MV_MAX_SETS; i++) {
-            if (lens[i] > 0) {
-                char l[64];
-                std::snprintf(l, sizeof(l), "set %d (%d frames)", i, lens[i]);
-                if (ImGui::Selectable(l, o->set == i)) {
-                    o->set = i;
-                    o->frame = 0;
-                    dirty = true;
+        int lens[MV_MAX_SETS];
+        char preview[64];
+        mv_model_anim_lengths(o->model, lens);
+        if (o->set < 0) {
+            std::snprintf(preview, sizeof(preview), "Rest pose of the file");
+        } else {
+            std::snprintf(preview, sizeof(preview), "Set %d, %d frames", o->set, lens[o->set]);
+        }
+        ui::prop_label("Start");
+        if (ui::begin_combo("##start", preview, ImGui::GetContentRegionAvail().x)) {
+            if (ImGui::Selectable("Rest pose of the file", o->set < 0)) {
+                o->set = -1;
+                dirty = true;
+            }
+            for (int i = 0; i < MV_MAX_SETS; i++) {
+                if (lens[i] > 0) {
+                    char l[64];
+                    std::snprintf(l, sizeof(l), "Set %d, %d frames", i, lens[i]);
+                    if (ImGui::Selectable(l, o->set == i)) {
+                        o->set = i;
+                        o->frame = 0;
+                        dirty = true;
+                    }
                 }
             }
+            ImGui::EndCombo();
         }
-        ImGui::EndCombo();
-    }
-    if (o->set >= 0) {
-        ImGui::Checkbox("Play", &o->playing);
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(-60);
-        if (ImGui::SliderFloat("Frame", &o->frame, 0.0f, (float)lens[o->set], "%.1f")) {
-            o->playing = false;
-            dirty = true;
+        if (o->set >= 0) {
+            ui::prop_label("Frame");
+            ui::checkbox("Play", &o->playing, "Play the set");
+            ImGui::SameLine(0, ui::px(10));
+            if (ui::slider_float("##frame", &o->frame, 0.0f, (float)lens[o->set], "%.1f")) {
+                o->playing = false;
+                dirty = true;
+            }
         }
-    }
-    if (mv_model_held_count(o->model) > 0) {
-        if (ImGui::Checkbox("Keep held items in hand", &o->keep_held)) {
-            dirty = true;
+        if (mv_model_held_count(o->model) > 0) {
+            ui::prop_label("");
+            if (ui::checkbox("Keep held items in hand", &o->keep_held,
+                             "Some animations let go of an item the model holds: Dark Magician's attack (set 1, frames 0 to 106)\n"
+                             "throws his staff and catches it again. With this ticked the item stays where the hand puts it,\n"
+                             "as in the model's other animations.")) {
+                dirty = true;
+            }
         }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Some animations let go of an item the model holds: Dark Magician's attack (set 1, frames 0 to 106)\n"
-                              "throws his staff and catches it again. With this ticked the item stays where the hand puts it,\n"
-                              "as in the model's other animations.");
-        }
+        ui::end_props();
     }
     ImGui::PopID();
-    (void)ctx;
 }
 
-void SceneTab::pose_ui(Context& ctx)
+void SceneTab::joint_ui(Context& ctx)
+{
+    (void)ctx;
+    SceneObject* o = cur();
+
+    if (o == nullptr || o->model == nullptr || sel_joint < 0 || sel_joint >= (int)o->edits.size()) {
+        if (o != nullptr && o->model != nullptr) {
+            caption("Select a joint in the list or in the view to turn, scale or move it.");
+        }
+        if (o != nullptr && o->model != nullptr && ui::button("Reset all joints", 0, nullptr, "Every joint back to the animation's pose")) {
+            reset_all_joints();
+        }
+        return;
+    }
+    MvJointEdit& e = o->edits[(size_t)sel_joint];
+    if (ui::begin_props("##joint", 72)) {
+        ui::prop("Parent", "%d", mv_model_joint_parent(o->model, sel_joint));
+        dirty |= prop_drag3("Turn", "##turn", e.rot, 0.25f, -360.0f, 360.0f, "%.2f deg");
+        dirty |= prop_drag3("Scale", "##jscale", e.scale, 0.005f, 0.0f, 20.0f, "%.3f");
+        ui::prop_label("");
+        ui::checkbox("Move", &show_move, "Moves the joint from its place in the pose (its parent's units). The game's IK targets move this way.");
+        if (show_move) {
+            dirty |= prop_drag3("Offset", "##move", e.trans, 0.05f, -10000.0f, 10000.0f, "%.2f");
+        }
+        ui::end_props();
+    }
+    if (mv_model_joint_game_ik(o->model, sel_joint) != 0) {
+        int goal = mv_model_joint_game_ik(o->model, sel_joint) == 2 ? mv_model_joint_ik_goal(o->model, sel_joint) : -1;
+        ui::banner(ui::Status::Info, "Game IK", std::string("This joint's turn comes from the game's own IK solve.") +
+                                                    (goal >= 0 ? "" : " Turn the joints above it, or move the joint its chain aims at."));
+        if (goal >= 0) {
+            char b[64];
+            std::snprintf(b, sizeof(b), "Select joint %d (the IK aims at it)", goal);
+            if (ui::button(b)) {
+                sel_joint = goal;
+                scroll_joint = true;
+                show_move = true;
+            }
+        }
+    }
+    if (ui::button("Reset joint", 0, nullptr, "This joint back to the animation's pose")) {
+        reset_joint(sel_joint);
+    }
+    ImGui::SameLine(0, ui::px(6));
+    if (ui::button("Reset all joints", 0, nullptr, "Every joint back to the animation's pose")) {
+        reset_all_joints();
+    }
+    caption("Turns are in the joint's own frame, after the animation's.");
+}
+
+void SceneTab::presets_ui(Context& ctx)
 {
     SceneObject* o = cur();
 
     if (o == nullptr || o->model == nullptr) {
         return;
     }
-    int n = mv_model_joint_count(o->model);
-    int edited = 0;
-    for (const MvJointEdit& e : o->edits) {
-        edited += !mv_edit_is_identity(&e);
-    }
-    ImGui::Checkbox("Show joints", &show_joints);
-    ImGui::SameLine();
-    ImGui::Checkbox("Rotation rings", &show_rings);
-    ImGui::TextDisabled("%d joints, %d edited. Click a joint dot in the view, drag a ring to turn it.", n, edited);
-
-    if (ImGui::BeginChild("##joints", ImVec2(0, 170), ImGuiChildFlags_Borders)) {
-        std::vector<int> depth((size_t)n, 0);
-        for (int j = 0; j < n; j++) {
-            int p = mv_model_joint_parent(o->model, j);
-            depth[(size_t)j] = p >= 0 && p < j ? depth[(size_t)p] + 1 : 0;
-            bool ed = mv_model_joint_editable(o->model, j) != 0;
-            char l[96];
-
-            int gik = mv_model_joint_game_ik(o->model, j);
-            char gtxt[48] = "";
-            if (gik == 1) {
-                std::snprintf(gtxt, sizeof(gtxt), "  (game IK)");
-            } else if (gik == 2) {
-                int goal = mv_model_joint_ik_goal(o->model, j);
-                std::snprintf(gtxt, sizeof(gtxt), goal >= 0 ? "  (game IK target: joint %d)" : "  (game IK target)", goal);
-            }
-            std::snprintf(l, sizeof(l), "%*sjoint %d%s%s%s%s", depth[(size_t)j] * 2, "", j, mv_model_joint_has_mesh(o->model, j) ? "  [mesh]" : "",
-                          j < (int)o->edits.size() && !mv_edit_is_identity(&o->edits[(size_t)j]) ? "  *" : "", ed ? "" : "  (shared copy)", gtxt);
-            ImGui::BeginDisabled(!ed);
-            if (ImGui::Selectable(l, j == sel_joint)) {
-                sel_joint = j;
-            }
-            ImGui::EndDisabled();
-            if (j == sel_joint && (ImGui::IsWindowAppearing() || scroll_joint)) {
-                scroll_joint = false;
-                ImGui::SetScrollHereY();
-            }
-        }
-    }
-    ImGui::EndChild();
-    if (sel_joint >= 0 && sel_joint < (int)o->edits.size()) {
-        MvJointEdit& e = o->edits[(size_t)sel_joint];
-        ImGui::Text("Joint %d (parent %d)", sel_joint, mv_model_joint_parent(o->model, sel_joint));
-        ImGui::SetNextItemWidth(-60);
-        if (ImGui::DragFloat3("Turn", e.rot, 0.25f, -360.0f, 360.0f, "%.2f deg")) {
-            dirty = true;
-        }
-        ImGui::SetNextItemWidth(-60);
-        if (ImGui::DragFloat3("Scale##j", e.scale, 0.005f, 0.0f, 20.0f, "%.3f")) {
-            dirty = true;
-        }
-        if (mv_model_joint_game_ik(o->model, sel_joint) != 0) {
-            int goal = mv_model_joint_game_ik(o->model, sel_joint) == 2 ? mv_model_joint_ik_goal(o->model, sel_joint) : -1;
-            ImGui::TextWrapped("This joint is part of the game's own IK: its turn comes from the game's solver.%s", goal >= 0 ? "" : " Turn the joints above it, or "
-                               "move the joint its chain aims at.");
-            if (goal >= 0) {
-                char b[64];
-                std::snprintf(b, sizeof(b), "Select joint %d (the IK aims at it)", goal);
-                if (ImGui::Button(b)) {
-                    sel_joint = goal;
-                    scroll_joint = true;
-                    show_move = true;
-                }
-            }
-        }
-        ImGui::Checkbox("Move", &show_move);
-        if (show_move) {
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(-60);
-            if (ImGui::DragFloat3("##move", e.trans, 0.05f, -10000.0f, 10000.0f, "%.2f")) {
-                dirty = true;
-            }
-            ImGui::TextDisabled("Moves the joint from its place in the pose (its parent's units). The game's IK targets move this way.");
-        }
-        if (ImGui::Button("Reset joint")) {
-            reset_joint(sel_joint);
-        }
-        ImGui::SameLine();
-    }
-    if (ImGui::Button("Reset all joints")) {
-        reset_all_joints();
-    }
-    ImGui::TextDisabled("Turns are in the joint's own frame, after the animation's.");
-
-    ik_ui(*o);
-
-    ImGui::SeparatorText("Pose presets");
     if (presets_for != sel) {
         refresh_presets(ctx);
     }
-    ImGui::SetNextItemWidth(-80);
-    ImGui::InputTextWithHint("##pn", "preset name", preset_name, sizeof(preset_name));
-    ImGui::SameLine();
-    ImGui::BeginDisabled(preset_name[0] == '\0');
-    if (ImGui::Button("Save##preset")) {
+    float bw = ui::button_width("Save");
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - bw - ui::px(6));
+    ImGui::InputTextWithHint("##pn", "Preset name", preset_name, sizeof(preset_name));
+    ImGui::SameLine(0, ui::px(6));
+    if (ui::button("Save##preset", 0, nullptr, "Save this model's set, frame and joint edits under the name", preset_name[0] != '\0')) {
         save_preset(ctx, preset_name);
     }
-    ImGui::EndDisabled();
+    if (presets.empty()) {
+        caption("None saved for this model yet.");
+        return;
+    }
     for (size_t i = 0; i < presets.size(); i++) {
         ImGui::PushID((int)i);
-        if (ImGui::SmallButton("Apply")) {
+        if (ui::button("Apply", ui::Button_Small)) {
             apply_preset(ctx, presets[i]);
         }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Delete")) {
+        ImGui::SameLine(0, ui::px(4));
+        if (ui::button("Delete", ui::Button_Small)) {
             std::error_code ec;
             std::filesystem::remove(u8path(preset_dir(ctx, *o)) / u8path(presets[i] + ".fkpose"), ec);
             presets_for = -2;
         }
-        ImGui::SameLine();
+        ImGui::SameLine(0, ui::px(8));
+        ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(presets[i].c_str());
         ImGui::PopID();
     }
-    if (presets.empty()) {
-        ImGui::TextDisabled("None saved for this model yet.");
-    }
-    ImGui::SeparatorText("Expressions");
-    ImGui::TextWrapped("The game's monsters carry no facial animation (no eye or mouth texture swaps and no blend shapes), so there is "
-                       "nothing to offer here: pose a jaw or head joint where the model has one.");
 }
 
 void SceneTab::background_ui(Context& ctx)
 {
     static const char* const kinds[5] = { "Solid colour", "Gradient", "Image", "Battle arena", "Map stage" };
 
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::Combo("##bgkind", &S.bg, kinds, 5)) {
+    if (!ui::begin_props("##bgp", 72)) {
+        return;
+    }
+    if (prop_choice("Kind", "##bgkind", &S.bg, kinds, 5)) {
         dirty = true;
     }
     switch (S.bg) {
     case BG_SOLID:
-        ImGui::ColorEdit3("Colour", S.bg_top);
+        ui::prop_label("Colour");
+        ImGui::ColorEdit3("##solid", S.bg_top, ImGuiColorEditFlags_NoInputs);
         break;
     case BG_GRADIENT:
-        ImGui::ColorEdit3("Top", S.bg_top);
-        ImGui::ColorEdit3("Bottom", S.bg_bottom);
+        ui::prop_label("Top");
+        ImGui::ColorEdit3("##top", S.bg_top, ImGuiColorEditFlags_NoInputs);
+        ui::prop_label("Bottom");
+        ImGui::ColorEdit3("##bottom", S.bg_bottom, ImGuiColorEditFlags_NoInputs);
         break;
     case BG_IMAGE: {
         static const char* const fits[3] = { "Fill (crop)", "Fit (borders)", "Stretch" };
-        if (ImGui::Button("Choose image...")) {
+        ui::prop_label("Image");
+        if (ui::button("Choose image" TK_ELLIPSIS, 0, nullptr, "PNG, JPG, BMP, TGA or GIF", !ctx.dialog_open())) {
             ctx.open_file_dialog("scene_bg_image", "Background image", { { "Images", "png;jpg;jpeg;bmp;tga;gif" } }, ctx.setting("scene_image_dir"),
                                  [this](Context& c, const std::string& p) { set_bg_image(c, p); });
         }
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", backdrop != nullptr ? bg_msg.c_str() : "none");
+        ImGui::SameLine(0, ui::px(6));
+        ImGui::AlignTextToFramePadding();
+        ui::text_dim("%s", backdrop != nullptr ? bg_msg.c_str() : "none");
         if (!S.bg_image.empty()) {
-            ImGui::TextWrapped("%s", S.bg_image.c_str());
+            ui::prop_label("");
+            ImGui::PushFont(ui::font(ui::Font::MonoCaption));
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextUnformatted(S.bg_image.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::PopFont();
         }
-        ImGui::SetNextItemWidth(-60);
-        ImGui::Combo("Fit", &S.bg_fit, fits, 3);
-        ImGui::ColorEdit3("Borders", S.bg_bottom);
+        prop_choice("Fit", "##fit", &S.bg_fit, fits, 3);
+        ui::prop_label("Borders");
+        ImGui::ColorEdit3("##borders", S.bg_bottom, ImGuiColorEditFlags_NoInputs);
         break;
     }
     case BG_ARENA:
@@ -2102,35 +2260,41 @@ void SceneTab::background_ui(Context& ctx)
         bool arena = S.bg == BG_ARENA;
         int& idx = arena ? S.arena : S.stage;
         int maxi = arena ? MV_ARENAS - 1 : MV_STAGES - 1;
-        ImGui::SetNextItemWidth(-60);
-        if (ImGui::SliderInt(arena ? "Arena" : "Stage", &idx, 0, maxi)) {
+        ui::prop_label(arena ? "Arena" : "Stage");
+        if (ui::slider_int("##place", &idx, 0, maxi)) {
             dirty = true;
         }
-        ImGui::SetNextItemWidth(-60);
-        ImGui::Combo("Time", &S.time, kTimeNames, 3);
-        ImGui::Checkbox("Its lights", &S.env_lights);
-        ImGui::SameLine();
-        ImGui::Checkbox("Its fog", &S.env_fog);
+        prop_choice("Time", "##time", &S.time, kTimeNames, 3);
+        ui::prop_label("");
+        ui::checkbox("Its lights", &S.env_lights);
+        ImGui::SameLine(0, ui::px(12));
+        ui::checkbox("Its fog", &S.env_fog);
         if (arena) {
-            ImGui::SameLine();
-            ImGui::Checkbox("Rare objects", &S.rare);
+            ImGui::SameLine(0, ui::px(12));
+            ui::checkbox("Rare objects", &S.rare, "The objects a battle shows one time in ten");
         }
-        ImGui::Checkbox("Animate the scenery", &S.animate_scenery);
-        if (ImGui::Checkbox("Only the models, in its light", &S.hide_place)) {
+        ui::prop_label("");
+        ui::checkbox("Animate the scenery", &S.animate_scenery);
+        ui::prop_label("");
+        if (ui::checkbox("Only the models, in its light", &S.hide_place,
+                         "The place is not drawn, but its lights and fog still light the models. With a transparent\n"
+                         "capture this gives the models alone, lit as they are in the full picture.")) {
             dirty = true;
         }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("The place is not drawn, but its lights and fog still light the models. With a transparent\n"
-                              "capture this gives the models alone, lit as they are in the full picture.");
-        }
-        if (ImGui::Button("Camera to the middle")) {
+        ui::prop_label("");
+        if (ui::button("Camera to the middle", ui::Button_Small, nullptr, "Look at the arena's centre, or over the stage")) {
             frame_env();
         }
-        ImGui::ColorEdit3("Behind", S.bg_top);
-        ImGui::TextDisabled("%s", env_msg.c_str());
+        ui::prop_label("Behind");
+        ImGui::ColorEdit3("##behind", S.bg_top, ImGuiColorEditFlags_NoInputs);
+        if (!env_msg.empty()) {
+            ui::prop_label("");
+            ui::rich(env_msg, 0, ui::Font::Caption, ui::pal().dim);
+        }
         break;
     }
     }
+    ui::end_props();
 }
 
 void SceneTab::lights_ui()
@@ -2143,69 +2307,71 @@ void SceneTab::lights_ui()
         for (const MvEnvLight& l : e.light) {
             n += l.type != 0;
         }
-        ImGui::TextWrapped("The %s's own lights (%s): %d light(s)%s.", S.bg == BG_ARENA ? "arena" : "stage", kTimeNames[S.time], n,
-                           e.fog_type != 0 ? " and fog" : "");
+        char b[160];
+        std::snprintf(b, sizeof(b), "The %s's own lights (%s): %d light%s%s.", S.bg == BG_ARENA ? "arena" : "stage", kTimeNames[S.time], n, n == 1 ? "" : "s",
+                      e.fog_type != 0 ? " and fog" : "");
+        ui::rich(b);
     } else {
-        ImGui::Checkbox("Lit", &S.lit);
-        if (S.lit) {
-            ImGui::SetNextItemWidth(-1);
-            ImGui::SliderFloat("##amb", &S.ambient, 0.0f, 1.0f, "ambient %.2f");
-            ImGui::SetNextItemWidth(-1);
-            ImGui::SliderFloat("##dif", &S.diffuse, 0.0f, 1.0f, "light %.2f");
-            ImGui::Checkbox("Light follows the camera", &S.light_follows);
-            ImGui::SetNextItemWidth(-1);
-            ImGui::SliderFloat("##ly", &S.light_yaw, -3.14f, 3.14f, "light yaw %.2f");
-            ImGui::SetNextItemWidth(-1);
-            ImGui::SliderFloat("##lp", &S.light_pitch, -1.5f, 1.5f, "light pitch %.2f");
-        }
+        ui::checkbox("Lit", &S.lit);
     }
-    ImGui::Spacing();
-    if (ImGui::Checkbox("Fill or rim light", &S.fill_on)) {
-        dirty = true;
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("A second light on the models only (the place keeps its own lights), added to the lights above.\n"
-                          "Turn it towards the camera's back (yaw near 180) for a rim light that outlines the models.");
-    }
-    if (S.fill_on) {
-        ImGui::ColorEdit3("Colour##fill", S.fill_color);
-        ImGui::SetNextItemWidth(-1);
-        ImGui::SliderFloat("##fs", &S.fill_strength, 0.0f, 2.0f, "strength %.2f");
-        ImGui::Checkbox("Follows the camera##fill", &S.fill_follows);
-        float yd = S.fill_yaw * 180.0f / kPi, pd = S.fill_pitch * 180.0f / kPi;
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::SliderFloat("##fy", &yd, -180.0f, 180.0f, S.fill_follows ? "from %.0f deg (0 = the camera's side)" : "yaw %.0f deg")) {
-            S.fill_yaw = yd * kPi / 180.0f;
+    if (ui::begin_props("##lights", 72)) {
+        if (!env && S.lit) {
+            prop_slider("Ambient", "##amb", &S.ambient, 0.0f, 1.0f, "%.2f");
+            prop_slider("Light", "##dif", &S.diffuse, 0.0f, 1.0f, "%.2f");
+            ui::prop_label("");
+            ui::checkbox("Light follows the camera", &S.light_follows);
+            prop_slider("Light yaw", "##ly", &S.light_yaw, -3.14f, 3.14f, "%.2f");
+            prop_slider("Light pitch", "##lp", &S.light_pitch, -1.5f, 1.5f, "%.2f");
         }
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::SliderFloat("##fp", &pd, -89.0f, 89.0f, "height %.0f deg")) {
-            S.fill_pitch = pd * kPi / 180.0f;
+        ui::prop_heading("Fill or rim light");
+        ui::prop_label("");
+        if (ui::checkbox("On##fill", &S.fill_on,
+                         "A second light on the models only (the place keeps its own lights), added to the lights above.\n"
+                         "Turn it towards the camera's back (yaw near 180) for a rim light that outlines the models.")) {
+            dirty = true;
         }
+        if (S.fill_on) {
+            ui::prop_label("Colour");
+            ImGui::ColorEdit3("##fillc", S.fill_color, ImGuiColorEditFlags_NoInputs);
+            prop_slider("Strength", "##fs", &S.fill_strength, 0.0f, 2.0f, "%.2f");
+            ui::prop_label("");
+            ui::checkbox("Follows the camera##fill", &S.fill_follows);
+            float yd = S.fill_yaw * 180.0f / kPi, pd = S.fill_pitch * 180.0f / kPi;
+            if (prop_slider(S.fill_follows ? "From" : "Yaw", "##fy", &yd, -180.0f, 180.0f, "%.0f deg")) {
+                S.fill_yaw = yd * kPi / 180.0f;
+            }
+            if (S.fill_follows) {
+                ui::tooltip("0 deg is the camera's side; near 180 deg the light comes from behind the models (a rim light)");
+            }
+            if (prop_slider("Height", "##fp", &pd, -89.0f, 89.0f, "%.0f deg")) {
+                S.fill_pitch = pd * kPi / 180.0f;
+            }
+        }
+        ui::end_props();
     }
 }
 
 void SceneTab::camera_ui()
 {
-    ImGui::SetNextItemWidth(-1);
-    ImGui::SliderFloat("##fov", &S.fov, 10.0f, 90.0f, "field of view %.0f");
-    float yp[2] = { S.yaw * 180.0f / kPi, S.pitch * 180.0f / kPi };
-    ImGui::SetNextItemWidth(-60);
-    if (ImGui::DragFloat2("Yaw/pitch", yp, 0.5f, -360.0f, 360.0f, "%.1f")) {
-        S.yaw = yp[0] * kPi / 180.0f;
-        S.pitch = std::max(-1.5f, std::min(1.5f, yp[1] * kPi / 180.0f));
+    if (ui::begin_props("##cam", 72)) {
+        prop_slider("Field of view", "##fov", &S.fov, 10.0f, 90.0f, "%.0f");
+        float yp[2] = { S.yaw * 180.0f / kPi, S.pitch * 180.0f / kPi };
+        ui::prop_label("Yaw, pitch");
+        if (ui::drag_floatn("##yp", yp, 2, 0.5f, -360.0f, 360.0f, "%.1f")) {
+            S.yaw = yp[0] * kPi / 180.0f;
+            S.pitch = std::max(-1.5f, std::min(1.5f, yp[1] * kPi / 180.0f));
+        }
+        prop_drag("Distance", "##dist", &S.dist, 1.0f, 1.0f, 100000.0f, "%.1f");
+        prop_drag3("Target", "##target", S.target, 1.0f, -100000.0f, 100000.0f, "%.1f");
+        ui::prop_label("");
+        if (ui::checkbox("Frame every model when the scene opens", &S.frame_all_on_open,
+                         "Saved in the scene file: whoever opens it (or captures it from the command line) gets every\n"
+                         "visible model in the picture, seen from this direction with this field of view.")) {
+            dirty = true;
+        }
+        ui::end_props();
     }
-    ImGui::SetNextItemWidth(-60);
-    ImGui::DragFloat("Distance", &S.dist, 1.0f, 1.0f, 100000.0f, "%.1f");
-    ImGui::SetNextItemWidth(-60);
-    ImGui::DragFloat3("Target", S.target, 1.0f, -100000.0f, 100000.0f, "%.1f");
-    if (ImGui::Checkbox("Frame every model when the scene opens", &S.frame_all_on_open)) {
-        dirty = true;
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Saved in the scene file: whoever opens it (or captures it from the command line) gets every\n"
-                          "visible model in the picture, seen from this direction with this field of view.");
-    }
-    ImGui::TextDisabled("Left drag: orbit. Right or middle drag: pan. Wheel: zoom.");
+    caption("Left drag: orbit. Right or middle drag: pan. Wheel: zoom.");
 }
 
 void SceneTab::capture_ui(Context& ctx)
@@ -2214,49 +2380,130 @@ void SceneTab::capture_ui(Context& ctx)
         { "1280x720 (HD)", 1280, 720 }, { "1920x1080 (Full HD)", 1920, 1080 }, { "2560x1440", 2560, 1440 }, { "3840x2160 (4K)", 3840, 2160 },
         { "7680x4320 (8K)", 7680, 4320 }, { "2048x2048", 2048, 2048 }, { "4096x4096", 4096, 4096 },
     };
-    ImGui::Checkbox("The view's size", &S.cap_window);
-    if (S.cap_window) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", fmt_size(cap.req_w, cap.req_h).c_str());
-    } else {
-        ImGui::SetNextItemWidth(-60);
-        if (ImGui::BeginCombo("Preset", fmt_size(S.cap_w, S.cap_h).c_str())) {
-            for (const auto& p : presets_) {
-                if (ImGui::Selectable(p.name, S.cap_w == p.w && S.cap_h == p.h)) {
-                    S.cap_w = p.w;
-                    S.cap_h = p.h;
+    if (ui::begin_props("##cap", 72)) {
+        ui::prop_label("Size");
+        ui::checkbox("The view's size", &S.cap_window);
+        if (S.cap_window) {
+            ImGui::SameLine(0, ui::px(8));
+            ImGui::AlignTextToFramePadding();
+            ui::text_dim("%s", fmt_size(cap.req_w, cap.req_h).c_str());
+        } else {
+            ui::prop_label("Preset");
+            if (ui::begin_combo("##preset", fmt_size(S.cap_w, S.cap_h).c_str(), ImGui::GetContentRegionAvail().x)) {
+                for (const auto& p : presets_) {
+                    if (ImGui::Selectable(p.name, S.cap_w == p.w && S.cap_h == p.h)) {
+                        S.cap_w = p.w;
+                        S.cap_h = p.h;
+                    }
                 }
+                ImGui::EndCombo();
             }
-            ImGui::EndCombo();
+            int wh[2] = { S.cap_w, S.cap_h };
+            ui::prop_label("Pixels");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::InputInt2("##wh", wh)) {
+                S.cap_w = std::max(16, std::min(7680, wh[0]));
+                S.cap_h = std::max(16, std::min(7680, wh[1]));
+            }
+            if ((long long)S.cap_w * S.cap_h > 7680LL * 4320LL) {
+                ui::prop_label("");
+                ui::status(ui::Status::Warn, "Larger than 8K in all: refused");
+            }
         }
-        int wh[2] = { S.cap_w, S.cap_h };
-        ImGui::SetNextItemWidth(-60);
-        if (ImGui::InputInt2("Size", wh)) {
-            S.cap_w = std::max(16, std::min(7680, wh[0]));
-            S.cap_h = std::max(16, std::min(7680, wh[1]));
-        }
-        if ((long long)S.cap_w * S.cap_h > 7680LL * 4320LL) {
-            ImGui::TextColored(ImVec4(1, 0.5f, 0.3f, 1), "Larger than 8K in all: refused.");
-        }
-        ImGui::TextDisabled("The view shows the middle of a wider or taller picture as the view's shape allows.");
+        ui::prop_label("");
+        ui::checkbox("Transparent background", &S.cap_transparent);
+        ui::end_props();
     }
-    ImGui::Checkbox("Transparent background", &S.cap_transparent);
-    ImGui::BeginDisabled(cap.running || write_running || objs.empty());
-    if (ImGui::Button("Capture...##c")) {
+    if (!S.cap_window) {
+        caption("The view shows the middle of a wider or taller picture as the view's shape allows.");
+    }
+    if (ui::button("Capture" TK_ELLIPSIS "##c", 0, nullptr, "Save the scene as a PNG", !cap.running && !write_running && !objs.empty() && !ctx.dialog_open())) {
         capture_dialog(ctx);
     }
-    ImGui::EndDisabled();
-    if (cap.running) {
-        ImGui::SameLine();
-        ImGui::Text("tile %d of %d", cap.tile + 1, cap.nx * cap.ny);
+    if (cap.running && !cap.anim) {
+        ImGui::SameLine(0, ui::px(8));
+        ImGui::AlignTextToFramePadding();
+        ui::text_dim("tile %d of %d", cap.tile + 1, cap.nx * cap.ny);
     } else if (write_running) {
-        ImGui::SameLine();
-        ImGui::TextUnformatted("writing...");
+        ImGui::SameLine(0, ui::px(8));
+        ImGui::AlignTextToFramePadding();
+        ui::text_dim("writing" TK_ELLIPSIS);
     }
     if (!cap.last_msg.empty()) {
-        ImGui::TextWrapped("%s", cap.last_msg.c_str());
+        ui::rich(cap.last_msg, 0, ui::Font::Caption, cap.last_ok ? ui::pal().dim : ui::pal().err);
     }
-    anim_ui(ctx);
+}
+
+void SceneTab::draw_side(Context& ctx)
+{
+    float sp = ui::px(4);
+    SceneObject* o = cur();
+    bool have = o != nullptr && o->model != nullptr;
+
+    if (have) {
+        if (begin_fold("Selected model", &fold_obj)) {
+            object_ui(ctx);
+        }
+        end_fold();
+        ImGui::Dummy(ImVec2(1, sp));
+        char jt[32];
+        if (sel_joint >= 0) {
+            std::snprintf(jt, sizeof(jt), "Joint %d##jf", sel_joint);
+        } else {
+            std::snprintf(jt, sizeof(jt), "Joint##jf");
+        }
+        if (begin_fold(jt, &fold_joint)) {
+            joint_ui(ctx);
+        }
+        end_fold();
+        ImGui::Dummy(ImVec2(1, sp));
+        char ik_sub[24] = "";
+        if (!o->ik.empty()) {
+            std::snprintf(ik_sub, sizeof(ik_sub), "%zu %s", o->ik.size(), o->ik.size() == 1 ? "chain" : "chains");
+        }
+        if (begin_fold("IK", &fold_ik, ik_sub)) {
+            ik_ui(*o);
+        }
+        end_fold();
+        ImGui::Dummy(ImVec2(1, sp));
+        if (begin_fold("Pose presets", &fold_presets)) {
+            presets_ui(ctx);
+        }
+        end_fold();
+        ImGui::Dummy(ImVec2(1, sp));
+    }
+    if (begin_fold("Background", &fold_bg)) {
+        background_ui(ctx);
+    }
+    end_fold();
+    ImGui::Dummy(ImVec2(1, sp));
+    if (begin_fold("Lights", &fold_lights)) {
+        lights_ui();
+    }
+    end_fold();
+    ImGui::Dummy(ImVec2(1, sp));
+    if (begin_fold("Camera", &fold_cam)) {
+        camera_ui();
+    }
+    end_fold();
+    ImGui::Dummy(ImVec2(1, sp));
+    if (begin_fold("Capture", &fold_cap)) {
+        capture_ui(ctx);
+    }
+    end_fold();
+    ImGui::Dummy(ImVec2(1, sp));
+    if (begin_fold("Animated capture", &fold_anim)) {
+        anim_ui(ctx);
+    }
+    end_fold();
+    if (have) {
+        ImGui::Dummy(ImVec2(1, sp));
+        if (begin_fold("Expressions", &fold_expr)) {
+            caption("The game's monsters carry no facial animation (no eye or mouth texture swaps and no blend shapes), so there is nothing to "
+                    "offer here: pose a jaw or head joint where the model has one.");
+        }
+        end_fold();
+    }
 }
 
 void SceneTab::draw_panel(Context& ctx)
@@ -2293,31 +2540,42 @@ void SceneTab::draw_panel(Context& ctx)
             }
         }
     }
-    if (!scene_path.empty() || dirty) {
-        ImGui::TextDisabled("%s%s", scene_path.empty() ? "(unsaved scene)" : path_u8(u8path(scene_path).filename()).c_str(), dirty ? " *" : "");
+    ImVec2 avail = ImGui::GetContentRegionAvail();
+    float split_w = std::round(ui::px(8)), gap = ui::px(12);
+    float right_w = std::round(std::min(ui::px(350), std::max(ui::px(280), avail.x * 0.25f)));
+
+    if (list_w <= 0) {
+        list_w = (float)std::atof(ctx.setting("scene_list_w", "0").c_str());
+        if (list_w <= 0) {
+            list_w = ui::px(300);
+        }
     }
-    ImGui::SeparatorText("Models");
+    float max_left = std::max(ui::px(220), avail.x - right_w - ui::px(280) - split_w - gap);
+    list_w = std::round(std::clamp(list_w, ui::px(220), max_left));
+
+    ImGui::BeginChild("##left", ImVec2(list_w, avail.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     objects_ui(ctx);
-    if (cur() != nullptr && cur()->model != nullptr) {
-        if (ImGui::CollapsingHeader("Place and animation", ImGuiTreeNodeFlags_DefaultOpen)) {
-            object_ui(ctx);
-        }
-        if (ImGui::CollapsingHeader("Pose", ImGuiTreeNodeFlags_DefaultOpen)) {
-            pose_ui(ctx);
-        }
+    ImGui::Dummy(ImVec2(1, ui::px(4)));
+    joints_ui(ctx);
+    ImGui::EndChild();
+    ImGui::SameLine(0, ui::px(2));
+    float w = list_w;
+    if (ui::splitter("##listsplit", &w, ui::px(220), max_left, avail.y)) {
+        list_w = w;
     }
-    if (ImGui::CollapsingHeader("Background", ImGuiTreeNodeFlags_DefaultOpen)) {
-        background_ui(ctx);
+    if (ImGui::IsItemDeactivated()) {
+        ctx.set_setting("scene_list_w", std::to_string((int)list_w));
     }
-    if (ImGui::CollapsingHeader("Lights")) {
-        lights_ui();
-    }
-    if (ImGui::CollapsingHeader("Camera")) {
-        camera_ui();
-    }
-    if (ImGui::CollapsingHeader("Capture", ImGuiTreeNodeFlags_DefaultOpen)) {
-        capture_ui(ctx);
-    }
+    ImGui::SameLine(0, ui::px(2));
+    float top = std::round(ui::font(ui::Font::FrameTitle)->FontSize * 0.5f);
+    ImVec2 c = ImGui::GetCursorScreenPos();
+    float vw = std::max(ui::px(80), avail.x - list_w - split_w - ui::px(4) - gap - right_w);
+    ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + top));
+    view_hole(ctx, "##view", ImVec2(vw, avail.y - top), hole);
+    ImGui::SetCursorScreenPos(ImVec2(c.x + vw + gap, c.y));
+    ImGui::BeginChild("##right", ImVec2(right_w, avail.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_None);
+    draw_side(ctx);
+    ImGui::EndChild();
 }
 
 void SceneTab::draw_viewport_ui(Context& ctx)
@@ -2335,9 +2593,9 @@ void SceneTab::draw_viewport_ui(Context& ctx)
         } else {
             std::snprintf(b, sizeof(b), "Capturing %s: tile %d of %d", fmt_size(cap.W, cap.H).c_str(), cap.tile + 1, cap.nx * cap.ny);
         }
-        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), IM_COL32(20, 20, 24, 255));
+        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), ui::pal().well);
         ImVec2 ts = ImGui::CalcTextSize(b);
-        dl->AddText(ImVec2(x + (w - ts.x) * 0.5f, y + h * 0.5f), IM_COL32(230, 230, 230, 255), b);
+        dl->AddText(ImVec2(std::round(x + (w - ts.x) * 0.5f), std::round(y + h * 0.5f)), ui::pal().text, b);
         return;
     }
     if (ctx.engine_busy()) {
@@ -2349,9 +2607,11 @@ void SceneTab::draw_viewport_ui(Context& ctx)
         camera_input(x, y, w, h);
     }
     if (objs.empty()) {
-        const char* t = "Add a monster (Models > Add...) or open a scene.";
+        const char* t = "Add a monster (Models, Add" TK_ELLIPSIS ") or open a scene.";
         ImVec2 ts = ImGui::CalcTextSize(t);
-        dl->AddText(ImVec2(x + (w - ts.x) * 0.5f, y + h * 0.5f), IM_COL32(220, 220, 220, 255), t);
+        ImVec2 at(std::round(x + (w - ts.x) * 0.5f), std::round(y + h * 0.5f));
+        dl->AddText(ImVec2(at.x + 1, at.y + 1), overlay::joint_outline, t); /* on the picture: light text with a shadow, readable on any background */
+        dl->AddText(at, overlay::label, t);
         return;
     }
     const SceneObject* o = cur();
@@ -2367,7 +2627,7 @@ void SceneTab::draw_viewport_ui(Context& ctx)
             continue;
         }
         if (p >= 0 && vp.project(&worlds[(size_t)p * 16 + 12], px, py)) {
-            dl->AddLine(ImVec2(px, py), ImVec2(sx, sy), IM_COL32(255, 255, 255, 70), 1.0f);
+            dl->AddLine(ImVec2(px, py), ImVec2(sx, sy), overlay::bone, 1.0f);
         }
     }
     for (int j = 0; (size_t)(j + 1) * 16 <= worlds.size(); j++) {
@@ -2377,26 +2637,26 @@ void SceneTab::draw_viewport_ui(Context& ctx)
             continue;
         }
         bool ed = j < (int)o->edits.size() && !mv_edit_is_identity(&o->edits[(size_t)j]);
-        ImU32 c = j == sel_joint ? IM_COL32(255, 220, 60, 255) : ed ? IM_COL32(255, 120, 200, 230) : IM_COL32(120, 220, 255, 200);
+        ImU32 c = j == sel_joint ? overlay::joint_selected : ed ? overlay::joint_edited : overlay::joint;
         dl->AddCircleFilled(ImVec2(sx, sy), j == sel_joint ? 5.0f : 3.5f, c);
-        dl->AddCircle(ImVec2(sx, sy), j == sel_joint ? 5.0f : 3.5f, IM_COL32(0, 0, 0, 160));
+        dl->AddCircle(ImVec2(sx, sy), j == sel_joint ? 5.0f : 3.5f, overlay::joint_outline);
     }
     if (o->ik_sel >= 0 && o->ik_sel < (int)o->ik.size()) {
         const IkChain& c = o->ik[(size_t)o->ik_sel];
         float tx, ty, px, py, ex, ey;
         if (vp.project(c.target, tx, ty)) {
-            ImU32 col = c.pinned ? IM_COL32(255, 90, 60, 255) : IM_COL32(60, 230, 120, 255);
+            ImU32 col = c.pinned ? overlay::ik_pinned : overlay::ik_target;
             if ((size_t)(c.end + 1) * 16 <= worlds.size() && vp.project(&worlds[(size_t)c.end * 16 + 12], ex, ey)) {
-                dl->AddLine(ImVec2(ex, ey), ImVec2(tx, ty), IM_COL32(255, 255, 255, 120), 1.0f);
+                dl->AddLine(ImVec2(ex, ey), ImVec2(tx, ty), overlay::ik_line, 1.0f);
             }
             dl->AddRect(ImVec2(tx - 7, ty - 7), ImVec2(tx + 7, ty + 7), col, 0.0f, 0, ik_drag ? 3.0f : 2.0f);
             if (c.solver == IK_TWO_BONE && vp.project(c.pole, px, py)) {
-                dl->AddCircle(ImVec2(px, py), 5.0f, IM_COL32(200, 160, 255, 220), 12, 1.5f);
+                dl->AddCircle(ImVec2(px, py), 5.0f, overlay::ik_pole, 12, 1.5f);
             }
         }
     }
     if (show_rings && sel_joint >= 0) {
-        static const ImU32 cols[3] = { IM_COL32(240, 70, 70, 255), IM_COL32(70, 220, 90, 255), IM_COL32(80, 130, 255, 255) };
+        const ImU32* cols = overlay::axis;
         for (int a = 0; a < 3; a++) {
             std::vector<ImVec2> pts;
             bool front;
@@ -2408,7 +2668,7 @@ void SceneTab::draw_viewport_ui(Context& ctx)
         if (drag_axis >= 0) {
             char b[48];
             std::snprintf(b, sizeof(b), "%c %+.1f deg", "XYZ"[drag_axis], last_deg);
-            dl->AddText(ImVec2(ImGui::GetIO().MousePos.x + 14, ImGui::GetIO().MousePos.y + 8), IM_COL32(255, 255, 255, 255), b);
+            dl->AddText(ImVec2(ImGui::GetIO().MousePos.x + 14, ImGui::GetIO().MousePos.y + 8), overlay::label, b);
         }
     }
     dl->PopClipRect();
@@ -2768,6 +3028,36 @@ bool SceneTab::test_action(Context& ctx, const std::string& verb, const std::str
         if (std::sscanf(arg.c_str(), "%dx%d", &w, &h) != 2 || h <= 0 || !frame_fit((float)w / (float)h)) {
             ctx.test_fail("scene.framefit failed");
         }
+    } else if (verb == "viewdrag" || verb == "viewwheel") { /* viewdrag:<dx>,<dy>[,<button>] from the view's middle; viewwheel:<n> (real mouse events) */
+        float dx = 0, dy = 0;
+        int b = 0;
+        float c[6] = { S.yaw, S.pitch, S.dist, S.target[0], S.target[1], S.target[2] };
+        std::memcpy(cam_mark, c, sizeof(c));
+        ImVec2 mid(vp.vx + vp.vw * 0.5f, vp.vy + vp.vh * 0.5f);
+        if (verb == "viewwheel") {
+            mouse.wheel(mid, (float)std::atof(arg.c_str()));
+        } else if (std::sscanf(arg.c_str(), "%f,%f,%d", &dx, &dy, &b) >= 2) {
+            mouse.drag(mid, ImVec2(mid.x + dx, mid.y + dy), b);
+        } else {
+            return false;
+        }
+    } else if (verb == "expectview") { /* expectview:changed|same: the camera since the last viewdrag / viewwheel */
+        float c[6] = { S.yaw, S.pitch, S.dist, S.target[0], S.target[1], S.target[2] };
+        bool changed = std::memcmp(c, cam_mark, sizeof(c)) != 0;
+        if (changed != (arg != "same")) {
+            ctx.test_fail("scene.expectview:" + arg + " but the camera " + (changed ? "moved" : "did not move"));
+        }
+    } else if (verb == "viewclickjoint") { /* viewclickjoint:<joint>: a real mouse click on the joint's dot in the view */
+        int j = std::atoi(arg.c_str());
+        float sx, sy;
+        update_poses(0);
+        if (!need_obj() || (size_t)(j + 1) * 16 > worlds.size() || !vp.project(&worlds[(size_t)j * 16 + 12], sx, sy)) {
+            ctx.test_fail("scene.viewclickjoint: joint " + arg + " is not on screen");
+            return true;
+        }
+        float c[6] = { S.yaw, S.pitch, S.dist, S.target[0], S.target[1], S.target[2] };
+        std::memcpy(cam_mark, c, sizeof(c));
+        mouse.click(ImVec2(sx, sy));
     } else if (verb == "camlog") {
         ctx.log(Level::Info, "[scene] camera yaw %.2f pitch %.2f distance %.1f target %.1f %.1f %.1f fov %.0f", S.yaw * 180.0f / kPi, S.pitch * 180.0f / kPi,
                 S.dist, S.target[0], S.target[1], S.target[2], S.fov);

@@ -27,9 +27,12 @@ C compiler.
 
 ## Starting it
 
-Double-click `fk_toolkit.exe`. The start screen has **Open ISO...** (a native file dialog for `.iso`/`.gcm`), the recently opened images,
-and the option to reopen the last image at start (on by default). Opening runs in the background with a progress bar; the image is
-checked first:
+Double-click `fk_toolkit.exe`. The start screen has **Open disc image…** (a native file dialog for `.iso`/`.gcm`; `Ctrl+O`) and
+**Apply someone's .fkp patch…** (it asks for the `.fkp` file, then for your disc image, and opens the Patch tab with the patch's entries in
+the pending list, ready to write a patched copy), the recently opened images with when they were opened (**Open** on each; a missing file
+says so), the option to reopen the last image at start (on by default), the guides (README, SCRIPTS, EVENTS, DATA and IMPORT, opened with
+the program Windows uses for `.md` files, else Notepad; they are copied to `guides/` next to the program) and what each tab does. The tabs
+stay disabled until a disc is open. Opening runs in the background with a progress bar; the image is checked first:
 
 * a plain image must carry the GameCube disc magic, the game id `GYFEA4` and the retail `main.dol` (SHA-1
   `1fad2150196a99221f9f52bf748eb25b17076825`); anything else is refused with the reason ("this is disc GALE01, not ...",
@@ -37,31 +40,60 @@ checked first:
 * compressed images (RVZ...) open for viewing through nod; the Patch tab needs a plain image.
 
 After loading, the SHA-1 of the whole image is computed in the background (about 8 s; the status bar shows it, Cancel stops it) and the
-Patch tab shows it. **File > Close ISO** and opening another image work without a
+Patch tab shows it. **File > Close disc image** and opening another image work without a
 restart: running jobs are cancelled first, the tabs free what they hold, and the pending patch list is emptied.
 
 `fk_toolkit --disc <iso>` opens the image at start (a wrong image ends the program with the reason, as before).
 
 ### The window
 
-* **Menu bar.** File (Open ISO... `Ctrl+O`, Recent, Close ISO, Exit), View (the log window, the panel width, the current tab's view
-  options), Tools (switch tabs, the current tab's tools, open the settings folder), Help (About, where the documentation is).
-* **Toolbar row.** Open ISO / Close ISO, then the current tab's common actions.
-* **Tabs.** Model Viewer, Scene, Import, Patch, Scripts, Cut-scenes, Text & Data (and every tab that registers itself, see "Writing a tab").
-* **Status bar.** Every running job with its progress bar and a Cancel button, and the last log line (click it for the log window).
-  Nothing blocks the window: loading, exports, imports, image writes and checks run on worker threads. While a job that uses the
-  game's HSD library runs (an export or an import), the 3D view pauses and says so.
+* **Menu bar.** File (Open disc image… `Ctrl+O`, Apply someone's .fkp patch…, Recent, Close disc image, Exit), Edit (the current tab's
+  edit commands), View (Theme: dark or light; Text size: 90 to 150 %; Log; the current tab's view options), Tools (switch tabs, the
+  current tab's tools, open the settings folder), Help (Guides, where the documentation is, About). The open disc is named at the right
+  of the menu bar (file name, game id, retail or not; the full path as a tooltip).
+* **Tabs.** Model Viewer, Scene, Import, Scripts, Cut-scenes, Text & Data, Patch (and every tab that registers itself, see "Writing a
+  tab"). The Patch tab carries the number of pending entries. `Ctrl+Tab` and `Ctrl+Shift+Tab` go to the next and previous tab.
+* **Toolbar row.** A full-width row under the tabs with the current tab's actions in named clusters, and the tab's one primary action at
+  the right end (on the Patch tab: Update all while entries are out of date, else Write .fkp patch…).
+* **Status bar.** The same order on every tab: what is selected, where it is, its size, then the pending patch ("Patch: 3 pending, 1 out
+  of date"). At the right, every running job with its progress bar and a Cancel button, then a message for 12 seconds: the last warning
+  or error of any tab, or else the current tab's last note, as a plain sentence that starts with the tab's name ("Import: 27 joints had
+  no mesh; 55 parts imported as rigid pieces."). A long one is cut at a word with "…" and shown whole in its tooltip; a click opens
+  View > Log with that line highlighted. Nothing blocks the window: loading, exports, imports, image writes and checks run on worker
+  threads. While a job that uses the game's HSD library runs (an export or an import), the 3D view pauses and says so.
+* **Log.** View > Log shows the log as a strip above the status bar (Copy, Clear, hide). It keeps every line as the tools wrote it.
+* **Lost edits.** Closing the disc drops what is not saved: Text & Data edits that were not exported, scripts and cut-scenes whose text
+  was not saved. The start screen then says so in an "Edits were not kept" banner (until a disc opens again, or Dismiss).
+* **Dividers.** The tabs with a side list (Model Viewer, Scene, Import, Text & Data) have a draggable divider between the list and the
+  main area (the width is remembered per tab).
+
+### Look and layout
+
+One design system for every tab (`tk_ui.h`, which lists the tokens and components): a dark (default) and a light theme, grouped content
+in titled frames, recessed wells for lists, tables and editors, property sheets with right-aligned labels, toolbars of named clusters, one
+accent-coloured primary action per tab, amber only for warnings, teal only for "changed", and an icon next to every status. Text is set in
+Segoe UI (from the Windows fonts folder; without it the embedded Noto Sans), code, ids, offsets and bytes in Cascadia Mono (in `fonts/`
+next to the program, with its SIL Open Font License). View > Text size scales the whole interface. Tab and Shift+Tab move a visible focus
+ring over the controls (after a tab switch the first Tab lands on that tab's first control), the arrow keys move it within a group, Space
+or Enter presses. Text too long for its list or table cell ends in "…" with the whole text in a tooltip. Sliders show their value in a
+field beside a thin track, never under the grab: drag the track, or click the value (or Ctrl+click anywhere) to type one; with the
+keyboard, Space then the arrow keys move it.
 
 ### Settings
 
 `fk_toolkit.ini` in the toolkit's user folder (`%APPDATA%\fk_toolkit\`, or `--user-dir <dir>`), next to Aurora's `imgui.ini`. It keeps
-the recent images and the last one, the export folder, the panel width and the last folders of each dialog. On the first start the
+the recent images (and when they were opened) and the last one, the export folder, the panel width, the theme (`ui_theme`), the text size
+(`ui_text_size`, percent), the widths of the side lists (`viewer_list_w`, `scene_list_w`, `import_list_w`, `data_tree_w`) and the last
+folders of each dialog. On the first start the
 former viewer's `fk_modelview.ini` (`%APPDATA%\fk_modelview\`, or the same `--user-dir`) is taken over (its export folder); the old file
 is left alone. Tools > Open the settings folder shows it.
 
 ## Model Viewer tab
 
-Everything the former `fk_modelview` window did:
+Everything the former `fk_modelview` window did. The layout: the catalogue in a frame on the left (behind a divider), the 3D view in the
+middle, and frames on the right: **Model** (or **Texture file**) with the file, size, parts and bounds and **Open in Scene**, **Animation**,
+**Export** and **View** (each folds away with the chevron on its border). The toolbar has View (Reset camera, Play or Pause) and Export
+(Export folder…), and the primary **Export glTF…** at the right end. The status bar names the selection, its file and record, and its size.
 
 * **Catalogue.** `Model/MONSTER.MRG` by id with the name from the DOL's text bank (187 records, `0x00-0xBA`), `Model/SCENE.MRG` (24 event
   scene models), the scenery of the battle arenas (`BATTLEnn.MRG`, 20 pieces per arena) and map stages (`LOCALnn.MRG`), 601 model
@@ -80,9 +112,9 @@ Everything the former `fk_modelview` window did:
   *means* is up to the game (set 0 is the idle loop; sets 3 and 4 fall back to 1 and 0 when the monster's table says the model has no own
   ones; sets 5 and 6 end in 4); the viewer does not name them. Camera and light animations of an archive are not played.
 * **Texture files.** A TPL entry shows its images (any GX format, I4 to CMPR, C4/C8 palettes) in the view and exports them.
-* **Exports.** An "Export folder" field, Browse... (the native folder dialog) and Open folder; the buttons "glTF (this model)",
-  "Textures (this model)", "Images of this texture file", "All monsters (glTF)" and "All textures (PNG)" (also in the Tools menu) write
-  into that folder only; with no folder chosen yet the dialog opens first and the export runs when a folder comes back (cancelling exports
+* **Exports.** The Export frame's folder field, Browse… (the native folder dialog) and Open folder, "With animations"; **Export glTF…**
+  in the toolbar, and in the frame "Textures of this model", "Images of this texture file", "All monsters (glTF)" and "All textures (PNG)"
+  (the last two also in the Tools menu) write into that folder only; with no folder chosen yet the dialog opens first and the export runs when a folder comes back (cancelling exports
   nothing and says so). A folder that cannot be created or written is refused with the system's reason, and so is a folder name the
   exporter cannot write (it opens files with the system code page). Every export is a background job with progress and Cancel (a
   cancelled batch says how far it got); the result stays in the panel and the log. The last folder that worked is remembered;
@@ -90,13 +122,19 @@ Everything the former `fk_modelview` window did:
 
 What the glTF export contains, and how it was verified: "glTF export" and "Verification" below.
 
-**Open in Scene** (under the animation controls) puts the shown model into the Scene tab at its animation set and frame.
+**Open in Scene** (in the Model frame) puts the shown model into the Scene tab at its animation set and frame.
 
 ## Scene tab
 
 Monsters (and any other model of the catalogue: event scene models, arena and stage pieces) placed together, posed joint by joint, in front
 of a background, and captured as PNG up to 8K, opaque or with a transparent background. The models are drawn by the game's own model
 library, as in the Model Viewer.
+
+The layout: on the left (behind a divider) the **Models** frame and the **Joints** frame with the selected model's joint list; the view in
+the middle; on the right the frames **Selected model**, **Joint N**, **IK**, **Pose presets**, **Background**, **Lights**, **Camera**,
+**Capture**, **Animated capture** and **Expressions** (each folds away with the chevron on its border). The toolbar has Scene (New scene,
+Open scene…, Save scene, Save as…) and View (Frame all), and the primary **Capture…** at the right end. The status bar names the selected
+model and joint, the scene file and the number of models.
 
 * **Models.** Add... (a list with a filter, double-click to add; new models are lined up along x), Duplicate, Delete, a visibility tick per
   model, Frame all. Per model: position, rotation (degrees) and scale, and the animation set and frame the pose starts from (or the file's
@@ -191,16 +229,19 @@ a scene and exits (status 0 when the file was written). Without these options th
 ## Import tab
 
 A glTF/glb, as the Model Viewer exports it and edited in Blender, onto a donor monster's skeleton and animations (`IMPORT.md` has the
-whole workflow, what the importer does and what it refuses):
+whole workflow, what the importer does and what it refuses). The layout: the donor list in a frame on the left (behind a divider), the
+preview in the middle, and the frames glTF model, Options, Result, Animation and View on the right. The toolbar has glTF (Choose glTF…) and
+Import (Import, Save .dat…, Show in Model Viewer), and at the right end the patch slot: **Add to patch**, **Update patch** after a newer
+import, **In the patch** when the list holds this result.
 
 1. **glTF model**: Choose glTF / glb... (the last folder is remembered).
-2. **Donor monster**: a searchable list (id, hex id and name); its skeleton, attach points and all animation sets are kept.
+2. **Donor monster**: a list with a filter (hex id and name); its skeleton, attach points and all animation sets are kept.
 3. **Options**: the texture format (Automatic: CMPR, RGB5A3 where the image has partial alpha; or CMPR, RGB5A3, RGBA8 for all) and
-   "Keep the material animations of replaced meshes".
+   "Keep material animations" (of replaced meshes).
 4. **Import** runs the importer as a background job: its warnings and its refusal ("bone 'Bone.50' is not a joint of the donor", "the
    archive is 884491 bytes, over the record size 0x80000", a JSON error...) are shown in the tab and the log, with the summary (meshes,
-   primitives, vertices, triangles, DObjs, PObjs, materials and textures reused or new, archive size). The result is loaded back through
-   the converter before it is accepted.
+   primitives, vertices, triangles, DObjs, PObjs, materials and textures reused or new, archive size; the importer's messages behind a
+   link). The result is loaded back through the converter before it is accepted.
 5. **Preview**: the view on the right shows the donor; **Original / Imported** switches between the disc's archive and the result, with
    the animation sets and the same view options as the Model Viewer.
 6. **Save .dat...** writes the archive (a save dialog; default `monster_NNN.dat`), **Add to patch** puts it in the Patch tab's pending
@@ -209,29 +250,37 @@ whole workflow, what the importer does and what it refuses):
 
 ## Patch tab
 
-The disc patcher (`fk_iso.h`; `fk_isotool` does the same from the command line, byte for byte):
+The disc patcher (`fk_iso.h`; `fk_isotool` does the same from the command line, byte for byte). Toolbar: **Apply a .fkp patch…** (to the
+pending list; the arrow beside it also applies one straight to a new patched image) and **Verify a patched image…**; the primary action
+at the right is **Update all (N)** while entries are out of date, else **Write .fkp patch…**.
 
-* **Disc**: name and path, game id, `main.dol` SHA-1, the image SHA-1 (once computed), size, file count and the file system table; a
-  browsable, filterable table of the 179 files with sizes and offsets. Select a file to **Replace file...** or **Save original...**; for
-  the archives with fixed-size records (`Model/MONSTER.MRG` 0x80000, `Texture/PICTURE.MRG` and `MINIMAP.MRG` 0x1240, `GENERAL.MRG` and
-  `BASE.MRG` 0x1840, `sd_intr/SECTL.MRG` 0x100) pick a record and **Replace record...** / **Save record...**.
-* **Pending replacements**: what the outputs will contain: records from the Import tab, scripts from the Scripts tab, `main.dol` from
-  the Text & Data tab (named `&&systemdata/main.dol`: it is written in place and never grows) and files or records replaced here by
-  hand, with their size and where they came from; move them up or down, remove one, or clear the list. Each addition is checked against the disc
-  (the file exists, the record exists and the data fits it); a later replacement of the same target replaces the earlier one.
-* **Outputs** (a mod name is used for `mod.ini`):
-  * **Patched ISO...**: a new image (save dialog). Never the open image (any spelling or link of it is refused), never over the source;
-    the free space of the output drive is checked first (the image needs about 1.46 GB); written as `<name>.partial` and renamed at the
-    end, so a cancelled or failed write leaves nothing. Records are written in place and zero-filled to their stride; a whole file that
-    fits its old size is written in place, a larger one is moved to the free area of the disc (`IMPORT.md`, "fk_isotool").
-  * **Mod folder...**: shown disabled for now ("Not available yet"; `fk_isotool --mod-dir` says the same).
-  * **.fkp patch file...**: only what is new (COPY ranges point into the receiver's own disc).
-* **.fkp patch files and checks**: apply an `.fkp` to the pending list, or straight to a new patched image (the source
-  and result SHA-1 of every entry are checked; a damaged patch or one made for another disc adds nothing); **Verify a patched image...**
-  compares an image with the open disc (file tables, every file's SHA-1, changed records, placement and overlaps); after a write,
-  "Verify the image just written" does it for the new image.
-* **Report**: the lines of the last job, green when it worked, red with the reason when it did not. Every job has progress and Cancel in
-  the status bar.
+* **Disc** (read only, never changed): the image, the game, whether the game code (`main.dol`) is the retail one and its SHA-1, the image
+  SHA-1 (once computed), the size and the file count.
+* **Files on the disc**: the 179 files and the game code, filterable by path and by folder, with sizes, offsets and what the pending list
+  replaces in each ("Replaced", "1 record"). Select a file to **Replace file…** or **Save original…**; for the archives with fixed-size
+  records (`Model/MONSTER.MRG` 0x80000, `Texture/PICTURE.MRG` and `MINIMAP.MRG` 0x1240, `GENERAL.MRG` and `BASE.MRG` 0x1840,
+  `sd_intr/SECTL.MRG` 0x100) **Replace record…** picks a record and replaces it or saves the original record. The game code is listed as
+  "Game code (main.dol)" (its disc path `&&systemdata/main.dol` is the tooltip): it is written in place and never grows.
+* **Pending replacements**: what the outputs will contain, in order: scripts from the Scripts tab, the game code from Text & Data or
+  Cut-scenes, records from the Import tab, files or records replaced here by hand and entries of applied `.fkp` files. Each row says
+  where it came from and when it was built, how it fits ("16,688 to 16,864 bytes, fits in place", "401 KB of its 512 KB slot", "moves to
+  free space") and its state: **Fits in place**, **Fits its slot**, **Moves to free space**, or **Out of date** when the tab it was built
+  from has changed since ("Scripts has 2 newer changed lines"); **Update** on the row, or Update all, builds it again from the tab. A later
+  replacement of the same target replaces the earlier one, which stays listed struck through as **Superseded** until the list is cleared.
+  Each addition is checked against the disc (the file exists, the record exists and the data fits it). Clear list, Move up, Move down,
+  Remove.
+* **Outputs** (the mod name goes into the `.fkp` file); a banner says when entries are out of date (writing then uses the older builds):
+  * **Write .fkp patch…**: only what is new (COPY ranges point into the receiver's own disc), with the estimated size. After writing, the
+    tab rebuilds every entry from the file on a copy of the disc and compares them ("Verified on a copy of this disc: all 3 entries
+    rebuild with matching SHA-1").
+  * **Write patched ISO…**: a new image (save dialog). Never the open image (any spelling or link of it is refused), never over the
+    source; the free space of the output drive is checked first (the image needs about 1.46 GB); written as `<name>.partial` and renamed at
+    the end, so a cancelled or failed write leaves nothing. Records are written in place and zero-filled to their stride; a whole file
+    that fits its old size is written in place, a larger one is moved to the free area of the disc (`IMPORT.md`, "fk_isotool").
+  * **Mod folder…**: shown disabled for now ("Not available yet"; `fk_isotool --mod-dir` says the same).
+* **Report**: the last write or check: what went into the file per entry ("Copied from your disc: 16,402 bytes. New: 462 bytes."), the
+  check of it, or the reason it failed. After writing an image, the toolbar has "Verify the image just written". Every job has progress and
+  Cancel in the status bar.
 
 ## Scripts tab
 
@@ -239,80 +288,110 @@ The mission script editor (`SCRIPTS.md` is the reference for the text format, ev
 command-line twin). The 56 mission scripts (`y01..y23`, `s01..s22`, `j01..j11`) are the programs that run the game's missions: dialogues,
 gifts of monsters, enemy squads, battles and the tests that tell when something happens. The tab needs a plain image (the Patch tab's rule).
 
-* **Script list** (left): file, story, map number and the first win condition of each script, with a filter and a story switch. A script
-  you have edited carries a `*`. Edits are kept while you look at other scripts and are dropped when the disc is closed (save the text first).
-* **Editor** (right): the disassembly as one document you edit like code in a code editor (VS Code, Notepad++): a free caret,
-  selections, the clipboard, undo, indenting, comments, line moves (keys below). One line is one 16-byte command slot. Colours mark
-  directives, labels, commands, conditions, numbers, names and comments; the gutter shows the line number, the slot number the line will
-  have in the file and a bar for problems (red errors, yellow warnings) and for lines that differ from the disc's version (green). A line
-  with a problem is underlined with a squiggle; hovering the squiggle or the bar shows the messages. Every label in a jump or call is a link:
-  **Ctrl+click** it to jump there, **Back** (or Alt+Left) returns. A click in the gutter selects the line. A right click offers Cut, Copy,
-  Paste, Select all, Toggle comment, Duplicate, Delete and Insert line, Insert command and Back. The line under the editor shows the
-  caret ("Ln 51, Col 11") and how much is selected. Names in comments and message texts come from the disc's text bank. A line's `;~`
-  bytes (see "original bytes" below) stay with its command while you edit: they move with Alt+Up/Down and with Enter in front of the
-  command; a copied or duplicated line has none (its unread bytes become zero, which the game does not mind), and when two command lines
-  are joined, the joined line keeps the first one's.
+* **Toolbar** (the row under the tabs): **Script** (Open text…, Save text…, Save .lsc…), **Edit** (Undo, Redo, Duplicate, Insert
+  command…, and apart from them Delete line), **Find** (Find Ctrl+F, Go to line Ctrl+G, Back to line N: where the last jump came from).
+  At the right end **Build** and the primary action from the Patch tab's list: **Add to patch**, **Update patch** when the script changed
+  since it was added, or "In the patch" when the patch has this version. In a narrow window the shortcuts move from the buttons into
+  their tooltips. The Edit menu has Undo, Redo, Find, Replace, Go to line, Back, Duplicate, Delete line, Line below, Toggle comment,
+  Insert command, Revert line and Revert file.
+* **Mission scripts** (left, in a frame behind a divider you can drag; 360 px by default, remembered): file, story, map number and the
+  first win condition of each script in a short form that leaves out the side named by the Story column ("Free MAKHAD" for "Yugi's
+  forces free MAKHAD.", "Take RIZ-PHONN" for "Kaiba's forces take control of RIZ-PHONN."; conditions about someone else keep their
+  words), in the rest of the list's width and cut with "…" when longer, the briefing's whole sentence in the tooltip; with a filter (it
+  searches the whole sentence) and a story switch. An edited script's file cell is tinted with the change colour and a corner mark.
+  Edits are kept while you look at other scripts and are dropped when the disc is closed (save the text first; the start screen warns).
+* **Editor** (the middle frame, titled with the file name, then story, mission, map and "N lines changed" in the change colour): the
+  frame's border carries the view switch **Text | Bytes | Both** and the tick boxes **Original bytes**, **Unreachable code** and
+  **Autocomplete** (on a row inside the frame when the window is narrow). The text is the disassembly as one document you edit like code in
+  a code editor (VS Code, Notepad++): a free caret, selections, the clipboard, undo, indenting, comments, line moves (keys below). One line
+  is one 16-byte command slot. Labels and jump targets are in the link colour, ids, references and hex values in a warm tan, strings and
+  comments in their own colours, the rest plain; the gutter shows the line number, the slot number the line will have in the file and a
+  bar for problems (red errors, amber warnings) or for lines that differ from the disc's version (teal; View > "Change bars in the
+  editor" hides them). A line with a problem is underlined with a squiggle; hovering the squiggle or the bar shows the messages. Every
+  label in a jump or call is a link: **Ctrl+click** it to jump there (it is underlined under the pointer), **Back** (or Alt+Left)
+  returns. A click in the gutter selects the line; the editor does not scroll while the mouse button is held (dragging past an edge
+  scrolls). A right click offers Cut, Copy, Paste, Select all, Toggle comment, Duplicate, Delete and Insert line, Insert command and
+  Back. Names in comments and message texts come from the disc's text bank. A line's `;~` bytes (see "Original bytes" below) stay with its
+  command while you edit: they move with Alt+Up/Down and with Enter in front of the command; a copied or duplicated line has none (its
+  unread bytes become zero, which the game does not mind), and when two command lines are joined, the joined line keeps the first one's.
 * **Check** (below the editor): the text is assembled and checked a moment after you stop typing (and at once before Build, Save and Add to
-  patch); the list shows errors, warnings and notes, and a click on a message selects its line. **Build** runs the check with unreachable
-  code included. A script with errors cannot be saved as `.lsc` or added to the patch.
-* **Insert command...** lists every opcode by group with its meaning and a template of its arguments and puts the template at the caret: on
+  patch). **Errors**, **Warnings** and **Notes** are tick boxes with their counts that filter the list; the slot count ("305 of 1,024
+  command slots used") is on the right. Each row has the status, the line, the message and, where the message itself says what would mend
+  it (its own advice, or the valid range it names), a dim "Fix: …" line; **Go to line** selects the line, and a message about a
+  condition's taken block also offers **Go to the block**. Messages about the header (`node 3: …`, `reward skill card …`) point at their
+  directive line. **Build** runs the check with unreachable code included. A script with errors cannot be saved as `.lsc` or added to the
+  patch.
+* **Selected line** (right): the caret's line and its label (or the label it is under), its slot ("(new)" for an added line; a label
+  shows the slot of the command it names), the lines that jump to a label (links), the file and disc offsets of its bytes and the bytes
+  themselves, and **Revert line**: back to the disc's version of that line (a new line goes away; Undo brings it back).
+* **Changes**: what was added (commands, checks, labels), lines removed, jump targets moved (labels of the disc's version that sit at
+  another slot now: the build moves every jump to them), the command slots used (and "was N"), whether it fits (a script is always the
+  same size and is written in place), and its state in the patch (Not added, Current, or Out of date with when it was built and how many
+  lines changed since). **List changes…** lists the lines that differ from the disc's version, **Show bytes** the byte changes (below),
+  and **Revert file** returns to the disc's version (Undo brings your edits back).
+* **Names on this line**: the messages, monsters, marshals and skill cards the caret's line names, with their ids; a name opens the
+  lookup at its id. **Look up a name…** looks up the game's message texts, monsters, marshals and skill cards by text or id (a double
+  click writes a message id into the `msg=` of the caret's line, or at the caret when the line has none); monsters, marshals and skill
+  cards can also be typed as their name in quotes.
+* **Insert command…** lists every opcode by group with its meaning and a template of its arguments and puts the template at the caret: on
   a blank line it fills the line, with the caret in front of a line's code it goes above that line, otherwise below it; the first argument's
-  value is selected, so typing replaces it. **Look up names...** looks up the game's message texts, monsters, marshals and skill cards by
-  text or id (a double click writes a message id into the `msg=` of the caret's line, or at the caret when the line has none); monsters,
-  marshals and skill cards can also be typed as their name in quotes. **Line below**, **Duplicate** and **Delete line** work on the caret's
-  line (or the selected lines).
-* **Autocomplete** (the tick box in the toolbar, also in the View menu; on by default and remembered in `fk_toolkit.ini`): while you type, a
-  list offers command names (at the start of an indented line) and directives (after a `.`), the argument names of the line's command that
-  are not written yet (`mode=`, `id=`, `taken=`), and values: the names a field knows (`dir=in`, `owner=player`, `mode=start_unit`), labels
-  and `next`/`return` for branch targets, and the game's monster, marshal and skill card names in quotes (`id="Silver Fang"`; for `give`
-  and `remove` by the line's `mode`/`kind`). The list filters as you type (beginnings first, then words that contain the text);
-  **Up/Down** (Page Up/Down) choose, **Enter** or **Tab** accept, **Esc** closes it, **Ctrl+Space** opens it anywhere. It never takes a
-  key you meant as text: any other key is typed as usual, a space or a comma closes the list, and when the word typed already is the
-  chosen item Enter makes a new line and Tab indents. Accepting an argument name opens the list of its values. With Autocomplete on, the
-  editor also shows the arguments of the command being written above its line (the one the caret is in in brackets, with its
-  meaning) and closes a quote you open. Switched off: no list, no hint, no closing quote; Enter and Tab only edit.
-* **Find (Ctrl+F)** searches the open script in the view you are in. Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the
-  previous one, Esc closes the bar; the counter says "3 of 17" or "No matches", the search wraps at the end with a note, every match is
-  marked and the current one is selected (in the text: the matching characters) and scrolled to; the search continues from the caret. The
-  query starts with the selected text (one line, up to 60 characters), or with up to 8 selected bytes (as hex). In the **text** the search covers the lines as shown, comments included, so `Blue-Eyes` finds the lines
-  that name it in their comments; **Match case** and **Whole word** are off by default, and the matches follow every edit. In the
-  **bytes**, **Text** searches the Decoded column, the meaning of every header field and argument (`Monster Reborn` finds `0x0099`,
-  reward card 1) and the ASCII column; **Hex** searches byte values as a hex editor does (`1B 11 11`, spaces optional, `??` for any
-  byte), across rows. In **Both** the search runs in the pane used last (or the one picked with "in: text / bytes"), and the usual sync
-  selects the other side. **All scripts** lists the matches in all 56 scripts; a click opens that script at the match. **Replace** (the
-  tick box in the bar, or **Ctrl+H**; text only) adds a replacement field: **Replace** (or Enter in the field) replaces the selected match
-  and selects the next one, **Replace all** replaces every match in the script as one Undo step and says how many; Match case and Whole
-  word apply. **Ctrl+G** (Go to) takes a line number as `:12` or `line 12` (in the text Ctrl+G starts the field with `:`), or a hex offset
-  (with or without `0x`) in the offset mode shown, file or disc image, and refuses one outside the file.
-* **Save text... / Open text...** write and read the text of the current script; **Save .lsc...** writes the built 16,688-byte file;
-  **Revert** returns to the disc's version (**Undo** brings your edits back); **Undo** / **Redo** (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z) step
-  through every edit of the script, typing and toolbar actions alike (a run of typed characters, of Backspaces or of Deletes is one step;
-  the caret and selection come back with it); **Changes...** lists the lines that differ from the disc's version.
+  value is selected, so typing replaces it. **Duplicate** and **Delete line** (and Line below in the Edit menu) work on the caret's line
+  (or the selected lines).
+* **Autocomplete** (the tick box on the editor frame, also in the View menu; on by default and remembered in `fk_toolkit.ini`): while you
+  type, a list offers command names (at the start of an indented line) and directives (after a `.`), the argument names of the line's
+  command that are not written yet (`mode=`, `id=`, `taken=`), and values: the names a field knows (`dir=in`, `owner=player`,
+  `mode=start_unit`), labels and `next`/`return` for branch targets, and the game's monster, marshal and skill card names in quotes
+  (`id="Silver Fang"`; for `give` and `remove` by the line's `mode`/`kind`). The list filters as you type (beginnings first, then words
+  that contain the text); **Up/Down** (Page Up/Down) choose, **Enter** or **Tab** accept, **Esc** closes it, **Ctrl+Space** opens it
+  anywhere. It never takes a key you meant as text: any other key is typed as usual, a space or a comma closes the list, and when the word
+  typed already is the chosen item Enter makes a new line and Tab indents. Accepting an argument name opens the list of its values. With
+  Autocomplete on, the editor also shows the arguments of the command being written above its line (the one the caret is in in brackets,
+  with its meaning) and closes a quote you open. Switched off: no list, no hint, no closing quote; Enter and Tab only edit.
+* **Find (Ctrl+F)** opens a bar at the top of the editor frame and searches the open script in the view you are in. Enter or F3 goes to the
+  next match, Shift+Enter or Shift+F3 to the previous one (also the Previous and Next buttons), Esc closes the bar; the counter says "3 of
+  17" or "No matches", the search wraps at the end with a note, every match is marked (a blend of the selection and accent colours) and the
+  current one is outlined and selected (in the text: the matching characters) and scrolled to; the search continues from the caret. The
+  query starts with the selected text (one line, up to 60 characters), or with up to 8 selected bytes (as hex). In the **text** the search
+  covers the lines as shown, comments included, so `Blue-Eyes` finds the lines that name it in their comments; **Match case** and **Whole
+  word** are off by default, and the matches follow every edit. In the **bytes**, "Bytes as" **Text** searches the Decoded column, the
+  meaning of every header field and argument (`Monster Reborn` finds `0x0099`, reward card 1) and the ASCII column; **Hex** searches byte
+  values as a hex editor does (`1B 11 11`, spaces optional, `??` for any byte), across rows. In **Both** the search runs in the pane used
+  last (or the one picked with "In: Text | Bytes"), and the usual sync selects the other side. **All scripts** lists the matches in all 56
+  scripts; a click opens that script at the match. **Replace** (the tick box in the bar, or **Ctrl+H**; text only) adds a replacement
+  field: **Replace** (or Enter in the field) replaces the selected match and selects the next one, **Replace all** replaces every match in
+  the script as one Undo step and says how many; Match case and Whole word apply. **Go to line (Ctrl+G)** takes a line number as `:12` or
+  `line 12` (in the text Ctrl+G starts the field with `:`), or a hex offset (with or without `0x`) in the offset mode shown, file or disc
+  image, and refuses one outside the file.
+* **Save text… / Open text…** write and read the text of the current script; **Save .lsc…** writes the built 16,688-byte file; **Undo** /
+  **Redo** (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z) step through every edit of the script, typing and toolbar actions alike (a run of typed
+  characters, of Backspaces or of Deletes is one step; the caret and selection come back with it).
 * **Add to patch** builds the script and puts it in the Patch tab's pending list as the replacement of the disc's file (`y01.lsc`...). The
   Patch tab then writes a patched image or an `.fkp` patch file, as for any other replacement.
 * **View: Text / Bytes / Both.** The command names of the text are the toolkit's; the game only sees bytes. **Bytes** shows the file as a
   hex editor (HxD) shows it: an offset column, 16 bytes per row and an ASCII column, hex in upper case and 0-based, so the numbers match
   HxD one to one. From 0x130 on every row is one command slot (slot N at 0x130 + N * 0x10), and a **Decoded** column names the command
-  of the row. **Offsets** switches between offsets in the file (HxD on the extracted `y01.lsc`) and in the opened disc image (HxD on the
-  whole image). Colours mark the header fields, each slot's kind byte, opcode byte and arguments; bytes the game does not read are grey,
-  empty slots dark, a line marks where a command starts; the legend explains them. Hovering a byte names it:
-  `y01.lsc +0x0234 (ISO 0x56FFA6D4): slot 16, opcode 35 (give), argument 'mode' = 2 (start_unit)`, with the argument's meaning, the
-  header field's text form, and the text line that made it. A click selects the byte's line in the text (and all its bytes), Shift+click
-  selects a range. **Both** puts the text and the bytes side by side: selecting a line selects its bytes and scrolls there, clicking a byte
-  selects its line, and with **follow scrolling** scrolling one side scrolls the other. The reward line maps to its 3 header bytes, an
-  `enemy_squad` line to its two slots.
+  of the row. A row of controls over the bytes has **Offsets** (In the file: HxD on the extracted `y01.lsc`; In the disc image: HxD on the
+  whole image), Follow scrolling (Both), Copy as hex, Copy offset, Export listing… and Export changes…, then how many bytes differ and the
+  legend. Tints mark the header fields, each slot's kind byte, opcode byte and arguments; bytes the game does not read are dim, empty
+  slots fainter, a line marks where a command starts. Hovering a byte names it: `y01.lsc +0x0234 (ISO 0x56FFA6D4): slot 16, opcode 35
+  (give), argument 'mode' = 2 (start_unit)`, with the argument's meaning, the header field's text form, and the text line that made it.
+  A click selects the byte's line in the text (and all its bytes), Shift+click selects a range. **Both** puts the text and the bytes side
+  by side: selecting a line selects its bytes and scrolls there, clicking a byte selects its line, and with **Follow scrolling** scrolling
+  one side scrolls the other. The reward line maps to its 3 header bytes, an `enemy_squad` line to its two slots.
 * The Bytes view always shows the build of the current text (it is rebuilt after every change); bytes that differ from the disc's file are
-  yellow and underlined. While the text does not assemble it shows the disc's bytes and says so. **Changes as bytes...** lists every change
-  as file offset, ISO offset, old and new bytes and meaning (`0x0099  0x56FFA539  1B -> 2A  reward card 1: 0x1B (Monster Reborn) -> 0x2A
-  (Polymerization)`); a row selects its bytes. Inserting or deleting lines moves every later slot: the list then says which commands moved
-  and shows each rewritten slot whole (old and new bytes with both decoded).
-* **Copy as hex** (`1B 11 11`) and **Copy offset** (in the current offset mode) put the selection on the clipboard. **Export listing...**
+  in the change colour and underlined. While the text does not assemble it shows the disc's bytes and says so. **Show bytes** (in Changes)
+  lists every change as file offset, disc offset, old and new bytes and meaning (`0x0099  0x56FFA539  1B -> 2A  reward card 1: 0x1B
+  (Monster Reborn) -> 0x2A (Polymerization)`); a row selects its bytes. Inserting or deleting lines moves every later slot: the list then
+  says which commands moved and shows each rewritten slot whole (old and new bytes with both decoded).
+* **Copy as hex** (`1B 11 11`) and **Copy offset** (in the current offset mode) put the selection on the clipboard. **Export listing…**
   writes the whole script as an annotated listing (`y01_bytes.txt`, the same as `fk_script hexdump --annotate`) for people without the
-  toolkit: the layout explained at the top, then every row with the meaning of each slot and header field; **Export changes...** writes the
+  toolkit: the layout explained at the top, then every row with the meaning of each slot and header field; **Export changes…** writes the
   change list (`y01_byte_changes.txt`, as `fk_script bytediff`). Both ask for a folder and remember it.
+* **Status bar**: the caret's line and label, column, slot and file offset (and how much is selected), the slots used, then the patch
+  summary.
 
-Settings: the last script, the Autocomplete switch and the last folder of the dialogs are remembered. The tab edits the scripts only; the
-text bank is the game's and is not changed.
+Settings: the last script, the list's width, the Autocomplete switch and the last folder of the dialogs are remembered. The tab edits the
+scripts only; the text bank is the game's and is not changed.
 
 ### Editor keys
 
@@ -381,32 +460,52 @@ its `event` command (`EVENTS.md` is the reference: the format, every command, th
 The 52 scripts are one block of byte code in `main.dol`; the tab edits all of them at once and **Add to patch** puts `main.dol` with the
 new block in the Patch tab's list (written in place: `main.dol` never grows). It needs a plain image.
 
-* **The list** (left): every script with its number, its id (`group/number`, what a mission's `event` command names), the mission
-  scripts or the part of the game that start it, and its first line of dialogue; `*` marks an edited one. The filter takes a number, an
-  id, a file name or words of the dialogue; hovering shows size, offset and command counts.
-* **The editor**: the code editor of the Scripts tab (same keys, Undo per script, Find and Replace, Autocomplete under the same tick box,
-  label links with Ctrl+click and Back). The gutter shows each command's offset in the block (hex). Every `talk` line shows its message
-  beside it, updated as you type; the status line shows the caret command's bytes and where they are in the block and in `main.dol`.
-* **The check** runs a moment after the typing stops, over the whole block: errors and warnings below the editor with the script and
-  line (a click goes there), squiggles in the text, and the bar of the room ("24780 / 24784 bytes (4 free)"). A block with errors is
-  not built.
-* **Toolbar**: **Build**, **Add to patch** (when the Text & Data tab's `main.dol` is already in the list, the cut-scenes go into that
-  one; the Text & Data tab does the same the other way round), **Undo** / **Redo**, **Insert command** (a template of any of the 21
-  commands below the caret), **Look up...** (the messages, searchable, a double click puts the id into the caret's `talk` line or adds
-  one; the pictures and portraits the script loads; the scene models and event textures with their sizes; monster and marshal names),
-  **Changes...** (every edited script with its new and removed lines and the bytes that differ), **Room...** (what is free and the
-  button that removes every `mark` command: 153 bytes nothing reads), **Revert** (this script or all), **File** (Save text..., Open
-  text..., Save block file...: the offset table and the commands as one file).
+The layout is the Scripts tab's: the list on the left behind a divider, the editor and the check in the middle, panels on the right.
+
+* **Toolbar**: **Cut-scenes** (Open text…, Save text…, Save block…: the offset table and the commands as one file), **Edit** (Undo, Redo,
+  Duplicate, Insert command…: a template of any of the 21 commands below the caret, and apart from them Delete line), **Find** (Find
+  Ctrl+F, Go to line Ctrl+G, Back). At the right end **Build** and the primary action for the game code (`main.dol`) in the Patch tab's
+  list: **Add to patch**, **Update patch** after newer edits, or "In the patch". When the Text & Data tab's game code is already in the
+  list, the cut-scenes go into that one (the Text & Data tab does the same the other way round). The Edit menu has Undo, Redo, Find,
+  Replace, Go to line, Back, Duplicate, Delete line, Line below, Toggle comment, Insert command, Revert line, Revert script and Revert
+  all; the Tools menu has New cut-scene…, Cut-scene room… and Remove every mark command.
+* **Cut-scene scripts** (left; 470 px by default, remembered): every script with its number, its id (`group/number`, what a mission's
+  `event` command names), the mission scripts or the part of the game that start it, and its first line of dialogue; Started by and
+  First line share the rest of the width, cut with "…" (the row's tooltip has both whole), and a list dragged narrow drops the Id column
+  first. An edited one's number cell is tinted with the change colour. The filter takes a number, an id, a file name or words of the
+  dialogue; hovering a row shows size, offset and command counts.
+* **The editor** (titled "Script N" with the id, the mission scripts, the size and offset and "N lines changed"; Autocomplete on its
+  border, the same setting as the Scripts tab's): the code editor of the Scripts tab (same keys, Undo per script, label links with
+  Ctrl+click and Back). The gutter shows each command's offset in the block (hex). Every `talk` line shows its message beside it, updated
+  as you type. **Find (Ctrl+F)** opens a bar at the top of the frame: Previous and Next, Match case, Replace (Ctrl+H; Replace and Replace
+  all), All scripts, and **Go to** a line of the script (`:12`, Ctrl+G).
+* **Check** (below): the check runs a moment after the typing stops, over the whole block: **Errors** and **Warnings** as filter tick boxes
+  with counts, the bytes used on the right, and rows with the line (or "Script N, line M" in another script), the message, a "Fix: …" line
+  where the message says what would mend it, and **Go to line**. Squiggles mark the lines in the text. A block with errors is not built.
+* **Block** (right): a meter of the block's room (the scripts, the `mark` commands nothing reads and that can go, the free room) with its
+  legend, the bytes used and free ("4 bytes, or 157 without the marks"), the script count, and whether it fits the game's own block, uses
+  the code patch, or does not fit. **Room…** explains the room and has the button that removes every `mark` command (153 bytes) and the
+  option More cut-scene numbers; **New cut-scene…** adds one.
+* **Selected line**: the caret's line and label, the lines that jump to a label, its offset in the block, its address and its offset in
+  `main.dol`, the command's bytes, and **Revert line**.
+* **Changes**: this script's changed and removed lines, all edited scripts with the bytes that differ, and the state in the patch.
+  **List changes…** shows every edited script with its new and removed lines; **Revert script** and **Revert all** return to the disc's
+  version (Undo brings each script back).
+* **Names on this line**: the message of a `talk` line. **Look up a name…** has the messages (searchable; a double click puts the id into
+  the caret's `talk` line or adds one), the pictures and portraits the script loads, the scene models and event textures with their sizes,
+  and monster and marshal names.
 * **Scripts tab link**: right-click a mission script's `event` line > Open this cut-scene. The Scripts tab's completion offers every
   cut-scene id after `event group=` and `number=`, the new ones too.
-* **More cut-scene numbers** (off by default; Room... or **New cut-scene...**): "Allow new cut-scene numbers (patches main.dol code)".
+* **More cut-scene numbers** (off by default; Room… or **New cut-scene…**): "Allow new cut-scene numbers (patches main.dol code)".
   It changes 15 instructions of the game's cut-scene player so that the block can have new scripts (numbers 51 to 254, each with an
   id a mission script plays) and up to 44,944 bytes instead of 24,784; the tables then live at the end of the text bank's region, and the
-  text bank is stored with identical messages once. **New cut-scene...** adds the next number with a group and number and a short
+  text bank is stored with identical messages once. **New cut-scene…** adds the next number with a group and number and a short
   template; the Room window lists the 15 instructions (address, the game's word, the patched word) and has **Undo the patch** (removes
-  the new cut-scenes: the game's own code and tables come back). An image that already has the patch opens with the option on and
-  "extended: N scripts" in the toolbar; an image whose cut-scene code another tool changed is refused. `EVENTS.md` "More cut-scene
-  numbers" has the layout, every instruction and a worked example.
+  the new cut-scenes: the game's own code and tables come back). An image that already has the patch opens with the option on, and the
+  Block frame says "Uses the code patch" while the block needs it; an image whose cut-scene code another tool changed is refused.
+  `EVENTS.md` "More cut-scene numbers" has the layout, every instruction and a worked example.
+* **Status bar**: the caret's line, label and script, column and block offset (and how much is selected), the bytes used, then the patch
+  summary.
 
 Edits live until the disc is closed (save the text to keep them).
 
@@ -418,36 +517,55 @@ the arenas and stages (scenery, fog, lights, the battle camera), the missions wi
 messages live in `main.dol`; the tab edits a copy of it, and **Add to patch** puts the result in the Patch tab's list. It needs a plain
 image.
 
-* **View**, in rows: **Text** and the card tables (Monsters, Skill cards, Marshals, Monster growth, Experience, Marshal growth,
-  Affinity bonus, Affinity thresholds); **Arenas** (Scenery, Fog, Lights, Battle camera); **Stages** (Scenery, Fog, Lights);
-  **Missions** (Missions, Enemy armies, Start units, Debug duels, and the read-only Mission counts). The view is remembered.
-* **Scene and mission tables**: rows carry several ids (`4.2.6` = arena 4, time 2, light 6) and the row filter takes them (`4.2`);
-  floats show with a point, masks and flag bytes in hex with their meaning, colours with a swatch (click it for a colour picker; the
-  value is kept when the mouse is let go; or type `#RRGGBBAA` or `r g b a`), a light's six description words as its type reads them
-  (the tooltip names the word: `cutoff`, `ref_dist`, `k2`...). Monsters, marshals and skill cards show by name and can be typed by
-  name. A read-only table says so and does not open the editor.
-* **Tables** are grids: the id and the row's name (from the game's text) stay on the left, one column per member with its name, enums
-  with their meaning (`75 (z075)`, `4095 (none)`, a trait kind with the game's own description), the monsters' and cards' texts as
-  columns too. **Filter rows** takes a name or an id; **Edited rows only**; **Columns** turns groups of columns on and off. Hovering a
-  header or a value explains the member, its range and the original value.
+* **Tables** (a frame on the left, behind a divider): a tree in five groups, **Text** (Messages), **Monsters and marshals** (Monsters, Skill
+  cards, Marshals, Monster growth, Experience, Marshal growth, Affinity bonus, Affinity thresholds), **Arenas** (Scenery, Fog, Lights,
+  Battle camera), **Stages** (Scenery, Fog, Lights) and **Missions** (Missions, Enemy armies, Start units, Debug duels, and the read-only
+  Mission counts). A group folds with its chevron (folded, it says how many tables it has); every table with edits shows "N edits" in
+  teal. The table is remembered.
+* **Text bank** (under the tables): a meter of the text region (what the messages take, and what storing repeated text once frees),
+  **Used** and **Free** in bytes (`DATA.md`, "The budget"), a warning when the edits fit only with shared text and an error when they do
+  not fit at all (Add to patch is refused then), and **Text layout: …**, which shows how Add to patch will write the messages and lets you
+  choose: Automatic (the smallest patch: unedited messages stay where they are when they can, else in order, else shared), In order or
+  Shared.
+* **The table** (the main frame): its name and row count, a one-line description (the whole text as a tooltip), **Filter rows** (a name or
+  an id; scene and mission rows carry several ids, `4.2.6` = arena 4, time 2, light 6, and the filter takes `4.2`), **Edited rows only**,
+  and **Columns**: a tick per group of columns, on one line; the groups that do not fit (the last ones first) move into a **Columns…**
+  popup. The grid: the id (monospace) and the row's name stay on the left; a group row names each group once over all its columns (the
+  name stays in view while the table scrolls sideways; lines only between groups), and the column names wrap to two lines (a column is as
+  wide as the wider line, so no name is cut in a word; one narrowed by hand ends in "…"); hovering one explains the member, its range and
+  its key in edits files. A value or name too long for its cell ends in "…" and the tooltip has it whole. Enums show their meaning (`75 (z075)`, `4095 (none)`, a trait kind with the game's own description), floats with a point, masks
+  and flag bytes in hex (monospace), colours with a swatch (click it for a colour picker; the value is kept when the mouse is let go; or
+  type `#RRGGBBAA` or `r g b a`), a light's six description words as its type reads them (the tooltip names the word: `cutoff`,
+  `ref_dist`, `k2`...). Monsters, marshals and skill cards show by name and can be typed by name. Edited cells are tinted teal with a
+  corner mark; the selected row is highlighted and the selected cell outlined. A read-only table says so and does not open the editor.
 * **Editing**: click a value. Enter keeps it, Up and Down keep it and edit the value above or below, Tab and Shift+Tab the next or
   previous column, Esc cancels. Numbers are decimal or `0x..`; enum names work too (`none`, `z075`, `yes`). A value outside the member's
-  range is refused with the reason and the field stays open. Edited values are yellow; a right click offers Revert this value, Revert
-  the row, Copy the value and, for a text, Go to the message.
-* **Text**: every message with its id, what it is ("monster 42 name") and its text in the notation (`[100]` is the line break, `[n]` a
-  glyph code, `[[` a bracket; `DATA.md`, "The text"); a filter (text, id or what it is) and **Edited only**. Below the list, the
-  selected message in a multi-line editor (Enter makes a line break; the edit is kept when you leave the box or press Ctrl+Enter),
-  **Full-width glyphs**, **Revert message**, the glyph count, bytes, lines and widest line, and a note when a name or text is longer than
-  the game's windows were made for. Messages 0 to 3 are locked.
-* **Find (Ctrl+F)** searches the view you are in (names and values as shown in the grid, or the messages): Enter or F3 next, Shift+Enter
-  or Shift+F3 previous, Esc closes; "3 of 17", Match case; the match is selected and scrolled to.
-* **Toolbar**: **Add to patch**, **Patch tab**, **Export edits...** (only your changes, as a TOML file to share), **Import edits...** (all
-  or nothing: a file with errors changes nothing, and the errors are listed with their lines), **Changes (N)...** (every change, old and
-  new, a click goes there, Revert per change), **Undo** / **Redo** (also Ctrl+Z / Ctrl+Y outside a text field), **Revert all**. Tools >
-  "Text & Data: dump every table and message..." writes everything (for your own use).
-* **Budget line**: how many of the text region's 358,720 bytes the messages take, and how many are free with repeated text shared
-  (`DATA.md`, "The budget"); yellow when the edits only fit with sharing, red when they do not fit at all (Add to patch is refused
-  then). After a change it says when the Patch tab holds an older version of `main.dol`.
+  range is refused with the reason and the field stays open. A right click offers Revert this value, Revert the row, Copy the value and,
+  for a text, Go to the message. A click on a row's id or name selects the row.
+* **The record** (on the right): the selected row as a property sheet, its members by group in the table's order (they scroll), an
+  edited value in teal with "was …" beside it, and at the frame's foot, always in view, **Raw bytes**: the record's address and its bytes
+  in main.dol in rows of eight (changed bytes in teal; the first 32, the rest in the tooltip of "and N more bytes"; in a short window
+  only the size, every byte in its tooltip), then **Open model** (monsters, shows the monster in the Model Viewer) and **Revert row**.
+* **Used by**: what the tables say refers to the selection: a monster's, marshal's or skill card's rows in the enemy armies, start units
+  and debug duels, and the messages it owns; for a message, the rows that show it. Each is a link there. Each kind takes two lines at
+  most: the links that fit, then **and N more**, a link that lists every one (a click there goes to it).
+* **Changes**: "N edits in M tables", **List changes…** (every change, old and new; a click goes there, Revert per change) and **Revert
+  all** (Undo brings them back).
+* **Messages** (the Text group): every message with its id, what it is ("monster 42 name") and its text in the notation (`[100]` is the
+  line break, `[n]` a glyph code, `[[` a bracket; `DATA.md`, "The text"); a filter (text, id or what it is) and **Edited rows only**.
+  Under the list the selected message's text (Enter makes a line break; the edit is kept when you leave the box or press Ctrl+Enter) and,
+  beside it, the original; the glyph count, bytes, lines and widest line, and a note when a name or text is longer than the game's windows
+  were made for. The record frame shows the message's id, length (was …), lines, **Full-width** glyphs and **Revert message**. Messages 0
+  to 3 are locked.
+* **Toolbar**: Edits file (**Export edits…**: only your changes, as a TOML file to share; **Import edits…**: all or nothing, a file with
+  errors changes nothing and the errors are listed with their lines), Edit (Undo, Redo; also Ctrl+Z / Ctrl+Y outside a text field), Find
+  (the field searches the table you are in, names and values as shown, or the messages: Enter or F3 next, Shift+Enter or Shift+F3
+  previous, Esc stops highlighting; "3 of 17", Match case; the match is selected and scrolled to; Ctrl+F goes to the field), and at the
+  right end the patch slot: **Add to patch**, **Update patch** when the edits changed since main.dol was added, **In the patch**. The Edit
+  menu has Undo, Redo, Find, Find next, Find previous, Match case, List changes… and Revert all. Tools > "Text & Data: dump every table
+  and message…" writes everything (for your own use).
+* **Status bar**: the table, row and member selected, its address in main.dol and its size (bytes or bits); for a message its id, what it
+  is and its length.
 
 Settings: the view and the folder of the dialogs are remembered. Edits live until the disc is closed (export them to keep them).
 
@@ -500,20 +618,35 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
 * **Dialog answers**: `TK_TEST_PICK_<ID>=<path>` answers the dialog `<id>` (upper case) from another thread, as the dialog would;
   several answers for repeated dialogs are separated by `|` (the last one repeats); `cancel` answers like a cancelled dialog. During a test
   run a dialog without an answer is cancelled and logged, never opened. `MV_TEST_PICK` still answers the export folder dialog.
-  Dialog ids: `data_export`, `data_import`, `data_dump`, `scripts_save_txt`, `scripts_save_lsc`, `scripts_open_txt`, `scripts_export_dir`, `events_save_txt`, `events_open_txt`, `events_save_block`, `open_iso`, `export_dir`, `import_gltf`, `import_save_dat`, `patch_repl_file`, `patch_extract`, `patch_out_iso`,
+  Dialog ids: `start_fkp`, `data_export`, `data_import`, `data_dump`, `scripts_save_txt`, `scripts_save_lsc`, `scripts_open_txt`, `scripts_export_dir`, `events_save_txt`, `events_open_txt`, `events_save_block`, `open_iso`, `export_dir`, `import_gltf`, `import_save_dat`, `patch_repl_file`, `patch_extract`, `patch_out_iso`,
   `patch_mod_dir`, `patch_fkp_save`, `patch_fkp_open`, `patch_verify_iso`, `scene_open`, `scene_save`, `scene_capture`, `scene_bg_image`.
 * **Actions** (`verb:arg`):
-  * app: `open` (the Open ISO dialog) or `open:<path>`, `recent:<n>`, `close`, `tab:<id>`, `wait:<frames>`, `shot:<png>` (the
+  * app: `open` (the Open disc image dialog) or `open:<path>`, `recent:<n>`, `close`, `tab:<id>`, `wait:<frames>`, `shot:<png>` (the
     toolkit's own window capture), `expect:<text>` (a log line since the last expect contains the text; consecutive expects match in
-    order), `expectnot:<text>`, `mark`, `cancelsoon:<frames>` (cancel the jobs of the next action after that many frames), `log:1|0`,
-    `about:1|0`, `exit`;
+    order), `expectnot:<text>`, `mark`, `cancelsoon:<frames>` (cancel the jobs of the next action after that many frames), `log:1|0` (the
+    log strip), `about:1|0`, `exit`, `theme:dark|light`, `textsize:<percent>` (75 to 200; both saved like the View menu's),
+    `navkey:<tab|shift+tab|space|enter|esc|up|down|left|right>[*<n>]` (keyboard navigation through ImGui's input queue),
+    `expectpatchsummary:<text>` (the status bar's patch text contains it), `uigallery:1|0` (every component of `tk_ui.h` in one window, in the
+    current theme), `expectnotice:<text>` (the status bar's message, as shown, contains it), `noticeclick` (a click on that message: View >
+    Log at its line), `expectdropped:<text>` (the start screen's "Edits were not kept" banner contains it), `mouse:<x>,<y>` (the pointer
+    held there, window pixels, for hover states) and `mouse:off`, `navinfo` (logs where the keyboard focus is); the start screen: `start.applyfkp` (dialogs `start_fkp`, then
+    `open_iso`), `start.guide:<0..4>` (README, SCRIPTS, EVENTS, DATA, IMPORT; a test run only logs the path), `start.reopen:1|0`;
   * Model Viewer (`viewer.`): `select:<sel>`, `set:<n>`, `frame:<f>`, `expectmodel:<text>`, and `model`, `modeltex`, `tpl`,
-    `allmonsters`, `alltextures`, `browse` (also without the `viewer.` prefix, as in the former viewer);
+    `allmonsters`, `alltextures`, `browse` (also without the `viewer.` prefix, as in the former viewer); the view with the real mouse
+    (events through ImGui's input queue, one per frame): `viewdrag:<dx>,<dy>[,<button>]` (a drag from the view's middle; 0 left, 1 right,
+    2 middle), `viewwheel:<n>`, and the check `expectview:changed|same` (the camera since the last viewdrag or viewwheel); the same three
+    for Import (`import.`) and Scene (`scene.`), and `scene.viewclickjoint:<j>` (a real click on the joint's dot). They check that the
+    view takes the mouse in a tab that lays out its whole body; they work while the window does not have the keyboard focus (with the
+    focus, the platform layer puts the real pointer into ImGui every frame, which the Scene's `ringdrag` and `ikdrag` avoid with a
+    stand-in mouse);
   * Import (`import.`): `gltf[:<path>]`, `donor:<id>`, `texfmt:auto|cmpr|rgb5a3|rgba8`, `keepmatanim:1|0`, `run`,
     `preview:original|imported`, `expectpreview:original|imported`, `save`, `addpatch`, `showviewer`, `unoverride`;
   * Patch (`patch.`): `addfile:<disc path>`, `addrecord:<disc path>:<index>`, `extract:<disc path>[:<index>]`, `remove:<i>`, `up:<i>`,
     `down:<i>`, `clear`, `expectpending:<n>`, `name:<mod name>`, `writeiso`, `writemod`, `writefkp`, `applyfkp`, `applyfkpiso`,
-    `applyfkpmod`, `verify[:<image>]`, `verifylast`, `expectok:1|0`;
+    `applyfkpmod`, `verify[:<image>]`, `verifylast`, `expectok:1|0`, `updateall`, `update:<i>` (the row's Update), `select:<i>|old<k>` (a
+    row of the pending list or a superseded one), `selectfile:<disc path>`, `filter:<text>`, and the checks `expectstale:<n>` (entries out
+    of date), `expectsuperseded:<n>`, `expectorigin:<i>:<tab id>` (the tab that built entry i; empty for one replaced by hand or from an
+    .fkp);
   * Scripts (`scripts.`): `select:<file>` (`y01`), `loadtext[:<path>]`, `savetxt`, `savelsc`, `addpatch`, `build`, `revert`, `undo`, `redo`,
     `edit:<line>:<text>`, `editsel:<text>`, `insert:<after line>:<text>`, `delete:<line>`, `find:<text>`, `goto:<label>`, `insertcmd:<command>`,
     `beginedit:<line>` (the caret to the line's end, the editor focused), `openfinder[:<text>]`, `opendiff`, `closepopups`, and the checks `expectok:1|0`, `expecterrors:<n>`,
@@ -591,7 +724,9 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `canceledit`, `revert:<section>:<key>`, `text:<id>=<notation>`, `textwide:<id>=<notation>`, `selecttext:<id>`, `edittext:<text>`
     (the editor of the selected message, `\n` for a line break, then as if the box was left), `edittextwide:<text>`, `reverttext:<id>`,
     `revertall`, `undo`, `redo`, `addpatch`, `export[:<path>]`, `import[:<path>]`, `dump[:<path>]`, `filter:<text>`, `editedonly:1|0`,
-    `columns:<group>=1|0`, `opendiff`, `closepopups`, `gotochange:<n>`, the find actions `findopen[:<query>]`, `findquery:<text>`,
+    `columns:<group>=1|0`, `columnsmenu` (the Columns… popup, when some groups do not fit), `usedall:<kind>` (Used by's "and N more" list of
+    that kind, e.g. `Enemy armies`), `opendiff`, `closepopups` (also closes those two), `gotochange:<n>`, `navigate:monster:<n>|marshal:<n>|skill:<n>|message:<id>` (as
+    another tab's link: `Tab::navigate` with that target selects the row or message and scrolls to it), the find actions `findopen[:<query>]`, `findquery:<text>`,
     `findcase:1|0`, `findnext`, `findprev`, `findclose`, and the checks `expectvalue:<section>:<key>=<value>`,
     `expectorig:<section>:<key>=<value>`, `expecttext:<id>=<text>` (line breaks as `[100]`), `expectchanges:<n>`, `expectfits:0|1|2`,
     `expectrefused:<text>` (the last refusal contains the text), `expectaddrefused`, `expectstale:1|0`, `expectrows:<n>`,
@@ -622,7 +757,7 @@ The tab framework is `tk_tab.h` (read its comments first). A tab is one file and
         }
     };
     }
-    TK_REGISTER_TAB(ScriptsTab, 40);   // order: Model Viewer 10, Import 20, Patch 30
+    TK_REGISTER_TAB(ScriptsTab, 40);   // order: Model Viewer 10, Scene 15, Import 20, Scripts 40, Cut-scenes 45, Text & Data 50, Patch 90
 
 A folder may add sources or libraries with a `tk_tab.cmake` file next to the tab (included by `CMakeLists.txt` after the `fk_toolkit`
 target exists, e.g. `target_sources(fk_toolkit PRIVATE ${CMAKE_CURRENT_LIST_DIR}/script_asm.c)`). Re-run CMake's configure (any build
@@ -633,15 +768,22 @@ What a tab gets through `tk::Context`:
 * the open disc (`disc()`: path, the nod reader `MvDisc`, the catalogue, the plain-image reader `FkDisc`, game id, SHA-1s) and the
   `on_disc_opened` / `on_disc_closing` notifications;
 * settings (`setting`, `set_setting`: saved at once in `fk_toolkit.ini`);
-* the log and status bar (`log(Level, fmt, ...)`);
+* the log and status bar (`log(Level, fmt, ...)`: start a tab's line with its name, "Scripts: …", and write a sentence for people; the
+  status bar shows it as "<Tab>: <sentence>", a note only on its own tab, a warning or error on every tab for 12 seconds);
 * background jobs (`start_job(JobSpec)`: `work` on a worker thread with `Job::progress`, `Job::cancelled`, `Job::log` and the
   `FkProgress`/`FkLog` adapters for `fk_iso.h`; `done` on the main thread with the job's report). `JobSpec::engine` marks a job that uses
   HSD or `MvDisc`: while it runs `engine_busy()` is true and the main thread leaves them alone;
 * native file dialogs (`open_file_dialog`, `save_file_dialog`, `folder_dialog`; answers on the main thread; the dialog `id` is the
   test-hook name);
 * the Patch tab's pending list (`pending()`, `add_pending(...)`, `pending_changed()`);
-* the viewport (`wants_viewport()`, `draw_viewport_ui`, `render` for GX/HSD drawing), the toolbar (`toolbar`) and the View and Tools
-  menus (`view_menu`, `tools_menu`);
+* the viewport (`wants_viewport()`, `draw_viewport_ui`, `render` for GX/HSD drawing; with `full_body()` the tab lays out the whole body
+  and places the view with `place_viewport`), the toolbar row (`toolbar`: `ui::toolbar_cluster`, `ui::toolbar_right`, `ui::primary_slot`),
+  the status bar (`status`: selection, location, size) and the Edit, View and Tools menus (`edit_menu`, `view_menu`, `tools_menu`);
+* the design system (`tk_ui.h`: tokens, fonts, icons, frames, wells, tables, property sheets, buttons, checkboxes, segmented controls,
+  split buttons, banners, empty states, edited markers, the divider, sliders and drag fields, and `text_fit` for every list or table
+  cell whose text can be longer than the cell);
+* patch freshness: `patch_state(this, path, record)` gives the primary slot's state (Add to patch / In the patch / Update patch); a tab that
+  adds entries reports `patch_version` (changes with its content), and `patch_rebuild` / `patch_stale_note` for the Patch tab's Update;
 * test hooks (`test_action(verb, arg)`, `test_fail`, `idle()`).
 
 Every Tab and Context call is on the main thread; nothing may block it.
@@ -652,7 +794,9 @@ Every Tab and Context call is on the main thread; nothing may block it.
 |---|---|
 | `tk_main.cpp` | options, the command-line modes, Aurora and HSD start-up, `--override`, `--import` |
 | `tk_app.cpp/.h` | the application: window, menus, toolbar, tabs, status bar, log, start screen, disc loading, settings, jobs, dialogs, pending list, test runner |
-| `tk_tab.h` | the tab framework (Tab, Context, Job, JobSpec, TK_REGISTER_TAB) |
+| `tk_tab.h` | the tab framework (Tab, Context, Job, JobSpec, PendingInfo, TK_REGISTER_TAB) |
+| `tk_ui.h/.cpp` | the design system: theme tokens, fonts, icons and components (frames, wells, tables, property sheets, toolbar, buttons, status texts) |
+| `third_party/fonts/` | Cascadia Mono (SIL OFL 1.1, copied to `fonts/` next to the program) and the embedded Noto Sans fallback (SIL OFL 1.1; `tools/make_fonts.py` makes it) |
 | `tk_tab_viewer.cpp`, `tk_viewer.h` | Model Viewer tab |
 | `tk_tab_import.cpp` | Import tab |
 | `tk_tab_patch.cpp` | Patch tab |
@@ -676,6 +820,7 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `isotool/fk_iso.c/.h` | the disc patcher library; `isotool/fk_isotool.c` its command-line front end |
 | `mv_*.c/.h` | the viewer and importer core (disc, catalogue, model, HSD drawing, export, archive graph and writer, glTF import, texture codecs) |
 | `tools/gltf_edit_test.py` | test edits of an exported glTF without Blender |
+| `tools/make_fonts.py` | makes the embedded Noto Sans subset (`third_party/fonts/noto_sans_*.inc`) |
 
 ## glTF export
 
@@ -743,6 +888,46 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### The redesign, phase 2: Model Viewer, Scene, Import, Text & Data (2026-10-19)
+
+Driven by the test hooks (no clicks; in-app captures only), window on the second monitor, a scratch user folder:
+
+* Captures of the four tabs in the dark and the light theme at 1600x900 and 1280x720 (the viewer with a model and a texture file, the
+  Scene empty, with a posed model and an IK chain, in arena 6 at night, Import before and after an import, Text & Data's monsters with
+  edits, the messages, the arena lights, the missions and the changes window), compared with the Data board and the Patch tab.
+* Every earlier flow of these tabs on the new build and on the build before it, with the same inputs: the Scene's 15 flows and their
+  capture checks (seams, transparency, the animated captures, the fill light, the place's light), Text & Data's four flows, the GUI flows
+  with an import, and three new ones (the viewer's exports and a texture file, an import with preview, save, patch and viewer override,
+  Text & Data edits, messages, find, undo and the patch state): the same results. Flows that fail on both need actions or files no
+  longer there (`patch.verifylast`, a written image).
+* The view takes the real mouse in the tabs that lay out their whole body: drags orbit and pan, the wheel zooms, a click on a joint's dot
+  selects it (`viewdrag`, `viewwheel`, `viewclickjoint`), while the window has no keyboard focus.
+* The command-line screenshots (`--screenshot`, with and without `--shot-ui`); `fk_script roundtrip` 56/56, `fk_event roundtrip`
+  byte-identical, `fk_data roundtrip` byte-identical.
+
+Not verified: real clicks, drags and hover by a person, the native dialogs, high-DPI.
+
+### The redesign, phase 1: design system, shell, start screen, Patch tab (2026-10-19)
+
+Driven by the test hooks (no clicks; in-app captures only), window on the second monitor, a scratch user folder:
+
+* Captures of every tab in the dark and the light theme at 1600x900, and of the start screen and the Patch tab at 1280x720 and 1920x1080,
+  compared with the design boards.
+* Patch freshness: a script added from the Scripts tab, the game code from Text & Data, then a newer script edit: the entry is out of
+  date (the tab's badge, the row, the banner, the status bar), Update all builds it again, the older build stays listed as superseded; the
+  tab that built each entry (`patch.expectorigin`).
+* Write .fkp patch…: the tab's check rebuilds both entries from the written file with matching SHA-1; the start screen's Apply someone's
+  .fkp patch… then opens that file on the disc again (two entries in the list, built by no tab).
+* Text size 125 % and back (the fonts are rebuilt while the program runs), keyboard focus on the start screen.
+* Every earlier test flow of the toolkit (Scene, Text & Data, the code editor, Cut-scenes, the Bytes view, More cut-scene numbers, the GUI
+  flows; 42 flows at 1280x720) on the new build and on the build before it: the same results, except the code editor's mouse flow at
+  1280x720, where a shift-click on the last, partly hidden line now scrolls the editor while the button is down and selects one line more
+  (the editor is shorter by the toolbar row; the flow passes at 1600x900). Flows that failed before as well need input files that are no
+  longer kept (an `.fkp`, glTF models, a cut-scene text). `fk_script roundtrip` 56/56, `fk_event roundtrip` byte-identical, `fk_data
+  roundtrip` byte-identical.
+
+Not verified: real clicks and hover, the native dialogs, a system without Segoe UI (the embedded face), high-DPI.
 
 ### The Scene tab: draw order, hidden parts, held items, fill light, framing (2026-10-18)
 

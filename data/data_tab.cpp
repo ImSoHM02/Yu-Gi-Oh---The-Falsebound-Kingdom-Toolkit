@@ -12,6 +12,9 @@
  * Undo keeps the whole edit state as an exported edits file (small: only the changes) before each change.
  */
 #include "tk_tab.h"
+#include "tk_options.h"
+#include "tk_ui.h"
+#include "tk_viewer.h"
 
 #include <imgui.h>
 #include <imgui_internal.h> /* ImGuiInputTextState: the find bar's query set from outside */
@@ -124,11 +127,6 @@ std::string id_text(const FkdTable* t, int row)
     return s;
 }
 
-const ImVec4 kChanged(1.0f, 0.85f, 0.35f, 1.0f);
-const ImU32 kChangedBg = IM_COL32(120, 96, 20, 110);
-const ImVec4 kError(0.95f, 0.45f, 0.45f, 1.0f);
-const ImVec4 kOk(0.55f, 0.9f, 0.6f, 1.0f);
-
 enum { FIND_NONE = -1 };
 
 struct Hit {
@@ -153,8 +151,24 @@ public:
     void on_disc_opened(Context& ctx) override;
     void on_disc_closing(Context& ctx) override;
     void draw_panel(Context& ctx) override;
+    void toolbar(Context& ctx) override;
+    void edit_menu(Context& ctx) override;
     void tools_menu(Context& ctx) override;
+    void status(Context& ctx, std::vector<std::string>& parts) override;
     bool test_action(Context& ctx, const std::string& verb, const std::string& arg) override;
+    /* "monster:N", "marshal:N", "skill:N" (that table's row), "message:<id>" (the message): selected and scrolled to */
+    bool navigate(Context& ctx, const std::string& target) override;
+    /* patch freshness (tk_tab.h): main.dol follows every change of the tables and the text */
+    bool patch_version(Context&, const std::string& disc_path, int record, uint64_t& version) override
+    {
+        if (record >= 0 || db == nullptr || disc_display_name(disc_path, -1).rfind("Game code", 0) != 0) {
+            return false;
+        }
+        version = gen;
+        return true;
+    }
+    bool patch_rebuild(Context& ctx, const std::string&, int) override { return add_to_patch(ctx); }
+    std::string patch_stale_note(Context&, const std::string&, int) override { return "Text & Data has newer edits"; }
 
 private:
     FkdDb* db = nullptr;
@@ -164,7 +178,7 @@ private:
     unsigned gen = 1;         /* bumped on every change */
     unsigned budget_gen = 0;
     FkdBudget budget{};
-    unsigned added_gen = 0;   /* gen of the version last added to the patch (0 = none) */
+    int layout_choice = 0;    /* how Add to patch lays out the text: 0 automatic, 1 in order, 2 shared (fkd_build_layout) */
     int changes_n = 0;
     std::vector<std::string> undo_stack, redo_stack;
     std::string last_refusal;
@@ -229,12 +243,56 @@ private:
     const std::string& message_line(int id);
     void rebuild_text_cache();
 
-    void draw_toolbar(Context& ctx);
-    void draw_view_bar(Context& ctx);
     void draw_table(Context& ctx, const FkdTable* t);
     void draw_text(Context& ctx);
     void draw_changes_popup(Context& ctx);
-    void draw_find_bar(Context& ctx);
+    void draw_find_field(Context& ctx);
+    void draw_tree(Context& ctx, float height);
+    void draw_bank(Context& ctx);
+    void draw_inspector(Context& ctx, float height);
+    void draw_used_by(Context& ctx, float cap);
+    void draw_changes_frame(Context& ctx);
+    void compute_widths(const FkdTable* t);
+    void refresh_counts();
+    void refresh_refs();
+    bool record_span(const FkdTable* t, int row, uint32_t& a0, uint32_t& a1) const;
+    bool layout_fits() const;
+    void go_to_cell(const FkdTable* t, int row, int field);
+    void pick_view(int i);
+    void revert_all(Context& ctx);
+    void revert_row(Context& ctx, const FkdTable* t, int r);
+
+    /* layout */
+    Context* ctx_ = nullptr;
+    float tree_w = 0;                          /* the tables column (a splitter; setting data_tree_w) */
+    float bank_h = 0, used_h = 0, changes_h = 0, used_nat = 0; /* heights of the last frame (the frames above fill what they leave) */
+    float insp_foot_h = 0;                                      /* the record's foot (raw bytes, row buttons), last frame */
+    bool insp_raw_compact = false;                              /* a short inspector: the raw bytes on hover only */
+    bool open_more_cols = false;                                /* test hook data.columnsmenu: open the Columns... popup */
+    std::string used_all;                                       /* Used by's "and N more": the group listed in full (popup) */
+    std::string open_used_all;                                  /* test hook data.usedall: open that group's full list */
+    ImVec2 used_all_at = ImVec2(0, 0);                          /* where that list opens (under its link) */
+    int close_small = 0;                                        /* test hook data.closepopups: frames left to close those two */
+    bool cat_open[5] = { true, true, false, false, true };
+    bool cat_seen[5] = {};
+    std::vector<int> tcount;                   /* edits per table */
+    int text_count = 0, tables_edited = 0;
+    unsigned counts_gen = 0;
+    struct Ref {
+        std::string group;                     /* the table that refers ("Enemy armies"), or "Messages" */
+        const FkdTable* t = nullptr;
+        int row = -1;
+        const FkdField* f = nullptr;
+        int msg = -1;
+    };
+    std::vector<Ref> refs;                     /* Used by */
+    std::string used_label(const Ref& r);
+    void used_go(Context& ctx, const Ref& r);
+    void draw_used_all(Context& ctx);
+    std::string refs_key;
+    std::string widths_key;                    /* column widths of the current table */
+    std::vector<float> col_w;
+    float name_w = 0, id_w = 0;
     void find_keys(Context& ctx);
     void update_hits();
     void find_step(Context& ctx, int dir);
@@ -267,7 +325,9 @@ void DataTab::on_disc_opened(Context& ctx)
     text_sel = -1;
     text_buf_for = -1;
     edit_row = edit_field = -1;
-    added_gen = 0;
+    counts_gen = 0;
+    refs_key.clear();
+    widths_key.clear();
     gen++;
     FkDisc* d = ctx.disc().iso;
 
@@ -304,7 +364,8 @@ void DataTab::on_disc_closing(Context& ctx)
         int n = fkd_change_count(db);
 
         if (n > 0) {
-            ctx.log(Level::Warn, "Text & Data: %d edit(s) were dropped with the disc (export them first next time)", n);
+            ctx.log(Level::Warn, "Text & Data: %d %s lost when the disc closed. To keep edits, use Export edits%s before closing.", n,
+                    n == 1 ? "edit was" : "edits were", TK_ELLIPSIS);
         }
     }
     fkd_db_free(db);
@@ -662,7 +723,7 @@ bool DataTab::add_to_patch(Context& ctx)
             fkd_text_set_limit(db, std::min<uint32_t>(own_limit, (ep.area - FKD_TEXT_BLOB_ADDR) / 2u));
         }
     }
-    uint8_t* built = fkd_build(db, &n, why, sizeof(why));
+    uint8_t* built = fkd_build_layout(db, layout_choice, &n, why, sizeof(why));
 
     fkd_text_set_limit(db, own_limit);
     if (built == nullptr) {
@@ -692,7 +753,6 @@ bool DataTab::add_to_patch(Context& ctx)
         last_refusal = "the Patch tab refused main.dol";
         return false;
     }
-    added_gen = gen;
     ctx.log(Level::Info, "Text & Data: main.dol with %d change(s) added to the patch (Patch tab: write the patched image or an .fkp file)", changes_n);
     return true;
 }
@@ -936,31 +996,6 @@ void DataTab::find_step(Context&, int dir)
     show_hit(next);
 }
 
-void DataTab::find_keys(Context& ctx)
-{
-    ImGuiIO& io = ImGui::GetIO();
-
-    if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) || ctx.dialog_open()) {
-        return;
-    }
-    if (io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
-        find_open = true;
-        find_focus = true;
-    }
-    if (find_open && ImGui::IsKeyPressed(ImGuiKey_F3, true)) {
-        find_step(ctx, io.KeyShift ? -1 : 1);
-    }
-    if (find_open && find_input_active && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-        find_open = false;
-    }
-    if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false) && edit_row < 0 && !ImGui::GetIO().WantTextInput) {
-        do_undo(ctx, false);
-    }
-    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y, false) && edit_row < 0 && !ImGui::GetIO().WantTextInput) {
-        do_undo(ctx, true);
-    }
-}
-
 std::string find_counter(int cur_hit, size_t n, const char* q)
 {
     if (q[0] == '\0') {
@@ -975,94 +1010,177 @@ std::string find_counter(int cur_hit, size_t n, const char* q)
     return std::to_string(cur_hit + 1) + " of " + std::to_string(n);
 }
 
-void DataTab::draw_find_bar(Context& ctx)
+/* ---- names and small helpers of the layout ---------------------------------------------------------------------------------- */
+
+/* The table as the frame title names it: the arena and stage views say which. */
+std::string table_name(const FkdTable* t)
 {
-    if (!find_open) {
-        find_input_active = false;
-        find_note.clear();
-        return;
+    std::string c = t->category != nullptr ? t->category : "", title = t->title;
+    if (c == "Arenas" && title != "Battle camera") {
+        return "Arena " + lower(title);
     }
+    if (c == "Stages") {
+        return "Stage " + lower(title);
+    }
+    return title;
+}
+
+/* One record of the table (the inspector's title). */
+std::string record_name(const FkdTable* t)
+{
+    static const char* const map[][2] = {
+        { "monster", "Monster" },        { "skill", "Skill card" },         { "marshal", "Marshal" },           { "growth", "Growth" },
+        { "exp", "Level" },              { "marshal_growth", "Marshal growth" }, { "affinity", "Affinity bonus" }, { "affinity_thresholds", "Threshold" },
+        { "arena_place", "Arena placement" }, { "arena_fog", "Arena fog" }, { "arena_light", "Arena light" },   { "arena_camera", "Battle camera" },
+        { "stage_place", "Stage placement" }, { "stage_fog", "Stage fog" }, { "stage_light", "Stage light" },   { "mission", "Mission" },
+        { "enemy", "Enemy unit" },        { "start_unit", "Start unit" },    { "debug_duel", "Debug duel" },     { "mission_count", "Mission count" },
+    };
+    for (const auto& m : map) {
+        if (std::strcmp(t->key, m[0]) == 0) {
+            return m[1];
+        }
+    }
+    return t->title;
+}
+
+std::string row_id_text(const FkdTable* t, int r)
+{
+    char b[32];
+    if (t->ndim == 0) {
+        std::snprintf(b, sizeof(b), "%d", r + t->first);
+    } else if (composite_ids(t)) {
+        std::snprintf(b, sizeof(b), "%s", id_text(t, r).c_str());
+    } else if (t->rows > 100) {
+        std::snprintf(b, sizeof(b), "0x%02X", r);
+    } else {
+        std::snprintf(b, sizeof(b), "%d", r);
+    }
+    return b;
+}
+
+bool is_name_field(const FkdTable* t, const FkdField* f)
+{
+    return f->width == 0 && t->name_text >= 0 && f->text_base == (uint16_t)t->name_text && f->text_mul == 1;
+}
+
+/* Numbers sit at the right of their cell; enums, texts and colours at the left. */
+bool right_aligned(const FkdField* f)
+{
+    return f->width != 0 && f->en == FKD_EN_NONE && f->type != FKD_T_RGBA;
+}
+
+bool mono_field(const FkdField* f)
+{
+    return f->width != 0 && (f->type == FKD_T_HEX || f->type == FKD_T_RGBA);
+}
+
+/* A label wrapped to two lines at most for a column `w` wide (the header row). */
+std::vector<std::string> wrap2(const char* label, float w, ImFont* f)
+{
+    std::vector<std::string> words, lines;
+    std::string cur;
+    std::istringstream in(label);
+    for (std::string wd; in >> wd;) {
+        words.push_back(wd);
+    }
+    auto width = [&](const std::string& s) { return f->CalcTextSizeA(f->FontSize, FLT_MAX, 0, s.c_str()).x; };
+    for (size_t i = 0; i < words.size(); i++) {
+        std::string next = cur.empty() ? words[i] : cur + " " + words[i];
+        if (!cur.empty() && width(next) > w && lines.empty()) {
+            lines.push_back(cur);
+            cur = words[i];
+        } else {
+            cur = next;
+        }
+    }
+    if (!cur.empty()) {
+        lines.push_back(cur);
+    }
+    return lines;
+}
+
+/* ---- finding ---------------------------------------------------------------------------------------------------------------------- */
+
+void DataTab::draw_find_field(Context& ctx)
+{
+    const ui::Palette& p = ui::pal();
+
     update_hits();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Find:");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(260.0f);
     if (find_focus) {
         ImGui::SetKeyboardFocusHere();
         find_focus = false;
     }
-    if (ImGui::InputTextWithHint("##findq", text_view() ? "text or message id (Enter: next)" : "a name or a value (Enter: next)", find_q, sizeof(find_q),
-                                 ImGuiInputTextFlags_EnterReturnsTrue)) {
-        find_step(ctx, ImGui::GetIO().KeyShift ? -1 : 1);
-        find_focus = true;
+    const char* hint = text_view() ? "Find in the messages" : "Find in this table";
+    ImVec2 at = ImGui::GetCursorScreenPos();
+    float fw = ui::px(240);
+    if (ui::input_filter("##findq", hint, find_q, sizeof(find_q), fw)) {
+        find_open = find_q[0] != '\0';
+        hit_cur = -1;
     }
-    find_input_active = ImGui::IsItemActive();
     find_input_id = ImGui::GetItemID();
-    ImGui::SameLine();
-    if (ImGui::ArrowButton("##prev", ImGuiDir_Up)) {
-        find_step(ctx, -1);
+    find_input_active = ImGui::IsItemActive();
+    if (find_q[0] == '\0' && !find_input_active) { /* the shortcut inside the empty field, dim */
+        ImFont* cf = ui::font(ui::Font::Caption);
+        const char* sc = "Ctrl+F";
+        float tw = cf->CalcTextSizeA(cf->FontSize, FLT_MAX, 0, sc).x;
+        ImGui::GetWindowDrawList()->AddText(cf, cf->FontSize, ImVec2(std::round(at.x + fw - tw - ui::px(8)), std::round(at.y + (ImGui::GetFrameHeight() - cf->FontSize) * 0.5f)),
+                                            p.dim, sc);
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Previous match (Shift+Enter, Shift+F3)");
+    if (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter, false)) {
+        find_open = true;
+        find_step(ctx, ImGui::GetIO().KeyShift ? -1 : 1);
     }
-    ImGui::SameLine(0, 2.0f);
-    if (ImGui::ArrowButton("##next", ImGuiDir_Down)) {
-        find_step(ctx, 1);
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Next match (Enter, F3)");
-    }
-    ImGui::SameLine();
-    std::string counter = find_counter(hit_cur, hits.size(), find_q);
-
-    if (hits.empty() && find_q[0] != '\0') {
-        ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.45f, 1), "%-12s", counter.c_str());
-    } else {
-        ImGui::Text("%-12s", counter.c_str());
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("Match case", &find_case);
-    ImGui::SameLine();
-    if (ImGui::Button("x##findclose")) {
+    if (find_input_active && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         find_open = false;
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Close (Esc)");
+    std::string counter = find_open ? find_counter(hit_cur, hits.size(), find_q) : std::string();
+    if (!counter.empty()) {
+        ImGui::SameLine(0, ui::px(8));
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushFont(ui::font(ui::Font::Caption));
+        ImGui::TextColored(ui::v4(p.dim), "%s", (find_note.empty() ? counter : counter + ", " + lower(find_note.substr(0, 1)) + find_note.substr(1)).c_str());
+        ImGui::PopFont();
     }
-    if (!find_note.empty()) {
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.4f, 1), "%s", find_note.c_str());
+    ImGui::SameLine();
+    if (ui::button("Next", 0, "F3", "Next match (Enter, F3); previous: Shift+Enter, Shift+F3", find_q[0] != '\0')) {
+        find_open = true;
+        find_step(ctx, 1);
+    }
+    ImGui::SameLine(0, ui::px(8));
+    ui::checkbox("Match case", &find_case);
+}
+
+void DataTab::find_keys(Context& ctx)
+{
+    ImGuiIO& io = ImGui::GetIO();
+
+    if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) || ctx.dialog_open()) {
+        return;
+    }
+    if (io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
+        find_focus = true;
+        find_open = find_q[0] != '\0';
+    }
+    if (find_q[0] != '\0' && ImGui::IsKeyPressed(ImGuiKey_F3, true)) {
+        find_open = true;
+        find_step(ctx, io.KeyShift ? -1 : 1);
+    }
+    if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false) && edit_row < 0 && !ImGui::GetIO().WantTextInput) {
+        do_undo(ctx, false);
+    }
+    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y, false) && edit_row < 0 && !ImGui::GetIO().WantTextInput) {
+        do_undo(ctx, true);
     }
 }
 
-/* ---- drawing ------------------------------------------------------------------------------------------------------------------------ */
+/* ---- the toolbar, the menus and the status bar ----------------------------------------------------------------------------------- */
 
-void DataTab::draw_toolbar(Context& ctx)
+void DataTab::toolbar(Context& ctx)
 {
-    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-    bool first_item = true;
-    auto place = [&](const char* label) {
-        float w = ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    bool ok = db != nullptr, dlg = ctx.dialog_open();
 
-        if (!first_item && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + w < right) {
-            ImGui::SameLine();
-        }
-        first_item = false;
-    };
-
-    place("Add to patch");
-    if (ImGui::Button("Add to patch")) {
-        add_to_patch(ctx);
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Build main.dol with every edit and put it in the Patch tab's pending list (written in place into a patched image or an .fkp file)");
-    }
-    place("Patch tab");
-    if (ImGui::Button("Patch tab")) {
-        ctx.select_tab("patch");
-    }
-    place("Export edits...");
-    if (ImGui::Button("Export edits...")) {
+    ui::toolbar_cluster("Edits file");
+    if (ui::button("Export edits" TK_ELLIPSIS, 0, nullptr, "Write your edits as a TOML file to share or keep (only the values you changed)", ok && !dlg)) {
         end_edit(ctx, true);
         apply_text_editor(ctx);
         ctx.save_file_dialog("data_export", "Export the edits", { { "Edits (TOML)", "toml" }, { "All files", "*" } },
@@ -1072,11 +1190,8 @@ void DataTab::draw_toolbar(Context& ctx)
                                  export_edits(c, p, 0);
                              });
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Write your edits as a TOML file to share or keep (only the values you changed)");
-    }
-    place("Import edits...");
-    if (ImGui::Button("Import edits...")) {
+    ImGui::SameLine();
+    if (ui::button("Import edits" TK_ELLIPSIS, 0, nullptr, "Apply an edits file; a file with errors changes nothing", ok && !dlg)) {
         end_edit(ctx, true);
         apply_text_editor(ctx);
         ctx.open_file_dialog("data_import", "Import edits", { { "Edits (TOML)", "toml" }, { "All files", "*" } }, ctx.setting("data_dir"),
@@ -1085,498 +1200,1159 @@ void DataTab::draw_toolbar(Context& ctx)
                                  import_edits(c, p);
                              });
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Apply an edits file; a file with errors changes nothing");
+    ui::toolbar_cluster("Edit");
+    if (ui::icon_button("##undo", ui::Icon::Undo, "Undo (Ctrl+Z)", ok && !undo_stack.empty())) {
+        do_undo(ctx, false);
     }
-    char lab[64];
+    ImGui::SameLine();
+    if (ui::icon_button("##redo", ui::Icon::Redo, "Redo (Ctrl+Y)", ok && !redo_stack.empty())) {
+        do_undo(ctx, true);
+    }
+    ui::toolbar_cluster("Find");
+    if (ok) {
+        draw_find_field(ctx);
+    }
+    ui::toolbar_right();
+    PatchState ps = ok ? ctx.patch_state(this, FK_DOL_PATH, -1) : PatchState::NotIn;
+    ui::PatchSlot slot = ps == PatchState::InPatch ? ui::PatchSlot::InPatch : ps == PatchState::OutOfDate ? ui::PatchSlot::Update : ui::PatchSlot::Add;
+    std::string tip = ps == PatchState::InPatch ? "The patch already holds main.dol with these " + std::to_string(changes_n) + " edits"
+                                                : "Build main.dol with every edit and put it in the Patch tab's list (written in place into a patched image or an .fkp file)";
+    if (ui::primary_slot(slot, tip.c_str(), ok && ctx.disc().iso != nullptr)) {
+        add_to_patch(ctx);
+    }
+}
 
-    std::snprintf(lab, sizeof(lab), "Changes (%d)...", changes_n);
-    place(lab);
-    if (ImGui::Button(lab)) {
+void DataTab::edit_menu(Context& ctx)
+{
+    bool ok = db != nullptr;
+
+    if (ImGui::MenuItem("Undo", "Ctrl+Z", false, ok && !undo_stack.empty())) {
+        do_undo(ctx, false);
+    }
+    if (ImGui::MenuItem("Redo", "Ctrl+Y", false, ok && !redo_stack.empty())) {
+        do_undo(ctx, true);
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem("Find", "Ctrl+F", false, ok)) {
+        find_focus = true;
+    }
+    if (ImGui::MenuItem("Find next", "F3", false, ok && find_q[0] != '\0')) {
+        find_open = true;
+        find_step(ctx, 1);
+    }
+    if (ImGui::MenuItem("Find previous", "Shift+F3", false, ok && find_q[0] != '\0')) {
+        find_open = true;
+        find_step(ctx, -1);
+    }
+    ImGui::MenuItem("Match case", nullptr, &find_case, ok);
+    ImGui::Separator();
+    if (ImGui::MenuItem("List changes" TK_ELLIPSIS, nullptr, false, ok)) {
         end_edit(ctx, true);
         apply_text_editor(ctx);
         open_changes = true;
     }
-    place("Undo");
-    ImGui::BeginDisabled(undo_stack.empty());
-    if (ImGui::Button("Undo")) {
-        do_undo(ctx, false);
-    }
-    ImGui::EndDisabled();
-    place("Redo");
-    ImGui::BeginDisabled(redo_stack.empty());
-    if (ImGui::Button("Redo")) {
-        do_undo(ctx, true);
-    }
-    ImGui::EndDisabled();
-    place("Revert all");
-    ImGui::BeginDisabled(changes_n == 0);
-    if (ImGui::Button("Revert all")) {
-        end_edit(ctx, false);
-        push_undo();
-        fkd_revert_all(db);
-        changed(ctx);
-        text_buf_for = -1;
-        ctx.log(Level::Info, "Text & Data: every edit reverted (Undo brings them back)");
-    }
-    ImGui::EndDisabled();
-    /* the text budget */
-    refresh_budget();
-    std::string bud;
-    ImVec4 col = kOk;
-    const std::string cap = thousands(budget.capacity * 2ull);
-
-    if (budget.fits == 1) {
-        bud = "Text bank: " + thousands(budget.used * 2ull) + " of " + cap + " bytes (" + thousands((budget.capacity - budget.used) * 2ull) + " free, " +
-              thousands((budget.capacity - budget.shared) * 2ull) + " with repeated text shared)";
-    } else if (budget.fits == 2) {
-        bud = "Text bank: " + thousands((budget.used - budget.capacity) * 2ull) + " bytes over in order; " + thousands(budget.shared * 2ull) + " of " + cap +
-              " with repeated text shared (" + thousands((budget.capacity - budget.shared) * 2ull) + " free)";
-        col = ImVec4(1.0f, 0.82f, 0.4f, 1);
-    } else {
-        bud = "Text bank: " + thousands(budget.shared * 2ull) + " of " + cap + " bytes even with repeated text shared: " +
-              thousands((budget.shared - budget.capacity) * 2ull) + " over, shorten the edits";
-        col = kError;
-    }
-    place(bud.c_str());
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(col, "%s", bud.c_str());
-    if (ImGui::IsItemHovered()) {
-        static const char* const layouts[4] = { "the edited text cannot be written", "every unedited message stays where it is",
-                                                "the messages are repacked in order", "the messages are repacked with repeated text shared" };
-
-        ImGui::SetTooltip("The text bank has a fixed region in main.dol (%s bytes, 2 per glyph), and the game's own messages fill it.\n"
-                          "When it can, the toolkit leaves every unedited message where it is and puts an edited one in its own place\n"
-                          "or in room that shorter edits freed (the smallest patch). Otherwise it repacks the messages in order, and when\n"
-                          "they no longer fit, it stores identical messages and messages that end another one once and shares them.\n"
-                          "Text that does not fit even then cannot be added to the patch.\n\nNow: %s.",
-                          cap.c_str(), layouts[budget.layout + 1]);
-    }
-    if (added_gen != 0 && added_gen != gen) {
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.4f, 1), "(the patch has an older version: Add to patch again)");
+    if (ImGui::MenuItem("Revert all", nullptr, false, ok && changes_n > 0)) {
+        revert_all(ctx);
     }
 }
 
-void DataTab::draw_view_bar(Context& ctx)
+void DataTab::tools_menu(Context& ctx)
 {
-    /* one line per group of tables: the text and the card tables, then the arenas, the stages and the missions */
-    auto pick = [&](int i) {
-        if (view != i) {
-            end_edit(ctx, true);
-            apply_text_editor(ctx);
-            view = i;
-            hits_key.clear();
-            ctx.set_setting("data_view", i < ntables() ? fkd_table_at(i)->key : "text");
+    if (db == nullptr) {
+        return;
+    }
+    if (ImGui::MenuItem("Text & Data: dump every table and message" TK_ELLIPSIS)) {
+        ctx.save_file_dialog("data_dump", "Dump the game's tables and text (for your own use)", { { "TOML", "toml" }, { "All files", "*" } },
+                             ctx.setting("data_dir").empty() ? std::string("game_data.toml") : ctx.setting("data_dir") + "/game_data.toml",
+                             [this](Context& c, const std::string& p) {
+                                 c.set_setting("data_dir", folder_of(p));
+                                 export_edits(c, p, FKD_EXPORT_ALL);
+                             });
+    }
+}
+
+void DataTab::status(Context&, std::vector<std::string>& parts)
+{
+    if (db == nullptr) {
+        return;
+    }
+    char b[64];
+    if (text_view()) {
+        if (text_sel < 0) {
+            return;
         }
-    };
-    std::vector<std::string> cats;
-
-    for (int i = 0; i < ntables(); i++) {
-        const char* c = fkd_table_at(i)->category != nullptr ? fkd_table_at(i)->category : "";
-
-        if (std::find(cats.begin(), cats.end(), std::string(c)) == cats.end()) {
-            cats.push_back(c);
+        std::snprintf(b, sizeof(b), "0x%03X", text_sel);
+        parts.push_back("**Message " + std::to_string(text_sel) + "**, `" + b + "`");
+        char role[120];
+        fkd_text_role(db, text_sel, role, sizeof(role));
+        if (role[0] != '\0') {
+            parts.push_back(role);
+        }
+        uint16_t codes[FKD_TEXT_MAX_GLYPHS + 64];
+        int n = fkd_text_codes(db, text_sel, 0, codes, FKD_TEXT_MAX_GLYPHS + 64);
+        parts.push_back(std::to_string(n) + (n == 1 ? " glyph" : " glyphs") + ", " + std::to_string(n * 2) + " bytes");
+        return;
+    }
+    const FkdTable* t = table();
+    TableView& v = tv();
+    if (t == nullptr || v.sel_row < 0 || v.sel_row >= t->rows) {
+        return;
+    }
+    std::string s = "**" + table_name(t) + ", " + row_id_text(t, v.sel_row);
+    const FkdField* f = v.sel_field >= 0 && v.sel_field < t->nf ? &t->f[v.sel_field] : nullptr;
+    if (f != nullptr) {
+        s += std::string(", ") + f->label;
+    }
+    parts.push_back(s + "**");
+    if (f != nullptr && f->width != 0) {
+        std::snprintf(b, sizeof(b), "0x%08X", fkd_field_addr(t, v.sel_row, f));
+        parts.push_back(std::string("`") + b + "`");
+        parts.push_back(f->bits < 8 * f->width ? std::to_string(f->bits) + (f->bits == 1 ? " bit" : " bits")
+                                               : std::to_string(f->width) + (f->width == 1 ? " byte" : " bytes"));
+    } else if (f != nullptr) {
+        int m = fkd_field_message(t, v.sel_row, f);
+        std::snprintf(b, sizeof(b), "0x%03X", m);
+        parts.push_back(std::string("message `") + b + "`");
+    } else {
+        uint32_t a0 = 0, a1 = 0;
+        if (record_span(t, v.sel_row, a0, a1)) {
+            std::snprintf(b, sizeof(b), "0x%08X", a0);
+            parts.push_back(std::string("`") + b + "`");
+            parts.push_back(std::to_string(a1 - a0) + " bytes");
         }
     }
-    const float label_w = ImGui::CalcTextSize("Cards and levels:").x + ImGui::GetStyle().ItemSpacing.x;
+}
 
-    for (size_t ci = 0; ci < cats.size(); ci++) {
-        float x0 = ImGui::GetCursorPosX();
+/* ---- counts, references, records -------------------------------------------------------------------------------------------------- */
 
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(ci == 0 ? "View:" : (cats[ci] + ":").c_str());
-        ImGui::SameLine(x0 + label_w);
-        if (ci == 0) {
-            if (ImGui::RadioButton("Text", text_view())) {
-                pick(ntables());
-            }
-            ImGui::SameLine();
+void DataTab::refresh_counts()
+{
+    if (db == nullptr || counts_gen == gen) {
+        return;
+    }
+    counts_gen = gen;
+    tcount.assign((size_t)ntables(), 0);
+    text_count = 0;
+    FkdChange* v = nullptr;
+    int n = fkd_changes(db, &v);
+    for (int k = 0; k < n; k++) {
+        if (v[k].t == nullptr) {
+            text_count++;
+            continue;
         }
-        bool first = true;
+        for (int i = 0; i < ntables(); i++) {
+            if (fkd_table_at(i) == v[k].t) {
+                tcount[(size_t)i]++;
+            }
+        }
+    }
+    std::free(v);
+    tables_edited = text_count > 0 ? 1 : 0;
+    for (int c : tcount) {
+        tables_edited += c > 0 ? 1 : 0;
+    }
+}
 
+/* The bytes of a record in main.dol: from its first member to the end of its last (members kept in other tables not counted). */
+bool DataTab::record_span(const FkdTable* t, int row, uint32_t& a0, uint32_t& a1) const
+{
+    bool any = false;
+    for (int fi = 0; fi < t->nf; fi++) {
+        const FkdField* f = &t->f[fi];
+        if (f->width == 0 || f->ext_addr != 0) {
+            continue;
+        }
+        uint32_t a = fkd_field_addr(t, row, f);
+        if (a == 0) {
+            continue;
+        }
+        if (!any || a < a0) {
+            a0 = a;
+        }
+        if (!any || a + f->width > a1) {
+            a1 = a + f->width;
+        }
+        any = true;
+    }
+    return any;
+}
+
+/* What refers to the selected row: the members of other tables that name it (monsters, marshals, skill cards by id) and the messages
+ * it owns; for a message, the rows that show it. Only what the tables say; nothing is guessed. */
+void DataTab::refresh_refs()
+{
+    std::string key = std::to_string(view) + "|" + std::to_string(gen) + "|" + std::to_string(text_view() ? text_sel : tv().sel_row);
+    if (key == refs_key) {
+        return;
+    }
+    refs_key = key;
+    refs.clear();
+    auto add = [&](const std::string& group, const FkdTable* t, int row, const FkdField* f, int msg) {
+        Ref r;
+        r.group = group;
+        r.t = t;
+        r.row = row;
+        r.f = f;
+        r.msg = msg;
+        refs.push_back(r);
+    };
+    if (text_view()) {
+        if (text_sel < 0) {
+            return;
+        }
         for (int i = 0; i < ntables(); i++) {
             const FkdTable* t = fkd_table_at(i);
-
-            if (cats[ci] != (t->category != nullptr ? t->category : "")) {
+            for (int fi = 0; fi < t->nf; fi++) {
+                const FkdField* f = &t->f[fi];
+                if (f->width != 0 || f->text_mul == 0) {
+                    continue;
+                }
+                int d = text_sel - (int)f->text_base - (int)f->text_add;
+                if (d < 0 || d % f->text_mul != 0) {
+                    continue;
+                }
+                int row = d / f->text_mul;
+                if (row < t->rows && fkd_field_message(t, row, f) == text_sel) {
+                    add(table_name(t), t, row, f, -1);
+                }
+            }
+        }
+        return;
+    }
+    const FkdTable* t = table();
+    int row = tv().sel_row;
+    if (t == nullptr || row < 0 || row >= t->rows) {
+        return;
+    }
+    for (int fi = 0; fi < t->nf; fi++) {
+        const FkdField* f = &t->f[fi];
+        int m = f->width == 0 ? fkd_field_message(t, row, f) : -1;
+        if (m >= 0) {
+            add("Messages", nullptr, -1, f, m);
+        }
+    }
+    int en = std::strcmp(t->key, "monster") == 0 ? FKD_EN_MONSTER : std::strcmp(t->key, "marshal") == 0 ? FKD_EN_MARSHAL
+                                                                 : std::strcmp(t->key, "skill") == 0     ? FKD_EN_SKILL
+                                                                                                         : -1;
+    if (en < 0) {
+        return;
+    }
+    for (int i = 0; i < ntables(); i++) {
+        const FkdTable* o = fkd_table_at(i);
+        for (int r = 0; r < o->rows; r++) {
+            if (!fkd_row_exists(o, r)) {
                 continue;
             }
-            if (!first) {
-                ImGui::SameLine();
-            }
-            first = false;
-            std::string lab = std::string(t->title) + "##view_" + t->key;
-
-            if (ImGui::RadioButton(lab.c_str(), view == i)) {
-                pick(i);
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s", t->doc);
+            for (int fi = 0; fi < o->nf; fi++) {
+                const FkdField* f = &o->f[fi];
+                if (f->en == en && f->width != 0 && fkd_get(db, o, r, f, 0) == row) {
+                    if (refs.empty() || refs.back().t != o || refs.back().row != r) { /* a row once (a unit names a monster in any of its slots) */
+                        add(table_name(o), o, r, f, -1);
+                    }
+                }
             }
         }
     }
+}
+
+void DataTab::go_to_cell(const FkdTable* t, int row, int field)
+{
+    for (int i = 0; i < ntables(); i++) {
+        if (fkd_table_at(i) == t) {
+            pick_view(i);
+        }
+    }
+    TableView& v = tv();
+    v.filter[0] = '\0';
+    v.edited_only = false;
+    v.sel_row = row;
+    v.sel_field = field;
+    v.scroll_row = row;
+    v.scroll_field = field;
+    if (field >= 0 && (size_t)t->f[field].group < v.groups_on.size()) {
+        v.groups_on[t->f[field].group] = true;
+    }
+}
+
+void DataTab::pick_view(int i)
+{
+    if (view == i) {
+        return;
+    }
+    if (ctx_ != nullptr) {
+        end_edit(*ctx_, true);
+        apply_text_editor(*ctx_);
+        ctx_->set_setting("data_view", i < ntables() ? fkd_table_at(i)->key : "text");
+    }
+    view = i;
+    hits_key.clear();
+}
+
+void DataTab::revert_all(Context& ctx)
+{
+    end_edit(ctx, false);
+    push_undo();
+    fkd_revert_all(db);
+    changed(ctx);
+    text_buf_for = -1;
+    ctx.log(Level::Info, "Text & Data: every edit reverted (Undo brings them back)");
+}
+
+/* ---- the left column: the tables and the text bank ------------------------------------------------------------------------------- */
+
+namespace {
+const char* const kCats[5] = { "Text", "Monsters and marshals", "Arenas", "Stages", "Missions" };
+const char* const kCatKeys[5] = { "", "Cards and levels", "Arenas", "Stages", "Missions" };
+} // namespace
+
+void DataTab::draw_tree(Context& ctx, float height)
+{
+    (void)ctx;
+    const ui::Palette& p = ui::pal();
+    ui::FrameOpts fo;
+    fo.height = height;
+
+    if (!ui::begin_frame("Tables", fo)) {
+        ui::end_frame();
+        return;
+    }
+    /* the current table's group stays open */
+    int cur_cat = 0;
+    if (!text_view()) {
+        const char* c = table()->category != nullptr ? table()->category : "";
+        for (int k = 1; k < 5; k++) {
+            cur_cat = std::strcmp(c, kCatKeys[k]) == 0 ? k : cur_cat;
+        }
+    }
+    cat_open[cur_cat] = cat_open[cur_cat] || !cat_seen[cur_cat];
+    cat_seen[cur_cat] = true;
+    ImFont* bold = ui::font(ui::Font::BodyBold);
+    ImFont* body = ui::font(ui::Font::Body);
+    ImFont* cap = ui::font(ui::Font::CaptionBold);
+    if (ui::begin_well("##tree", ImVec2(0, ImGui::GetContentRegionAvail().y - ui::px(2)))) {
+        ImGui::Dummy(ImVec2(1, ui::px(2)));
+        float rw = ImGui::GetContentRegionAvail().x;
+        float row_h = std::round(body->FontSize + ui::px(8));
+        auto edits_text = [](int n) { return std::to_string(n) + (n == 1 ? " edit" : " edits"); };
+        for (int k = 0; k < 5; k++) {
+            std::vector<int> items;
+            int edits = 0;
+            if (k == 0) {
+                items.push_back(ntables());
+                edits = text_count;
+            } else {
+                for (int i = 0; i < ntables(); i++) {
+                    const char* c = fkd_table_at(i)->category != nullptr ? fkd_table_at(i)->category : "";
+                    if (std::strcmp(c, kCatKeys[k]) == 0) {
+                        items.push_back(i);
+                        edits += tcount[(size_t)i];
+                    }
+                }
+            }
+            if (items.empty()) {
+                continue;
+            }
+            /* the group's header row */
+            ImGui::PushID(k);
+            ImVec2 rp = ImGui::GetCursorScreenPos();
+            if (ImGui::Selectable("##cat", false, ImGuiSelectableFlags_None, ImVec2(rw, row_h))) {
+                cat_open[k] = !cat_open[k];
+            }
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            float is = ui::px(12);
+            ui::draw_icon(dl, cat_open[k] ? ui::Icon::ChevronDown : ui::Icon::ChevronRight, ImVec2(rp.x + ui::px(6), std::round(rp.y + (row_h - is) * 0.5f)), is,
+                          p.text);
+            float tx = rp.x + ui::px(22), ty = std::round(rp.y + (row_h - bold->FontSize) * 0.5f);
+            dl->AddText(bold, bold->FontSize, ImVec2(tx, ty), p.text, kCats[k]);
+            if (!cat_open[k]) {
+                float nx = tx + bold->CalcTextSizeA(bold->FontSize, FLT_MAX, 0, kCats[k]).x + ui::px(6);
+                ImFont* c12 = ui::font(ui::Font::Caption);
+                std::string n = std::to_string(items.size()) + (items.size() == 1 ? " table" : " tables");
+                dl->AddText(c12, c12->FontSize, ImVec2(nx, std::round(rp.y + (row_h - c12->FontSize) * 0.5f)), p.dim, n.c_str());
+                if (edits > 0) {
+                    std::string e = edits_text(edits);
+                    float ew = cap->CalcTextSizeA(cap->FontSize, FLT_MAX, 0, e.c_str()).x;
+                    dl->AddText(cap, cap->FontSize, ImVec2(rp.x + rw - ew - ui::px(10), std::round(rp.y + (row_h - cap->FontSize) * 0.5f)), p.change, e.c_str());
+                }
+            }
+            ImGui::PopID();
+            if (!cat_open[k]) {
+                continue;
+            }
+            for (int i : items) {
+                const FkdTable* t = i < ntables() ? fkd_table_at(i) : nullptr;
+                const char* label = t != nullptr ? t->title : "Messages";
+                int n = t != nullptr ? tcount[(size_t)i] : text_count;
+                bool on = view == i;
+                ImGui::PushID(1000 + i);
+                ImVec2 ip = ImGui::GetCursorScreenPos();
+                if (ImGui::Selectable("##t", on, ImGuiSelectableFlags_None, ImVec2(rw, row_h))) {
+                    pick_view(i);
+                }
+                if (t != nullptr) {
+                    ui::tooltip(t->doc);
+                }
+                ImFont* f = on ? bold : body;
+                float ew = 0;
+                std::string e;
+                if (n > 0) {
+                    e = edits_text(n);
+                    ew = cap->CalcTextSizeA(cap->FontSize, FLT_MAX, 0, e.c_str()).x;
+                    dl->AddText(cap, cap->FontSize, ImVec2(ip.x + rw - ew - ui::px(10), std::round(ip.y + (row_h - cap->FontSize) * 0.5f)), p.change, e.c_str());
+                }
+                std::string shown = ui::fit(label, std::max(ui::px(30), rw - ui::px(28) - ui::px(14) - (ew > 0 ? ew + ui::px(10) : 0.0f)),
+                                            on ? ui::Font::BodyBold : ui::Font::Body);
+                dl->AddText(f, f->FontSize, ImVec2(ip.x + ui::px(28), std::round(ip.y + (row_h - f->FontSize) * 0.5f)), p.text, shown.c_str());
+                if (shown != label && t == nullptr) {
+                    ui::tooltip(label);
+                }
+                ImGui::PopID();
+            }
+        }
+    }
+    ui::end_well();
+    ui::end_frame();
+}
+
+void DataTab::draw_bank(Context& ctx)
+{
+    const ui::Palette& p = ui::pal();
+    refresh_budget();
+    const FkdBudget& b = budget;
+    if (!ui::begin_frame("Text bank")) {
+        ui::end_frame();
+        return;
+    }
+    float cap = (float)std::max<uint32_t>(1, b.capacity);
+    float text_f = std::min(1.0f, (float)std::min(b.shared, b.capacity) / cap);
+    float freed_f = std::max(0.0f, std::min(1.0f - text_f, (float)((double)std::min(b.used, b.capacity) - std::min(b.shared, b.capacity)) / cap));
+    if (b.used > b.capacity && b.shared <= b.capacity) {
+        freed_f = 1.0f - text_f; /* over in order: sharing makes it fit */
+    }
+    ImU32 freed_col = ui::mix(p.accent, ui::theme() == ui::Theme::Dark ? p.text : p.well, 0.45f);
+    /* the meter */
+    {
+        ImVec2 m0 = ImGui::GetCursorScreenPos();
+        float w = ImGui::GetContentRegionAvail().x, h = std::round(ui::px(8));
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(m0, ImVec2(m0.x + w, m0.y + h), p.well, ui::px(2));
+        float x1 = std::round(m0.x + w * text_f), x2 = std::round(x1 + w * freed_f);
+        dl->AddRectFilled(m0, ImVec2(x1, m0.y + h), b.fits == 0 ? p.err : p.accent, ui::px(2), ImDrawFlags_RoundCornersLeft);
+        if (x2 > x1) {
+            dl->AddRectFilled(ImVec2(x1, m0.y), ImVec2(x2, m0.y + h), freed_col);
+        }
+        dl->AddRect(ImVec2(m0.x + 0.5f, m0.y + 0.5f), ImVec2(m0.x + w - 0.5f, m0.y + h - 0.5f), p.line, ui::px(2));
+        ImGui::Dummy(ImVec2(w, h));
+        ImGui::InvisibleButton("##meter", ImVec2(w, 1));
+        ImGui::SetCursorScreenPos(ImVec2(m0.x, m0.y));
+        ImGui::InvisibleButton("##metertip", ImVec2(w, h));
+        ui::tooltip("The text bank's fixed region in main.dol (2 bytes a glyph): what the messages take, and what storing repeated text once frees.");
+        ImGui::SetCursorScreenPos(ImVec2(m0.x, m0.y + h + ImGui::GetStyle().ItemSpacing.y));
+    }
+    /* the legend */
+    {
+        ImFont* c12 = ui::font(ui::Font::Caption);
+        ImVec2 l0 = ImGui::GetCursorScreenPos();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        float sw = std::round(ui::px(9)), y = std::round(l0.y + (c12->FontSize - sw) * 0.5f) + 1;
+        dl->AddRectFilled(ImVec2(l0.x, y), ImVec2(l0.x + sw, y + sw), p.accent);
+        dl->AddText(c12, c12->FontSize, ImVec2(l0.x + sw + ui::px(5), l0.y), p.dim, "Text");
+        float x2 = l0.x + sw + ui::px(5) + c12->CalcTextSizeA(c12->FontSize, FLT_MAX, 0, "Text").x + ui::px(12);
+        dl->AddRectFilled(ImVec2(x2, y), ImVec2(x2 + sw, y + sw), freed_col);
+        dl->AddText(c12, c12->FontSize, ImVec2(x2 + sw + ui::px(5), l0.y), p.dim, "Freed by sharing");
+        ImGui::Dummy(ImVec2(1, c12->FontSize));
+    }
+    const std::string capb = thousands(b.capacity * 2ull);
+    if (ui::begin_props("##bank", 44)) {
+        if (b.fits == 1) {
+            ui::prop("Used", "%s of %s bytes", thousands(b.used * 2ull).c_str(), capb.c_str());
+            ui::prop("Free", "%s, or %s with repeated text shared", thousands((b.capacity - b.used) * 2ull).c_str(),
+                     thousands((b.capacity - std::min(b.shared, b.capacity)) * 2ull).c_str());
+        } else if (b.fits == 2) {
+            ui::prop("Used", "%s of %s bytes in order, %s over", thousands(b.used * 2ull).c_str(), capb.c_str(), thousands((b.used - b.capacity) * 2ull).c_str());
+            ui::prop("Free", "%s with repeated text shared", thousands((b.capacity - b.shared) * 2ull).c_str());
+        } else {
+            ui::prop("Used", "%s of %s bytes even with repeated text shared", thousands(b.shared * 2ull).c_str(), capb.c_str());
+            ui::prop("Over", "%s bytes", thousands((b.shared - b.capacity) * 2ull).c_str());
+        }
+        ui::end_props();
+    }
+    if (b.fits == 2) {
+        ui::status(ui::Status::Warn, "Edits fit only with shared text");
+    } else if (b.fits == 0) {
+        ui::status(ui::Status::Error, "Edits do not fit: shorten them");
+    }
+    if (layout_choice != 0 && !layout_fits()) {
+        ui::status(ui::Status::Error, layout_choice == 1 ? "Not enough room in order" : "Not enough room even shared");
+    }
+    static const char* const now_names[4] = { "none", "in place", "in order", "shared" };
+    static const char* const choice_names[3] = { "", "in order", "shared" };
+    std::string lab = std::string("Text layout: ") + (layout_choice == 0 ? now_names[b.layout + 1] : choice_names[layout_choice]) + TK_ELLIPSIS;
+    if (ui::button(lab.c_str(), 0, nullptr, "How Add to patch writes the messages")) {
+        ImGui::OpenPopup("##layout");
+    }
+    if (ImGui::BeginPopup("##layout")) {
+        static const char* const titles[3] = { "Automatic", "In order", "Shared" };
+        const char* now = now_names[b.layout + 1];
+        const std::string descs[3] = {
+            std::string("The smallest patch: unedited messages stay where they are when they can; otherwise in order, then shared. Now: ") + now + ".",
+            "Every message repacked in message order.",
+            "Repacked, with identical messages and messages that end another one stored once.",
+        };
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ui::px(320));
+        for (int i = 0; i < 3; i++) {
+            ImGui::PushID(i);
+            if (ImGui::RadioButton(titles[i], layout_choice == i)) {
+                layout_choice = i;
+                gen++; /* the patch's main.dol is built differently now */
+            }
+            ImGui::Indent(ui::px(26));
+            ui::rich(descs[i], 0, ui::Font::Caption, p.dim);
+            ImGui::Unindent(ui::px(26));
+            ImGui::PopID();
+        }
+        ImGui::PopTextWrapPos();
+        ImGui::EndPopup();
+    }
+    (void)ctx;
+    ui::end_frame();
+}
+
+bool DataTab::layout_fits() const
+{
+    if (layout_choice == 1) {
+        return budget.used <= budget.capacity;
+    }
+    if (layout_choice == 2) {
+        return budget.shared <= budget.capacity;
+    }
+    return budget.fits != 0;
+}
+
+/* ---- the centre: a table ------------------------------------------------------------------------------------------------------------ */
+
+void DataTab::compute_widths(const FkdTable* t)
+{
+    std::string key = std::to_string(view) + "|" + std::to_string(gen) + "|" + std::to_string(ui::scale());
+    if (key == widths_key) {
+        return;
+    }
+    widths_key = key;
+    col_w.assign((size_t)t->nf, 0.0f);
+    ImFont* body = ui::font(ui::Font::Body);
+    ImFont* bodyb = ui::font(ui::Font::BodyBold);
+    ImFont* mono = ui::font(ui::Font::Mono);
+    ImFont* hf = ui::font(ui::Font::CaptionBold);
+    auto tw = [](ImFont* f, const std::string& s) { return f->CalcTextSizeA(f->FontSize, FLT_MAX, 0, s.c_str()).x; };
+    float name_max = tw(body, t->name_text >= 0 ? "Name" : "Row");
+    float id_max = tw(mono, "0x00");
+    std::vector<float> val((size_t)t->nf, 0.0f);
+    for (int r = 0; r < t->rows; r++) {
+        if (!fkd_row_exists(t, r)) {
+            continue;
+        }
+        char name[200];
+        fkd_row_name(db, t, r, name, sizeof(name));
+        name_max = std::max(name_max, tw(body, name));
+        id_max = std::max(id_max, tw(mono, row_id_text(t, r)));
+        for (int fi = 0; fi < t->nf; fi++) {
+            const FkdField* f = &t->f[fi];
+            if (is_name_field(t, f)) {
+                continue;
+            }
+            std::string s = cell_text(t, r, f, true);
+            float w = tw(mono_field(f) ? mono : (fkd_changed(db, t, r, f) ? bodyb : body), s);
+            if (f->type == FKD_T_RGBA) {
+                w += ImGui::GetFrameHeight();
+            }
+            val[(size_t)fi] = std::max(val[(size_t)fi], w);
+        }
+    }
+    float pad = ui::px(16);
+    for (int fi = 0; fi < t->nf; fi++) {
+        const FkdField* f = &t->f[fi];
+        std::istringstream in(f->label);
+        float word = 0;
+        for (std::string wd; in >> wd;) {
+            word = std::max(word, tw(hf, wd));
+        }
+        float lab = std::max(word, tw(hf, f->label) * 0.55f);
+        float cap = f->width == 0 ? ui::px(280) : ui::px(240);
+        float inner = std::max(ui::px(40) - pad, std::min(cap, std::max(val[(size_t)fi], lab)));
+        /* the header wraps to two lines at most: the column is as wide as the wider of them (up to the cap), so no label is cut in a word */
+        for (const std::string& ln : wrap2(f->label, inner, hf)) {
+            inner = std::max(inner, std::min(cap, tw(hf, ln)));
+        }
+        col_w[(size_t)fi] = std::round(inner + pad);
+    }
+    name_w = std::round(std::min(ui::px(260), name_max) + pad);
+    id_w = std::round(id_max + pad);
 }
 
 void DataTab::draw_table(Context& ctx, const FkdTable* t)
 {
+    const ui::Palette& p = ui::pal();
     TableView& v = tv();
-
-    if (t->readonly) {
-        ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.4f, 1), "Read-only.");
-        ImGui::SameLine();
+    std::vector<int> rows = visible_rows(t);
+    int all_rows = 0;
+    for (int r = 0; r < t->rows; r++) {
+        all_rows += fkd_row_exists(t, r);
     }
-    ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextDisabled("%s", t->doc);
-    ImGui::PopTextWrapPos();
-    ImGui::SetNextItemWidth(220.0f);
-    ImGui::InputTextWithHint("##rowfilter", "filter rows: name or id", v.filter, sizeof(v.filter));
-    ImGui::SameLine();
-    ImGui::Checkbox("Edited rows only", &v.edited_only);
-    if (t->groups[1] != nullptr) {
-        ImGui::SameLine();
-        ImGui::TextUnformatted("  Columns:");
-        for (size_t g = 0; g < v.groups_on.size(); g++) {
-            bool on = v.groups_on[g], any = false;
-
-            for (int fi = 0; fi < t->nf; fi++) {
-                const FkdField* f = &t->f[fi];
-
-                any = any || (f->group == g && !(f->width == 0 && t->name_text >= 0 && f->text_base == (uint16_t)t->name_text && f->text_mul == 1));
-            }
-            if (!any) {
-                continue; /* a group with only the name column */
-            }
-            ImGui::SameLine();
-            if (ImGui::Checkbox(t->groups[g], &on)) {
-                v.groups_on[g] = on;
-            }
-        }
+    char sub[48];
+    if ((int)rows.size() == all_rows) {
+        std::snprintf(sub, sizeof(sub), "%s rows", thousands((uint64_t)all_rows).c_str());
+    } else {
+        std::snprintf(sub, sizeof(sub), "%zu of %s rows", rows.size(), thousands((uint64_t)all_rows).c_str());
     }
-    std::vector<int> rows = visible_rows(t), fields = visible_fields(t);
-    const bool named = t->name_text >= 0 || t->ndim != 1 || true;
-    const int ncols = 2 + (int)fields.size();
-    ImGuiTableFlags flags = ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
-                            ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit;
-
-    (void)named;
-    if (!ImGui::BeginTable("##grid", ncols, flags, ImVec2(0, ImGui::GetContentRegionAvail().y - ImGui::GetTextLineHeightWithSpacing() - 4))) {
+    ui::FrameOpts fo;
+    fo.sub = sub;
+    fo.height = -1.0f;
+    std::string title = table_name(t) + "##tbl";
+    if (!ui::begin_frame(title.c_str(), fo)) {
+        ui::end_frame();
         return;
     }
-    ImGui::TableSetupScrollFreeze(2, 1);
-    ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, 52.0f);
-    ImGui::TableSetupColumn(t->name_text >= 0 ? "Name" : "Row", ImGuiTableColumnFlags_WidthFixed,
-                            t->name_text >= 0 ? 230.0f : (t->category != nullptr && std::strcmp(t->category, "Cards and levels") != 0 ? 290.0f : 150.0f));
-    for (int fi : fields) {
-        const FkdField* f = &t->f[fi];
-        float w = f->width == 0 ? 260.0f : std::max(62.0f, ImGui::CalcTextSize(f->label).x + 16.0f);
-
-        if (f->en != FKD_EN_NONE && f->width != 0) {
-            w = std::max(w, f->en == FKD_EN_TRAIT_KIND || f->en == FKD_EN_LIGHT_FLAGS || f->en == FKD_EN_PLACE_FLAGS
-                                ? 250.0f
-                                : (f->en == FKD_EN_UNIT_MASK || f->en == FKD_EN_PLACE_FLAGS_F || f->en == FKD_EN_MONSTER ? 200.0f : 130.0f));
-        }
-        if (f->width == 4) {
-            w = std::max(w, f->type == FKD_T_RGBA ? 118.0f : (f->type == FKD_T_HEX ? 96.0f : 84.0f));
-        }
-        ImGui::TableSetupColumn(f->label, ImGuiTableColumnFlags_WidthFixed, w);
-    }
-    ImGui::TableHeadersRow();
-    /* header tooltips */
-    for (int c = 0; c < (int)fields.size(); c++) {
-        if (ImGui::TableGetColumnFlags(c + 2) & ImGuiTableColumnFlags_IsHovered) {
-            const FkdField* f = &t->f[fields[(size_t)c]];
-            char range[80];
-
-            fkd_field_range(f, range, sizeof(range));
-            if (ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()) || ImGui::TableGetHoveredRow() == 0) {
-                ImGui::SetTooltip("%s  (%s)\n%s\nRange: %s", f->label, f->key, f->doc, range);
-            }
+    if (!import_report.empty()) {
+        ui::banner(ui::Status::Warn, "Import", import_report.substr(0, import_report.find('\n')));
+        if (ui::link("Dismiss", "Hide this note (the log keeps every line)")) {
+            import_report.clear();
         }
     }
-    const float row_h = ImGui::GetFrameHeight();
-
-    if (v.scroll_row >= 0) {
-        for (size_t k = 0; k < rows.size(); k++) {
-            if (rows[k] == v.scroll_row) {
-                float target = (float)k * (row_h + ImGui::GetStyle().CellPadding.y * 2.0f);
-
-                ImGui::SetScrollY(std::max(0.0f, target - ImGui::GetWindowHeight() * 0.4f));
-            }
+    /* the description: its first sentence on one line, the whole text as a tooltip */
+    {
+        std::string doc = t->doc;
+        float w = ImGui::GetContentRegionAvail().x;
+        if (t->readonly) {
+            ui::status(ui::Status::Info, "Read only");
+            ImGui::SameLine(0, ui::px(8));
+            w = ImGui::GetContentRegionAvail().x;
         }
-        v.scroll_row = -1;
-    }
-    ImGuiListClipper clip;
-
-    clip.Begin((int)rows.size(), row_h + ImGui::GetStyle().CellPadding.y * 2.0f);
-    while (clip.Step()) {
-        for (int k = clip.DisplayStart; k < clip.DisplayEnd; k++) {
-            int r = rows[(size_t)k];
-            char name[200], idtxt[32];
-
-            ImGui::TableNextRow(ImGuiTableRowFlags_None, row_h);
-            ImGui::PushID(r);
-            ImGui::TableNextColumn();
-            if (t->ndim == 0) {
-                std::snprintf(idtxt, sizeof(idtxt), "%d", r + t->first);
-            } else if (composite_ids(t)) {
-                std::snprintf(idtxt, sizeof(idtxt), "%s", id_text(t, r).c_str());
-            } else if (t->rows > 100) {
-                std::snprintf(idtxt, sizeof(idtxt), "0x%02X", r);
-            } else {
-                std::snprintf(idtxt, sizeof(idtxt), "%d", r);
+        ImFont* c12 = ui::font(ui::Font::Caption);
+        std::string line = doc;
+        if (c12->CalcTextSizeA(c12->FontSize, FLT_MAX, 0, line.c_str()).x > w) {
+            while (line.size() > 4 && c12->CalcTextSizeA(c12->FontSize, FLT_MAX, 0, (line + TK_ELLIPSIS).c_str()).x > w) {
+                line.pop_back();
             }
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(idtxt);
-            ImGui::TableNextColumn();
-            fkd_row_name(db, t, r, name, sizeof(name));
+            line += TK_ELLIPSIS;
+        }
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushFont(c12);
+        ImGui::TextColored(ui::v4(p.dim), "%s", line.c_str());
+        ImGui::PopFont();
+        if (line != doc) {
+            ui::tooltip(doc.c_str());
+        }
+    }
+    /* filter, edited rows, the column groups */
+    {
+        ui::input_filter("##rowfilter", composite_ids(t) ? "Filter rows: name or id (3 or 3.1)" : "Filter rows: name or id", v.filter, sizeof(v.filter), ui::px(230));
+        ImGui::SameLine(0, ui::px(14));
+        ui::checkbox("Edited rows only", &v.edited_only);
+        if (t->groups[1] != nullptr) {
+            /* the column groups on this one line, in their order; those that do not fit go into a "Columns..." popup (the last
+             * groups first), so the toggles never wrap to a line of their own */
+            std::vector<size_t> gs;
+            for (size_t g = 0; g < v.groups_on.size(); g++) {
+                bool any = false;
+                for (int fi = 0; fi < t->nf; fi++) {
+                    any = any || (t->f[fi].group == g && !is_name_field(t, &t->f[fi]));
+                }
+                if (any) { /* a group with only the name column has no toggle */
+                    gs.push_back(g);
+                }
+            }
+            const float sp = ui::px(10);
+            const float box_gap = std::round(ui::px(14)) + ui::px(6);
+            const float more_w = ui::button_width("Columns" TK_ELLIPSIS);
+            ImFont* cf = ui::font(ui::Font::Caption);
+            const float cap_w = cf->CalcTextSizeA(cf->FontSize, FLT_MAX, 0, "Columns").x;
+            ImGui::SameLine(0, ui::px(14));
+            const float right_edge = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+            float x = ImGui::GetCursorScreenPos().x + 1.0f + ui::px(12) + cap_w;
+            size_t inline_n = 0;
             {
-                bool name_changed = t->name_text >= 0 && fkd_text_changed(db, t->name_text + r);
-                bool hit = hit_cur >= 0 && hit_cur < (int)hits.size() && hits[(size_t)hit_cur].row == r && hits[(size_t)hit_cur].field == -1;
-
-                if (name_changed) {
-                    ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, kChangedBg);
+                float total = 0;
+                for (size_t k = 0; k < gs.size(); k++) {
+                    total += sp + box_gap + ImGui::CalcTextSize(t->groups[gs[k]]).x;
                 }
-                if (hit) {
-                    ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, IM_COL32(60, 90, 160, 160));
+                if (x + total <= right_edge) {
+                    inline_n = gs.size();
+                } else {
+                    float used = 0;
+                    for (size_t k = 0; k < gs.size(); k++) {
+                        float w = sp + box_gap + ImGui::CalcTextSize(t->groups[gs[k]]).x;
+                        if (x + used + w + sp + more_w > right_edge) {
+                            break;
+                        }
+                        used += w;
+                        inline_n = k + 1;
+                    }
                 }
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted(name);
-                if (t->name_text >= 0 && ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Message %d (0x%X); edit it in the Text view (right click: Go to the message)", t->name_text + r, t->name_text + r);
+            }
+            ImVec2 q = ImGui::GetCursorScreenPos();
+            float h = ImGui::GetFrameHeight();
+            ImGui::GetWindowDrawList()->AddLine(ImVec2(std::floor(q.x) + 0.5f, q.y + ui::px(3)), ImVec2(std::floor(q.x) + 0.5f, q.y + h - ui::px(3)), p.line, 1.0f);
+            ImGui::Dummy(ImVec2(1, h));
+            ImGui::SameLine(0, ui::px(12));
+            ImGui::AlignTextToFramePadding();
+            ImGui::PushFont(cf);
+            ImGui::TextColored(ui::v4(p.dim), "Columns");
+            ImGui::PopFont();
+            for (size_t k = 0; k < inline_n; k++) {
+                size_t g = gs[k];
+                bool on = v.groups_on[g];
+                ImGui::SameLine(0, sp);
+                if (ui::checkbox(t->groups[g], &on)) {
+                    v.groups_on[g] = on;
                 }
-                if (t->name_text >= 0 && ImGui::BeginPopupContextItem("##namectx")) {
-                    if (ImGui::MenuItem("Go to the message")) {
-                        view = ntables();
-                        select_text(t->name_text + r, true);
+            }
+            if (inline_n < gs.size()) {
+                std::string tip = "More column groups: ";
+                for (size_t k = inline_n; k < gs.size(); k++) {
+                    tip += std::string(k > inline_n ? ", " : "") + t->groups[gs[k]] + (v.groups_on[gs[k]] ? "" : " (hidden)");
+                }
+                ImGui::SameLine(0, sp);
+                if (ui::button("Columns" TK_ELLIPSIS, 0, nullptr, tip.c_str()) || open_more_cols) {
+                    open_more_cols = false;
+                    ImGui::OpenPopup("##morecols");
+                }
+                ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + ui::px(2)));
+                if (ImGui::BeginPopup("##morecols")) {
+                    if (close_small > 0) {
+                        ImGui::CloseCurrentPopup();
+                    }
+                    for (size_t k = inline_n; k < gs.size(); k++) {
+                        size_t g = gs[k];
+                        bool on = v.groups_on[g];
+                        if (ui::checkbox(t->groups[g], &on)) {
+                            v.groups_on[g] = on;
+                        }
                     }
                     ImGui::EndPopup();
                 }
             }
-            for (int c = 0; c < (int)fields.size(); c++) {
-                int fi = fields[(size_t)c];
-                const FkdField* f = &t->f[fi];
-                bool editing = edit_row == r && edit_field == fi;
-                bool has_cell = f->width != 0 || fkd_field_message(t, r, f) >= 0;
-
-                ImGui::TableNextColumn();
-                if (!has_cell) {
-                    ImGui::TextDisabled("-");
-                    continue;
+        }
+    }
+    /* the columns as shown: grouped (the group row names each group once), in member order within a group */
+    std::vector<int> fields = visible_fields(t);
+    {
+        std::vector<int> first(32, 1 << 20); /* each group where its first shown member is */
+        for (size_t k = 0; k < fields.size(); k++) {
+            int g = t->f[fields[k]].group;
+            if (g < 32) {
+                first[(size_t)g] = std::min(first[(size_t)g], (int)k);
+            }
+        }
+        std::stable_sort(fields.begin(), fields.end(), [&](int a, int b) { return first[t->f[a].group & 31] < first[t->f[b].group & 31]; });
+    }
+    compute_widths(t);
+    const int ncols = 2 + (int)fields.size();
+    bool grouped = false;
+    for (size_t c = 1; c < fields.size(); c++) {
+        grouped = grouped || t->f[fields[c]].group != t->f[fields[0]].group;
+    }
+    float hint_h = ui::font(ui::Font::Caption)->FontSize + ImGui::GetStyle().ItemSpacing.y + ui::px(2);
+    float well_h = std::max(ui::px(80), ImGui::GetContentRegionAvail().y - hint_h);
+    const float row_h = std::round(ui::font(ui::Font::Body)->FontSize + ui::px(8));
+    const float cell_pad = std::round((row_h - ui::font(ui::Font::Body)->FontSize) * 0.5f);
+    const float mono_dy = std::round(ui::font(ui::Font::Body)->Ascent - ui::font(ui::Font::Mono)->Ascent);
+    ImFont* hf = ui::font(ui::Font::CaptionBold);
+    if (ui::begin_well("##gridwell", ImVec2(0, well_h))) {
+        ImGuiTableFlags flags = ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable;
+        if (ui::begin_table("##grid", ncols, flags, ImVec2(0, -1))) {
+            ImGui::TableSetupScrollFreeze(2, grouped ? 2 : 1);
+            ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, id_w);
+            ImGui::TableSetupColumn(t->name_text >= 0 ? "Name" : "Row", ImGuiTableColumnFlags_WidthFixed, name_w);
+            for (int fi : fields) {
+                ImGui::TableSetupColumn(t->f[fi].label, ImGuiTableColumnFlags_WidthFixed, col_w[(size_t)fi]);
+            }
+            ImGuiTable* tbl = ImGui::GetCurrentTable();
+            auto group_start = [&](int c) { return c >= 2 && (c == 2 || t->f[fields[(size_t)c - 2]].group != t->f[fields[(size_t)c - 3]].group); };
+            auto vline = [&](int c) {
+                if (grouped && group_start(c)) {
+                    ImRect r = ImGui::TableGetCellBgRect(tbl, c);
+                    ImGui::GetWindowDrawList()->AddLine(ImVec2(std::floor(r.Min.x) + 0.5f, r.Min.y), ImVec2(std::floor(r.Min.x) + 0.5f, r.Max.y), p.line, 1.0f);
                 }
-                bool ch = fkd_changed(db, t, r, f) != 0;
-                bool hit = hit_cur >= 0 && hit_cur < (int)hits.size() && hits[(size_t)hit_cur].row == r && hits[(size_t)hit_cur].field == fi;
-
-                if (ch) {
-                    ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, kChangedBg);
-                }
-                if (hit) {
-                    ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, IM_COL32(60, 90, 160, 160));
-                }
-                if (v.scroll_field == fi && v.sel_row == r) {
-                    ImGui::SetScrollHereX(0.5f);
-                    v.scroll_field = -1;
-                }
-                ImGui::PushID(fi);
-                if (editing) {
-                    ImGui::SetNextItemWidth(-1);
-                    if (edit_focus) {
-                        ImGui::SetKeyboardFocusHere();
-                        edit_focus = false;
-                    }
-                    if (!edit_err.empty()) {
-                        ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(110, 30, 30, 255));
-                    }
-                    bool enter = ImGui::InputText("##edit", edit_buf, sizeof(edit_buf), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
-
-                    if (!edit_err.empty()) {
-                        ImGui::PopStyleColor();
-                        if (ImGui::IsItemHovered()) {
-                            ImGui::SetTooltip("%s", edit_err.c_str());
+            };
+            /* the group row: each group's name once over all its columns (no dividers inside a group), the name staying in view while
+             * the table scrolls sideways; drawn from the first (frozen, always shown) column, so a group whose first column has scrolled
+             * out of view keeps its name */
+            if (grouped) {
+                ImFont* gf = ui::font(ui::Font::Caption);
+                ImGui::TableNextRow(ImGuiTableRowFlags_Headers, std::round(gf->FontSize + ui::px(8)));
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, p.panel);
+                if (ImGui::TableSetColumnIndex(0)) {
+                    const float frozen_x = tbl->Columns[1].MaxX;
+                    const float clip_x1 = tbl->InnerClipRect.Max.x;
+                    ImRect row = ImGui::TableGetCellBgRect(tbl, 0);
+                    ImDrawList* dl = ImGui::GetWindowDrawList();
+                    /* the table's column dividers (it is resizable) run through every row: this band covers them, then draws only the
+                     * lines between groups (and the frozen columns' edge) */
+                    dl->PushClipRect(ImVec2(tbl->WorkRect.Min.x, row.Min.y), ImVec2(clip_x1, row.Max.y), false);
+                    dl->AddRectFilled(ImVec2(tbl->WorkRect.Min.x, row.Min.y), ImVec2(clip_x1, row.Max.y), p.panel);
+                    dl->AddLine(ImVec2(std::floor(frozen_x) - 0.5f, row.Min.y), ImVec2(std::floor(frozen_x) - 0.5f, row.Max.y), p.line, 1.0f);
+                    dl->PopClipRect();
+                    dl->PushClipRect(ImVec2(frozen_x, row.Min.y), ImVec2(clip_x1, row.Max.y), false);
+                    for (int c = 2; c < ncols; c++) {
+                        if (!group_start(c)) {
+                            continue;
+                        }
+                        int last = c;
+                        while (last + 1 < ncols && !group_start(last + 1)) {
+                            last++;
+                        }
+                        float gx0 = tbl->Columns[c].MinX, gx1 = tbl->Columns[last].MaxX;
+                        float x0 = std::max(gx0, frozen_x), x1 = std::min(gx1, clip_x1);
+                        if (x1 - x0 > ui::px(20)) {
+                            const char* gname = t->groups[t->f[fields[(size_t)c - 2]].group];
+                            std::string shown = ui::fit(gname, x1 - x0 - ui::px(16), ui::Font::Caption);
+                            dl->AddText(gf, gf->FontSize, ImVec2(std::round(x0 + ui::px(8)), std::round(row.Min.y + ui::px(4))), p.dim, shown.c_str());
+                        }
+                        if (gx0 > frozen_x) { /* the line between two groups */
+                            dl->AddLine(ImVec2(std::floor(gx0) + 0.5f, row.Min.y), ImVec2(std::floor(gx0) + 0.5f, row.Max.y), p.line, 1.0f);
                         }
                     }
-                    bool active = ImGui::IsItemActive();
-                    int move = 0;
-
-                    if (active && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-                        edit_row = edit_field = -1;
-                        edit_err.clear();
-                    } else if (active && ImGui::IsKeyPressed(ImGuiKey_UpArrow, false)) {
-                        move = -1;
-                    } else if (active && ImGui::IsKeyPressed(ImGuiKey_DownArrow, false)) {
-                        move = 1;
-                    } else if (active && ImGui::IsKeyPressed(ImGuiKey_Tab, false)) {
-                        move = ImGui::GetIO().KeyShift ? -2 : 2;
+                    dl->AddLine(ImVec2(frozen_x, std::floor(row.Max.y) - 0.5f), ImVec2(clip_x1, std::floor(row.Max.y) - 0.5f), p.line2, 1.0f);
+                    dl->PopClipRect();
+                }
+            }
+            /* the column names, wrapped to two lines, with what each member does */
+            ImGui::TableNextRow(ImGuiTableRowFlags_Headers, std::round(hf->FontSize * 2.0f + ui::px(10)));
+            ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, p.panel);
+            for (int c = 0; c < ncols; c++) {
+                if (!ImGui::TableSetColumnIndex(c)) {
+                    continue;
+                }
+                ImRect r = ImGui::TableGetCellBgRect(tbl, c);
+                const FkdField* f = c >= 2 ? &t->f[fields[(size_t)c - 2]] : nullptr;
+                const char* label = c == 0 ? "Id" : c == 1 ? (t->name_text >= 0 ? "Name" : "Row") : f->label;
+                float inner = r.GetWidth() - ui::px(16);
+                std::vector<std::string> lines = wrap2(label, inner, hf);
+                for (std::string& ln : lines) { /* a column narrowed by hand: an ellipsis, never half a word (the tooltip has the name) */
+                    ln = ui::fit(ln, std::max(1.0f, inner), ui::Font::CaptionBold);
+                }
+                float y = r.Max.y - ui::px(5) - hf->FontSize * (float)lines.size();
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                for (const std::string& ln : lines) {
+                    float lw = hf->CalcTextSizeA(hf->FontSize, FLT_MAX, 0, ln.c_str()).x;
+                    float x = f != nullptr && right_aligned(f) ? r.Max.x - ui::px(8) - lw : r.Min.x + ui::px(8);
+                    dl->AddText(hf, hf->FontSize, ImVec2(std::round(x), std::round(y)), p.dim, ln.c_str());
+                    y += hf->FontSize;
+                }
+                vline(c);
+                if (f != nullptr) {
+                    ImGui::PushID(c);
+                    ImGui::InvisibleButton("##hdr", ImVec2(std::max(1.0f, r.GetWidth() - ui::px(16)), std::max(1.0f, r.GetHeight() - ui::px(6))));
+                    char range[80];
+                    fkd_field_range(f, range, sizeof(range));
+                    std::string tip = std::string(f->label) + "\n" + f->doc + "\nRange: " + range + "\nIn edits files: " + f->key;
+                    ui::tooltip(tip.c_str());
+                    ImGui::PopID();
+                }
+            }
+            if (v.scroll_row >= 0) {
+                for (size_t k = 0; k < rows.size(); k++) {
+                    if (rows[k] == v.scroll_row) {
+                        float target = (float)k * (row_h + ImGui::GetStyle().CellPadding.y * 2.0f);
+                        ImGui::SetScrollY(std::max(0.0f, target - ImGui::GetWindowHeight() * 0.4f));
                     }
-                    if (enter || move != 0) {
-                        if (commit_edit(ctx)) {
-                            edit_row = edit_field = -1;
-                            pending_move = move;
-                            if (move != 0) {
-                                /* the next cell: rows and columns as shown */
-                                int nk = k + (move == 1 ? 1 : (move == -1 ? -1 : 0));
-                                int nc = c + (move == 2 ? 1 : (move == -2 ? -1 : 0));
-
-                                if (nk >= 0 && nk < (int)rows.size() && nc >= 0 && nc < (int)fields.size()) {
-                                    begin_edit(t, rows[(size_t)nk], fields[(size_t)nc]);
-                                    v.scroll_row = move == 1 || move == -1 ? rows[(size_t)nk] : -1;
+                }
+                v.scroll_row = -1;
+            }
+            const ImU32 hit_bg = ui::mix(p.sel, p.accent, 0.5f);
+            ImGuiListClipper clip;
+            clip.Begin((int)rows.size(), row_h + ImGui::GetStyle().CellPadding.y * 2.0f);
+            while (clip.Step()) {
+                for (int k = clip.DisplayStart; k < clip.DisplayEnd; k++) {
+                    int r = rows[(size_t)k];
+                    char name[200];
+                    ImGui::TableNextRow(ImGuiTableRowFlags_None, row_h);
+                    ImGui::PushID(r);
+                    /* id and name: a click selects the row */
+                    ImGui::TableSetColumnIndex(0);
+                    bool row_sel = v.sel_row == r;
+                    if (ImGui::Selectable("##row", row_sel, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, ImVec2(0, row_h))) {
+                        end_edit(ctx, true);
+                        v.sel_row = r;
+                        v.sel_field = -1;
+                    }
+                    ImGui::SameLine(0, 0);
+                    ImGui::PushFont(ui::font(ui::Font::Mono));
+                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + mono_dy + cell_pad);
+                    ImGui::TextUnformatted(row_id_text(t, r).c_str());
+                    ImGui::PopFont();
+                    ImGui::TableSetColumnIndex(1);
+                    fkd_row_name(db, t, r, name, sizeof(name));
+                    {
+                        bool name_changed = t->name_text >= 0 && fkd_text_changed(db, t->name_text + r);
+                        bool hit = find_open && hit_cur >= 0 && hit_cur < (int)hits.size() && hits[(size_t)hit_cur].row == r && hits[(size_t)hit_cur].field == -1;
+                        if (name_changed) {
+                            ui::edited_cell();
+                        }
+                        if (hit) {
+                            ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, hit_bg);
+                        }
+                        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + cell_pad);
+                        bool cut = ui::text_fit(name, 0, name_changed ? p.change : p.text, t->name_text < 0);
+                        if (t->name_text >= 0) {
+                            char tip[400];
+                            std::snprintf(tip, sizeof(tip), "%s%sMessage %d (0x%X); edit it in Messages (right click: Go to the message)", cut ? name : "",
+                                          cut ? "\n" : "", t->name_text + r, t->name_text + r);
+                            ui::tooltip(tip);
+                            if (ImGui::BeginPopupContextItem("##namectx")) {
+                                if (ImGui::MenuItem("Go to the message")) {
+                                    pick_view(ntables());
+                                    select_text(t->name_text + r, true);
+                                }
+                                ImGui::EndPopup();
+                            }
+                        }
+                    }
+                    for (int c = 0; c < (int)fields.size(); c++) {
+                        int fi = fields[(size_t)c];
+                        const FkdField* f = &t->f[fi];
+                        bool editing = edit_row == r && edit_field == fi;
+                        bool has_cell = f->width != 0 || fkd_field_message(t, r, f) >= 0;
+                        ImGui::TableSetColumnIndex(c + 2);
+                        vline(c + 2);
+                        if (!has_cell) {
+                            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + cell_pad);
+                            ui::text_dim("-");
+                            continue;
+                        }
+                        bool ch = fkd_changed(db, t, r, f) != 0;
+                        bool hit = find_open && hit_cur >= 0 && hit_cur < (int)hits.size() && hits[(size_t)hit_cur].row == r && hits[(size_t)hit_cur].field == fi;
+                        if (ch) {
+                            ui::edited_cell();
+                        }
+                        if (hit) {
+                            ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, hit_bg);
+                        }
+                        if (v.scroll_field == fi && v.sel_row == r) {
+                            ImGui::SetScrollHereX(0.5f);
+                            v.scroll_field = -1;
+                        }
+                        ImGui::PushID(fi);
+                        if (editing) {
+                            ImGui::SetNextItemWidth(-1);
+                            if (edit_focus) {
+                                ImGui::SetKeyboardFocusHere();
+                                edit_focus = false;
+                            }
+                            if (!edit_err.empty()) {
+                                ImGui::PushStyleColor(ImGuiCol_FrameBg, p.err_ground);
+                                ImGui::PushStyleColor(ImGuiCol_Border, p.err);
+                            }
+                            if (mono_field(f)) {
+                                ImGui::PushFont(ui::font(ui::Font::Mono));
+                            }
+                            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, std::max(0.0f, std::floor((row_h - ImGui::GetFontSize()) * 0.5f))));
+                            bool enter = ImGui::InputText("##edit", edit_buf, sizeof(edit_buf), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+                            ImGui::PopStyleVar();
+                            if (mono_field(f)) {
+                                ImGui::PopFont();
+                            }
+                            if (!edit_err.empty()) {
+                                ImGui::PopStyleColor(2);
+                                ui::tooltip(edit_err.c_str());
+                            }
+                            bool active = ImGui::IsItemActive();
+                            int move = 0;
+                            if (active && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+                                edit_row = edit_field = -1;
+                                edit_err.clear();
+                            } else if (active && ImGui::IsKeyPressed(ImGuiKey_UpArrow, false)) {
+                                move = -1;
+                            } else if (active && ImGui::IsKeyPressed(ImGuiKey_DownArrow, false)) {
+                                move = 1;
+                            } else if (active && ImGui::IsKeyPressed(ImGuiKey_Tab, false)) {
+                                move = ImGui::GetIO().KeyShift ? -2 : 2;
+                            }
+                            if (enter || move != 0) {
+                                if (commit_edit(ctx)) {
+                                    edit_row = edit_field = -1;
+                                    pending_move = move;
+                                    if (move != 0) {
+                                        /* the next cell: rows and columns as shown */
+                                        int nk = k + (move == 1 ? 1 : (move == -1 ? -1 : 0));
+                                        int nc = c + (move == 2 ? 1 : (move == -2 ? -1 : 0));
+                                        if (nk >= 0 && nk < (int)rows.size() && nc >= 0 && nc < (int)fields.size()) {
+                                            begin_edit(t, rows[(size_t)nk], fields[(size_t)nc]);
+                                            v.scroll_row = move == 1 || move == -1 ? rows[(size_t)nk] : -1;
+                                        }
+                                    }
+                                } else {
+                                    edit_focus = true;
+                                }
+                            } else if (!active && edit_row == r && edit_field == fi && !edit_focus && ImGui::IsItemDeactivated()) {
+                                /* clicked elsewhere: keep the value when it is good */
+                                if (commit_edit(ctx)) {
+                                    edit_row = edit_field = -1;
                                 }
                             }
                         } else {
-                            edit_focus = true;
-                        }
-                    } else if (!active && edit_row == r && edit_field == fi && !edit_focus && ImGui::IsItemDeactivated()) {
-                        /* clicked elsewhere: keep the value when it is good */
-                        if (commit_edit(ctx)) {
-                            edit_row = edit_field = -1;
-                        }
-                    }
-                } else {
-                    std::string s = cell_text(t, r, f, true);
-                    bool sel = v.sel_row == r && v.sel_field == fi;
-
-                    if (f->type == FKD_T_RGBA) {
-                        /* a swatch of the colour; a click opens a colour picker */
-                        uint32_t u = (uint32_t)fkd_get(db, t, r, f, 0);
-                        ImVec4 col((float)(u >> 24) / 255.0f, (float)((u >> 16) & 0xFF) / 255.0f, (float)((u >> 8) & 0xFF) / 255.0f,
-                                   (float)(u & 0xFF) / 255.0f);
-                        float sw = row_h - 4.0f;
-
-                        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
-                        if (ImGui::ColorButton("##swatch", col, ImGuiColorEditFlags_AlphaPreviewHalf, ImVec2(sw, sw)) && !t->readonly) {
-                            end_edit(ctx, true);
-                            picker_rgba[0] = col.x;
-                            picker_rgba[1] = col.y;
-                            picker_rgba[2] = col.z;
-                            picker_rgba[3] = col.w;
-                            ImGui::OpenPopup("##picker");
-                        }
-                        if (ImGui::BeginPopup("##picker")) {
-                            ImGui::TextUnformatted(f->label);
-                            ImGui::ColorPicker4("##pick", picker_rgba, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_Uint8 | ImGuiColorEditFlags_DisplayRGB);
-                            if (ImGui::IsItemDeactivatedAfterEdit()) {
-                                char hex[16];
-                                auto b8 = [](float x) { return (unsigned)std::max(0, std::min(255, (int)(x * 255.0f + 0.5f))); };
-
-                                std::snprintf(hex, sizeof(hex), "#%02X%02X%02X%02X", b8(picker_rgba[0]), b8(picker_rgba[1]), b8(picker_rgba[2]),
-                                              b8(picker_rgba[3]));
-                                set_cell(ctx, t, r, f, hex, true);
+                            std::string s = cell_text(t, r, f, true);
+                            bool sel = v.sel_row == r && v.sel_field == fi;
+                            ImVec2 cp = ImGui::GetCursorScreenPos();
+                            float cw = ImGui::GetContentRegionAvail().x;
+                            if (f->type == FKD_T_RGBA) {
+                                /* a swatch of the colour; a click opens a colour picker */
+                                uint32_t u = (uint32_t)fkd_get(db, t, r, f, 0);
+                                ImVec4 col((float)(u >> 24) / 255.0f, (float)((u >> 16) & 0xFF) / 255.0f, (float)((u >> 8) & 0xFF) / 255.0f,
+                                           (float)(u & 0xFF) / 255.0f);
+                                float sw = row_h - ui::px(6);
+                                ImGui::SetCursorScreenPos(ImVec2(cp.x, cp.y + ui::px(3)));
+                                if (ImGui::ColorButton("##swatch", col, ImGuiColorEditFlags_AlphaPreviewHalf, ImVec2(sw, sw)) && !t->readonly) {
+                                    end_edit(ctx, true);
+                                    picker_rgba[0] = col.x;
+                                    picker_rgba[1] = col.y;
+                                    picker_rgba[2] = col.z;
+                                    picker_rgba[3] = col.w;
+                                    ImGui::OpenPopup("##picker");
+                                }
+                                if (ImGui::BeginPopup("##picker")) {
+                                    ImGui::TextUnformatted(f->label);
+                                    ImGui::ColorPicker4("##pick", picker_rgba, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_Uint8 | ImGuiColorEditFlags_DisplayRGB);
+                                    if (ImGui::IsItemDeactivatedAfterEdit()) {
+                                        char hex[16];
+                                        auto b8 = [](float x) { return (unsigned)std::max(0, std::min(255, (int)(x * 255.0f + 0.5f))); };
+                                        std::snprintf(hex, sizeof(hex), "#%02X%02X%02X%02X", b8(picker_rgba[0]), b8(picker_rgba[1]), b8(picker_rgba[2]),
+                                                      b8(picker_rgba[3]));
+                                        set_cell(ctx, t, r, f, hex, true);
+                                    }
+                                    ui::text_dim("Changes are kept when you let go of the mouse.");
+                                    ImGui::EndPopup();
+                                }
+                                ImGui::SameLine(0, ui::px(4));
+                                cp = ImGui::GetCursorScreenPos();
+                                cp.y -= ui::px(3);
+                                cw = ImGui::GetContentRegionAvail().x;
+                                ImGui::SetCursorScreenPos(cp);
                             }
-                            ImGui::TextDisabled("Changes are kept when you let go of the mouse.");
-                            ImGui::EndPopup();
-                        }
-                        ImGui::SameLine(0, 4.0f);
-                        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 2.0f);
-                    }
-                    if (ch) {
-                        ImGui::PushStyleColor(ImGuiCol_Text, kChanged);
-                    }
-                    if (ImGui::Selectable(s.empty() ? " " : s.c_str(), sel, ImGuiSelectableFlags_None, ImVec2(0, row_h))) {
-                        end_edit(ctx, true);
-                        if (t->readonly) {
-                            v.sel_row = r;
-                            v.sel_field = fi;
-                            last_refusal = std::string(t->title) + " is read-only";
-                        } else if (edit_row < 0) {
-                            begin_edit(t, r, fi);
-                        }
-                    }
-                    if (ch) {
-                        ImGui::PopStyleColor();
-                    }
-                    if (ImGui::IsItemHovered()) {
-                        char range[80], en[200];
-                        int32_t o = f->width ? fkd_get(db, t, r, f, 1) : 0;
-
-                        fkd_field_range(f, range, sizeof(range));
-                        if (f->width == 0) {
-                            int m = fkd_field_message(t, r, f);
-                            FkdBuf ob = {};
-                            int w = 0;
-
-                            fkd_text_get(db, m, 1, &ob, &w);
-                            std::string orig = buf_str(ob);
-
-                            ImGui::SetTooltip("%s: %s (message %d)\n%s%s%s", name, f->label, m, f->doc, ch ? "\nOriginal: " : "", ch ? one_line(orig).c_str() : "");
-                        } else {
-                            char key[96];
-                            std::string extra;
-
-                            fkd_field_key(t, r, f, key, sizeof(key));
-                            fkd_enum_name(db, f->en, f->width ? fkd_get(db, t, r, f, 0) : 0, en, sizeof(en));
-                            if (f->type == FKD_T_LDESC) {
-                                int is_float = 0;
-                                const char* nm = fkd_ldesc_name(db, t, r, f, &is_float);
-
-                                extra = std::strcmp(nm, "unused") == 0 ? "\nThis light's type does not read this word."
-                                                                       : std::string("\nFor this light: ") + nm + (is_float ? " (a float)" : " (an integer)");
+                            if (ImGui::Selectable("##v", false, ImGuiSelectableFlags_AllowOverlap, ImVec2(cw, row_h))) {
+                                end_edit(ctx, true);
+                                v.sel_row = r;
+                                v.sel_field = fi;
+                                if (t->readonly) {
+                                    last_refusal = std::string(t->title) + " is read-only";
+                                } else if (edit_row < 0) {
+                                    begin_edit(t, r, fi);
+                                }
                             }
-                            if (t->readonly) {
-                                extra += "\nRead-only.";
+                            bool hovered = ImGui::IsItemHovered();
+                            /* the value */
+                            ImFont* vf = ui::font(mono_field(f) ? ui::Font::Mono : ch ? ui::Font::BodyBold : ui::Font::Body);
+                            ImDrawList* dl = ImGui::GetWindowDrawList();
+                            ImGui::PushFont(vf);
+                            const std::string shown = ui::fit(s, std::max(1.0f, cw)); /* a long message: an ellipsis, the whole text on hover */
+                            ImGui::PopFont();
+                            const bool cut = shown != s;
+                            float tw = vf->CalcTextSizeA(vf->FontSize, FLT_MAX, 0, shown.c_str()).x;
+                            float tx = right_aligned(f) ? cp.x + cw - tw : cp.x;
+                            float ty = std::round(cp.y + (row_h - vf->FontSize) * 0.5f + (mono_field(f) ? mono_dy * 0.0f : 0.0f));
+                            dl->PushClipRect(ImVec2(cp.x, cp.y), ImVec2(cp.x + cw, cp.y + row_h), true);
+                            dl->AddText(vf, vf->FontSize, ImVec2(std::round(std::max(cp.x, tx)), ty), ch ? p.change : p.text, shown.c_str());
+                            dl->PopClipRect();
+                            if (sel) {
+                                ImRect cr = ImGui::TableGetCellBgRect(tbl, c + 2);
+                                dl->AddRect(ImVec2(cr.Min.x + 0.5f, cr.Min.y + 0.5f), ImVec2(cr.Max.x - 0.5f, cr.Max.y - 0.5f), p.accent, 0.0f, 0, 1.0f);
                             }
-                            ImGui::SetTooltip("%s: %s (%s)\n%s\nRange: %s%s%s%s%s", name, f->label, key, f->doc, range, en[0] ? "\nMeaning: " : "", en,
-                                              ch ? ("\nOriginal: " + fmt_value(t, r, f, o)).c_str() : "", extra.c_str());
+                            if (hovered) {
+                                char range[80], en[200];
+                                int32_t o = f->width ? fkd_get(db, t, r, f, 1) : 0;
+                                fkd_field_range(f, range, sizeof(range));
+                                if (f->width == 0) {
+                                    int m = fkd_field_message(t, r, f);
+                                    FkdBuf ob = {};
+                                    int w = 0;
+                                    fkd_text_get(db, m, 1, &ob, &w);
+                                    std::string orig = buf_str(ob);
+                                    ImGui::SetTooltip("%s: %s (message %d)\n%s%s%s%s%s", name, f->label, m, cut ? one_line(s).c_str() : "", cut ? "\n" : "", f->doc,
+                                                      ch ? "\nOriginal: " : "", ch ? one_line(orig).c_str() : "");
+                                } else {
+                                    char key[96];
+                                    std::string extra;
+                                    fkd_field_key(t, r, f, key, sizeof(key));
+                                    fkd_enum_name(db, f->en, f->width ? fkd_get(db, t, r, f, 0) : 0, en, sizeof(en));
+                                    if (f->type == FKD_T_LDESC) {
+                                        int is_float = 0;
+                                        const char* nm = fkd_ldesc_name(db, t, r, f, &is_float);
+                                        extra = std::strcmp(nm, "unused") == 0 ? "\nThis light's type does not read this word."
+                                                                               : std::string("\nFor this light: ") + nm + (is_float ? " (a float)" : " (an integer)");
+                                    }
+                                    if (t->readonly) {
+                                        extra += "\nRead-only.";
+                                    }
+                                    ImGui::SetTooltip("%s: %s (%s)\n%s%s%s\nRange: %s%s%s%s%s", name, f->label, key, cut ? s.c_str() : "", cut ? "\n" : "", f->doc, range,
+                                                      en[0] ? "\nMeaning: " : "", en,
+                                                      ch ? ("\nOriginal: " + fmt_value(t, r, f, o)).c_str() : "", extra.c_str());
+                                }
+                            }
+                            if (ImGui::BeginPopupContextItem("##cellctx")) {
+                                if (ImGui::MenuItem("Revert this value", nullptr, false, ch)) {
+                                    push_undo();
+                                    fkd_revert(db, t, r, f);
+                                    changed(ctx);
+                                }
+                                if (ImGui::MenuItem("Revert the row")) {
+                                    revert_row(ctx, t, r);
+                                }
+                                if (ImGui::MenuItem("Copy the value")) {
+                                    if (!ctx.testing()) {
+                                        ImGui::SetClipboardText(cell_text(t, r, f, false).c_str());
+                                    }
+                                }
+                                if (f->width == 0 && ImGui::MenuItem("Go to the message")) {
+                                    pick_view(ntables());
+                                    select_text(fkd_field_message(t, r, f), true);
+                                }
+                                ImGui::EndPopup();
+                            }
                         }
+                        ImGui::PopID();
                     }
-                    if (ImGui::BeginPopupContextItem("##cellctx")) {
-                        if (ImGui::MenuItem("Revert this value", nullptr, false, ch)) {
-                            push_undo();
-                            fkd_revert(db, t, r, f);
-                            changed(ctx);
-                        }
-                        if (ImGui::MenuItem("Revert the row")) {
-                            push_undo();
-                            for (int fj = 0; fj < t->nf; fj++) {
-                                fkd_revert(db, t, r, &t->f[fj]);
-                            }
-                            changed(ctx);
-                        }
-                        if (ImGui::MenuItem("Copy the value")) {
-                            if (!ctx.testing()) {
-                                ImGui::SetClipboardText(cell_text(t, r, f, false).c_str());
-                            }
-                        }
-                        if (f->width == 0 && ImGui::MenuItem("Go to the message")) {
-                            view = ntables();
-                            select_text(fkd_field_message(t, r, f), true);
-                        }
-                        ImGui::EndPopup();
-                    }
+                    ImGui::PopID();
                 }
-                ImGui::PopID();
             }
-            ImGui::PopID();
+            clip.End();
+            ui::end_table();
         }
     }
-    clip.End();
-    ImGui::EndTable();
+    ui::end_well();
     if (edit_row >= 0 && !edit_err.empty()) {
-        ImGui::TextColored(kError, "%s", edit_err.c_str());
+        ui::status(ui::Status::Error, edit_err.c_str());
+    } else if (t->readonly) {
+        ui::rich("Read only: shown for reference.", 0, ui::Font::Caption, p.dim);
     } else {
-        int all_rows = 0;
+        ui::rich("Click a value to edit it: Enter keeps it, Up, Down and Tab move on, Esc cancels. Right click reverts a cell.", 0, ui::Font::Caption, p.dim);
+    }
+    ui::end_frame();
+}
 
-        for (int r = 0; r < t->rows; r++) {
-            all_rows += fkd_row_exists(t, r);
-        }
-        if (t->readonly) {
-            ImGui::TextDisabled("%zu of %d rows. Read-only: shown for reference.", rows.size(), all_rows);
+void DataTab::revert_row(Context& ctx, const FkdTable* t, int r)
+{
+    push_undo();
+    for (int fj = 0; fj < t->nf; fj++) {
+        if (t->f[fj].width == 0) {
+            int m = fkd_field_message(t, r, &t->f[fj]);
+            if (m >= 0 && fkd_text_changed(db, m)) {
+                fkd_text_revert(db, m);
+                text_buf_for = -1;
+            }
         } else {
-            ImGui::TextDisabled("%zu of %d rows. Click a value to edit it (Enter keeps it, Up/Down/Tab move on, Esc cancels); right click: revert. Ctrl+F finds.%s",
-                                rows.size(), all_rows, composite_ids(t) ? " Filter by id: 3 or 3.1." : "");
+            fkd_revert(db, t, r, &t->f[fj]);
         }
     }
+    changed(ctx);
 }
+
+/* ---- the centre: the messages --------------------------------------------------------------------------------------------------------- */
 
 void DataTab::draw_text(Context& ctx)
 {
+    const ui::Palette& p = ui::pal();
     rebuild_text_cache();
-    ImGui::SetNextItemWidth(260.0f);
-    ImGui::InputTextWithHint("##textfilter", "filter: text, id or what it is", text_filter, sizeof(text_filter));
-    ImGui::SameLine();
-    ImGui::Checkbox("Edited only", &text_edited_only);
-    ImGui::SameLine();
-    ImGui::TextDisabled("  Notation: a line break is [100] in the list, [n] is glyph n, [[ is a bracket.");
     std::string key = std::string(text_filter) + "|" + std::to_string(gen) + (text_edited_only ? "e" : "");
-
     if (key != text_rows_key) {
         text_rows_key = key;
         text_rows.clear();
@@ -1584,14 +2360,12 @@ void DataTab::draw_text(Context& ctx)
         char* end = nullptr;
         long num = f.empty() ? -1 : std::strtol(f.c_str(), &end, 0);
         bool is_num = !f.empty() && end != nullptr && *end == '\0';
-
         for (int id = 0; id < FKD_TEXT_MESSAGES; id++) {
             if (text_edited_only && !fkd_text_changed(db, id)) {
                 continue;
             }
             if (!f.empty()) {
                 char role[120];
-
                 fkd_text_role(db, id, role, sizeof(role));
                 if (!(is_num && id == num) && lower(text_cache[(size_t)id]).find(f) == std::string::npos && lower(role).find(f) == std::string::npos) {
                     continue;
@@ -1600,105 +2374,122 @@ void DataTab::draw_text(Context& ctx)
             text_rows.push_back(id);
         }
     }
-    float avail = ImGui::GetContentRegionAvail().y;
-    float list_h = std::max(140.0f, avail - 250.0f);
-
-    if (ImGui::BeginTable("##texts", 3, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable,
-                          ImVec2(0, list_h))) {
-        ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, 100.0f);
-        ImGui::TableSetupColumn("What it is", ImGuiTableColumnFlags_WidthFixed, 220.0f);
-        ImGui::TableSetupColumn("Text", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
-        const float rh = ImGui::GetTextLineHeightWithSpacing();
-
-        if (text_scroll >= 0) {
-            for (size_t k = 0; k < text_rows.size(); k++) {
-                if (text_rows[k] == text_scroll) {
-                    ImGui::SetScrollY(std::max(0.0f, (float)k * rh - list_h * 0.4f));
-                }
-            }
-            text_scroll = -1;
-        }
-        ImGuiListClipper clip;
-
-        clip.Begin((int)text_rows.size(), rh);
-        while (clip.Step()) {
-            for (int k = clip.DisplayStart; k < clip.DisplayEnd; k++) {
-                int id = text_rows[(size_t)k];
-                char lab[48], role[120];
-                bool ch = fkd_text_changed(db, id) != 0;
-
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                if (ch) {
-                    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, kChangedBg);
-                }
-                std::snprintf(lab, sizeof(lab), "%d (0x%03X)##m%d", id, id, id);
-                if (ImGui::Selectable(lab, text_sel == id, ImGuiSelectableFlags_SpanAllColumns)) {
-                    apply_text_editor(ctx);
-                    select_text(id, false);
-                }
-                ImGui::TableNextColumn();
-                fkd_text_role(db, id, role, sizeof(role));
-                ImGui::TextDisabled("%s", role);
-                ImGui::TableNextColumn();
-                if (ch) {
-                    ImGui::TextColored(kChanged, "%s", text_cache[(size_t)id].c_str());
-                } else {
-                    ImGui::TextUnformatted(text_cache[(size_t)id].c_str());
-                }
-            }
-        }
-        clip.End();
-        ImGui::EndTable();
+    char sub[48];
+    if ((int)text_rows.size() == FKD_TEXT_MESSAGES) {
+        std::snprintf(sub, sizeof(sub), "%s rows", thousands(FKD_TEXT_MESSAGES).c_str());
+    } else {
+        std::snprintf(sub, sizeof(sub), "%zu of %s rows", text_rows.size(), thousands(FKD_TEXT_MESSAGES).c_str());
     }
-    /* the editor */
+    ui::FrameOpts fo;
+    fo.sub = sub;
+    fo.height = -1.0f;
+    if (!ui::begin_frame("Messages##msgs", fo)) {
+        ui::end_frame();
+        return;
+    }
+    if (!import_report.empty()) {
+        ui::banner(ui::Status::Warn, "Import", import_report.substr(0, import_report.find('\n')));
+        if (ui::link("Dismiss", "Hide this note (the log keeps every line)")) {
+            import_report.clear();
+        }
+    }
+    ImGui::AlignTextToFramePadding();
+    ui::rich("Every message of the game's text bank. In the list a line break is `[100]`, `[n]` is glyph n and `[[` a bracket.", 0, ui::Font::Caption, p.dim);
+    ui::input_filter("##textfilter", "Filter: text, id or what it is", text_filter, sizeof(text_filter), ui::px(260));
+    ImGui::SameLine(0, ui::px(14));
+    ui::checkbox("Edited rows only", &text_edited_only);
+
+    float editor_h = text_sel >= 0 ? ui::px(200) : ui::px(30);
+    float list_h = std::max(ui::px(140), ImGui::GetContentRegionAvail().y - editor_h);
+    const ImU32 hit_bg = ui::mix(p.sel, p.accent, 0.5f);
+    const float mono_dy = std::round(ui::font(ui::Font::Body)->Ascent - ui::font(ui::Font::Mono)->Ascent);
+    if (ui::begin_well("##textwell", ImVec2(0, list_h))) {
+        if (ui::begin_table("##texts", 3, ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit, ImVec2(0, -1))) {
+            ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, ui::px(110));
+            ImGui::TableSetupColumn("What it is", ImGuiTableColumnFlags_WidthFixed, ui::px(220));
+            ImGui::TableSetupColumn("Text", ImGuiTableColumnFlags_WidthStretch);
+            static const char* const names[3] = { "Id", "What it is", "Text" };
+            static const char* const tips[3] = { "The message's number (decimal, then hex)", "The table row that shows the message, when one does",
+                                                 "The text in the toolkit's notation" };
+            ui::table_headers(names, 3, nullptr, tips);
+            const float rh = ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().CellPadding.y * 2.0f - ImGui::GetStyle().ItemSpacing.y;
+            if (text_scroll >= 0) {
+                for (size_t k = 0; k < text_rows.size(); k++) {
+                    if (text_rows[k] == text_scroll) {
+                        ImGui::SetScrollY(std::max(0.0f, (float)k * rh - list_h * 0.4f));
+                    }
+                }
+                text_scroll = -1;
+            }
+            ImGuiListClipper clip;
+            clip.Begin((int)text_rows.size(), rh);
+            while (clip.Step()) {
+                for (int k = clip.DisplayStart; k < clip.DisplayEnd; k++) {
+                    int id = text_rows[(size_t)k];
+                    char lab[48], role[120];
+                    bool ch = fkd_text_changed(db, id) != 0;
+                    bool hit = find_open && hit_cur >= 0 && hit_cur < (int)hits.size() && hits[(size_t)hit_cur].row == id;
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    ImGui::PushID(id);
+                    if (ui::selectable_row("##m", text_sel == id)) {
+                        apply_text_editor(ctx);
+                        select_text(id, false);
+                    }
+                    ImGui::PushFont(ui::font(ui::Font::Mono));
+                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + mono_dy);
+                    std::snprintf(lab, sizeof(lab), "%d 0x%03X", id, id);
+                    ImGui::TextUnformatted(lab);
+                    ImGui::PopFont();
+                    ImGui::TableSetColumnIndex(1);
+                    fkd_text_role(db, id, role, sizeof(role));
+                    ui::text_fit(role, 0, p.dim);
+                    ImGui::TableSetColumnIndex(2);
+                    if (ch) {
+                        ui::edited_cell();
+                    }
+                    if (hit) {
+                        ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, hit_bg);
+                    }
+                    ui::text_fit(text_cache[(size_t)id], 0, ch ? p.change : p.text);
+                    ImGui::PopID();
+                }
+            }
+            clip.End();
+            ui::end_table();
+        }
+    }
+    ui::end_well();
+    /* the editor and the original, side by side */
     if (text_sel < 0) {
-        ImGui::TextDisabled("Select a message to edit it.");
+        ui::rich("Select a message to edit it.", 0, ui::Font::Caption, p.dim);
+        ui::end_frame();
         return;
     }
     if (text_buf_for != text_sel) {
         FkdBuf b = {};
         int w = 0;
-
         fkd_text_get(db, text_sel, 0, &b, &w);
         text_buf = buf_str(b);
         text_wide = w != 0;
         text_buf_for = text_sel;
         text_err.clear();
     }
-    char role[120];
-
-    fkd_text_role(db, text_sel, role, sizeof(role));
-    ImGui::Text("Message %d (0x%03X)%s%s", text_sel, text_sel, role[0] ? ": " : "", role);
     bool locked = text_sel < FKD_TEXT_FIRST_EDITABLE;
-
-    ImGui::SameLine();
-    ImGui::BeginDisabled(locked);
-    if (ImGui::Checkbox("Full-width glyphs", &text_wide)) {
-        apply_text_editor(ctx);
-    }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("The game has two ASCII glyph sets: half-width (12 pixels, almost every message) and full-width (24 pixels, some headings)");
-    }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!fkd_text_changed(db, text_sel));
-    if (ImGui::Button("Revert message")) {
-        push_undo();
-        fkd_text_revert(db, text_sel);
-        changed(ctx);
-        text_buf_for = -1;
-    }
-    ImGui::EndDisabled();
-    /* the editor: real line breaks; std::string through a resize callback */
+    float half = std::floor((ImGui::GetContentRegionAvail().x - ui::px(12)) * 0.5f);
+    float box_h = std::max(ui::px(80), ImGui::GetContentRegionAvail().y - ui::px(74));
+    ImFont* c12 = ui::font(ui::Font::Caption);
+    float x0 = ImGui::GetCursorPosX();
+    ImGui::PushFont(c12);
+    ImGui::TextColored(ui::v4(p.dim), "Text");
+    ImGui::SameLine(x0 + half + ui::px(12));
+    ImGui::TextColored(ui::v4(p.dim), "Original");
+    ImGui::PopFont();
     struct Cb {
         static int resize(ImGuiInputTextCallbackData* d)
         {
             if (d->EventFlag == ImGuiInputTextFlags_CallbackResize) {
                 std::string* s = (std::string*)d->UserData;
-
                 s->resize((size_t)d->BufTextLen);
                 d->Buf = s->data();
             }
@@ -1706,69 +2497,477 @@ void DataTab::draw_text(Context& ctx)
         }
     };
     ImGui::BeginDisabled(locked);
-    ImGui::InputTextMultiline("##msg", text_buf.data(), text_buf.capacity() + 1, ImVec2(-1, 110.0f), ImGuiInputTextFlags_CallbackResize, Cb::resize,
-                              &text_buf);
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, p.well);
+    ImGui::InputTextMultiline("##msg", text_buf.data(), text_buf.capacity() + 1, ImVec2(half, box_h), ImGuiInputTextFlags_CallbackResize, Cb::resize, &text_buf);
+    ImGui::PopStyleColor();
     ImGui::EndDisabled();
     bool deact = ImGui::IsItemDeactivatedAfterEdit();
     bool ctrl_enter = ImGui::IsItemFocused() && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Enter, false);
-
     if (!locked && (deact || ctrl_enter)) {
         apply_text_editor(ctx);
+    }
+    ImGui::SameLine(0, ui::px(12));
+    {
+        FkdBuf ob = {};
+        int ow = 0;
+        fkd_text_get(db, text_sel, 1, &ob, &ow);
+        std::string orig = buf_str(ob);
+        if (ui::begin_well("##orig", ImVec2(half, box_h))) {
+            ImGui::SetCursorPos(ImVec2(ui::px(7), ui::px(4)));
+            ImGui::PushTextWrapPos(half - ui::px(8));
+            ImGui::TextColored(ui::v4(p.dim), "%s", orig.c_str());
+            ImGui::PopTextWrapPos();
+        }
+        ui::end_well();
     }
     /* live check and measures */
     uint16_t codes[FKD_TEXT_MAX_GLYPHS + 64];
     char why[300] = "";
     int n = fkd_text_to_codes(db, text_buf.c_str(), text_wide ? 1 : 0, codes, FKD_TEXT_MAX_GLYPHS + 1, why, sizeof(why));
-
     if (!text_err.empty()) {
-        ImGui::TextColored(kError, "Not applied: %s", text_err.c_str());
+        ui::status(ui::Status::Error, ("Not applied: " + text_err).c_str());
     } else if (n < 0) {
-        ImGui::TextColored(kError, "%s", why);
+        ui::status(ui::Status::Error, why);
     } else {
         int w = 0, lines = 0;
-        char advice[300];
+        char advice[300], m[200];
         uint16_t oc[FKD_TEXT_MAX_GLYPHS + 512];
         int on = fkd_text_codes(db, text_sel, 1, oc, FKD_TEXT_MAX_GLYPHS + 512);
-
         fkd_text_metrics(db, codes, n, &w, &lines);
         fkd_text_advice(db, text_sel, codes, n, advice, sizeof(advice));
-        ImGui::Text("%d glyphs (%d bytes; the original has %d), %d line%s, widest line %d pixels", n, n * 2, on, lines, lines == 1 ? "" : "s", w);
+        std::snprintf(m, sizeof(m), "%d glyphs (%d bytes; the original has %d), %d line%s, widest line %d pixels", n, n * 2, on, lines, lines == 1 ? "" : "s", w);
+        ui::rich(m, 0, ui::Font::Caption, p.dim);
         if (advice[0] != '\0') {
-            ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.4f, 1), "Note: %s", advice);
+            ui::status(ui::Status::Warn, advice);
         }
     }
-    ImGui::TextDisabled("Edits are kept when you leave the box (or Ctrl+Enter). Plain ASCII; Enter makes a line break; [n] writes glyph n; [[ is a '['.");
+    ui::rich("Edits are kept when you leave the box (or Ctrl+Enter). Plain ASCII; Enter makes a line break; `[n]` writes glyph n; `[[` is a `[`.", 0,
+             ui::Font::Caption, p.dim);
+    ui::end_frame();
+}
+
+/* ---- the right column: the record, what uses it, the changes ---------------------------------------------------------------------- */
+
+void DataTab::draw_inspector(Context& ctx, float height)
+{
+    const ui::Palette& p = ui::pal();
+    ui::FrameOpts fo;
+    fo.height = height;
+    fo.scroll = true;
+    if (text_view()) {
+        char sub[24] = "";
+        if (text_sel >= 0) {
+            std::snprintf(sub, sizeof(sub), "`0x%03X`", text_sel);
+        }
+        fo.sub = sub;
+        fo.sub_color = p.text;
+        if (ui::begin_frame("Message##insp", fo)) {
+            if (text_sel < 0) {
+                ui::empty_state("Nothing selected", "Click a message in the list to edit it and see its original.");
+            } else {
+                char role[120];
+                fkd_text_role(db, text_sel, role, sizeof(role));
+                ImGui::PushFont(ui::font(ui::Font::BodyBold));
+                ImGui::TextWrapped("%s", role[0] != '\0' ? role : ("Message " + std::to_string(text_sel)).c_str());
+                ImGui::PopFont();
+                bool locked = text_sel < FKD_TEXT_FIRST_EDITABLE;
+                bool ch = fkd_text_changed(db, text_sel) != 0;
+                uint16_t codes[FKD_TEXT_MAX_GLYPHS + 512], oc[FKD_TEXT_MAX_GLYPHS + 512];
+                int n = fkd_text_codes(db, text_sel, 0, codes, FKD_TEXT_MAX_GLYPHS + 512);
+                int on = fkd_text_codes(db, text_sel, 1, oc, FKD_TEXT_MAX_GLYPHS + 512);
+                int w = 0, lines = 0;
+                fkd_text_metrics(db, codes, n, &w, &lines);
+                if (ui::begin_props("##msgp", 84)) {
+                    ui::prop_label("Id");
+                    ui::rich(std::to_string(text_sel) + ", `0x" + [&] { char b[8]; std::snprintf(b, sizeof(b), "%03X", text_sel); return std::string(b); }() + "`");
+                    ui::prop_label("Glyphs");
+                    ImGui::TextColored(ui::v4(ch && n != on ? p.change : p.text), "%d", n);
+                    if (ch && n != on) {
+                        ui::was("%d", on);
+                    }
+                    ui::prop("Bytes", "%d", n * 2);
+                    ui::prop("Lines", "%d, widest %d pixels", lines, w);
+                    ui::prop_label("Glyph set");
+                    if (ui::checkbox("Full-width", &text_wide, "The game has two ASCII glyph sets: half-width (12 pixels, almost every message) and full-width (24 pixels, some headings)",
+                                     !locked)) {
+                        apply_text_editor(ctx);
+                    }
+                    if (locked) {
+                        ui::prop_label("");
+                        ui::rich("Messages 0 to 3 are the newline, the space and the two glyph sets: they cannot be edited.", 0, ui::Font::Caption, p.dim);
+                    }
+                    ui::end_props();
+                }
+                if (ui::button("Revert message", 0, nullptr, "This message back to the disc's text", ch)) {
+                    push_undo();
+                    fkd_text_revert(db, text_sel);
+                    changed(ctx);
+                    text_buf_for = -1;
+                }
+            }
+        }
+        ui::end_frame();
+        return;
+    }
+    const FkdTable* t = table();
+    TableView& v = tv();
+    int r = v.sel_row;
+    char sub[40] = "";
+    if (r >= 0 && r < t->rows) {
+        std::snprintf(sub, sizeof(sub), "`%s`", row_id_text(t, r).c_str());
+    }
+    fo.sub = sub;
+    fo.sub_color = p.text;
+    fo.scroll = false; /* the values scroll in a child; the raw bytes and the row's buttons stay at the frame's foot */
+    std::string title = record_name(t) + "##insp";
+    if (ui::begin_frame(title.c_str(), fo)) {
+        if (r < 0 || r >= t->rows || !fkd_row_exists(t, r)) {
+            ui::empty_state("Nothing selected", "Click a row's id or name, or a value, to see the whole record here.");
+        } else {
+            char name[200];
+            fkd_row_name(db, t, r, name, sizeof(name));
+            /* a short inspector (a small window) shows the record's bytes on hover only, so its values keep room */
+            insp_raw_compact = ImGui::GetContentRegionAvail().y < ui::px(380);
+            const float foot = insp_foot_h > 0 ? insp_foot_h : ui::px(220);
+            const float vals_h = std::max(ui::px(60), std::floor(ImGui::GetContentRegionAvail().y - foot - ImGui::GetStyle().ItemSpacing.y));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+            ImGui::BeginChild("##recvals", ImVec2(0, vals_h), ImGuiChildFlags_NavFlattened);
+            ImGui::PopStyleVar();
+            ImGui::PushFont(ui::font(ui::Font::BodyBold));
+            ImGui::TextWrapped("%s", name);
+            ImGui::PopFont();
+            if (ui::begin_props("##rec", 96)) {
+                /* the groups in the order of their first member, as the table shows them */
+                std::vector<int> order;
+                for (int fi = 0; fi < t->nf; fi++) {
+                    if (!is_name_field(t, &t->f[fi]) && std::find(order.begin(), order.end(), (int)t->f[fi].group) == order.end()) {
+                        order.push_back(t->f[fi].group);
+                    }
+                }
+                for (int g : order) {
+                    bool head = false;
+                    for (int fi = 0; fi < t->nf; fi++) {
+                        const FkdField* f = &t->f[fi];
+                        if (f->group != g || is_name_field(t, f)) {
+                            continue;
+                        }
+                        if (f->width == 0 && fkd_field_message(t, r, f) < 0) {
+                            continue;
+                        }
+                        if (!head && t->groups[1] != nullptr) {
+                            ui::prop_heading(t->groups[g]);
+                        }
+                        head = true;
+                        bool ch = fkd_changed(db, t, r, f) != 0;
+                        ui::prop_label(f->label);
+                        std::string s = cell_text(t, r, f, true);
+                        ImGui::PushFont(ui::font(mono_field(f) ? ui::Font::Mono : ch ? ui::Font::BodyBold : ui::Font::Body));
+                        ImGui::PushTextWrapPos(0.0f);
+                        ImGui::TextColored(ui::v4(ch ? p.change : p.text), "%s", s.c_str());
+                        ImGui::PopTextWrapPos();
+                        ImGui::PopFont();
+                        if (ch) {
+                            if (f->width != 0) {
+                                ui::was("%s", fmt_value(t, r, f, fkd_get(db, t, r, f, 1)).c_str());
+                            } else {
+                                ui::was("edited");
+                            }
+                        }
+                        if (v.sel_field == fi) {
+                            ImVec2 a = ImGui::GetItemRectMin();
+                            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(a.x - ui::px(8), a.y), ImVec2(a.x - ui::px(6), ImGui::GetItemRectMax().y), p.accent);
+                        }
+                    }
+                }
+                ui::end_props();
+            }
+            ImGui::EndChild();
+            /* the foot: the record's bytes, then Open model and Revert row (always in view) */
+            ImGui::BeginGroup();
+            uint32_t a0 = 0, a1 = 0;
+            if (record_span(t, r, a0, a1) && ui::begin_props("##raw", 96)) {
+                ImFont* mc = ui::font(ui::Font::MonoCaption);
+                const size_t total = (size_t)(a1 - a0);
+                /* every byte of the record as rows of 8, for a tooltip (from byte `from`) */
+                auto rows_text = [&](size_t from) {
+                    size_t all = std::min<size_t>(total, 512);
+                    const uint8_t* b = fkd_db_cur_at(db, a0, all);
+                    std::string s;
+                    for (size_t k = from; b != nullptr && k < all; k++) {
+                        char h[8];
+                        std::snprintf(h, sizeof(h), (k - from) % 8 == 0 ? (k > from ? "\n%02X" : "%02X") : " %02X", b[k]);
+                        s += h;
+                    }
+                    return s;
+                };
+                ui::prop_heading("Raw bytes");
+                char b[32];
+                std::snprintf(b, sizeof(b), "0x%08X", a0);
+                ui::prop_label("Address");
+                ui::text_mono("%s", b);
+                if (insp_raw_compact) {
+                    ui::prop_label("Record");
+                    ui::text_dim("%u bytes", (unsigned)total);
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                        ImGui::PushFont(mc);
+                        ImGui::SetTooltip("%s", rows_text(0).c_str());
+                        ImGui::PopFont();
+                    }
+                }
+                ui::end_props();
+                /* four rows of 8 at most, across the frame's width (never cut at its edge); the rest in the last line's tooltip */
+                size_t len = insp_raw_compact ? 0 : std::min<size_t>(total, 32);
+                const uint8_t* cur = len > 0 ? fkd_db_cur_at(db, a0, len) : nullptr;
+                const uint8_t* org = len > 0 ? fkd_db_at(db, a0, len) : nullptr;
+                if (cur != nullptr && org != nullptr) {
+                    const float sp = mc->CalcTextSizeA(mc->FontSize, FLT_MAX, 0, " ").x;
+                    const float row_w = mc->CalcTextSizeA(mc->FontSize, FLT_MAX, 0, "00 00 00 00 00 00 00 00").x;
+                    const float indent = std::max(0.0f, std::min(ui::px(106), ImGui::GetContentRegionAvail().x - row_w));
+                    ImGui::PushFont(mc);
+                    for (size_t o = 0; o < len; o += 8) {
+                        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
+                        for (size_t k = o; k < std::min(len, o + 8); k++) {
+                            if (k > o) {
+                                ImGui::SameLine(0, sp);
+                            }
+                            ImGui::TextColored(ui::v4(cur[k] != org[k] ? p.change : p.dim), "%02X", cur[k]);
+                        }
+                    }
+                    ImGui::PopFont();
+                    if (total > len) {
+                        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
+                        ui::text_dim("and %u more bytes", (unsigned)(total - len));
+                        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                            ImGui::PushFont(mc);
+                            ImGui::SetTooltip("%s", rows_text(len).c_str());
+                            ImGui::PopFont();
+                        }
+                    }
+                }
+            }
+            bool any = false;
+            for (int fi = 0; fi < t->nf && !any; fi++) {
+                const FkdField* f = &t->f[fi];
+                if (f->width == 0) {
+                    int m = fkd_field_message(t, r, f);
+                    any = m >= 0 && fkd_text_changed(db, m);
+                } else {
+                    any = fkd_changed(db, t, r, f) != 0;
+                }
+            }
+            bool model = std::strcmp(t->key, "monster") == 0 && ctx.has_disc() && find_entry(ctx.disc().cat, "monster:" + std::to_string(r)) >= 0;
+            if (model) {
+                if (ui::button("Open model", 0, nullptr, "Show this monster in the Model Viewer", !ctx.engine_busy())) {
+                    viewer_show_entry(ctx, find_entry(ctx.disc().cat, "monster:" + std::to_string(r)));
+                }
+            }
+            float rw = ui::button_width("Revert row");
+            if (model) {
+                ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - rw));
+            }
+            if (ui::button("Revert row", 0, nullptr, "Every value of this row back to the disc's", any && !t->readonly)) {
+                revert_row(ctx, t, r);
+            }
+            ImGui::EndGroup();
+            insp_foot_h = std::ceil(ImGui::GetItemRectSize().y);
+        }
+    }
+    ui::end_frame();
+}
+
+void DataTab::draw_used_by(Context& ctx, float cap)
+{
+    const ui::Palette& p = ui::pal();
+    refresh_refs();
+    if (refs.empty()) {
+        return;
+    }
+    /* as tall as its content, at most `cap` (then it scrolls): the record above keeps its room */
+    ui::FrameOpts fo;
+    fo.scroll = true;
+    if (used_nat > 0) {
+        fo.height = std::min(cap, std::round(ui::font(ui::Font::FrameTitle)->FontSize + used_nat + ui::px(6)));
+    }
+    if (ui::begin_frame("Used by", fo)) {
+        /* grouped by table: the count and the first rows as links */
+        std::vector<std::string> groups;
+        for (const Ref& r : refs) {
+            if (std::find(groups.begin(), groups.end(), r.group) == groups.end()) {
+                groups.push_back(r.group);
+            }
+        }
+        if (ui::begin_props("##used", 84)) {
+            for (const std::string& g : groups) {
+                ui::prop_label(g.c_str());
+                int n = 0, shown = 0, line = 1;
+                for (const Ref& r : refs) {
+                    n += r.group == g;
+                }
+                /* at most two lines per kind: the links that fit, then "and N more" (a link that lists every one) */
+                const float right_edge = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+                const float line_x = ImGui::GetCursorScreenPos().x;
+                for (size_t i = 0; i < refs.size(); i++) {
+                    const Ref& r = refs[i];
+                    if (r.group != g) {
+                        continue;
+                    }
+                    std::string label = used_label(r);
+                    float lw = ImGui::CalcTextSize(label.c_str()).x;
+                    bool same = shown > 0 && ImGui::GetItemRectMax().x + ui::px(8) + lw <= right_edge;
+                    int at_line = shown > 0 && !same ? line + 1 : line;
+                    if (at_line > 2) {
+                        break;
+                    }
+                    if (at_line == 2 && n - shown > 1) { /* the last line keeps room for "and N more" */
+                        char more[32];
+                        std::snprintf(more, sizeof(more), "and %d more", n - shown - 1);
+                        float x_end = (same ? ImGui::GetItemRectMax().x + ui::px(8) : line_x) + lw;
+                        if (x_end + ui::px(8) + ImGui::CalcTextSize(more).x > right_edge) {
+                            break;
+                        }
+                    }
+                    ImGui::PushID((int)i);
+                    if (same) {
+                        ImGui::SameLine(0, ui::px(8));
+                    }
+                    line = at_line;
+                    if (ui::link(label.c_str(), r.msg >= 0 ? "Open the message" : "Go to the row")) {
+                        used_go(ctx, r);
+                    }
+                    ImGui::PopID();
+                    shown++;
+                }
+                if (shown < n) {
+                    char more[32];
+                    std::snprintf(more, sizeof(more), "and %d more", n - shown);
+                    if (shown > 0 && ImGui::GetItemRectMax().x + ui::px(8) + ImGui::CalcTextSize(more).x <= right_edge) {
+                        ImGui::SameLine(0, ui::px(8));
+                    }
+                    ImGui::PushID(g.c_str());
+                    if (ui::link(more, "List every one") || open_used_all == g) {
+                        used_all = g;
+                        open_used_all.clear();
+                        used_all_at = ImVec2(ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y + ui::px(2));
+                        ImGui::OpenPopup("##usedall");
+                    }
+                    draw_used_all(ctx);
+                    ImGui::PopID();
+                }
+            }
+            ui::end_props();
+        }
+        (void)p;
+        used_nat = ImGui::GetCursorPosY() + ImGui::GetScrollY();
+    }
+    ui::end_frame();
+}
+
+std::string DataTab::used_label(const Ref& r)
+{
+    char b[32];
+    if (r.msg >= 0) {
+        std::snprintf(b, sizeof(b), "0x%03X", r.msg);
+        return std::string(b) + " " + lower(r.f->label);
+    }
+    if (text_view()) {
+        return row_id_text(r.t, r.row) + " " + lower(r.f->label);
+    }
+    return row_id_text(r.t, r.row);
+}
+
+void DataTab::used_go(Context& ctx, const Ref& r)
+{
+    if (r.msg >= 0) {
+        apply_text_editor(ctx);
+        pick_view(ntables());
+        select_text(r.msg, true);
+    } else {
+        go_to_cell(r.t, r.row, (int)(r.f - r.t->f));
+    }
+}
+
+/* Used by's "and N more": every reference of one kind, as links (a click goes there and closes the list). */
+void DataTab::draw_used_all(Context& ctx)
+{
+    ImGui::SetNextWindowSizeConstraints(ImVec2(ui::px(260), 0), ImVec2(ui::px(520), ui::px(420)));
+    ImGui::SetNextWindowPos(used_all_at, ImGuiCond_Appearing, ImVec2(1.0f, 0.0f)); /* under the link, right-aligned with it */
+    if (!ImGui::BeginPopup("##usedall")) {
+        return;
+    }
+    if (close_small > 0) {
+        ImGui::CloseCurrentPopup();
+    }
+    int n = 0;
+    for (const Ref& r : refs) {
+        n += r.group == used_all;
+    }
+    ImGui::PushFont(ui::font(ui::Font::BodyBold));
+    ImGui::Text("%s", used_all.c_str());
+    ImGui::PopFont();
+    ImGui::SameLine(0, ui::px(8));
+    ui::text_dim("%d", n);
+    float right_edge = ImGui::GetWindowPos().x + ui::px(500);
+    int k = 0;
+    for (size_t i = 0; i < refs.size(); i++) {
+        const Ref& r = refs[i];
+        if (r.group != used_all) {
+            continue;
+        }
+        std::string label = used_label(r);
+        if (k > 0 && ImGui::GetItemRectMax().x + ui::px(10) + ImGui::CalcTextSize(label.c_str()).x <= right_edge) {
+            ImGui::SameLine(0, ui::px(10));
+        }
+        ImGui::PushID((int)i);
+        if (ui::link(label.c_str(), r.msg >= 0 ? "Open the message" : "Go to the row")) {
+            used_go(ctx, r);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::PopID();
+        k++;
+    }
+    ImGui::EndPopup();
+}
+
+void DataTab::draw_changes_frame(Context& ctx)
+{
+    if (!ui::begin_frame("Changes")) {
+        ui::end_frame();
+        return;
+    }
+    if (changes_n == 0) {
+        ui::rich("No edits yet: click a value in a table, or a message, to change it.", 0, ui::Font::Caption, ui::pal().dim);
+    } else {
+        ImGui::Text("%d %s in %d %s", changes_n, changes_n == 1 ? "edit" : "edits", tables_edited, tables_edited == 1 ? "table" : "tables");
+    }
+    if (ui::button("List changes" TK_ELLIPSIS, 0, nullptr, "Every change, old and new; a click goes there")) {
+        end_edit(ctx, true);
+        apply_text_editor(ctx);
+        open_changes = true;
+    }
+    if (ui::button("Revert all", ui::Button_Danger, nullptr, "Every edit back to the disc's values (Undo brings them back)", changes_n > 0)) {
+        revert_all(ctx);
+    }
+    ui::end_frame();
 }
 
 void DataTab::go_to_change(const FkdChange& c)
 {
     if (c.t == nullptr) {
-        view = ntables();
+        pick_view(ntables());
         select_text(c.msg, true);
         return;
     }
-    for (int i = 0; i < ntables(); i++) {
-        if (fkd_table_at(i) == c.t) {
-            view = i;
-        }
-    }
-    TableView& v = tv();
-
-    v.filter[0] = '\0';
-    v.edited_only = false;
-    v.sel_row = c.row;
-    v.sel_field = (int)(c.f - c.t->f);
-    v.scroll_row = c.row;
-    v.scroll_field = v.sel_field;
+    go_to_cell(c.t, c.row, (int)(c.f - c.t->f));
 }
 
 void DataTab::draw_changes_popup(Context& ctx)
 {
+    const ui::Palette& p = ui::pal();
     if (open_changes) {
         ImGui::OpenPopup("Changes##data");
         open_changes = false;
     }
-    ImGui::SetNextWindowSize(ImVec2(860, 480), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(ui::px(880), ui::px(500)), ImGuiCond_Appearing);
     if (!ImGui::BeginPopupModal("Changes##data", nullptr, ImGuiWindowFlags_None)) {
         close_changes = false;
         return;
@@ -1781,121 +2980,204 @@ void DataTab::draw_changes_popup(Context& ctx)
     }
     FkdChange* v = nullptr;
     int n = fkd_changes(db, &v);
-
-    ImGui::Text("%d change(s) against the disc's main.dol. A click goes there.", n);
-    if (ImGui::BeginTable("##chg", 4, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable,
-                          ImVec2(0, -ImGui::GetFrameHeightWithSpacing() * 1.4f))) {
-        ImGui::TableSetupColumn("Where", ImGuiTableColumnFlags_WidthFixed, 330.0f);
-        ImGui::TableSetupColumn("Was", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Now", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 60.0f);
-        ImGui::TableHeadersRow();
-        int revert = -1;
-
-        for (int k = 0; k < n; k++) {
-            std::string where, was, now;
-
-            if (v[k].t != nullptr) {
-                char sec[64], key[96], name[160];
-
-                fkd_row_section(v[k].t, v[k].row, sec, sizeof(sec));
-                fkd_field_key(v[k].t, v[k].row, v[k].f, key, sizeof(key));
-                fkd_row_name(db, v[k].t, v[k].row, name, sizeof(name));
-                where = std::string("[") + sec + "] " + key + "  " + name;
-                was = fmt_value(v[k].t, v[k].row, v[k].f, v[k].old_v);
-                now = fmt_value(v[k].t, v[k].row, v[k].f, v[k].new_v);
-            } else {
-                FkdBuf a = {}, b = {};
-                int w;
-
-                fkd_text_get(db, v[k].msg, 1, &a, &w);
-                fkd_text_get(db, v[k].msg, 0, &b, &w);
-                where = "message " + std::to_string(v[k].msg);
-                char role[120];
-
-                fkd_text_role(db, v[k].msg, role, sizeof(role));
-                if (role[0]) {
-                    where += std::string("  ") + role;
+    ImGui::Text("%d %s against the disc's main.dol. A click goes there.", n, n == 1 ? "change" : "changes");
+    if (ui::begin_well("##chgwell", ImVec2(0, -ImGui::GetFrameHeightWithSpacing() - ui::px(4)))) {
+        if (n == 0) {
+            ui::empty_state("Nothing edited yet", "Values you change in the tables and messages are listed here.");
+        } else if (ui::begin_table("##chg", 4, ImGuiTableFlags_Resizable, ImVec2(0, -1))) {
+            ImGui::TableSetupColumn("Where", ImGuiTableColumnFlags_WidthFixed, ui::px(340));
+            ImGui::TableSetupColumn("Was", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Now", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, ui::px(70));
+            static const char* const names[4] = { "Where", "Was", "Now", "" };
+            ui::table_headers(names, 4);
+            int revert = -1;
+            for (int k = 0; k < n; k++) {
+                std::string where, was, now;
+                if (v[k].t != nullptr) {
+                    char sec[64], key[96], name[160];
+                    fkd_row_section(v[k].t, v[k].row, sec, sizeof(sec));
+                    fkd_field_key(v[k].t, v[k].row, v[k].f, key, sizeof(key));
+                    fkd_row_name(db, v[k].t, v[k].row, name, sizeof(name));
+                    where = std::string("[") + sec + "] " + key + "  " + name;
+                    was = fmt_value(v[k].t, v[k].row, v[k].f, v[k].old_v);
+                    now = fmt_value(v[k].t, v[k].row, v[k].f, v[k].new_v);
+                } else {
+                    FkdBuf a = {}, b = {};
+                    int w;
+                    fkd_text_get(db, v[k].msg, 1, &a, &w);
+                    fkd_text_get(db, v[k].msg, 0, &b, &w);
+                    where = "message " + std::to_string(v[k].msg);
+                    char role[120];
+                    fkd_text_role(db, v[k].msg, role, sizeof(role));
+                    if (role[0]) {
+                        where += std::string("  ") + role;
+                    }
+                    was = one_line(buf_str(a));
+                    now = one_line(buf_str(b));
                 }
-                was = one_line(buf_str(a));
-                now = one_line(buf_str(b));
+                ImGui::TableNextRow();
+                ImGui::PushID(k);
+                ImGui::TableSetColumnIndex(0);
+                std::string where_shown = ui::fit(where, ImGui::GetContentRegionAvail().x);
+                if (ImGui::Selectable((where_shown + "##w").c_str(), false, ImGuiSelectableFlags_None)) {
+                    go_to_change(v[k]);
+                    ImGui::CloseCurrentPopup();
+                }
+                if (where_shown != where) {
+                    ui::tooltip(where.c_str());
+                }
+                ImGui::TableSetColumnIndex(1);
+                ui::text_fit(was, 0, p.dim);
+                ImGui::TableSetColumnIndex(2);
+                ui::text_fit(now, 0, p.change);
+                ImGui::TableSetColumnIndex(3);
+                if (ui::button("Revert", ui::Button_Small)) {
+                    revert = k;
+                }
+                ImGui::PopID();
             }
-            ImGui::TableNextRow();
-            ImGui::PushID(k);
-            ImGui::TableNextColumn();
-            if (ImGui::Selectable(where.c_str(), false, ImGuiSelectableFlags_None)) {
-                go_to_change(v[k]);
-                ImGui::CloseCurrentPopup();
+            if (revert >= 0) {
+                push_undo();
+                if (v[revert].t != nullptr) {
+                    fkd_revert(db, v[revert].t, v[revert].row, v[revert].f);
+                } else {
+                    fkd_text_revert(db, v[revert].msg);
+                    text_buf_for = -1;
+                }
+                changed(ctx);
             }
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(was.c_str());
-            ImGui::TableNextColumn();
-            ImGui::TextColored(kChanged, "%s", now.c_str());
-            ImGui::TableNextColumn();
-            if (ImGui::SmallButton("Revert")) {
-                revert = k;
-            }
-            ImGui::PopID();
+            ui::end_table();
         }
-        if (revert >= 0) {
-            push_undo();
-            if (v[revert].t != nullptr) {
-                fkd_revert(db, v[revert].t, v[revert].row, v[revert].f);
-            } else {
-                fkd_text_revert(db, v[revert].msg);
-                text_buf_for = -1;
-            }
-            changed(ctx);
-        }
-        ImGui::EndTable();
     }
+    ui::end_well();
     std::free(v);
-    if (ImGui::Button("Close") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+    if (ui::button("Close") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
 }
 
-void DataTab::tools_menu(Context& ctx)
-{
-    if (db == nullptr) {
-        return;
-    }
-    if (ImGui::MenuItem("Text & Data: dump every table and message...")) {
-        ctx.save_file_dialog("data_dump", "Dump the game's tables and text (for your own use)", { { "TOML", "toml" }, { "All files", "*" } },
-                             ctx.setting("data_dir").empty() ? std::string("game_data.toml") : ctx.setting("data_dir") + "/game_data.toml",
-                             [this](Context& c, const std::string& p) {
-                                 c.set_setting("data_dir", folder_of(p));
-                                 export_edits(c, p, FKD_EXPORT_ALL);
-                             });
-    }
-}
+/* ---- the body ------------------------------------------------------------------------------------------------------------------- */
 
 void DataTab::draw_panel(Context& ctx)
 {
+    ctx_ = &ctx;
     if (db == nullptr) {
-        ImGui::TextWrapped("%s", open_error.empty() ? "No disc." : open_error.c_str());
+        if (ui::begin_frame("Text & Data")) {
+            ui::empty_state("Nothing to edit", open_error.empty() ? std::string("Open a disc image first.") : open_error);
+        }
+        ui::end_frame();
         return;
     }
     refresh_budget();
-    draw_toolbar(ctx);
-    draw_view_bar(ctx);
+    refresh_counts();
     find_keys(ctx);
-    draw_find_bar(ctx);
-    if (!import_report.empty()) {
-        ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.4f, 1), "Import: %s", import_report.substr(0, import_report.find('\n')).c_str());
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Dismiss")) {
-            import_report.clear();
+    ImVec2 avail = ImGui::GetContentRegionAvail();
+    float gap = ui::px(12), split_w = std::round(ui::px(8));
+    float right_w = std::round(std::min(ui::px(300), std::max(ui::px(250), avail.x * 0.2f)));
+    if (tree_w <= 0) {
+        tree_w = (float)std::atof(ctx.setting("data_tree_w", "0").c_str());
+        if (tree_w <= 0) {
+            tree_w = ui::px(240);
         }
     }
-    ImGui::Separator();
+    float max_left = std::max(ui::px(200), avail.x - right_w - ui::px(360) - split_w - gap);
+    tree_w = std::round(std::clamp(tree_w, ui::px(200), max_left));
+
+    /* left: the tables, then the text bank (its height from the last frame) */
+    ImGui::BeginChild("##left", ImVec2(tree_w, avail.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    {
+        float sp = ui::px(12);
+        float tree_h = std::max(ui::px(160), avail.y - bank_h - sp);
+        float y0 = ImGui::GetCursorPosY();
+        draw_tree(ctx, tree_h);
+        ImGui::SetCursorPosY(y0 + tree_h + sp);
+        float y1 = ImGui::GetCursorPosY();
+        draw_bank(ctx);
+        bank_h = ImGui::GetItemRectMax().y - ImGui::GetWindowPos().y - y1 + ImGui::GetScrollY();
+    }
+    ImGui::EndChild();
+    ImGui::SameLine(0, ui::px(2));
+    float w = tree_w;
+    if (ui::splitter("##treesplit", &w, ui::px(200), max_left, avail.y)) {
+        tree_w = w;
+    }
+    if (ImGui::IsItemDeactivated()) {
+        ctx.set_setting("data_tree_w", std::to_string((int)tree_w));
+    }
+    ImGui::SameLine(0, ui::px(2));
+    float cw = std::max(ui::px(300), avail.x - tree_w - split_w - ui::px(4) - gap - right_w);
+    ImGui::BeginChild("##centre", ImVec2(cw, avail.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     if (text_view()) {
         draw_text(ctx);
     } else {
         draw_table(ctx, table());
     }
+    ImGui::EndChild();
+    ImGui::SameLine(0, gap);
+    /* right: the record (fills), what uses it and the changes (their heights from the last frame) */
+    ImGui::BeginChild("##right", ImVec2(right_w, avail.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    {
+        float sp = ui::px(12);
+        refresh_refs();
+        float lower_h = changes_h + (refs.empty() ? 0.0f : used_h + sp);
+        float insp_h = std::max(ui::px(160), avail.y - lower_h - sp);
+        float y0 = ImGui::GetCursorPosY();
+        draw_inspector(ctx, insp_h);
+        float y = y0 + insp_h + sp;
+        if (!refs.empty()) {
+            ImGui::SetCursorPosY(y);
+            draw_used_by(ctx, std::max(ui::px(90), std::round(avail.y * 0.24f)));
+            used_h = ImGui::GetItemRectMax().y - ImGui::GetWindowPos().y - y + ImGui::GetScrollY();
+            y += used_h + sp;
+        }
+        ImGui::SetCursorPosY(y);
+        draw_changes_frame(ctx);
+        changes_h = ImGui::GetItemRectMax().y - ImGui::GetWindowPos().y - y + ImGui::GetScrollY();
+    }
+    ImGui::EndChild();
     draw_changes_popup(ctx);
+    if (close_small > 0) {
+        close_small--;
+    }
+}
+
+/* ---- links from other tabs --------------------------------------------------------------------------------------------------------- */
+
+bool DataTab::navigate(Context& ctx, const std::string& target)
+{
+    size_t c = target.find(':');
+    if (db == nullptr || c == std::string::npos || c + 1 >= target.size()) {
+        return false;
+    }
+    std::string kind = target.substr(0, c), num = target.substr(c + 1);
+    char* end = nullptr;
+    long id = std::strtol(num.c_str(), &end, 0);
+    if (end == nullptr || *end != '\0' || id < 0) {
+        return false;
+    }
+    ctx_ = &ctx;
+    if (kind == "message") {
+        if (id >= FKD_TEXT_MESSAGES) {
+            return false;
+        }
+        apply_text_editor(ctx);
+        pick_view(ntables());
+        text_filter[0] = '\0';
+        text_edited_only = false;
+        select_text((int)id, true);
+        return true;
+    }
+    if (kind != "monster" && kind != "marshal" && kind != "skill") {
+        return false;
+    }
+    const FkdTable* t = fkd_table_find(kind.c_str());
+    if (t == nullptr || id >= t->rows || !fkd_row_exists(t, (int)id)) {
+        return false;
+    }
+    go_to_cell(t, (int)id, -1);
+    return true;
 }
 
 /* ---- test hooks ------------------------------------------------------------------------------------------------------------------- */
@@ -1926,6 +3208,12 @@ bool DataTab::test_action(Context& ctx, const std::string& verb, const std::stri
             }
         }
         ctx.test_fail("data.view: no view " + arg);
+        return true;
+    }
+    if (verb == "navigate") { /* navigate:monster:6 | marshal:N | skill:N | message:<id>, as another tab's link */
+        if (!navigate(ctx, arg)) {
+            ctx.test_fail("data.navigate: not handled: " + arg);
+        }
         return true;
     }
     if (verb == "set" || verb == "expectvalue" || verb == "expectorig" || verb == "revert") {
@@ -2155,7 +3443,7 @@ bool DataTab::test_action(Context& ctx, const std::string& verb, const std::stri
         return true;
     }
     if (verb == "expectstale") {
-        bool stale = added_gen != 0 && added_gen != gen;
+        bool stale = ctx.patch_state(this, FK_DOL_PATH, -1) == PatchState::OutOfDate;
 
         if (stale != (arg != "0")) {
             ctx.test_fail("data.expectstale:" + arg);
@@ -2206,6 +3494,14 @@ bool DataTab::test_action(Context& ctx, const std::string& verb, const std::stri
         if (have != std::atoi(arg.c_str())) {
             ctx.test_fail("data.expectrows:" + arg + " but " + std::to_string(have) + " rows are shown");
         }
+        return true;
+    }
+    if (verb == "columnsmenu") { /* the "Columns..." popup of the groups that do not fit on the line (when there are such) */
+        open_more_cols = true;
+        return true;
+    }
+    if (verb == "usedall") { /* usedall:<kind>: Used by's "and N more" list of that kind ("Enemy armies"), when it has more */
+        open_used_all = arg;
         return true;
     }
     if (verb == "columns") { /* columns:<group>=1|0 */
@@ -2290,6 +3586,7 @@ bool DataTab::test_action(Context& ctx, const std::string& verb, const std::stri
     if (verb == "closepopups") {
         open_changes = false;
         close_changes = true;
+        close_small = 2; /* the Columns... and "and N more" lists too (they close on their next frame) */
         return true;
     }
     if (verb == "gotochange") { /* the n-th change of the list, as a click in the Changes window */

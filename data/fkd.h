@@ -181,6 +181,8 @@ int fkd_db_retail(const FkdDb* db);
 const uint8_t* fkd_db_orig(const FkdDb* db, size_t* size);
 /* Bytes of the original DOL at a GameCube address (NULL outside the sections). */
 const uint8_t* fkd_db_at(const FkdDb* db, uint32_t addr, size_t len);
+/* The same bytes with the table edits (the text region as the disc has it until fkd_build). */
+const uint8_t* fkd_db_cur_at(const FkdDb* db, uint32_t addr, size_t len);
 
 /* Row names: "Blue-Eyes White Dragon (Azrael)", "class 2, levels 6-10", "level 5". */
 void fkd_row_name(const FkdDb* db, const FkdTable* t, int row, char* out, size_t n);

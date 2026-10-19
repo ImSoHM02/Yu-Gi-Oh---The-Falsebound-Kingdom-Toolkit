@@ -8,7 +8,8 @@
  *   1. one file `<folder>/<name>_tab.cpp` (any folder directly under port/toolkit; CMake globs `*_tab.cpp` there, and a folder
  *      may add more sources or libraries with a `tk_tab.cmake` file that CMake includes),
  *   2. in it a class derived from tk::Tab and the line `TK_REGISTER_TAB(MyTab, 40);` (the number orders the tabs: Model Viewer 10,
- *      Import 20, Patch 30).
+ *      Scene 15, Import 20, Scripts 40, Cut-scenes 45, Text & Data 50, Patch 90 (last)).
+ *   3. draw it with the design system, tk_ui.h (tokens, frames, wells, tables, property sheets, toolbar clusters, the primary slot).
  *
  * Threads: every Tab method and every Context method runs on the main thread (the frame loop), except JobSpec::work, which runs
  * on a worker thread and may only use the tk::Job it is given (progress, cancel, log) and data it owns. Nothing may block the
@@ -79,6 +80,27 @@ struct FileFilter {
     std::string name, pattern;
 };
 
+/* Where a tab's content stands in the pending list (Context::patch_state): not in it, in it as built, or in it from an older build
+ * (the tab's content changed since). The tab's primary slot shows "Add to patch" / "In the patch" / "Update patch". */
+enum class PatchState { NotIn, InPatch, OutOfDate };
+
+/* The app's notes on a pending entry (Context::pending_info) or on a superseded one (Context::superseded). */
+struct PendingInfo {
+    std::string path;          /* the disc path as the disc spells it (FK_DOL_PATH for main.dol) */
+    int record = -1;
+    size_t size = 0;
+    std::string source;        /* FkRepl::source */
+    std::string tab;           /* id of the tab that built it ("" = replaced by hand, or from an .fkp) */
+    std::string tab_title;     /* "Scripts" */
+    long long built = 0;       /* when it was added (time()) */
+    bool out_of_date = false;  /* a tab it was built from has changed content since */
+    std::string stale_note;    /* "Scripts has 2 newer changed lines" (empty when current) */
+    std::string replaced_by;   /* superseded entries: the display name of the entry that replaced it */
+};
+
+/* "Game code (main.dol)" for main.dol, "MONSTER.MRG record 42" for a record, else the disc path. */
+std::string disc_display_name(const std::string& disc_path, int record);
+
 class Tab;
 
 class Context {
@@ -126,11 +148,30 @@ public:
     virtual bool add_pending(const std::string& disc_path, int record, const uint8_t* data, size_t size, const std::string& source) = 0;
     virtual void pending_changed() = 0;
 
+    /* ---- patch freshness (main thread). The app remembers which tab built each pending entry (the tab whose code called
+     * add_pending: during its draw, toolbar, frame, test action or navigate call, or during patch_rebuild) and that tab's
+     * Tab::patch_version at the time. An entry is out of date when a tab it was built from reports another version now; "Update"
+     * calls those tabs' Tab::patch_rebuild. Entries replaced by hand or from an .fkp have no tab and are never out of date. ---- */
+    /* This tab's state for a disc file or record: NotIn when the tab did not build the entry (or there is none). */
+    virtual PatchState patch_state(const Tab* tab, const std::string& disc_path, int record) = 0;
+    /* Notes on pending().r[index] (never null for a valid index). */
+    virtual const PendingInfo* pending_info(int index) = 0;
+    /* Entries that a later one replaced (newest first; for the Patch tab's list, struck through). Emptied with the list. */
+    virtual const std::vector<PendingInfo>& superseded() const = 0;
+    virtual void remove_superseded(int i) = 0;
+    virtual int pending_out_of_date() const = 0;
+    /* Rebuilds pending().r[index] (or every out-of-date entry) from the tabs that built it. Returns false (and logs) when a tab
+     * cannot. */
+    virtual bool rebuild_pending(int index) = 0;
+    virtual int rebuild_out_of_date() = 0;
+
     /* ---- tabs and the 3D viewport ---- */
     virtual void select_tab(const char* id) = 0;
     virtual Tab* find_tab(const char* id) = 0;
     /* The viewport rectangle of the current frame (window pixels; right of the panel, between the toolbar and the status bar). */
     virtual void viewport_rect(float& x, float& y, float& w, float& h) const = 0;
+    /* A tab with Tab::full_body() places its viewport itself (window pixels) during draw_panel; render() then draws there. */
+    virtual void place_viewport(float x, float y, float w, float h) = 0;
     /* Test runs (--test-ui) exit with a failure when a tab calls this. */
     virtual void test_fail(const std::string& why) = 0;
     virtual bool testing() const = 0;
@@ -148,16 +189,34 @@ public:
     virtual void on_disc_opened(Context&) {}
     virtual void on_disc_closing(Context&) {} /* free everything that points into the disc (models, entries, FkDisc data) */
 
-    /* The tab's own items in the toolbar row (after the app's Open/Close), while it is the current tab. */
+    /* The tab's toolbar row: a full-width row under the tabs, while the tab is current. Clusters with captions
+     * (ui::toolbar_cluster("Script")), then ui::toolbar_right() and the one primary action at the right end (ui::primary_slot or
+     * ui::button(..., ui::Button_Primary)). tk_ui.h has the components. */
     virtual void toolbar(Context&) {}
-    /* Items the tab adds to the View and Tools menus while it is current. */
+    /* Items the tab adds to the Edit, View and Tools menus while it is current. */
+    virtual void edit_menu(Context&) {}
     virtual void view_menu(Context&) {}
     virtual void tools_menu(Context&) {}
+    /* The status bar while the tab is current, in the same order on every tab: selection, location, size (ui::rich markup:
+     * **bold**, `mono`). The app adds the patch summary ("Patch: 3 pending, 1 out of date") after them. */
+    virtual void status(Context&, std::vector<std::string>& parts) {}
 
-    /* The body: the left panel (a child window of the panel width; use ImGui freely). */
+    /* The body (a window under the toolbar row; use ImGui and tk_ui freely). Without full_body() it is the left panel of the panel
+     * width (a draggable divider) when wants_viewport(), else the whole width. */
     virtual void draw_panel(Context&) = 0;
-    /* True when the tab uses the viewport right of the panel (3D or an image); false gives the panel the whole width. */
+    /* True when the tab uses a 3D or image viewport. */
     virtual bool wants_viewport() const { return false; }
+    /* True when draw_panel lays out the whole body itself (side lists, settings on the right) and, with wants_viewport(), calls
+     * Context::place_viewport for the 3D view's rectangle; the app paints the body's ground around that hole. */
+    virtual bool full_body() const { return false; }
+
+    /* Patch freshness (Context, "patch freshness"). A tab that adds entries to the pending list returns, for a target it builds, a
+     * number that changes whenever the content it builds from changes (cheap: it is asked every frame), and true. */
+    virtual bool patch_version(Context&, const std::string& disc_path, int record, uint64_t& version) { return false; }
+    /* Builds the target again from the tab's current content into the pending list (its "Add to patch" for that target). */
+    virtual bool patch_rebuild(Context&, const std::string& disc_path, int record) { return false; }
+    /* What changed since the build, for the Patch tab ("Scripts has 2 newer changed lines"); empty: a plain "has newer changes". */
+    virtual std::string patch_stale_note(Context&, const std::string& disc_path, int record) { return std::string(); }
     /* ImGui content drawn over the viewport (an image view, a busy note); called when wants_viewport(). */
     virtual void draw_viewport_ui(Context&) {}
     /* GX/HSD drawing of the viewport (between aurora_begin_frame and aurora_end_frame, after the UI). vp_* in framebuffer pixels.

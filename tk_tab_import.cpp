@@ -7,6 +7,7 @@
 #include "tk_tab.h"
 #include "tk_modelpane.h"
 #include "tk_options.h"
+#include "tk_ui.h"
 #include "tk_viewer.h"
 
 #include <imgui.h>
@@ -75,15 +76,29 @@ public:
     const char* id() const override { return "import"; }
     const char* title() const override { return "Import"; }
     bool wants_viewport() const override { return true; }
+    bool full_body() const override { return true; }
+    bool idle() const override { return !mouse.busy(); }
 
     void on_disc_opened(Context& ctx) override;
     void on_disc_closing(Context& ctx) override;
     void toolbar(Context& ctx) override;
+    void status(Context& ctx, std::vector<std::string>& parts) override;
     void draw_panel(Context& ctx) override;
     void draw_viewport_ui(Context& ctx) override;
     void render(Context& ctx, int x, int y, int w, int h) override;
     void frame(Context& ctx) override;
     bool test_action(Context& ctx, const std::string& verb, const std::string& arg) override;
+    /* patch freshness (tk_tab.h): the version is the import run; "Update" adds the latest result for the same donor */
+    bool patch_version(Context&, const std::string& disc_path, int record, uint64_t& version) override
+    {
+        if (record < 0 || record != result_donor || disc_path.find("MONSTER.MRG") == std::string::npos || !result) {
+            return false;
+        }
+        version = (uint64_t)(uintptr_t)result.get();
+        return true;
+    }
+    bool patch_rebuild(Context& ctx, const std::string&, int record) override { return record == result_donor && add_to_patch(ctx); }
+    std::string patch_stale_note(Context&, const std::string&, int) override { return "Import has a newer result"; }
 
 private:
     std::string gltf;
@@ -99,20 +114,29 @@ private:
     int preview_shown = -2; /* what the pane holds: -1 nothing, 0 original, 1 imported */
     ModelPane pane;
     bool viewer_override = false;
-    std::string status;
+    std::string status_text;
     bool status_error = false;
+    /* layout */
+    ViewHole hole;
+    float list_w = 0;                /* the donor list column (a splitter; setting import_list_w) */
+    bool fold_anim = true, fold_view = false, show_messages = false;
+    int scroll_donor = 3; /* frames left to scroll the list to the donor */
+    MouseScript mouse;               /* test hooks viewdrag / viewwheel */
+    float cam_mark[6] = {};
+
+    void draw_side(Context& ctx);
 
     int donor_index(const Context& ctx) const { return find_entry(ctx.disc().cat, "monster:" + std::to_string(donor)); }
     void pick_gltf(Context& ctx);
     void run_import(Context& ctx);
     void save_dat(Context& ctx);
-    void add_to_patch(Context& ctx);
+    bool add_to_patch(Context& ctx);
     void show_in_viewer(Context& ctx);
     void remove_override(Context& ctx);
     void refresh_preview(Context& ctx);
     void set_status(Context& ctx, Level lv, const std::string& s)
     {
-        status = s;
+        status_text = s;
         status_error = lv == Level::Error;
         ctx.log(lv, "%s", s.c_str());
     }
@@ -202,7 +226,7 @@ void ImportTab::run_import(Context& ctx)
     io.keep_matanim = keep_matanim ? 1 : 0;
     io.pos_s16 = -1;
     io.size_cap = 0x80000;
-    status = "Importing " + file_name_of(gltf) + " onto " + entry.label + " ...";
+    status_text = "Importing " + file_name_of(gltf) + " onto " + entry.label + " " TK_ELLIPSIS;
     status_error = false;
     JobSpec s;
     std::string g = path;
@@ -242,7 +266,9 @@ void ImportTab::run_import(Context& ctx)
                 std::string line = q ? std::string(p, (size_t)(q - p)) : std::string(p);
 
                 if (!line.empty()) {
-                    j.log(Level::Warn, "import: " + line);
+                    /* "image N: WxH encoded as CMPR, ..." reports a texture written as asked: a note, not a warning */
+                    bool note = line.rfind("image ", 0) == 0 && line.find(" encoded as ") != std::string::npos;
+                    j.log(note ? Level::Info : Level::Warn, "import: " + line);
                 }
                 if (q == nullptr) {
                     break;
@@ -327,19 +353,20 @@ void ImportTab::save_dat(Context& ctx)
                          });
 }
 
-void ImportTab::add_to_patch(Context& ctx)
+bool ImportTab::add_to_patch(Context& ctx)
 {
     if (!have_result()) {
         set_status(ctx, Level::Error, "Nothing imported yet.");
-        return;
+        return false;
     }
     std::string src = "import of " + file_name_of(result_gltf) + " onto " + std::to_string(result_donor);
 
     if (ctx.add_pending("Model/MONSTER.MRG", result_donor, result->bytes.data(), result->bytes.size(), src)) {
         set_status(ctx, Level::Info, "Added Model/MONSTER.MRG record " + std::to_string(result_donor) + " to the Patch tab's pending list.");
-    } else {
-        set_status(ctx, Level::Error, "Not added to the pending list (see the log).");
+        return true;
     }
+    set_status(ctx, Level::Error, "Not added to the pending list (see the log).");
+    return false;
 }
 
 void ImportTab::show_in_viewer(Context& ctx)
@@ -427,165 +454,233 @@ void ImportTab::refresh_preview(Context& ctx)
     }
 }
 
-void ImportTab::frame(Context&) {}
+void ImportTab::frame(Context&)
+{
+    mouse.step();
+}
 
 void ImportTab::toolbar(Context& ctx)
 {
-    bool busy = ctx.engine_busy();
+    bool busy = ctx.engine_busy(), dlg = ctx.dialog_open();
 
-    ImGui::BeginDisabled(ctx.dialog_open());
-    if (ImGui::Button("glTF...")) {
+    ui::toolbar_cluster("glTF");
+    if (ui::button("Choose glTF" TK_ELLIPSIS, 0, nullptr, "The glTF or glb file to import", !dlg)) {
         pick_gltf(ctx);
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(busy || gltf.empty());
-    if (ImGui::Button("Import")) {
+    ui::toolbar_cluster("Import");
+    if (ui::button("Import", 0, nullptr, gltf.empty() ? "Choose a glTF file first" : "Import the glTF onto the donor monster (a background job)",
+                   !busy && !gltf.empty())) {
         run_import(ctx);
     }
-    ImGui::EndDisabled();
     ImGui::SameLine();
-    ImGui::BeginDisabled(!have_result() || ctx.dialog_open());
-    if (ImGui::Button("Save .dat...")) {
+    if (ui::button("Save .dat" TK_ELLIPSIS, 0, nullptr, "Save the imported archive as a file", have_result() && !dlg)) {
         save_dat(ctx);
     }
     ImGui::SameLine();
-    if (ImGui::Button("Add to patch")) {
+    if (ui::button("Show in Model Viewer", 0, nullptr, "Show the imported archive in the Model Viewer in place of the disc's", have_result() && !busy)) {
+        show_in_viewer(ctx);
+    }
+    ui::toolbar_right();
+    int rec = have_result() ? result_donor : donor;
+    PatchState ps = ctx.patch_state(this, "Model/MONSTER.MRG", rec);
+    ui::PatchSlot slot = ps == PatchState::InPatch ? ui::PatchSlot::InPatch : ps == PatchState::OutOfDate ? ui::PatchSlot::Update : ui::PatchSlot::Add;
+    std::string tip = have_result() ? "Put the imported archive in the Patch tab's list as MONSTER.MRG record " + std::to_string(result_donor)
+                                    : std::string("Import a model first");
+    if (ui::primary_slot(slot, tip.c_str(), have_result())) {
         add_to_patch(ctx);
     }
-    ImGui::EndDisabled();
+}
+
+void ImportTab::status(Context& ctx, std::vector<std::string>& parts)
+{
+    int e = ctx.has_disc() ? donor_index(ctx) : -1;
+    if (e >= 0) {
+        parts.push_back(std::string("**") + ctx.disc().cat->e[e].label + "**");
+    }
+    if (!gltf.empty()) {
+        parts.push_back("`" + file_name_of(gltf) + "`");
+    }
+    if (have_result()) {
+        parts.push_back(ui::human_size(result->bytes.size()) + " imported");
+    }
+}
+
+void ImportTab::draw_side(Context& ctx)
+{
+    const ui::Palette& p = ui::pal();
+    bool busy = ctx.engine_busy(), dlg = ctx.dialog_open();
+    float sp = ui::px(4);
+
+    if (ui::begin_frame("glTF model")) {
+        if (gltf.empty()) {
+            ui::text_dim("None chosen");
+        } else {
+            ImGui::PushFont(ui::font(ui::Font::Mono));
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextUnformatted(gltf.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::PopFont();
+        }
+        if (ui::button("Choose glTF" TK_ELLIPSIS, 0, nullptr, "The glTF or glb file to import", !dlg)) {
+            pick_gltf(ctx);
+        }
+        ui::rich("Export the donor from the Model Viewer, edit it in Blender and keep the bones `joint_N` (IMPORT.md).", 0, ui::Font::Caption, p.dim);
+    }
+    ui::end_frame();
+    ImGui::Dummy(ImVec2(1, sp));
+
+    if (ui::begin_frame("Options")) {
+        if (ui::begin_props("##opt", 64)) {
+            static const char* const names[] = { "Automatic: CMPR, RGB5A3 with alpha", "CMPR", "RGB5A3", "RGBA8" };
+            static const char* const shown[] = { "Automatic", "CMPR", "RGB5A3", "RGBA8" };
+            int cur = tex_format == 14 ? 1 : tex_format == 5 ? 2 : tex_format == 6 ? 3 : 0;
+            ui::prop_label("Textures");
+            if (ui::begin_combo("##texfmt", shown[cur], ImGui::GetContentRegionAvail().x)) {
+                for (int i = 0; i < 4; i++) {
+                    if (ImGui::Selectable(names[i], cur == i)) {
+                        tex_format = i == 1 ? 14 : i == 2 ? 5 : i == 3 ? 6 : -1;
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            ui::prop_label("");
+            ui::checkbox("Keep material animations", &keep_matanim, "Keep the material animations of replaced meshes");
+            ui::end_props();
+        }
+        ui::set_next_button_width(ImGui::GetContentRegionAvail().x);
+        if (ui::button("Import", 0, nullptr, gltf.empty() ? "Choose a glTF file first" : "Import the glTF onto the donor monster (a background job)",
+                       !busy && !gltf.empty())) {
+            run_import(ctx);
+        }
+    }
+    ui::end_frame();
+    ImGui::Dummy(ImVec2(1, sp));
+
+    if (ui::begin_frame("Result")) {
+        if (status_text.empty() && !result) {
+            ui::empty_state("Nothing imported yet", "Choose a glTF file and a donor, then **Import**. The result shows here and in the view.");
+        }
+        if (!status_text.empty()) {
+            if (status_error) {
+                ui::icon(ui::Icon::Error, p.err);
+                ImGui::SameLine(0, ui::px(5));
+            }
+            ui::rich(status_text, 0, ui::Font::Body, status_error ? p.err : p.text);
+        }
+        if (result && !result->loads.empty()) {
+            ui::rich(result->loads, 0, ui::Font::Caption, p.dim);
+        }
+        if (result && result->rep.log[0] != '\0') {
+            if (ui::link(show_messages ? "Hide the importer's messages" : "Show the importer's messages")) {
+                show_messages = !show_messages;
+            }
+            if (show_messages) {
+                ui::rich(result->rep.log, 0, ui::Font::Caption, p.dim);
+            }
+        }
+        ImGui::Dummy(ImVec2(1, ui::px(2)));
+        ImGui::BeginDisabled(!have_result());
+        if (ui::begin_props("##res", 64)) {
+            ui::prop_label("Preview");
+            static const char* const segs[2] = { "Original", "Imported" };
+            int v = show_imported ? 1 : 0;
+            if (ui::segmented("##preview", &v, segs, 2)) {
+                show_imported = v == 1;
+            }
+            ui::end_props();
+        }
+        if (ui::button("Save .dat" TK_ELLIPSIS, 0, nullptr, "Save the imported archive as a file", have_result() && !dlg)) {
+            save_dat(ctx);
+        }
+        ImGui::SameLine(0, ui::px(6));
+        if (ui::button("Show in Model Viewer", 0, nullptr, "Show the imported archive in the Model Viewer in place of the disc's", have_result() && !busy)) {
+            show_in_viewer(ctx);
+        }
+        ImGui::EndDisabled();
+        if (viewer_override) {
+            if (ui::button("Remove the viewer override", 0, nullptr, "The Model Viewer shows the disc's archive again", !busy)) {
+                remove_override(ctx);
+            }
+        }
+        if (have_result() && result_donor != donor) {
+            ui::rich("The result was made on monster " + std::to_string(result_donor) + "; select it as the donor to preview it.", 0, ui::Font::Caption, p.dim);
+        }
+    }
+    ui::end_frame();
+    ImGui::Dummy(ImVec2(1, sp));
+
+    if (pane.model != nullptr) {
+        if (begin_fold("Animation", &fold_anim)) {
+            pane.anim_ui();
+        }
+        end_fold();
+        ImGui::Dummy(ImVec2(1, sp));
+        if (begin_fold("View", &fold_view)) {
+            pane.view_ui();
+        }
+        end_fold();
+    }
 }
 
 void ImportTab::draw_panel(Context& ctx)
 {
     const MvCatalog* cat = ctx.disc().cat;
-    bool busy = ctx.engine_busy();
+    ImVec2 avail = ImGui::GetContentRegionAvail();
+    float split_w = std::round(ui::px(8)), gap = ui::px(12);
+    float right_w = std::round(std::min(ui::px(340), std::max(ui::px(270), avail.x * 0.25f)));
 
-    ImGui::SeparatorText("glTF model");
-    ImGui::TextWrapped("%s", gltf.empty() ? "(none chosen)" : gltf.c_str());
-    ImGui::BeginDisabled(ctx.dialog_open());
-    if (ImGui::Button("Choose glTF / glb...")) {
-        pick_gltf(ctx);
+    if (list_w <= 0) {
+        list_w = (float)std::atof(ctx.setting("import_list_w", "0").c_str());
+        if (list_w <= 0) {
+            list_w = ui::px(300);
+        }
     }
-    ImGui::EndDisabled();
-    ImGui::TextDisabled("Export the donor from the Model Viewer, edit it in Blender, keep the bones joint_N (IMPORT.md).");
+    float max_left = std::max(ui::px(200), avail.x - right_w - ui::px(280) - split_w - gap);
+    list_w = std::round(std::clamp(list_w, ui::px(200), max_left));
 
-    ImGui::SeparatorText("Donor monster (its skeleton and animations)");
-    ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##donorfilter", "search by name or id", donor_filter, sizeof(donor_filter));
-    ImGui::BeginDisabled(busy);
-    if (ImGui::BeginChild("##donors", ImVec2(0, 170), ImGuiChildFlags_Borders)) {
+    ImGui::BeginChild("##left", ImVec2(list_w, avail.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    {
         std::string f = donor_filter;
         std::transform(f.begin(), f.end(), f.begin(), ::tolower);
-        for (int i = 0; i < cat->n; i++) {
-            const MvEntry& e = cat->e[i];
-
-            if (e.group != 0) {
-                continue;
-            }
-            std::string l = e.label;
-            std::transform(l.begin(), l.end(), l.begin(), ::tolower);
-            if (!f.empty() && l.find(f) == std::string::npos) {
-                continue;
-            }
-            if (ImGui::Selectable(e.label, e.id == donor) && e.id != donor) {
-                donor = e.id;
+        char sub[16];
+        std::snprintf(sub, sizeof(sub), "%d", catalog_count(cat, 0, f));
+        ui::FrameOpts fo;
+        fo.sub = sub;
+        fo.height = -1.0f;
+        if (ui::begin_frame("Donor monster", fo)) {
+            ui::input_filter("##donorfilter", "Filter: name or id", donor_filter, sizeof(donor_filter), ImGui::GetContentRegionAvail().x);
+            ImGui::BeginDisabled(ctx.engine_busy());
+            int sel = donor_index(ctx);
+            int scroll = scroll_donor > 0 ? sel : -1;
+            scroll_donor = std::max(0, scroll_donor - 1);
+            int hit = catalog_list("##donors", cat, 0, f, sel, scroll, ImVec2(0, ImGui::GetContentRegionAvail().y - ui::px(2)));
+            if (hit >= 0 && cat->e[hit].id != donor) {
+                donor = cat->e[hit].id;
                 preview_dirty = true;
             }
-            if (e.id == donor && ImGui::IsWindowAppearing()) {
-                ImGui::SetScrollHereY();
-            }
+            ImGui::EndDisabled();
         }
+        ui::end_frame();
     }
     ImGui::EndChild();
-    ImGui::EndDisabled();
-    {
-        int e = donor_index(ctx);
-        ImGui::Text("Donor: %s", e >= 0 ? cat->e[e].label : "(none)");
+    ImGui::SameLine(0, ui::px(2));
+    float w = list_w;
+    if (ui::splitter("##listsplit", &w, ui::px(200), max_left, avail.y)) {
+        list_w = w;
     }
-
-    ImGui::SeparatorText("Options");
-    {
-        const char* names[] = { "Automatic (CMPR, RGB5A3 with alpha)", "CMPR", "RGB5A3", "RGBA8" };
-        int cur = tex_format == 14 ? 1 : tex_format == 5 ? 2 : tex_format == 6 ? 3 : 0;
-
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::Combo("##texfmt", &cur, names, 4)) {
-            tex_format = cur == 1 ? 14 : cur == 2 ? 5 : cur == 3 ? 6 : -1;
-        }
-        ImGui::Checkbox("Keep the material animations of replaced meshes", &keep_matanim);
+    if (ImGui::IsItemDeactivated()) {
+        ctx.set_setting("import_list_w", std::to_string((int)list_w));
     }
-    ImGui::Spacing();
-    ImGui::BeginDisabled(busy || gltf.empty());
-    if (ImGui::Button("Import", ImVec2(-1, 0))) {
-        run_import(ctx);
-    }
-    ImGui::EndDisabled();
-    if (!status.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, status_error ? ImVec4(1.0f, 0.45f, 0.4f, 1) : ImGui::GetStyleColorVec4(ImGuiCol_Text));
-        ImGui::TextWrapped("%s", status.c_str());
-        ImGui::PopStyleColor();
-    }
-    if (result) {
-        if (!result->loads.empty()) {
-            ImGui::TextDisabled("%s", result->loads.c_str());
-        }
-        if (result->rep.log[0] != '\0' && ImGui::TreeNode("Importer messages")) {
-            ImGui::TextWrapped("%s", result->rep.log);
-            ImGui::TreePop();
-        }
-    }
-
-    ImGui::SeparatorText("Result");
-    ImGui::BeginDisabled(!have_result());
-    {
-        int v = show_imported ? 1 : 0;
-
-        ImGui::TextUnformatted("Preview:");
-        ImGui::SameLine();
-        if (ImGui::RadioButton("Original", v == 0)) {
-            show_imported = false;
-        }
-        ImGui::SameLine();
-        if (ImGui::RadioButton("Imported", v == 1)) {
-            show_imported = true;
-        }
-    }
-    ImGui::BeginDisabled(ctx.dialog_open());
-    if (ImGui::Button("Save .dat...")) {
-        save_dat(ctx);
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::Button("Add to patch")) {
-        add_to_patch(ctx);
-    }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(busy);
-    if (ImGui::Button("Show in Model Viewer")) {
-        show_in_viewer(ctx);
-    }
-    ImGui::EndDisabled();
-    ImGui::EndDisabled();
-    if (viewer_override) {
-        ImGui::BeginDisabled(busy);
-        if (ImGui::Button("Remove the viewer override")) {
-            remove_override(ctx);
-        }
-        ImGui::EndDisabled();
-    }
-    if (have_result() && result_donor != donor) {
-        ImGui::TextDisabled("The result was made on monster %d; select it as the donor to preview it.", result_donor);
-    }
-
-    if (pane.model != nullptr) {
-        ImGui::SeparatorText("Animation");
-        pane.anim_ui();
-        if (ImGui::TreeNode("View")) {
-            pane.view_ui();
-            ImGui::TreePop();
-        }
-    }
+    ImGui::SameLine(0, ui::px(2));
+    float top = std::round(ui::font(ui::Font::FrameTitle)->FontSize * 0.5f);
+    ImVec2 c = ImGui::GetCursorScreenPos();
+    float vw = std::max(ui::px(80), avail.x - list_w - split_w - ui::px(4) - gap - right_w);
+    ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + top));
+    view_hole(ctx, "##view", ImVec2(vw, avail.y - top), hole);
+    ImGui::SetCursorScreenPos(ImVec2(c.x + vw + gap, c.y));
+    ImGui::BeginChild("##right", ImVec2(right_w, avail.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_None);
+    draw_side(ctx);
+    ImGui::EndChild();
 }
 
 void ImportTab::draw_viewport_ui(Context& ctx)
@@ -595,9 +690,13 @@ void ImportTab::draw_viewport_ui(Context& ctx)
     }
     float x, y, w, h;
     ctx.viewport_rect(x, y, w, h);
-    const char* what = preview_shown == 1 ? "Imported archive" : preview_shown == 0 ? "Original (from the disc)" : "";
+    const char* what = preview_shown == 1 ? "Imported archive" : preview_shown == 0 ? "Original, from the disc" : "";
+    ImFont* f = ui::font(ui::Font::BodyBold);
 
-    ImGui::GetForegroundDrawList()->AddText(ImVec2(x + 10, y + 8), IM_COL32(230, 230, 230, 255), what);
+    /* on the picture: light text with a shadow, readable on any background colour of the view, in both themes */
+    ImVec2 at(std::round(x + ui::px(10)), std::round(y + ui::px(8)));
+    ImGui::GetBackgroundDrawList()->AddText(f, f->FontSize, ImVec2(at.x + 1, at.y + 1), IM_COL32(0, 0, 0, 160), what);
+    ImGui::GetBackgroundDrawList()->AddText(f, f->FontSize, at, IM_COL32(240, 240, 240, 255), what);
 }
 
 void ImportTab::render(Context& ctx, int x, int y, int w, int h)
@@ -606,7 +705,7 @@ void ImportTab::render(Context& ctx, int x, int y, int w, int h)
 
     refresh_preview(ctx);
     ctx.viewport_rect(vx, vy, vw, vh);
-    pane.camera_input(vx, vy, vw, vh);
+    pane.camera_input(vx, vy, vw, vh, hole.mouse());
     pane.tick(ImGui::GetIO().DeltaTime);
     pane.render(x, y, w, h);
 }
@@ -622,6 +721,7 @@ bool ImportTab::test_action(Context& ctx, const std::string& verb, const std::st
     } else if (verb == "donor") {
         donor = (int)std::strtol(arg.c_str(), nullptr, 0);
         preview_dirty = true;
+        scroll_donor = 3;
     } else if (verb == "texfmt") {
         tex_format = arg == "cmpr" ? 14 : arg == "rgb5a3" ? 5 : arg == "rgba8" ? 6 : -1;
     } else if (verb == "keepmatanim") {
@@ -637,6 +737,28 @@ bool ImportTab::test_action(Context& ctx, const std::string& verb, const std::st
         } else {
             const MvModelInfo* in = mv_model_info(pane.model);
             ctx.log(Level::Info, "[test-ui] preview %s: %u bytes, %d PObjs, %d textures", arg.c_str(), in->raw_size, in->pobjs, in->textures);
+        }
+    } else if (verb == "viewdrag" || verb == "viewwheel") { /* as viewer.viewdrag / viewer.viewwheel */
+        float x, y, w, h, dx = 0, dy = 0;
+        int b = 0;
+        ctx.viewport_rect(x, y, w, h);
+        const MvView& v = pane.view;
+        float c[6] = { v.yaw, v.pitch, v.dist, v.target[0], v.target[1], v.target[2] };
+        std::memcpy(cam_mark, c, sizeof(c));
+        ImVec2 mid(x + w * 0.5f, y + h * 0.5f);
+        if (verb == "viewwheel") {
+            mouse.wheel(mid, (float)std::atof(arg.c_str()));
+        } else if (std::sscanf(arg.c_str(), "%f,%f,%d", &dx, &dy, &b) >= 2) {
+            mouse.drag(mid, ImVec2(mid.x + dx, mid.y + dy), b);
+        } else {
+            return false;
+        }
+    } else if (verb == "expectview") {
+        const MvView& v = pane.view;
+        float c[6] = { v.yaw, v.pitch, v.dist, v.target[0], v.target[1], v.target[2] };
+        bool changed = std::memcmp(c, cam_mark, sizeof(c)) != 0;
+        if (changed != (arg != "same")) {
+            ctx.test_fail("import.expectview:" + arg + " but the camera " + (changed ? "moved" : "did not move"));
         }
     } else if (verb == "save") {
         save_dat(ctx);

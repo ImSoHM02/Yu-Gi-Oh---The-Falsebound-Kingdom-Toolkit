@@ -4,6 +4,7 @@
  * squiggles, caret, the completion popup and the signature hint.
  */
 #include "code_edit.h"
+#include "tk_ui.h"
 
 #include <algorithm>
 #include <cctype>
@@ -104,7 +105,12 @@ std::vector<std::string> split_lines(const std::string& t)
     return out;
 }
 
-const ImU32 COL_GHOST = IM_COL32(105, 105, 120, 255);
+/* A Find match: a blend of the selection and the accent colour; the current one gets an accent outline. */
+ImU32 hit_fill(bool current)
+{
+    const tk::ui::Palette& p = tk::ui::pal();
+    return current ? tk::ui::mix(p.sel, p.accent, 0.35f) : tk::ui::mix(p.sel, p.accent, 0.12f);
+}
 
 } // namespace
 
@@ -142,9 +148,14 @@ Pos CodeEdit::clamp(Pos p) const
     return p;
 }
 
+ImFont* CodeEdit::code_font()
+{
+    return tk::ui::font(tk::ui::Font::Mono);
+}
+
 float CodeEdit::line_h() const
 {
-    return std::floor(ImGui::GetFontSize() + 4.0f);
+    return std::floor(code_font()->FontSize + 4.0f);
 }
 
 float CodeEdit::x_of(int line, int col) const
@@ -155,7 +166,7 @@ float CodeEdit::x_of(int line, int col) const
     const std::string& b = L(line).body;
 
     col = std::min(col, (int)b.size());
-    return ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0.0f, b.data(), b.data() + col).x;
+    return code_font()->CalcTextSizeA(code_font()->FontSize, FLT_MAX, 0.0f, b.data(), b.data() + col).x;
 }
 
 int CodeEdit::col_at(int line, float x) const
@@ -164,8 +175,8 @@ int CodeEdit::col_at(int line, float x) const
         return 0;
     }
     const std::string& b = L(line).body;
-    ImFont* f = ImGui::GetFont();
-    const float fs = ImGui::GetFontSize();
+    ImFont* f = code_font();
+    const float fs = code_font()->FontSize;
     float cur = 0;
     int i = 0;
 
@@ -623,7 +634,7 @@ void CodeEdit::indent(bool outdent)
         !(has_selection() && sel_min().col == 0 && sel_max().col == (int)L(sel_max().line).body.size())) {
         /* plain Tab: spaces to the next stop of 4 */
         int col = sel_min().col;
-        int n = 4 - (int)(x_of(sel_min().line, col) / std::max(1.0f, ImGui::CalcTextSize(" ").x) + 0.5f) % 4;
+        int n = 4 - (int)(x_of(sel_min().line, col) / std::max(1.0f, code_font()->CalcTextSizeA(code_font()->FontSize, FLT_MAX, 0.0f, " ").x) + 0.5f) % 4;
 
         replace_range(sel_min(), sel_max(), std::string((size_t)std::max(1, n), ' '), EditKind::Type);
         return;
@@ -1030,8 +1041,11 @@ bool CodeEdit::accept_completion()
 
 void CodeEdit::begin_child(const char* id, ImVec2 size)
 {
+    /* the editor is a well (tk_ui.h) */
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 2.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, tk::ui::pal().well);
     ImGui::BeginChild(id, size, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoNav);
+    ImGui::PopStyleColor();
     ImGui::PopStyleVar();
 }
 
@@ -1268,7 +1282,7 @@ void CodeEdit::handle_mouse(bool text_hov, bool gutter_hov, const ImRect& text_r
             float x = text_origin.x;
 
             for (const Seg& sg : l.segs) {
-                float w = ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0.0f, sg.text.c_str()).x;
+                float w = code_font()->CalcTextSizeA(code_font()->FontSize, FLT_MAX, 0.0f, sg.text.c_str()).x;
 
                 if (!sg.label.empty() && m.x >= x && m.x < x + w && host != nullptr) {
                     set_caret(p);
@@ -1363,10 +1377,26 @@ void CodeEdit::handle_mouse(bool text_hov, bool gutter_hov, const ImRect& text_r
 
 void CodeEdit::ensure_visible()
 {
+    if (want_reveal && bound()) {
+        Pos p = clamp(reveal_pos);
+        Pos keep = st->caret;
+
+        want_reveal = false;
+        st->caret = p; /* measure the position as if it were the caret, then put the caret back */
+        want_visible = true;
+        ensure_visible();
+        st->caret = keep;
+        return;
+    }
     if (!want_visible || !bound()) {
         return;
     }
     want_visible = false;
+    /* a click in the editor holds the mouse button: the view stays where it is until the button goes up (dragging past an edge
+     * scrolls by itself in handle_mouse), so the release lands on the line that was pressed */
+    if (dragging && ImGui::GetIO().MouseDown[0]) {
+        return;
+    }
     ImGuiWindow* win = ImGui::GetCurrentWindow();
     float sy = win->ScrollTarget.y < FLT_MAX ? win->ScrollTarget.y : win->Scroll.y;
     float sx = win->ScrollTarget.x < FLT_MAX ? win->ScrollTarget.x : win->Scroll.x;
@@ -1410,9 +1440,9 @@ bool CodeEdit::body(const EdView& v)
     st->caret = clamp(st->caret);
     st->anchor = clamp(st->anchor);
     const float lh = line_h();
-    const float fs = ImGui::GetFontSize();
-    ImFont* font = ImGui::GetFont();
-    const float digit = ImGui::CalcTextSize("0").x;
+    const float fs = code_font()->FontSize;
+    ImFont* font = code_font();
+    const float digit = code_font()->CalcTextSizeA(code_font()->FontSize, FLT_MAX, 0.0f, "0").x;
     const float gutter_w = digit * 10.0f + 16.0f;
     float maxw = 0;
 
@@ -1490,7 +1520,7 @@ bool CodeEdit::body(const EdView& v)
     const int last = std::min(nlines() - 1, (int)std::floor((inner.Max.y - text_origin.y) / lh));
     const Pos smin = sel_min(), smax = sel_max();
     const bool blink_on = is_active && (!io.ConfigInputTextCursorBlink || std::fmod((float)ImGui::GetTime() - blink_t0, 1.2f) < 0.8f);
-    const float space_w = ImGui::CalcTextSize(" ").x;
+    const float space_w = code_font()->CalcTextSizeA(code_font()->FontSize, FLT_MAX, 0.0f, " ").x;
     std::vector<std::pair<int, int>> hits;
     const std::string* hot_label = nullptr;
     int hover_line = -1;
@@ -1502,13 +1532,13 @@ bool CodeEdit::body(const EdView& v)
         const float ty = y + std::floor((lh - fs) * 0.5f);
 
         if (is_active && i == st->caret.line && !has_selection()) {
-            dl->AddRectFilled(ImVec2(text_rect.Min.x, y), ImVec2(text_rect.Max.x, y + lh), IM_COL32(255, 255, 255, 14));
+            dl->AddRectFilled(ImVec2(text_rect.Min.x, y), ImVec2(text_rect.Max.x, y + lh), tk::ui::pal().cur_line);
         }
         if (has_selection() && i >= smin.line && i <= smax.line) {
             int c0 = i == smin.line ? smin.col : 0, c1 = i == smax.line ? smax.col : (int)l.body.size();
             float x0 = text_origin.x + x_of(i, c0), x1 = text_origin.x + x_of(i, c1) + (i < smax.line ? space_w : 0.0f);
 
-            dl->AddRectFilled(ImVec2(x0, y), ImVec2(x1, y + lh), is_active ? ImGui::GetColorU32(ImGuiCol_TextSelectedBg) : IM_COL32(120, 120, 140, 90));
+            dl->AddRectFilled(ImVec2(x0, y), ImVec2(x1, y + lh), is_active ? ImGui::GetColorU32(ImGuiCol_TextSelectedBg) : tk::ui::mix(tk::ui::pal().well, tk::ui::pal().sel, 0.6f));
         }
         int cur_hit = -1;
 
@@ -1523,9 +1553,9 @@ bool CodeEdit::body(const EdView& v)
             }
             float x0 = text_origin.x + font->CalcTextSizeA(fs, FLT_MAX, 0.0f, t, t + c0).x, x1 = text_origin.x + font->CalcTextSizeA(fs, FLT_MAX, 0.0f, t, t + c1).x;
 
-            dl->AddRectFilled(ImVec2(x0, y), ImVec2(x1, y + lh), (int)k == cur_hit ? IM_COL32(255, 190, 40, 165) : IM_COL32(230, 160, 40, 70));
+            dl->AddRectFilled(ImVec2(x0, y), ImVec2(x1, y + lh), hit_fill((int)k == cur_hit));
             if ((int)k == cur_hit) {
-                dl->AddRect(ImVec2(x0, y), ImVec2(x1, y + lh), IM_COL32(255, 230, 120, 255));
+                dl->AddRect(ImVec2(std::floor(x0) + 0.5f, y + 0.5f), ImVec2(std::floor(x1) - 0.5f, y + lh - 0.5f), tk::ui::pal().accent);
             }
         }
         float x = text_origin.x;
@@ -1537,15 +1567,15 @@ bool CodeEdit::body(const EdView& v)
             if (!sg.label.empty()) {
                 bool hot = text_hov && io.MousePos.y >= y && io.MousePos.y < y + lh && io.MousePos.x >= x && io.MousePos.x < x + w;
 
-                dl->AddLine(ImVec2(x, ty + fs), ImVec2(x + w, ty + fs), sg.col, hot && io.KeyCtrl ? 2.0f : 1.0f);
-                if (hot) {
+                if (hot) { /* a label reference is underlined only under the pointer */
+                    dl->AddLine(ImVec2(x, ty + fs), ImVec2(x + w, ty + fs), sg.col, io.KeyCtrl ? 2.0f : 1.0f);
                     hot_label = &sg.label;
                 }
             }
             x += w;
         }
         if (!l.ghost.empty()) {
-            dl->AddText(ImVec2(x, ty), COL_GHOST, l.ghost.c_str());
+            dl->AddText(ImVec2(x, ty), ghost_col != 0 ? ghost_col : tk::ui::pal().comment, l.ghost.c_str());
         }
         if (l.diag != 0) {
             /* a squiggle under the code (not under the comment) */
@@ -1555,7 +1585,7 @@ bool CodeEdit::body(const EdView& v)
 
             if (c0 < (int)code.size()) {
                 float x0 = text_origin.x + x_of(i, c0), x1 = text_origin.x + x_of(i, (int)code.size());
-                ImU32 col = l.diag >= 2 ? IM_COL32(240, 80, 80, 255) : IM_COL32(235, 200, 70, 255);
+                ImU32 col = l.diag >= 2 ? tk::ui::pal().err : tk::ui::pal().warn;
                 float yb = y + lh - 2.0f;
                 bool up = true;
 
@@ -1588,7 +1618,7 @@ bool CodeEdit::body(const EdView& v)
 
     /* ---- the gutter: line number, command slot, a bar for problems (red errors, yellow warnings) or changes (green) ---- */
     dl->PushClipRect(gutter_rect.Min, gutter_rect.Max, true);
-    dl->AddRectFilled(gutter_rect.Min, gutter_rect.Max, IM_COL32(30, 31, 38, 255));
+    dl->AddRectFilled(gutter_rect.Min, gutter_rect.Max, tk::ui::pal().well);
     for (int i = first; i <= last; i++) {
         const Line& l = L(i);
         const float y = text_origin.y + (float)i * lh;
@@ -1602,18 +1632,18 @@ bool CodeEdit::body(const EdView& v)
         }
         bool caret_line = i >= smin.line && i <= smax.line;
 
-        dl->AddText(ImVec2(gutter_rect.Min.x + 8.0f, ty), caret_line ? IM_COL32(215, 215, 120, 255) : IM_COL32(130, 130, 145, 255), gb);
+        dl->AddText(ImVec2(gutter_rect.Min.x + 8.0f, ty), caret_line ? tk::ui::pal().text : tk::ui::pal().comment, gb);
         if (l.diag != 0) {
             dl->AddRectFilled(ImVec2(gutter_rect.Min.x, y), ImVec2(gutter_rect.Min.x + 4.0f, y + lh - 1.0f),
-                              l.diag >= 2 ? IM_COL32(235, 80, 80, 255) : IM_COL32(235, 200, 70, 255));
+                              l.diag >= 2 ? tk::ui::pal().err : tk::ui::pal().warn);
             if (gutter_hov && io.MousePos.y >= y && io.MousePos.y < y + lh) {
                 hover_line = i;
             }
         } else if (v.show_diff && l.diff) {
-            dl->AddRectFilled(ImVec2(gutter_rect.Min.x, y), ImVec2(gutter_rect.Min.x + 4.0f, y + lh - 1.0f), IM_COL32(90, 200, 120, 255));
+            tk::ui::edited_bar(dl, gutter_rect.Min.x + 3.0f, y, y + lh); /* the teal "changed" bar */
         }
     }
-    dl->AddLine(ImVec2(gutter_rect.Max.x - 1.0f, gutter_rect.Min.y), ImVec2(gutter_rect.Max.x - 1.0f, gutter_rect.Max.y), IM_COL32(70, 70, 85, 255));
+    dl->AddLine(ImVec2(gutter_rect.Max.x - 1.0f, gutter_rect.Min.y), ImVec2(gutter_rect.Max.x - 1.0f, gutter_rect.Max.y), tk::ui::pal().line2);
     dl->PopClipRect();
 
     if (hot_label != nullptr) {
@@ -1696,7 +1726,7 @@ void CodeEdit::draw_completion()
     ImGui::SetNextWindowPos(ImVec2(p.x - 4.0f, p.y));
     ImGui::SetNextWindowSize(ImVec2(w, h));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f, 3.0f));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(36, 38, 50, 250));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetColorU32(ImGuiCol_PopupBg));
     if (ImGui::Begin("##sted_complete", nullptr,
                      ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                          ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav)) {
@@ -1709,8 +1739,9 @@ void CodeEdit::draw_completion()
         while (clip.Step()) {
             for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) {
                 const CompItem& it = comp_items[(size_t)i];
-                static const ImU32 kind_col[] = { IM_COL32(235, 235, 235, 255), IM_COL32(150, 170, 205, 255), IM_COL32(200, 180, 255, 255),
-                                                  IM_COL32(120, 235, 140, 255), IM_COL32(255, 190, 140, 255), IM_COL32(205, 150, 255, 255) };
+                const tk::ui::Palette& pl = tk::ui::pal();
+                /* command, argument, value, label, name, directive: the editor's own colours */
+                const ImU32 kind_col[] = { pl.text, pl.text, pl.ref, pl.link, pl.str, pl.text };
 
                 ImGui::PushID(i);
                 ImVec2 c = ImGui::GetCursorScreenPos();
@@ -1726,13 +1757,37 @@ void CodeEdit::draw_completion()
                     ImGui::SetScrollHereY(-1.0f);
                 }
                 ImDrawList* dl = ImGui::GetWindowDrawList();
+                /* the typed text inside the item: marked like a Find match */
+                {
+                    std::string typed = st->caret.line < nlines() && comp_start <= st->caret.col
+                                            ? L(st->caret.line).body.substr((size_t)comp_start, (size_t)(st->caret.col - comp_start))
+                                            : std::string();
+                    std::string lab = it.label, low = typed;
 
+                    for (char& ch : lab) {
+                        ch = (char)std::tolower((unsigned char)ch);
+                    }
+                    for (char& ch : low) {
+                        ch = (char)std::tolower((unsigned char)ch);
+                    }
+                    if (!low.empty() && low[0] == '"' && (lab.empty() || lab[0] != '"')) {
+                        low.erase(0, 1);
+                    }
+                    size_t at = low.empty() ? std::string::npos : lab.find(low);
+
+                    if (at != std::string::npos) {
+                        float x0 = ImGui::CalcTextSize(it.label.c_str(), it.label.c_str() + at).x;
+                        float x1 = ImGui::CalcTextSize(it.label.c_str(), it.label.c_str() + at + low.size()).x;
+
+                        dl->AddRectFilled(ImVec2(c.x + x0, c.y), ImVec2(c.x + x1, c.y + ImGui::GetTextLineHeight()), hit_fill(i == comp_sel));
+                    }
+                }
                 dl->AddText(c, kind_col[std::max(0, std::min(it.kind, 5))], it.label.c_str());
                 if (!it.detail.empty()) {
                     float lw = ImGui::CalcTextSize(it.label.c_str()).x;
 
                     dl->PushClipRect(ImVec2(c.x + lw + 16.0f, c.y), ImVec2(c.x + ImGui::GetContentRegionAvail().x, c.y + row_h), true);
-                    dl->AddText(ImVec2(c.x + lw + 16.0f, c.y), IM_COL32(140, 140, 155, 255), it.detail.c_str());
+                    dl->AddText(ImVec2(c.x + lw + 16.0f, c.y), pl.dim, it.detail.c_str());
                     dl->PopClipRect();
                 }
                 ImGui::PopID();
@@ -1766,11 +1821,11 @@ void CodeEdit::draw_signature(const EdView&)
         p.y = view_min.y + (float)(st->caret.line - top_line + 1) * last_lh + 2.0f; /* below the line near the top */
     }
     p.x = std::max(p.x, view_min.x);
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(40, 44, 58, 235), 3.0f);
-    dl->AddRect(p, ImVec2(p.x + w, p.y + h), IM_COL32(90, 95, 120, 255), 3.0f);
-    dl->AddText(ImVec2(p.x + pad, p.y + pad), IM_COL32(220, 220, 230, 255), text.c_str());
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(ImGuiCol_PopupBg), 3.0f);
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), tk::ui::pal().line, 3.0f);
+    dl->AddText(ImVec2(p.x + pad, p.y + pad), tk::ui::pal().text, text.c_str());
     if (!doc.empty()) {
-        dl->AddText(ImVec2(p.x + pad, p.y + pad + ts.y + 2.0f), IM_COL32(150, 200, 150, 255), doc.c_str());
+        dl->AddText(ImVec2(p.x + pad, p.y + pad + ts.y + 2.0f), tk::ui::pal().dim, doc.c_str());
     }
 }
 
