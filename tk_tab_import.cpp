@@ -120,7 +120,7 @@ private:
     ViewHole hole;
     float list_w = 0;                /* the donor list column (a splitter; setting import_list_w) */
     bool fold_anim = true, fold_view = false, show_messages = false;
-    bool scroll_donor = true;
+    int scroll_donor = 3; /* frames left to scroll the list to the donor */
     MouseScript mouse;               /* test hooks viewdrag / viewwheel */
     float cam_mark[6] = {};
 
@@ -649,8 +649,8 @@ void ImportTab::draw_panel(Context& ctx)
             ui::input_filter("##donorfilter", "Filter: name or id", donor_filter, sizeof(donor_filter), ImGui::GetContentRegionAvail().x);
             ImGui::BeginDisabled(ctx.engine_busy());
             int sel = donor_index(ctx);
-            int scroll = scroll_donor ? sel : -1;
-            scroll_donor = false;
+            int scroll = scroll_donor > 0 ? sel : -1;
+            scroll_donor = std::max(0, scroll_donor - 1);
             int hit = catalog_list("##donors", cat, 0, f, sel, scroll, ImVec2(0, ImGui::GetContentRegionAvail().y - ui::px(2)));
             if (hit >= 0 && cat->e[hit].id != donor) {
                 donor = cat->e[hit].id;
@@ -719,7 +719,7 @@ bool ImportTab::test_action(Context& ctx, const std::string& verb, const std::st
     } else if (verb == "donor") {
         donor = (int)std::strtol(arg.c_str(), nullptr, 0);
         preview_dirty = true;
-        scroll_donor = true;
+        scroll_donor = 3;
     } else if (verb == "texfmt") {
         tex_format = arg == "cmpr" ? 14 : arg == "rgb5a3" ? 5 : arg == "rgba8" ? 6 : -1;
     } else if (verb == "keepmatanim") {

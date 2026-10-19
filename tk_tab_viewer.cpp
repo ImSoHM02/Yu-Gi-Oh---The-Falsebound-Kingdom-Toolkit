@@ -327,6 +327,7 @@ public:
     bool test_action(Context& ctx, const std::string& verb, const std::string& arg) override;
 
     void select_entry(Context& ctx, int index);
+    void reveal_selection() { scroll_to_sel = 3; } /* the list scrolls to the selection */
 
 private:
     ModelPane pane;
@@ -343,7 +344,7 @@ private:
     bool dir_changed = false;
     int pending = ACT_NONE; /* an export waiting for the folder picker */
     bool first_open = true;
-    bool scroll_to_sel = false;
+    int scroll_to_sel = 0; /* frames left to scroll the list to the selection (the list may have no height yet on the first) */
     /* command-line screenshots */
     bool shots_running = false;
     std::vector<int> shot_items;
@@ -556,7 +557,7 @@ void ViewerTab::on_disc_opened(Context& ctx)
         }
     }
     select_entry(ctx, e);
-    scroll_to_sel = true;
+    scroll_to_sel = 3;
 }
 
 void ViewerTab::on_disc_closing(Context&)
@@ -869,8 +870,8 @@ void ViewerTab::draw_list(Context& ctx)
         }
         ui::input_filter("##filter", "Filter: name or id", filter, sizeof(filter), w);
         ImGui::BeginDisabled(ctx.engine_busy());
-        int scroll = scroll_to_sel ? selected : -1;
-        scroll_to_sel = false;
+        int scroll = scroll_to_sel > 0 ? selected : -1;
+        scroll_to_sel = std::max(0, scroll_to_sel - 1);
         int hit = catalog_list("##models", cat, group, f, selected, scroll, ImVec2(0, ImGui::GetContentRegionAvail().y - ui::px(2)));
         if (hit >= 0 && hit != selected) {
             select_entry(ctx, hit);
@@ -1153,7 +1154,7 @@ bool ViewerTab::test_action(Context& ctx, const std::string& verb, const std::st
             return false;
         }
         select_entry(ctx, e);
-        scroll_to_sel = true;
+        scroll_to_sel = 3;
     } else if (verb == "set") {
         pane.anim_set = std::atoi(arg.c_str());
         pane.frame = 0;
@@ -1202,6 +1203,7 @@ void viewer_show_entry(Context& ctx, int index)
 
     if (v != nullptr) {
         v->select_entry(ctx, index);
+        v->reveal_selection();
         ctx.select_tab("viewer");
     }
 }
