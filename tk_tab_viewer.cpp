@@ -8,6 +8,7 @@
 #include "tk_tab.h"
 #include "tk_modelpane.h"
 #include "tk_options.h"
+#include "tk_ui.h"
 #include "tk_viewer.h"
 
 #include <imgui.h>
@@ -309,14 +310,16 @@ public:
     const char* id() const override { return "viewer"; }
     const char* title() const override { return "Model Viewer"; }
     bool wants_viewport() const override { return true; }
+    bool full_body() const override { return true; }
     bool hide_ui() const override { return shots_running && !options().shot_ui; }
-    bool idle() const override { return !shots_running && pending == ACT_NONE; }
+    bool idle() const override { return !shots_running && pending == ACT_NONE && !mouse.busy(); }
 
     void on_disc_opened(Context& ctx) override;
     void on_disc_closing(Context& ctx) override;
     void toolbar(Context& ctx) override;
     void view_menu(Context& ctx) override;
     void tools_menu(Context& ctx) override;
+    void status(Context& ctx, std::vector<std::string>& parts) override;
     void draw_panel(Context& ctx) override;
     void draw_viewport_ui(Context& ctx) override;
     void render(Context& ctx, int x, int y, int w, int h) override;
@@ -324,6 +327,7 @@ public:
     bool test_action(Context& ctx, const std::string& verb, const std::string& arg) override;
 
     void select_entry(Context& ctx, int index);
+    void reveal_selection() { scroll_to_sel = 3; } /* the list scrolls to the selection */
 
 private:
     ModelPane pane;
@@ -340,13 +344,27 @@ private:
     bool dir_changed = false;
     int pending = ACT_NONE; /* an export waiting for the folder picker */
     bool first_open = true;
-    bool scroll_to_sel = false;
+    int scroll_to_sel = 0; /* frames left to scroll the list to the selection (the list may have no height yet on the first) */
     /* command-line screenshots */
     bool shots_running = false;
     std::vector<int> shot_items;
     size_t shot_pos = 0;
     int shot_wait = 0, shot_tries = 0, shot_ok = 0, shot_failed = 0;
+    /* layout */
+    ViewHole hole;
+    float list_w = 0;                  /* the list column (a splitter; setting viewer_list_w) */
+    bool fold_model = true, fold_anim = true, fold_export = true, fold_view = true;
+    MouseScript mouse;                 /* test hooks viewdrag / viewwheel */
+    float cam_mark[6] = {};            /* the camera when a test drag started (expectview) */
 
+    void draw_list(Context& ctx);
+    void draw_side(Context& ctx);
+    void mark_camera()
+    {
+        const MvView& v = pane.view;
+        float c[6] = { v.yaw, v.pitch, v.dist, v.target[0], v.target[1], v.target[2] };
+        std::memcpy(cam_mark, c, sizeof(c));
+    }
     void free_tpl_view();
     ImTextureID tpl_texture(int i);
     bool passes_filter(const MvEntry& e) const;
@@ -539,7 +557,7 @@ void ViewerTab::on_disc_opened(Context& ctx)
         }
     }
     select_entry(ctx, e);
-    scroll_to_sel = true;
+    scroll_to_sel = 3;
 }
 
 void ViewerTab::on_disc_closing(Context&)
@@ -666,7 +684,7 @@ void ViewerTab::request_action(Context& ctx, int act)
                 items.push_back(i);
             }
         }
-        set_msg("Exporting...");
+        set_msg("Exporting" TK_ELLIPSIS);
         start_batch(ctx, act == ACT_ALL_MONSTERS, dir, items, false);
         return;
     }
@@ -751,25 +769,25 @@ void ViewerTab::toolbar(Context& ctx)
 {
     bool busy = ctx.engine_busy();
 
-    ImGui::BeginDisabled(busy || pane.model == nullptr);
-    if (ImGui::Button("Reset camera")) {
+    ui::toolbar_cluster("View");
+    if (ui::button("Reset camera", 0, nullptr, "Frame the model again", !busy && pane.model != nullptr)) {
         pane.reset_camera();
     }
     ImGui::SameLine();
-    if (ImGui::Button(pane.playing ? "Pause" : "Play")) {
+    if (ui::button(pane.playing ? "Pause" : "Play", 0, nullptr, "Play or pause the animation set", !busy && pane.model != nullptr)) {
         pane.playing = !pane.playing;
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Export glTF")) {
-        request_action(ctx, ACT_MODEL);
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(busy || ctx.dialog_open());
-    if (ImGui::Button("Export folder...")) {
+    ui::toolbar_cluster("Export");
+    if (ui::button("Export folder" TK_ELLIPSIS, 0, nullptr, out_dir[0] != '\0' ? out_dir : "Choose the folder the exports go to",
+                   !busy && !ctx.dialog_open())) {
         browse(ctx);
     }
-    ImGui::EndDisabled();
+    ui::toolbar_right();
+    if (ui::button("Export glTF" TK_ELLIPSIS, ui::Button_Primary, nullptr,
+                   pane.model != nullptr ? "Export the shown model as glTF 2.0 with its textures into the export folder" : "Select a model first",
+                   !busy && pane.model != nullptr)) {
+        request_action(ctx, ACT_MODEL);
+    }
 }
 
 void ViewerTab::view_menu(Context&)
@@ -799,17 +817,46 @@ void ViewerTab::tools_menu(Context& ctx)
     ImGui::Separator();
 }
 
-void ViewerTab::draw_panel(Context& ctx)
+void ViewerTab::status(Context& ctx, std::vector<std::string>& parts)
+{
+    const MvCatalog* cat = ctx.has_disc() ? ctx.disc().cat : nullptr;
+
+    if (cat == nullptr || selected < 0 || selected >= cat->n) {
+        return;
+    }
+    const MvEntry& e = cat->e[selected];
+    parts.push_back(std::string("**") + e.label + "**");
+    char rec[48] = "";
+    if (std::strstr(e.path, ".MRG") != nullptr) {
+        std::snprintf(rec, sizeof(rec), " record %d", e.id);
+    }
+    parts.push_back(std::string("`") + e.path + "`" + rec);
+    if (pane.model != nullptr) {
+        parts.push_back(ui::human_size(mv_model_info(pane.model)->raw_size));
+    } else if (tpl != nullptr) {
+        int n = mv_tpl_count(tpl);
+        parts.push_back(std::to_string(n) + (n == 1 ? " image" : " images"));
+    }
+}
+
+void ViewerTab::draw_list(Context& ctx)
 {
     const MvCatalog* cat = ctx.disc().cat;
-    bool busy = ctx.engine_busy();
+    std::string f = filter;
+    std::transform(f.begin(), f.end(), f.begin(), ::tolower);
+    char sub[32];
+    std::snprintf(sub, sizeof(sub), "%d", catalog_count(cat, group, f));
+    ui::FrameOpts fo;
+    fo.sub = sub;
+    fo.height = -1.0f;
 
-    /* group selector and filter */
-    {
-        std::string current = cat->group_name[group];
-
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##group", current.c_str())) {
+    bool textures = false;
+    for (int i = 0; i < cat->n && !textures; i++) {
+        textures = cat->e[i].group == group && cat->e[i].kind == MV_KIND_TPL;
+    }
+    if (ui::begin_frame(textures ? "Texture files##list" : "Models##list", fo)) {
+        float w = ImGui::GetContentRegionAvail().x;
+        if (ui::begin_combo("##group", cat->group_name[group], w)) {
             for (int g = 0; g < cat->n_groups; g++) {
                 bool any = false;
                 for (int i = 0; i < cat->n && !any; i++) {
@@ -821,95 +868,163 @@ void ViewerTab::draw_panel(Context& ctx)
             }
             ImGui::EndCombo();
         }
-        ImGui::SetNextItemWidth(-1);
-        ImGui::InputTextWithHint("##filter", "filter (name or id)", filter, sizeof(filter));
-    }
-    ImGui::BeginDisabled(busy);
-    if (ImGui::BeginChild("##list", ImVec2(0, std::max(120.0f, ImGui::GetContentRegionAvail().y * 0.36f)), ImGuiChildFlags_Borders)) {
-        for (int i = 0; i < cat->n; i++) {
-            const MvEntry& e = cat->e[i];
-
-            if (e.group != group || !passes_filter(e)) {
-                continue;
-            }
-            if (ImGui::Selectable(e.label, i == selected) && i != selected) {
-                select_entry(ctx, i);
-            }
-            if (i == selected && (scroll_to_sel || ImGui::IsWindowAppearing())) {
-                ImGui::SetScrollHereY();
-                scroll_to_sel = false;
-            }
+        ui::input_filter("##filter", "Filter: name or id", filter, sizeof(filter), w);
+        ImGui::BeginDisabled(ctx.engine_busy());
+        int scroll = scroll_to_sel > 0 ? selected : -1;
+        scroll_to_sel = std::max(0, scroll_to_sel - 1);
+        int hit = catalog_list("##models", cat, group, f, selected, scroll, ImVec2(0, ImGui::GetContentRegionAvail().y - ui::px(2)));
+        if (hit >= 0 && hit != selected) {
+            select_entry(ctx, hit);
         }
+        ImGui::EndDisabled();
     }
-    ImGui::EndChild();
-    ImGui::EndDisabled();
+    ui::end_frame();
+}
 
+void ViewerTab::draw_side(Context& ctx)
+{
+    const ui::Palette& p = ui::pal();
+    const MvCatalog* cat = ctx.disc().cat;
+    bool busy = ctx.engine_busy();
+    float sp = ui::px(4);
+
+    /* the selection */
     if (pane.model != nullptr) {
-        ImGui::SeparatorText("Model");
-        pane.info_ui();
-        ImGui::SeparatorText("Animation");
-        pane.anim_ui();
-        Tab* scene = ctx.find_tab("scene");
-        if (scene != nullptr && ImGui::Button("Open in Scene")) {
-            open_in_scene(ctx);
+        if (begin_fold("Model", &fold_model)) {
+            ImGui::PushFont(ui::font(ui::Font::BodyBold));
+            ImGui::TextWrapped("%s", mv_model_entry(pane.model)->label);
+            ImGui::PopFont();
+            pane.info_ui();
+            if (ctx.find_tab("scene") != nullptr && ui::button("Open in Scene", 0, nullptr, "Put this model into the Scene tab at its animation set and frame")) {
+                open_in_scene(ctx);
+            }
         }
-    }
-    if (tpl != nullptr) {
+        end_fold();
+        ImGui::Dummy(ImVec2(1, sp));
+        if (begin_fold("Animation", &fold_anim)) {
+            pane.anim_ui();
+        }
+        end_fold();
+    } else if (tpl != nullptr) {
         int n = mv_tpl_count(tpl);
-
-        ImGui::SeparatorText("Texture file");
-        ImGui::Text("%d image(s)", n);
-        if (n > 1) {
-            ImGui::SetNextItemWidth(-1);
-            ImGui::SliderInt("##img", &tpl_image, 0, n - 1, "image %d");
+        char sub[24];
+        std::snprintf(sub, sizeof(sub), "%d %s", n, n == 1 ? "image" : "images");
+        if (begin_fold("Texture file", &fold_model, sub)) {
+            if (selected >= 0 && selected < cat->n) {
+                ImGui::PushFont(ui::font(ui::Font::BodyBold));
+                ImGui::TextWrapped("%s", cat->e[selected].label);
+                ImGui::PopFont();
+                if (ui::begin_props("##tpl", 64)) {
+                    ui::prop_label("File");
+                    ui::rich(std::string("`") + cat->e[selected].path + "`");
+                    if (n > 1) {
+                        ui::prop_label("Image");
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        ImGui::SliderInt("##img", &tpl_image, 0, n - 1, "%d");
+                    }
+                    ui::end_props();
+                }
+            }
         }
-    }
-
-    ImGui::SeparatorText("Export");
-    ImGui::TextUnformatted("Export folder");
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputTextWithHint("##out", "no folder chosen yet (Browse...)", out_dir, sizeof(out_dir))) {
-        dir_changed = true;
-    }
-    ImGui::BeginDisabled(ctx.dialog_open());
-    if (ImGui::Button("Browse...")) {
-        browse(ctx);
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(out_dir[0] == '\0');
-    if (ImGui::Button("Open folder")) {
-        open_folder(out_dir);
-    }
-    ImGui::EndDisabled();
-    ImGui::Checkbox("with animations (baked at 30 samples/s)", &export_anim);
-    ImGui::BeginDisabled(busy);
-    if (pane.model != nullptr) {
-        if (ImGui::Button("glTF (this model)")) {
-            request_action(ctx, ACT_MODEL);
+        end_fold();
+    } else {
+        ui::FrameOpts fo;
+        if (ui::begin_frame("Model", fo)) {
+            ui::empty_state("Nothing selected", "Pick a model or a texture file in the list on the left.");
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Textures (this model)")) {
+        ui::end_frame();
+    }
+    ImGui::Dummy(ImVec2(1, sp));
+
+    /* exports */
+    if (begin_fold("Export", &fold_export)) {
+        if (ui::begin_props("##exp", 52)) {
+            ui::prop_label("Folder");
+            ImGui::PushFont(ui::font(ui::Font::Mono));
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::InputTextWithHint("##out", "none chosen yet", out_dir, sizeof(out_dir))) {
+                dir_changed = true;
+            }
+            ImGui::PopFont();
+            ui::prop_label("");
+            if (ui::button("Browse" TK_ELLIPSIS, 0, nullptr, "Choose the export folder", !ctx.dialog_open())) {
+                browse(ctx);
+            }
+            ImGui::SameLine(0, ui::px(6));
+            if (ui::button("Open folder", 0, nullptr, "Show the export folder", out_dir[0] != '\0')) {
+                open_folder(out_dir);
+            }
+            ui::prop_label("");
+            ui::checkbox("With animations", &export_anim, "glTF exports carry the animation sets, baked at 30 samples a second");
+            ui::end_props();
+        }
+        ImGui::BeginDisabled(busy);
+        if (pane.model != nullptr && ui::button("Textures of this model", 0, nullptr, "Every texture of the model as PNG")) {
             request_action(ctx, ACT_MODEL_TEX);
         }
+        if (tpl != nullptr && ui::button("Images of this texture file", 0, nullptr, "Every image of the file as PNG")) {
+            request_action(ctx, ACT_TPL_IMAGES);
+        }
+        if (ui::button("All monsters (glTF)", 0, nullptr, "Every monster as glTF, a background job")) {
+            request_action(ctx, ACT_ALL_MONSTERS);
+        }
+        ImGui::SameLine(0, ui::px(6));
+        if (ui::button("All textures (PNG)", 0, nullptr, "Every texture file as PNG, a background job")) {
+            request_action(ctx, ACT_ALL_TEXTURES);
+        }
+        ImGui::EndDisabled();
+        if (!export_msg.empty()) {
+            bool bad = export_msg.find("refused") != std::string::npos || export_msg.find("failed") != std::string::npos;
+            ImGui::Dummy(ImVec2(1, ui::px(2)));
+            ui::rich(export_msg, 0, ui::Font::Caption, bad ? p.err : p.dim);
+        }
     }
-    if (tpl != nullptr && ImGui::Button("Images of this texture file (PNG)")) {
-        request_action(ctx, ACT_TPL_IMAGES);
-    }
-    if (ImGui::Button("All monsters (glTF)")) {
-        request_action(ctx, ACT_ALL_MONSTERS);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("All textures (PNG)")) {
-        request_action(ctx, ACT_ALL_TEXTURES);
-    }
-    ImGui::EndDisabled();
-    if (!export_msg.empty()) {
-        ImGui::TextWrapped("%s", export_msg.c_str());
-    }
+    end_fold();
+    ImGui::Dummy(ImVec2(1, sp));
 
-    ImGui::SeparatorText("View");
-    pane.view_ui();
+    if (begin_fold("View", &fold_view)) {
+        pane.view_ui();
+    }
+    end_fold();
+}
+
+void ViewerTab::draw_panel(Context& ctx)
+{
+    ImVec2 avail = ImGui::GetContentRegionAvail();
+    float split_w = std::round(ui::px(8)), gap = ui::px(12);
+    float right_w = std::round(std::min(ui::px(330), std::max(ui::px(260), avail.x * 0.24f)));
+
+    if (list_w <= 0) {
+        list_w = (float)std::atof(ctx.setting("viewer_list_w", "0").c_str());
+        if (list_w <= 0) {
+            list_w = ui::px(300);
+        }
+    }
+    float max_left = std::max(ui::px(200), avail.x - right_w - ui::px(280) - split_w - gap);
+    list_w = std::round(std::clamp(list_w, ui::px(200), max_left));
+
+    ImGui::BeginChild("##left", ImVec2(list_w, avail.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    draw_list(ctx);
+    ImGui::EndChild();
+    ImGui::SameLine(0, ui::px(2));
+    float w = list_w;
+    if (ui::splitter("##listsplit", &w, ui::px(200), max_left, avail.y)) {
+        list_w = w;
+    }
+    if (ImGui::IsItemDeactivated()) {
+        ctx.set_setting("viewer_list_w", std::to_string((int)list_w));
+    }
+    ImGui::SameLine(0, ui::px(2));
+    /* the view: its top on the frames' top border */
+    float top = std::round(ui::font(ui::Font::FrameTitle)->FontSize * 0.5f);
+    ImVec2 c = ImGui::GetCursorScreenPos();
+    float vw = std::max(ui::px(80), avail.x - list_w - split_w - ui::px(4) - gap - right_w);
+    ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + top));
+    view_hole(ctx, "##view", ImVec2(vw, avail.y - top), hole);
+    ImGui::SetCursorScreenPos(ImVec2(c.x + vw + gap, c.y));
+    ImGui::BeginChild("##right", ImVec2(right_w, avail.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_None);
+    draw_side(ctx);
+    ImGui::EndChild();
 }
 
 void ViewerTab::draw_viewport_ui(Context& ctx)
@@ -917,23 +1032,29 @@ void ViewerTab::draw_viewport_ui(Context& ctx)
     if (tpl == nullptr || selected < 0 || ctx.engine_busy()) {
         return;
     }
+    const ui::Palette& p = ui::pal();
     float x, y, w, h;
     ctx.viewport_rect(x, y, w, h);
     ImTextureID t = tpl_texture(std::min(tpl_image, mv_tpl_count(tpl) - 1));
 
     ImGui::SetNextWindowPos(ImVec2(x, y));
     ImGui::SetNextWindowSize(ImVec2(w, h));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, p.well);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::Begin("##texview", nullptr,
                  ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
     if (t != (ImTextureID)0 && tpl_image < (int)tpl_imgs.size()) {
         const MvImage& im = tpl_imgs[(size_t)std::min(tpl_image, (int)tpl_imgs.size() - 1)];
         float avail = std::min(w - 40.0f, h - 60.0f);
         float s = std::max(1.0f, std::floor(avail / (float)std::max(im.w, im.h)));
 
-        ImGui::Text("%d x %d, GX format %d", im.w, im.h, im.format);
+        ui::text_dim("%d x %d, GX format %d", im.w, im.h, im.format);
         ImGui::Image(t, ImVec2((float)im.w * s, (float)im.h * s));
     } else {
-        ImGui::TextUnformatted("This texture could not be decoded.");
+        ui::text_dim("This texture could not be decoded.");
     }
     ImGui::End();
 }
@@ -944,7 +1065,7 @@ void ViewerTab::render(Context& ctx, int x, int y, int w, int h)
 
     ctx.viewport_rect(vx, vy, vw, vh);
     if (!hide_ui()) {
-        pane.camera_input(vx, vy, vw, vh);
+        pane.camera_input(vx, vy, vw, vh, hole.mouse());
     }
     pane.tick(ImGui::GetIO().DeltaTime);
     pane.render(x, y, w, h);
@@ -952,6 +1073,7 @@ void ViewerTab::render(Context& ctx, int x, int y, int w, int h)
 
 void ViewerTab::frame(Context& ctx)
 {
+    mouse.step();
     if (pending != ACT_NONE && !ctx.dialog_open()) { /* the folder dialog closed without a folder */
         pending = ACT_NONE;
         set_msg("No folder chosen: nothing was exported.");
@@ -1032,7 +1154,7 @@ bool ViewerTab::test_action(Context& ctx, const std::string& verb, const std::st
             return false;
         }
         select_entry(ctx, e);
-        scroll_to_sel = true;
+        scroll_to_sel = 3;
     } else if (verb == "set") {
         pane.anim_set = std::atoi(arg.c_str());
         pane.frame = 0;
@@ -1042,6 +1164,26 @@ bool ViewerTab::test_action(Context& ctx, const std::string& verb, const std::st
     } else if (verb == "openinscene") {
         if (!open_in_scene(ctx)) {
             ctx.test_fail("viewer.openinscene: no model shown or no Scene tab");
+        }
+    } else if (verb == "viewdrag" || verb == "viewwheel") { /* viewdrag:<dx>,<dy>[,<button>] from the view's middle; viewwheel:<n> (real mouse events) */
+        float x, y, w, h, dx = 0, dy = 0;
+        int b = 0;
+        ctx.viewport_rect(x, y, w, h);
+        mark_camera();
+        ImVec2 mid(x + w * 0.5f, y + h * 0.5f);
+        if (verb == "viewwheel") {
+            mouse.wheel(mid, (float)std::atof(arg.c_str()));
+        } else if (std::sscanf(arg.c_str(), "%f,%f,%d", &dx, &dy, &b) >= 2) {
+            mouse.drag(mid, ImVec2(mid.x + dx, mid.y + dy), b);
+        } else {
+            return false;
+        }
+    } else if (verb == "expectview") { /* expectview:changed|same: the camera since the last viewdrag / viewwheel */
+        const MvView& v = pane.view;
+        float c[6] = { v.yaw, v.pitch, v.dist, v.target[0], v.target[1], v.target[2] };
+        bool changed = std::memcmp(c, cam_mark, sizeof(c)) != 0;
+        if (changed != (arg != "same")) {
+            ctx.test_fail("viewer.expectview:" + arg + " but the camera " + (changed ? "moved" : "did not move"));
         }
     } else if (verb == "expectmodel") { /* the selected model's label contains `arg` */
         if (pane.model == nullptr || std::strstr(mv_model_entry(pane.model)->label, arg.c_str()) == nullptr) {
@@ -1061,6 +1203,7 @@ void viewer_show_entry(Context& ctx, int index)
 
     if (v != nullptr) {
         v->select_entry(ctx, index);
+        v->reveal_selection();
         ctx.select_tab("viewer");
     }
 }

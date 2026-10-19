@@ -358,6 +358,13 @@ const uint8_t* fkd_db_at(const FkdDb* db, uint32_t addr, size_t len)
     return o < 0 ? NULL : db->orig + o;
 }
 
+const uint8_t* fkd_db_cur_at(const FkdDb* db, uint32_t addr, size_t len)
+{
+    long o = dol_off(db->orig, db->size, addr, len);
+
+    return o < 0 ? NULL : db->cur + o;
+}
+
 /* ---- values --------------------------------------------------------------------------------------------------------------- */
 
 static uint8_t* field_ptr(const FkdDb* db, const uint8_t* dol, const FkdTable* t, int row, const FkdField* f)

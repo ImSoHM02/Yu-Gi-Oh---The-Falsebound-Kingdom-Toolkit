@@ -60,7 +60,8 @@ restart: running jobs are cancelled first, the tabs free what they hold, and the
   it for the log). Nothing blocks the window: loading, exports, imports, image writes and checks run on worker threads. While a job that
   uses the game's HSD library runs (an export or an import), the 3D view pauses and says so.
 * **Log.** View > Log shows the log as a strip above the status bar (Copy, Clear, hide).
-* **Divider.** Tabs with a 3D view have a draggable divider between their panel and the view (the width is remembered).
+* **Dividers.** The tabs with a side list (Model Viewer, Scene, Import, Text & Data) have a draggable divider between the list and the
+  main area (the width is remembered per tab).
 
 ### Look and layout
 
@@ -75,13 +76,17 @@ ring over the controls, the arrow keys move it within a group, Space or Enter pr
 
 `fk_toolkit.ini` in the toolkit's user folder (`%APPDATA%\fk_toolkit\`, or `--user-dir <dir>`), next to Aurora's `imgui.ini`. It keeps
 the recent images (and when they were opened) and the last one, the export folder, the panel width, the theme (`ui_theme`), the text size
-(`ui_text_size`, percent) and the last folders of each dialog. On the first start the
+(`ui_text_size`, percent), the widths of the side lists (`viewer_list_w`, `scene_list_w`, `import_list_w`, `data_tree_w`) and the last
+folders of each dialog. On the first start the
 former viewer's `fk_modelview.ini` (`%APPDATA%\fk_modelview\`, or the same `--user-dir`) is taken over (its export folder); the old file
 is left alone. Tools > Open the settings folder shows it.
 
 ## Model Viewer tab
 
-Everything the former `fk_modelview` window did:
+Everything the former `fk_modelview` window did. The layout: the catalogue in a frame on the left (behind a divider), the 3D view in the
+middle, and frames on the right: **Model** (or **Texture file**) with the file, size, parts and bounds and **Open in Scene**, **Animation**,
+**Export** and **View** (each folds away with the chevron on its border). The toolbar has View (Reset camera, Play or Pause) and Export
+(Export folder…), and the primary **Export glTF…** at the right end. The status bar names the selection, its file and record, and its size.
 
 * **Catalogue.** `Model/MONSTER.MRG` by id with the name from the DOL's text bank (187 records, `0x00-0xBA`), `Model/SCENE.MRG` (24 event
   scene models), the scenery of the battle arenas (`BATTLEnn.MRG`, 20 pieces per arena) and map stages (`LOCALnn.MRG`), 601 model
@@ -100,9 +105,9 @@ Everything the former `fk_modelview` window did:
   *means* is up to the game (set 0 is the idle loop; sets 3 and 4 fall back to 1 and 0 when the monster's table says the model has no own
   ones; sets 5 and 6 end in 4); the viewer does not name them. Camera and light animations of an archive are not played.
 * **Texture files.** A TPL entry shows its images (any GX format, I4 to CMPR, C4/C8 palettes) in the view and exports them.
-* **Exports.** An "Export folder" field, Browse... (the native folder dialog) and Open folder; the buttons "glTF (this model)",
-  "Textures (this model)", "Images of this texture file", "All monsters (glTF)" and "All textures (PNG)" (also in the Tools menu) write
-  into that folder only; with no folder chosen yet the dialog opens first and the export runs when a folder comes back (cancelling exports
+* **Exports.** The Export frame's folder field, Browse… (the native folder dialog) and Open folder, "With animations"; **Export glTF…**
+  in the toolbar, and in the frame "Textures of this model", "Images of this texture file", "All monsters (glTF)" and "All textures (PNG)"
+  (the last two also in the Tools menu) write into that folder only; with no folder chosen yet the dialog opens first and the export runs when a folder comes back (cancelling exports
   nothing and says so). A folder that cannot be created or written is refused with the system's reason, and so is a folder name the
   exporter cannot write (it opens files with the system code page). Every export is a background job with progress and Cancel (a
   cancelled batch says how far it got); the result stays in the panel and the log. The last folder that worked is remembered;
@@ -110,13 +115,19 @@ Everything the former `fk_modelview` window did:
 
 What the glTF export contains, and how it was verified: "glTF export" and "Verification" below.
 
-**Open in Scene** (under the animation controls) puts the shown model into the Scene tab at its animation set and frame.
+**Open in Scene** (in the Model frame) puts the shown model into the Scene tab at its animation set and frame.
 
 ## Scene tab
 
 Monsters (and any other model of the catalogue: event scene models, arena and stage pieces) placed together, posed joint by joint, in front
 of a background, and captured as PNG up to 8K, opaque or with a transparent background. The models are drawn by the game's own model
 library, as in the Model Viewer.
+
+The layout: on the left (behind a divider) the **Models** frame and the **Joints** frame with the selected model's joint list; the view in
+the middle; on the right the frames **Selected model**, **Joint N**, **IK**, **Pose presets**, **Background**, **Lights**, **Camera**,
+**Capture**, **Animated capture** and **Expressions** (each folds away with the chevron on its border). The toolbar has Scene (New scene,
+Open scene…, Save scene, Save as…) and View (Frame all), and the primary **Capture…** at the right end. The status bar names the selected
+model and joint, the scene file and the number of models.
 
 * **Models.** Add... (a list with a filter, double-click to add; new models are lined up along x), Duplicate, Delete, a visibility tick per
   model, Frame all. Per model: position, rotation (degrees) and scale, and the animation set and frame the pose starts from (or the file's
@@ -211,16 +222,19 @@ a scene and exits (status 0 when the file was written). Without these options th
 ## Import tab
 
 A glTF/glb, as the Model Viewer exports it and edited in Blender, onto a donor monster's skeleton and animations (`IMPORT.md` has the
-whole workflow, what the importer does and what it refuses):
+whole workflow, what the importer does and what it refuses). The layout: the donor list in a frame on the left (behind a divider), the
+preview in the middle, and the frames glTF model, Options, Result, Animation and View on the right. The toolbar has glTF (Choose glTF…) and
+Import (Import, Save .dat…, Show in Model Viewer), and at the right end the patch slot: **Add to patch**, **Update patch** after a newer
+import, **In the patch** when the list holds this result.
 
 1. **glTF model**: Choose glTF / glb... (the last folder is remembered).
-2. **Donor monster**: a searchable list (id, hex id and name); its skeleton, attach points and all animation sets are kept.
+2. **Donor monster**: a list with a filter (hex id and name); its skeleton, attach points and all animation sets are kept.
 3. **Options**: the texture format (Automatic: CMPR, RGB5A3 where the image has partial alpha; or CMPR, RGB5A3, RGBA8 for all) and
-   "Keep the material animations of replaced meshes".
+   "Keep material animations" (of replaced meshes).
 4. **Import** runs the importer as a background job: its warnings and its refusal ("bone 'Bone.50' is not a joint of the donor", "the
    archive is 884491 bytes, over the record size 0x80000", a JSON error...) are shown in the tab and the log, with the summary (meshes,
-   primitives, vertices, triangles, DObjs, PObjs, materials and textures reused or new, archive size). The result is loaded back through
-   the converter before it is accepted.
+   primitives, vertices, triangles, DObjs, PObjs, materials and textures reused or new, archive size; the importer's messages behind a
+   link). The result is loaded back through the converter before it is accepted.
 5. **Preview**: the view on the right shows the donor; **Original / Imported** switches between the disc's archive and the result, with
    the animation sets and the same view options as the Model Viewer.
 6. **Save .dat...** writes the archive (a save dialog; default `monster_NNN.dat`), **Add to patch** puts it in the Patch tab's pending
@@ -493,36 +507,51 @@ the arenas and stages (scenery, fog, lights, the battle camera), the missions wi
 messages live in `main.dol`; the tab edits a copy of it, and **Add to patch** puts the result in the Patch tab's list. It needs a plain
 image.
 
-* **View**, in rows: **Text** and the card tables (Monsters, Skill cards, Marshals, Monster growth, Experience, Marshal growth,
-  Affinity bonus, Affinity thresholds); **Arenas** (Scenery, Fog, Lights, Battle camera); **Stages** (Scenery, Fog, Lights);
-  **Missions** (Missions, Enemy armies, Start units, Debug duels, and the read-only Mission counts). The view is remembered.
-* **Scene and mission tables**: rows carry several ids (`4.2.6` = arena 4, time 2, light 6) and the row filter takes them (`4.2`);
-  floats show with a point, masks and flag bytes in hex with their meaning, colours with a swatch (click it for a colour picker; the
-  value is kept when the mouse is let go; or type `#RRGGBBAA` or `r g b a`), a light's six description words as its type reads them
-  (the tooltip names the word: `cutoff`, `ref_dist`, `k2`...). Monsters, marshals and skill cards show by name and can be typed by
-  name. A read-only table says so and does not open the editor.
-* **Tables** are grids: the id and the row's name (from the game's text) stay on the left, one column per member with its name, enums
-  with their meaning (`75 (z075)`, `4095 (none)`, a trait kind with the game's own description), the monsters' and cards' texts as
-  columns too. **Filter rows** takes a name or an id; **Edited rows only**; **Columns** turns groups of columns on and off. Hovering a
-  header or a value explains the member, its range and the original value.
+* **Tables** (a frame on the left, behind a divider): a tree in five groups, **Text** (Messages), **Monsters and marshals** (Monsters, Skill
+  cards, Marshals, Monster growth, Experience, Marshal growth, Affinity bonus, Affinity thresholds), **Arenas** (Scenery, Fog, Lights,
+  Battle camera), **Stages** (Scenery, Fog, Lights) and **Missions** (Missions, Enemy armies, Start units, Debug duels, and the read-only
+  Mission counts). A group folds with its chevron (folded, it says how many tables it has); every table with edits shows "N edits" in
+  teal. The table is remembered.
+* **Text bank** (under the tables): a meter of the text region (what the messages take, and what storing repeated text once frees),
+  **Used** and **Free** in bytes (`DATA.md`, "The budget"), a warning when the edits fit only with shared text and an error when they do
+  not fit at all (Add to patch is refused then), and **Text layout: …**, which shows how Add to patch will write the messages and lets you
+  choose: Automatic (the smallest patch: unedited messages stay where they are when they can, else in order, else shared), In order or
+  Shared.
+* **The table** (the main frame): its name and row count, a one-line description (the whole text as a tooltip), **Filter rows** (a name or
+  an id; scene and mission rows carry several ids, `4.2.6` = arena 4, time 2, light 6, and the filter takes `4.2`), **Edited rows only**,
+  and **Columns**: a tick per group of columns. The grid: the id (monospace) and the row's name stay on the left; a group row names each
+  group of columns over them, and the column names wrap to two lines; hovering one explains the member, its range and its key in edits
+  files. Enums show their meaning (`75 (z075)`, `4095 (none)`, a trait kind with the game's own description), floats with a point, masks
+  and flag bytes in hex (monospace), colours with a swatch (click it for a colour picker; the value is kept when the mouse is let go; or
+  type `#RRGGBBAA` or `r g b a`), a light's six description words as its type reads them (the tooltip names the word: `cutoff`,
+  `ref_dist`, `k2`...). Monsters, marshals and skill cards show by name and can be typed by name. Edited cells are tinted teal with a
+  corner mark; the selected row is highlighted and the selected cell outlined. A read-only table says so and does not open the editor.
 * **Editing**: click a value. Enter keeps it, Up and Down keep it and edit the value above or below, Tab and Shift+Tab the next or
   previous column, Esc cancels. Numbers are decimal or `0x..`; enum names work too (`none`, `z075`, `yes`). A value outside the member's
-  range is refused with the reason and the field stays open. Edited values are yellow; a right click offers Revert this value, Revert
-  the row, Copy the value and, for a text, Go to the message.
-* **Text**: every message with its id, what it is ("monster 42 name") and its text in the notation (`[100]` is the line break, `[n]` a
-  glyph code, `[[` a bracket; `DATA.md`, "The text"); a filter (text, id or what it is) and **Edited only**. Below the list, the
-  selected message in a multi-line editor (Enter makes a line break; the edit is kept when you leave the box or press Ctrl+Enter),
-  **Full-width glyphs**, **Revert message**, the glyph count, bytes, lines and widest line, and a note when a name or text is longer than
-  the game's windows were made for. Messages 0 to 3 are locked.
-* **Find (Ctrl+F)** searches the view you are in (names and values as shown in the grid, or the messages): Enter or F3 next, Shift+Enter
-  or Shift+F3 previous, Esc closes; "3 of 17", Match case; the match is selected and scrolled to.
-* **Toolbar**: **Add to patch**, **Patch tab**, **Export edits...** (only your changes, as a TOML file to share), **Import edits...** (all
-  or nothing: a file with errors changes nothing, and the errors are listed with their lines), **Changes (N)...** (every change, old and
-  new, a click goes there, Revert per change), **Undo** / **Redo** (also Ctrl+Z / Ctrl+Y outside a text field), **Revert all**. Tools >
-  "Text & Data: dump every table and message..." writes everything (for your own use).
-* **Budget line**: how many of the text region's 358,720 bytes the messages take, and how many are free with repeated text shared
-  (`DATA.md`, "The budget"); yellow when the edits only fit with sharing, red when they do not fit at all (Add to patch is refused
-  then). After a change it says when the Patch tab holds an older version of `main.dol`.
+  range is refused with the reason and the field stays open. A right click offers Revert this value, Revert the row, Copy the value and,
+  for a text, Go to the message. A click on a row's id or name selects the row.
+* **The record** (on the right): the selected row as a property sheet, its members by group in the table's order, an edited value in
+  teal with "was …" beside it, and **Raw bytes**: the record's address and its bytes in main.dol in rows of eight (changed bytes in teal;
+  the first 64 of a longer record). **Open model** (monsters) shows the monster in the Model Viewer; **Revert row**.
+* **Used by**: what the tables say refers to the selection: a monster's, marshal's or skill card's rows in the enemy armies, start units
+  and debug duels, and the messages it owns; for a message, the rows that show it. Each is a link there.
+* **Changes**: "N edits in M tables", **List changes…** (every change, old and new; a click goes there, Revert per change) and **Revert
+  all** (Undo brings them back).
+* **Messages** (the Text group): every message with its id, what it is ("monster 42 name") and its text in the notation (`[100]` is the
+  line break, `[n]` a glyph code, `[[` a bracket; `DATA.md`, "The text"); a filter (text, id or what it is) and **Edited rows only**.
+  Under the list the selected message's text (Enter makes a line break; the edit is kept when you leave the box or press Ctrl+Enter) and,
+  beside it, the original; the glyph count, bytes, lines and widest line, and a note when a name or text is longer than the game's windows
+  were made for. The record frame shows the message's id, length (was …), lines, **Full-width** glyphs and **Revert message**. Messages 0
+  to 3 are locked.
+* **Toolbar**: Edits file (**Export edits…**: only your changes, as a TOML file to share; **Import edits…**: all or nothing, a file with
+  errors changes nothing and the errors are listed with their lines), Edit (Undo, Redo; also Ctrl+Z / Ctrl+Y outside a text field), Find
+  (the field searches the table you are in, names and values as shown, or the messages: Enter or F3 next, Shift+Enter or Shift+F3
+  previous, Esc stops highlighting; "3 of 17", Match case; the match is selected and scrolled to; Ctrl+F goes to the field), and at the
+  right end the patch slot: **Add to patch**, **Update patch** when the edits changed since main.dol was added, **In the patch**. The Edit
+  menu has Undo, Redo, Find, Find next, Find previous, Match case, List changes… and Revert all. Tools > "Text & Data: dump every table
+  and message…" writes everything (for your own use).
+* **Status bar**: the table, row and member selected, its address in main.dol and its size (bytes or bits); for a message its id, what it
+  is and its length.
 
 Settings: the view and the folder of the dialogs are remembered. Edits live until the disc is closed (export them to keep them).
 
@@ -587,7 +616,13 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     current theme); the start screen: `start.applyfkp` (dialogs `start_fkp`, then
     `open_iso`), `start.guide:<0..4>` (README, SCRIPTS, EVENTS, DATA, IMPORT; a test run only logs the path), `start.reopen:1|0`;
   * Model Viewer (`viewer.`): `select:<sel>`, `set:<n>`, `frame:<f>`, `expectmodel:<text>`, and `model`, `modeltex`, `tpl`,
-    `allmonsters`, `alltextures`, `browse` (also without the `viewer.` prefix, as in the former viewer);
+    `allmonsters`, `alltextures`, `browse` (also without the `viewer.` prefix, as in the former viewer); the view with the real mouse
+    (events through ImGui's input queue, one per frame): `viewdrag:<dx>,<dy>[,<button>]` (a drag from the view's middle; 0 left, 1 right,
+    2 middle), `viewwheel:<n>`, and the check `expectview:changed|same` (the camera since the last viewdrag or viewwheel); the same three
+    for Import (`import.`) and Scene (`scene.`), and `scene.viewclickjoint:<j>` (a real click on the joint's dot). They check that the
+    view takes the mouse in a tab that lays out its whole body; they work while the window does not have the keyboard focus (with the
+    focus, the platform layer puts the real pointer into ImGui every frame, which the Scene's `ringdrag` and `ikdrag` avoid with a
+    stand-in mouse);
   * Import (`import.`): `gltf[:<path>]`, `donor:<id>`, `texfmt:auto|cmpr|rgb5a3|rgba8`, `keepmatanim:1|0`, `run`,
     `preview:original|imported`, `expectpreview:original|imported`, `save`, `addpatch`, `showviewer`, `unoverride`;
   * Patch (`patch.`): `addfile:<disc path>`, `addrecord:<disc path>:<index>`, `extract:<disc path>[:<index>]`, `remove:<i>`, `up:<i>`,
@@ -673,7 +708,8 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `canceledit`, `revert:<section>:<key>`, `text:<id>=<notation>`, `textwide:<id>=<notation>`, `selecttext:<id>`, `edittext:<text>`
     (the editor of the selected message, `\n` for a line break, then as if the box was left), `edittextwide:<text>`, `reverttext:<id>`,
     `revertall`, `undo`, `redo`, `addpatch`, `export[:<path>]`, `import[:<path>]`, `dump[:<path>]`, `filter:<text>`, `editedonly:1|0`,
-    `columns:<group>=1|0`, `opendiff`, `closepopups`, `gotochange:<n>`, the find actions `findopen[:<query>]`, `findquery:<text>`,
+    `columns:<group>=1|0`, `opendiff`, `closepopups`, `gotochange:<n>`, `navigate:monster:<n>|marshal:<n>|skill:<n>|message:<id>` (as
+    another tab's link: `Tab::navigate` with that target selects the row or message and scrolls to it), the find actions `findopen[:<query>]`, `findquery:<text>`,
     `findcase:1|0`, `findnext`, `findprev`, `findclose`, and the checks `expectvalue:<section>:<key>=<value>`,
     `expectorig:<section>:<key>=<value>`, `expecttext:<id>=<text>` (line breaks as `[100]`), `expectchanges:<n>`, `expectfits:0|1|2`,
     `expectrefused:<text>` (the last refusal contains the text), `expectaddrefused`, `expectstale:1|0`, `expectrows:<n>`,
@@ -833,6 +869,25 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### The redesign, phase 2: Model Viewer, Scene, Import, Text & Data (2026-10-19)
+
+Driven by the test hooks (no clicks; in-app captures only), window on the second monitor, a scratch user folder:
+
+* Captures of the four tabs in the dark and the light theme at 1600x900 and 1280x720 (the viewer with a model and a texture file, the
+  Scene empty, with a posed model and an IK chain, in arena 6 at night, Import before and after an import, Text & Data's monsters with
+  edits, the messages, the arena lights, the missions and the changes window), compared with the Data board and the Patch tab.
+* Every earlier flow of these tabs on the new build and on the build before it, with the same inputs: the Scene's 15 flows and their
+  capture checks (seams, transparency, the animated captures, the fill light, the place's light), Text & Data's four flows, the GUI flows
+  with an import, and three new ones (the viewer's exports and a texture file, an import with preview, save, patch and viewer override,
+  Text & Data edits, messages, find, undo and the patch state): the same results. Flows that fail on both need actions or files no
+  longer there (`patch.verifylast`, a written image).
+* The view takes the real mouse in the tabs that lay out their whole body: drags orbit and pan, the wheel zooms, a click on a joint's dot
+  selects it (`viewdrag`, `viewwheel`, `viewclickjoint`), while the window has no keyboard focus.
+* The command-line screenshots (`--screenshot`, with and without `--shot-ui`); `fk_script roundtrip` 56/56, `fk_event roundtrip`
+  byte-identical, `fk_data roundtrip` byte-identical.
+
+Not verified: real clicks, drags and hover by a person, the native dialogs, high-DPI.
 
 ### The redesign, phase 1: design system, shell, start screen, Patch tab (2026-10-19)
 
