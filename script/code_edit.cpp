@@ -4,6 +4,7 @@
  * squiggles, caret, the completion popup and the signature hint.
  */
 #include "code_edit.h"
+#include "tk_ui.h"
 
 #include <algorithm>
 #include <cctype>
@@ -142,9 +143,14 @@ Pos CodeEdit::clamp(Pos p) const
     return p;
 }
 
+ImFont* CodeEdit::code_font()
+{
+    return tk::ui::font(tk::ui::Font::Mono);
+}
+
 float CodeEdit::line_h() const
 {
-    return std::floor(ImGui::GetFontSize() + 4.0f);
+    return std::floor(code_font()->FontSize + 4.0f);
 }
 
 float CodeEdit::x_of(int line, int col) const
@@ -155,7 +161,7 @@ float CodeEdit::x_of(int line, int col) const
     const std::string& b = L(line).body;
 
     col = std::min(col, (int)b.size());
-    return ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0.0f, b.data(), b.data() + col).x;
+    return code_font()->CalcTextSizeA(code_font()->FontSize, FLT_MAX, 0.0f, b.data(), b.data() + col).x;
 }
 
 int CodeEdit::col_at(int line, float x) const
@@ -164,8 +170,8 @@ int CodeEdit::col_at(int line, float x) const
         return 0;
     }
     const std::string& b = L(line).body;
-    ImFont* f = ImGui::GetFont();
-    const float fs = ImGui::GetFontSize();
+    ImFont* f = code_font();
+    const float fs = code_font()->FontSize;
     float cur = 0;
     int i = 0;
 
@@ -623,7 +629,7 @@ void CodeEdit::indent(bool outdent)
         !(has_selection() && sel_min().col == 0 && sel_max().col == (int)L(sel_max().line).body.size())) {
         /* plain Tab: spaces to the next stop of 4 */
         int col = sel_min().col;
-        int n = 4 - (int)(x_of(sel_min().line, col) / std::max(1.0f, ImGui::CalcTextSize(" ").x) + 0.5f) % 4;
+        int n = 4 - (int)(x_of(sel_min().line, col) / std::max(1.0f, code_font()->CalcTextSizeA(code_font()->FontSize, FLT_MAX, 0.0f, " ").x) + 0.5f) % 4;
 
         replace_range(sel_min(), sel_max(), std::string((size_t)std::max(1, n), ' '), EditKind::Type);
         return;
@@ -1268,7 +1274,7 @@ void CodeEdit::handle_mouse(bool text_hov, bool gutter_hov, const ImRect& text_r
             float x = text_origin.x;
 
             for (const Seg& sg : l.segs) {
-                float w = ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0.0f, sg.text.c_str()).x;
+                float w = code_font()->CalcTextSizeA(code_font()->FontSize, FLT_MAX, 0.0f, sg.text.c_str()).x;
 
                 if (!sg.label.empty() && m.x >= x && m.x < x + w && host != nullptr) {
                     set_caret(p);
@@ -1410,9 +1416,9 @@ bool CodeEdit::body(const EdView& v)
     st->caret = clamp(st->caret);
     st->anchor = clamp(st->anchor);
     const float lh = line_h();
-    const float fs = ImGui::GetFontSize();
-    ImFont* font = ImGui::GetFont();
-    const float digit = ImGui::CalcTextSize("0").x;
+    const float fs = code_font()->FontSize;
+    ImFont* font = code_font();
+    const float digit = code_font()->CalcTextSizeA(code_font()->FontSize, FLT_MAX, 0.0f, "0").x;
     const float gutter_w = digit * 10.0f + 16.0f;
     float maxw = 0;
 
@@ -1490,7 +1496,7 @@ bool CodeEdit::body(const EdView& v)
     const int last = std::min(nlines() - 1, (int)std::floor((inner.Max.y - text_origin.y) / lh));
     const Pos smin = sel_min(), smax = sel_max();
     const bool blink_on = is_active && (!io.ConfigInputTextCursorBlink || std::fmod((float)ImGui::GetTime() - blink_t0, 1.2f) < 0.8f);
-    const float space_w = ImGui::CalcTextSize(" ").x;
+    const float space_w = code_font()->CalcTextSizeA(code_font()->FontSize, FLT_MAX, 0.0f, " ").x;
     std::vector<std::pair<int, int>> hits;
     const std::string* hot_label = nullptr;
     int hover_line = -1;

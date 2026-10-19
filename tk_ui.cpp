@@ -429,7 +429,9 @@ std::vector<Run> parse_rich(const std::string& m, Font base, ImU32 col)
     std::string cur;
     auto flush = [&]() {
         if (!cur.empty()) {
-            out.push_back({ mo ? mono : b ? bold : base, di ? g_pal.dim : col, cur });
+            /* bold on a dim base (status bar, captions) takes the text colour: it is the part that matters */
+            ImU32 c = di ? g_pal.dim : (b && !mo && col == g_pal.dim) ? g_pal.text : col;
+            out.push_back({ mo ? mono : b ? bold : base, c, cur });
             cur.clear();
         }
     };

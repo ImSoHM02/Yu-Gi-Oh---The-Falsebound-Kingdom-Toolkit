@@ -111,10 +111,15 @@ public:
     template <typename F>
     bool draw(const char* id, ImVec2 size, const EdView& v, F&& inside)
     {
+        ImGui::PushFont(code_font()); /* the code face (tk_ui.h Font::Mono) for the text, the gutter and the popups */
         begin_child(id, size);
         inside(line_h());
-        return body(v);
+        bool r = body(v);
+        ImGui::PopFont();
+        return r;
     }
+    /* The editor's face: the toolkit's monospace code face (every measure and hit test uses it, also outside draw). */
+    static ImFont* code_font();
 
     /* ---- state ---- */
     Pos caret() const { return st != nullptr ? st->caret : Pos{}; }

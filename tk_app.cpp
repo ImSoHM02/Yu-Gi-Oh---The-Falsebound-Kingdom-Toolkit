@@ -7,6 +7,7 @@
 #include "tk_app.h"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <aurora/aurora.h>
 #include <aurora/event.h>
@@ -25,8 +26,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cfloat>
 #include <chrono>
 #include <cstdarg>
+#include <ctime>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -38,6 +41,7 @@
 #include <thread>
 
 #include "tk_options.h"
+#include "tk_ui.h"
 #include "port_screenshot.h"
 
 namespace tk {
@@ -59,6 +63,26 @@ Options& options()
 {
     static Options o;
     return o;
+}
+
+std::string disc_display_name(const std::string& disc_path, int record)
+{
+    std::string p = disc_path;
+    for (char& c : p) {
+        c = c == '\\' ? '/' : c;
+    }
+    std::string lower = p;
+    for (char& c : lower) {
+        c = (char)std::tolower((unsigned char)c);
+    }
+    if (lower == "&&systemdata/main.dol" || lower == "main.dol") {
+        return "Game code (main.dol)";
+    }
+    if (record >= 0) {
+        size_t s = p.find_last_of('/');
+        return (s == std::string::npos ? p : p.substr(s + 1)) + " record " + std::to_string(record);
+    }
+    return p;
 }
 
 namespace {
@@ -328,9 +352,31 @@ struct App::Impl : public Context {
     std::deque<LogLine> log_lines;
     size_t log_total = 0;     /* lines ever logged (the test runner's expect cursor counts these) */
     std::vector<std::string> test_log; /* every line, for expect: */
-    bool show_log = false;
+    bool show_log = false;    /* View > Log: the log strip above the status bar */
     bool show_about = false, show_docs = false;
     bool show_metrics = false;
+    /* the last warning or error, shown at the right of the status bar for a while */
+    LogLine notice{ Level::Info, "" };
+    std::chrono::steady_clock::time_point notice_t{};
+
+    /* patch freshness (tk_tab.h "patch freshness") */
+    struct Meta {
+        PendingInfo info;
+        std::map<std::string, uint64_t> contrib; /* tab id -> its patch_version when the entry was built */
+    };
+    std::map<std::string, Meta> metas;         /* key: upper-case disc path + "#" + record */
+    std::vector<PendingInfo> superseded_;
+    Tab* acting_tab = nullptr;                 /* the tab whose code runs now (add_pending's origin) */
+    int out_of_date_n = 0;
+    std::vector<PendingInfo> info_cache;       /* pending_info results, per index */
+    unsigned info_gen = ~0u;
+
+    /* the start screen's "Apply someone's .fkp patch...": the .fkp waits for the disc */
+    std::string fkp_after_open;
+
+    /* the body of a full_body() tab: the viewport it placed this frame */
+    bool vp_placed = false;
+    float body_x = 0, body_y_ = 0, body_w = 0, body_h_ = 0;
 
     std::vector<std::unique_ptr<JobImpl>> jobs;
     JobImpl* engine_job = nullptr;
@@ -350,6 +396,7 @@ struct App::Impl : public Context {
     /* layout of the current frame (window pixels) */
     float vp_x = 0, vp_y = 0, vp_w = 0, vp_h = 0;
     float panel_w = 380.0f;
+    bool panel_dragging = false;
 
     /* test runner */
     std::vector<std::string> test_acts;
@@ -411,6 +458,10 @@ struct App::Impl : public Context {
         if (testing_) {
             test_log.push_back(text);
         }
+        if (level != Level::Info && text.rfind("[test-ui]", 0) != 0) {
+            notice = { level, text };
+            notice_t = std::chrono::steady_clock::now();
+        }
     }
 
     bool start_job(JobSpec spec) override;
@@ -438,7 +489,47 @@ struct App::Impl : public Context {
 
     FkJob& pending() override { return pending_; }
     bool add_pending(const std::string& disc_path, int record, const uint8_t* data, size_t size, const std::string& source) override;
-    void pending_changed() override { pending_gen++; }
+    void pending_changed() override
+    {
+        pending_gen++;
+        if (pending_.n == 0) {
+            metas.clear();
+            superseded_.clear();
+        }
+    }
+    PatchState patch_state(const Tab* tab, const std::string& disc_path, int record) override;
+    const PendingInfo* pending_info(int index) override;
+    const std::vector<PendingInfo>& superseded() const override { return superseded_; }
+    void remove_superseded(int i) override
+    {
+        if (i >= 0 && i < (int)superseded_.size()) {
+            superseded_.erase(superseded_.begin() + i);
+        }
+    }
+    int pending_out_of_date() const override { return out_of_date_n; }
+    bool rebuild_pending(int index) override;
+    int rebuild_out_of_date() override;
+    void update_freshness();
+    static std::string meta_key(const std::string& path, int record)
+    {
+        std::string k = path;
+        for (char& c : k) {
+            c = c == '\\' ? '/' : (char)std::toupper((unsigned char)c);
+        }
+        return k + "#" + std::to_string(record);
+    }
+    /* runs `f` with `t` as the acting tab (add_pending's origin) */
+    template <class F> auto as_tab(Tab* t, F&& f)
+    {
+        Tab* prev = acting_tab;
+        acting_tab = t;
+        struct Restore {
+            Tab*& a;
+            Tab* p;
+            ~Restore() { a = p; }
+        } restore{ acting_tab, prev };
+        return f();
+    }
 
     void select_tab(const char* id) override
     {
@@ -465,6 +556,14 @@ struct App::Impl : public Context {
         w = vp_w;
         h = vp_h;
     }
+    void place_viewport(float x, float y, float w, float h) override
+    {
+        vp_placed = w > 0 && h > 0;
+        vp_x = x;
+        vp_y = y;
+        vp_w = std::max(0.0f, w);
+        vp_h = std::max(0.0f, h);
+    }
     void test_fail(const std::string& why) override
     {
         test_failures++;
@@ -486,14 +585,23 @@ struct App::Impl : public Context {
     void remember_recent(const std::string& path);
     std::vector<std::string> recent() const;
 
-    void draw_menu();
-    void draw_top(float y0, float& height);
+    std::vector<long long> recent_times() const;
+
+    void draw_menu(float& height);
+    void draw_tab_strip(float y0, float& height);
+    void draw_toolbar_row(float y0, float& height);
     void draw_status(float& height);
+    void draw_log_strip(float y_bottom, float& height);
     void draw_start_screen(float x, float y, float w, float h);
-    void draw_log_window();
     void draw_about();
     void draw_error_popup();
     void update_title();
+    void apply_fkp_after_open();
+    void open_guide(int i);
+    void start_apply_fkp();
+    std::string pending_summary() const;
+    void set_text_size(int pct);
+    void set_ui_theme(ui::Theme t);
 
     void test_step();
     bool run_test_action(const std::string& action);
@@ -620,6 +728,7 @@ void App::Impl::open_iso(const std::string& path)
             open_error = "Cannot open " + file_name_of(path) + ": " + (*result ? (*result)->error : std::string("cancelled"));
             add_log(Level::Error, open_error);
             show_error_popup = true;
+            fkp_after_open.clear();
             return;
         }
         if (!(*result)->warning.empty()) {
@@ -654,7 +763,7 @@ void App::Impl::close_iso()
 void App::Impl::do_close()
 {
     for (auto& t : tabs) {
-        t->on_disc_closing(*this);
+        as_tab(t.get(), [&] { t->on_disc_closing(*this); });
     }
     fk_job_clear(&pending_);
     pending_changed();
@@ -678,7 +787,10 @@ void App::Impl::install_disc(std::shared_ptr<Loaded> ld)
         disc_.dol_sha1.empty() ? "(not read)" : disc_.dol_sha1.c_str(), disc_.retail ? " (retail)" : " (NOT the retail one)", disc_.cat->n,
         disc_.iso != nullptr ? "" : "; not a plain image: patching is not available");
     for (auto& t : tabs) {
-        t->on_disc_opened(*this);
+        as_tab(t.get(), [&] { t->on_disc_opened(*this); });
+    }
+    if (!fkp_after_open.empty()) {
+        apply_fkp_after_open();
     }
     /* the image SHA-1 (about 1.4 GB read) in the background */
     if (disc_.iso != nullptr) {
@@ -714,18 +826,46 @@ void App::Impl::install_disc(std::shared_ptr<Loaded> ld)
 void App::Impl::remember_recent(const std::string& path)
 {
     std::vector<std::string> r = recent();
-    std::string joined;
+    std::vector<long long> t = recent_times();
+    std::string joined, times;
 
-    r.erase(std::remove(r.begin(), r.end(), path), r.end());
+    t.resize(r.size(), 0);
+    for (size_t i = r.size(); i-- > 0;) {
+        if (r[i] == path) {
+            r.erase(r.begin() + (long)i);
+            t.erase(t.begin() + (long)i);
+        }
+    }
     r.insert(r.begin(), path);
+    t.insert(t.begin(), (long long)std::time(nullptr));
     if (r.size() > 8) {
         r.resize(8);
+        t.resize(8);
     }
     for (size_t i = 0; i < r.size(); i++) {
         joined += (i ? "|" : "") + r[i];
+        times += (i ? "|" : "") + std::to_string(t[i]);
     }
     set_setting("recent_isos", joined);
+    set_setting("recent_times", times);
     set_setting("last_iso", path);
+}
+
+std::vector<long long> App::Impl::recent_times() const
+{
+    std::vector<long long> r;
+    std::string s = setting("recent_times");
+    size_t p = 0;
+
+    while (p < s.size()) {
+        size_t q = s.find('|', p);
+        if (q == std::string::npos) {
+            q = s.size();
+        }
+        r.push_back(std::atoll(s.substr(p, q - p).c_str()));
+        p = q + 1;
+    }
+    return r;
 }
 
 std::vector<std::string> App::Impl::recent() const
@@ -932,6 +1072,9 @@ void App::Impl::poll_dialog()
         } else {
             log(Level::Info, "nothing chosen (%s)", dlg_id.c_str());
         }
+        if (dlg_id == "open_iso") {
+            fkp_after_open.clear(); /* the start screen's .fkp waited for this disc */
+        }
         return;
     }
     if (cb) {
@@ -958,6 +1101,43 @@ bool App::Impl::add_pending(const std::string& disc_path, int record, const uint
 
     std::memcpy(copy, data, size);
     fk_job_add(&pending_, df->path, record, copy, size, source.c_str());
+    /* freshness: who built it (the acting tab; the Patch tab's own replacements and .fkp entries have none) */
+    {
+        std::string key = meta_key(df->path, record);
+        Tab* origin = acting_tab != nullptr && std::strcmp(acting_tab->id(), "patch") != 0 ? acting_tab : nullptr;
+        Meta m;
+        auto old = metas.find(key);
+
+        m.info.path = df->path;
+        m.info.record = record;
+        m.info.size = size;
+        m.info.source = source;
+        m.info.built = (long long)std::time(nullptr);
+        if (old != metas.end()) {
+            PendingInfo s = old->second.info;
+            s.replaced_by = disc_display_name(df->path, record);
+            s.out_of_date = false;
+            s.stale_note.clear();
+            superseded_.insert(superseded_.begin(), s);
+            if (superseded_.size() > 40) {
+                superseded_.resize(40);
+            }
+            if (origin != nullptr) {
+                m.contrib = old->second.contrib; /* main.dol: the other tabs' parts go into the new build too */
+            }
+        }
+        if (origin != nullptr) {
+            uint64_t v = 0;
+            m.info.tab = origin->id();
+            m.info.tab_title = origin->title();
+            if (origin->patch_version(*this, df->path, record, v)) {
+                m.contrib[origin->id()] = v;
+            } else {
+                m.contrib.erase(origin->id());
+            }
+        }
+        metas[key] = m;
+    }
     pending_changed();
     if (record >= 0) {
         log(Level::Info, "pending: %s record %d (%zu bytes) from %s", df->path, record, size, source.c_str());
@@ -965,6 +1145,162 @@ bool App::Impl::add_pending(const std::string& disc_path, int record, const uint
         log(Level::Info, "pending: %s (%zu bytes) from %s", df->path, size, source.c_str());
     }
     return true;
+}
+
+/* ---- patch freshness ---------------------------------------------------------------------------------------------------- */
+
+void App::Impl::update_freshness()
+{
+    int n = 0;
+
+    /* notes of entries that left the list go */
+    if (metas.size() > (size_t)pending_.n) {
+        std::map<std::string, Meta> keep;
+        for (int i = 0; i < pending_.n; i++) {
+            std::string k = meta_key(pending_.r[i].path, pending_.r[i].record);
+            auto it = metas.find(k);
+            if (it != metas.end()) {
+                keep[k] = it->second;
+            }
+        }
+        metas.swap(keep);
+    }
+    for (auto& [key, m] : metas) {
+        m.info.out_of_date = false;
+        m.info.stale_note.clear();
+        if (!disc_open) {
+            continue;
+        }
+        for (auto& [tid, v] : m.contrib) {
+            Tab* t = find_tab(tid.c_str());
+            uint64_t now = 0;
+
+            if (t == nullptr || !as_tab(t, [&] { return t->patch_version(*this, m.info.path, m.info.record, now); }) || now == v) {
+                continue;
+            }
+            m.info.out_of_date = true;
+            std::string note = as_tab(t, [&] { return t->patch_stale_note(*this, m.info.path, m.info.record); });
+            if (note.empty()) {
+                note = std::string(t->title()) + " has newer changes";
+            }
+            m.info.stale_note += (m.info.stale_note.empty() ? "" : "; ") + note;
+        }
+        n += m.info.out_of_date ? 1 : 0;
+    }
+    out_of_date_n = n;
+}
+
+PatchState App::Impl::patch_state(const Tab* tab, const std::string& disc_path, int record)
+{
+    if (!disc_open || disc_.iso == nullptr || tab == nullptr) {
+        return PatchState::NotIn;
+    }
+    const FkDiscFile* df = fk_disc_find(disc_.iso, disc_path.c_str());
+    auto it = metas.find(meta_key(df != nullptr ? df->path : disc_path, record));
+
+    if (it == metas.end()) {
+        return PatchState::NotIn;
+    }
+    auto c = it->second.contrib.find(tab->id());
+    if (c == it->second.contrib.end()) {
+        return PatchState::NotIn;
+    }
+    uint64_t now = 0;
+    Tab* t = const_cast<Tab*>(tab);
+    if (as_tab(t, [&] { return t->patch_version(*this, it->second.info.path, record, now); }) && now != c->second) {
+        return PatchState::OutOfDate;
+    }
+    return PatchState::InPatch;
+}
+
+const PendingInfo* App::Impl::pending_info(int index)
+{
+    if (index < 0 || index >= pending_.n) {
+        return nullptr;
+    }
+    static PendingInfo tmp;
+    const FkRepl& r = pending_.r[index];
+    auto it = metas.find(meta_key(r.path, r.record));
+
+    if (it != metas.end()) {
+        return &it->second.info;
+    }
+    tmp = PendingInfo();
+    tmp.path = r.path;
+    tmp.record = r.record;
+    tmp.size = r.size;
+    tmp.source = r.source;
+    return &tmp;
+}
+
+bool App::Impl::rebuild_pending(int index)
+{
+    if (index < 0 || index >= pending_.n) {
+        return false;
+    }
+    const FkRepl& r = pending_.r[index];
+    std::string path = r.path, key = meta_key(r.path, r.record);
+    int record = r.record;
+    auto it = metas.find(key);
+
+    if (it == metas.end() || it->second.contrib.empty()) {
+        log(Level::Warn, "%s was replaced by hand or from an .fkp: nothing to rebuild", disc_display_name(path, record).c_str());
+        return false;
+    }
+    /* the stale tabs, in tab order (main.dol: each one builds on what the list holds) */
+    std::vector<Tab*> stale;
+    for (auto& t : tabs) {
+        auto c = it->second.contrib.find(t->id());
+        uint64_t now = 0;
+        if (c != it->second.contrib.end() && as_tab(t.get(), [&] { return t->patch_version(*this, path, record, now); }) && now != c->second) {
+            stale.push_back(t.get());
+        }
+    }
+    bool ok = true;
+    for (Tab* t : stale) {
+        bool done = as_tab(t, [&] { return t->patch_rebuild(*this, path, record); });
+        if (!done) {
+            log(Level::Error, "%s: %s could not rebuild it (open the tab to see why)", disc_display_name(path, record).c_str(), t->title());
+            ok = false;
+        }
+    }
+    update_freshness();
+    return ok;
+}
+
+int App::Impl::rebuild_out_of_date()
+{
+    update_freshness();
+    std::vector<std::pair<std::string, int>> targets;
+    for (int i = 0; i < pending_.n; i++) {
+        auto it = metas.find(meta_key(pending_.r[i].path, pending_.r[i].record));
+        if (it != metas.end() && it->second.info.out_of_date) {
+            targets.emplace_back(pending_.r[i].path, pending_.r[i].record);
+        }
+    }
+    int done = 0;
+    for (auto& [p, rec] : targets) {
+        for (int i = 0; i < pending_.n; i++) {
+            if (meta_key(pending_.r[i].path, pending_.r[i].record) == meta_key(p, rec)) {
+                done += rebuild_pending(i) ? 1 : 0;
+                break;
+            }
+        }
+    }
+    log(done == (int)targets.size() ? Level::Info : Level::Warn, "updated %d of %zu out-of-date entries", done, targets.size());
+    return done;
+}
+
+std::string App::Impl::pending_summary() const
+{
+    if (pending_.n == 0) {
+        return "Patch: nothing pending";
+    }
+    std::string s = "Patch: " + std::to_string(pending_.n) + " pending";
+    if (out_of_date_n > 0) {
+        s += ", " + std::to_string(out_of_date_n) + " out of date";
+    }
+    return s;
 }
 
 /* ---- settings ----------------------------------------------------------------------------------------------------------- */
@@ -987,7 +1323,105 @@ void App::Impl::init_settings(const char* aurora_user_path)
     }
 }
 
+void App::Impl::set_text_size(int pct)
+{
+    pct = std::max(75, std::min(200, pct));
+    ui::set_scale((float)pct / 100.0f);
+    set_setting("ui_text_size", std::to_string(pct));
+}
+
+void App::Impl::set_ui_theme(ui::Theme t)
+{
+    ui::set_theme(t);
+    set_setting("ui_theme", t == ui::Theme::Light ? "light" : "dark");
+}
+
 /* ---- UI ----------------------------------------------------------------------------------------------------------------- */
+
+namespace {
+
+const char* const k_guides[][3] = {
+    { "Getting started", "Opening a disc, the tabs, patches.", "README.md" },
+    { "Editing mission scripts", "Commands, the checker, a worked example.", "SCRIPTS.md" },
+    { "Editing cut-scenes", "Cut-scene commands and new scenes.", "EVENTS.md" },
+    { "Editing text and data", "Tables, the text bank and its space.", "DATA.md" },
+    { "Importing models", "glTF onto a monster's skeleton.", "IMPORT.md" },
+};
+
+/* What each tab does (the start screen), by tab id. */
+const char* tab_blurb(const char* id)
+{
+    static const char* const t[][2] = {
+        { "viewer", "Browse every monster, scene and stage model; export to glTF and PNG." },
+        { "scene", "Pose monsters on an arena or stage and capture stills or animations." },
+        { "import", "Put your own model onto a monster's skeleton." },
+        { "scripts", "Edit mission scripts, checked the way the game reads them." },
+        { "events", "Edit the story cut-scenes and add new ones." },
+        { "data", "Edit names, messages, stats, missions and armies." },
+        { "patch", "Collect your changes and write a .fkp patch to share, or a patched copy to play." },
+    };
+    for (const auto& e : t) {
+        if (std::strcmp(e[0], id) == 0) {
+            return e[1];
+        }
+    }
+    return "";
+}
+
+std::string when_text(long long t)
+{
+    if (t <= 0) {
+        return "";
+    }
+    std::time_t now = std::time(nullptr), tt = (std::time_t)t;
+    std::tm a{}, b{};
+#ifdef _WIN32
+    localtime_s(&a, &tt);
+    localtime_s(&b, &now);
+#else
+    localtime_r(&tt, &a);
+    localtime_r(&now, &b);
+#endif
+    char hm[16];
+    std::snprintf(hm, sizeof(hm), "%02d:%02d", a.tm_hour, a.tm_min);
+    std::tm a0 = a, b0 = b;
+    a0.tm_hour = a0.tm_min = a0.tm_sec = 0;
+    b0.tm_hour = b0.tm_min = b0.tm_sec = 0;
+    long days = (long)std::lround(std::difftime(std::mktime(&b0), std::mktime(&a0)) / 86400.0);
+    if (days <= 0) {
+        return std::string("Today, ") + hm;
+    }
+    if (days == 1) {
+        return std::string("Yesterday, ") + hm;
+    }
+    if (days < 7) {
+        return std::to_string(days) + " days ago";
+    }
+    static const char* const mon[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    char d[32];
+    std::snprintf(d, sizeof(d), "%d %s %d", a.tm_mday, mon[a.tm_mon % 12], a.tm_year + 1900);
+    return d;
+}
+
+std::string exe_dir()
+{
+#ifdef _WIN32
+    wchar_t w[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, w, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        auto u8 = fs::path(w).parent_path().u8string();
+        return std::string(u8.begin(), u8.end());
+    }
+#endif
+    return ".";
+}
+
+/* the shell's fixed windows: no title, no border, no saved settings, no padding of their own unless pushed */
+const ImGuiWindowFlags k_fixed = ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+                                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollbar |
+                                 ImGuiWindowFlags_NoScrollWithMouse;
+
+} // namespace
 
 void App::Impl::update_title()
 {
@@ -1002,16 +1436,33 @@ void App::Impl::update_title()
     }
 }
 
-void App::Impl::draw_menu()
+void App::Impl::draw_menu(float& height)
 {
-    if (!ImGui::BeginMainMenuBar()) {
+    const ui::Palette& p = ui::pal();
+    Tab* cur = tabs.empty() ? nullptr : tabs[(size_t)current].get();
+    bool can_tab = cur != nullptr && (disc_open || !cur->needs_disc());
+
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ui::px(7), std::max(1.0f, std::round((ui::px(28) - ImGui::GetFontSize()) * 0.5f))));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_MenuBarBg, p.bg);
+    bool open = ImGui::BeginMainMenuBar();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+    if (!open) {
+        height = ImGui::GetFrameHeight();
         return;
     }
-    Tab* cur = tabs.empty() ? nullptr : tabs[(size_t)current].get();
-
+    height = ImGui::GetWindowHeight();
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ui::px(8), ui::px(7)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui::px(6), ui::px(6)));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ui::px(8), ui::px(4)));
+    ImGui::SetCursorPosX(ui::px(7));
     if (ImGui::BeginMenu("File")) {
-        if (ImGui::MenuItem("Open ISO...", "Ctrl+O", false, !loading && !dlg_open)) {
+        if (ImGui::MenuItem("Open disc image...", "Ctrl+O", false, !loading && !dlg_open)) {
             open_iso_dialog();
+        }
+        if (ImGui::MenuItem("Apply someone's .fkp patch...", nullptr, false, !loading && !dlg_open)) {
+            start_apply_fkp();
         }
         if (ImGui::BeginMenu("Recent", !recent().empty() && !loading)) {
             for (const std::string& r : recent()) {
@@ -1022,10 +1473,11 @@ void App::Impl::draw_menu()
             ImGui::Separator();
             if (ImGui::MenuItem("Clear the list")) {
                 set_setting("recent_isos", "");
+                set_setting("recent_times", "");
             }
             ImGui::EndMenu();
         }
-        if (ImGui::MenuItem("Close ISO", nullptr, false, disc_open && !closing)) {
+        if (ImGui::MenuItem("Close disc image", nullptr, false, disc_open && !closing)) {
             close_iso();
         }
         ImGui::Separator();
@@ -1034,27 +1486,58 @@ void App::Impl::draw_menu()
         }
         ImGui::EndMenu();
     }
-    if (ImGui::BeginMenu("View")) {
-        ImGui::MenuItem("Log", nullptr, &show_log);
-        ImGui::SetNextItemWidth(160);
-        if (ImGui::SliderFloat("##panelw", &panel_w, 260.0f, 900.0f, "panel width %.0f")) {
-            set_setting("panel_width", std::to_string((int)panel_w));
+    if (ImGui::BeginMenu("Edit")) {
+        float y = ImGui::GetCursorPosY();
+        if (can_tab) {
+            as_tab(cur, [&] { cur->edit_menu(*this); });
         }
-        if (cur != nullptr) {
+        if (ImGui::GetCursorPosY() == y) {
+            ImGui::MenuItem("Nothing to edit in this tab", nullptr, false, false);
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("View")) {
+        if (ImGui::BeginMenu("Theme")) {
+            if (ImGui::MenuItem("Dark", nullptr, ui::theme() == ui::Theme::Dark)) {
+                set_ui_theme(ui::Theme::Dark);
+            }
+            if (ImGui::MenuItem("Light", nullptr, ui::theme() == ui::Theme::Light)) {
+                set_ui_theme(ui::Theme::Light);
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Text size")) {
+            static const int sizes[] = { 90, 100, 110, 125, 150 };
+            int now = (int)std::lround(ui::scale() * 100.0f);
+            for (int s : sizes) {
+                char l[32];
+                std::snprintf(l, sizeof(l), "%d %%%s", s, s == 100 ? " (normal)" : "");
+                if (ImGui::MenuItem(l, nullptr, now == s)) {
+                    set_text_size(s);
+                }
+            }
+            ImGui::EndMenu();
+        }
+        ImGui::MenuItem("Log", nullptr, &show_log);
+        if (can_tab) {
+            float y = ImGui::GetCursorPosY();
             ImGui::Separator();
-            cur->view_menu(*this);
+            float y2 = ImGui::GetCursorPosY();
+            as_tab(cur, [&] { cur->view_menu(*this); });
+            (void)y;
+            (void)y2;
         }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Tools")) {
         for (size_t i = 0; i < tabs.size(); i++) {
-            if (ImGui::MenuItem(tabs[i]->title(), nullptr, (int)i == current)) {
+            if (ImGui::MenuItem(tabs[i]->title(), nullptr, (int)i == current, disc_open || !tabs[i]->needs_disc())) {
                 select_tab(tabs[i]->id());
             }
         }
         ImGui::Separator();
-        if (cur != nullptr) {
-            cur->tools_menu(*this);
+        if (can_tab) {
+            as_tab(cur, [&] { cur->tools_menu(*this); });
         }
         if (ImGui::MenuItem("Open the settings folder", nullptr, false, !user_dir_.empty())) {
             open_in_shell(user_dir_);
@@ -1062,13 +1545,41 @@ void App::Impl::draw_menu()
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Help")) {
-        if (ImGui::MenuItem("About")) {
-            show_about = true;
+        if (ImGui::BeginMenu("Guides")) {
+            for (int i = 0; i < (int)(sizeof(k_guides) / sizeof(k_guides[0])); i++) {
+                if (ImGui::MenuItem(k_guides[i][0], k_guides[i][2])) {
+                    open_guide(i);
+                }
+            }
+            ImGui::EndMenu();
         }
         if (ImGui::MenuItem("Where the documentation is")) {
             show_docs = true;
         }
+        if (ImGui::MenuItem("About")) {
+            show_about = true;
+        }
         ImGui::EndMenu();
+    }
+    ImGui::PopStyleVar(3);
+    /* the open disc at the right */
+    if (disc_open) {
+        std::string d = disc_.name + "  \xC2\xB7  " + disc_.game_id + "  \xC2\xB7  " + (disc_.retail ? "retail" : "not the retail game code");
+        ImFont* c = ui::font(ui::Font::Caption);
+        float w = c->CalcTextSizeA(c->FontSize, FLT_MAX, 0, d.c_str()).x;
+        float x = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - w - ui::px(14);
+        if (x > ImGui::GetCursorScreenPos().x + ui::px(20)) {
+            float y = ImGui::GetWindowPos().y + std::round((height - c->FontSize) * 0.5f);
+            ImGui::GetWindowDrawList()->AddText(c, c->FontSize, ImVec2(x, y), p.dim, d.c_str());
+            if (ImGui::IsMouseHoveringRect(ImVec2(x, y), ImVec2(x + w, y + c->FontSize)) && ImGui::IsWindowHovered()) {
+                ImGui::SetTooltip("%s", disc_.path.c_str());
+            }
+        }
+    }
+    {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        float y = std::floor(height) - 0.5f;
+        dl->AddLine(ImVec2(0, y), ImVec2(ImGui::GetWindowWidth(), y), p.line2, 1.0f);
     }
     ImGui::EndMainMenuBar();
     if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O, false) && !loading && !dlg_open) {
@@ -1076,214 +1587,577 @@ void App::Impl::draw_menu()
     }
 }
 
-void App::Impl::draw_top(float y0, float& height)
+void App::Impl::draw_tab_strip(float y0, float& height)
 {
+    const ui::Palette& p = ui::pal();
     ImGuiIO& io = ImGui::GetIO();
 
+    height = std::round(ui::px(38));
     ImGui::SetNextWindowPos(ImVec2(0, y0));
-    ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x, 0));
-    ImGui::Begin("##top", nullptr,
-                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
-                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
-    /* toolbar: the app's actions, then the current tab's */
-    ImGui::BeginDisabled(loading || dlg_open);
-    if (ImGui::Button("Open ISO...")) {
-        open_iso_dialog();
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!disc_open || closing);
-    if (ImGui::Button("Close ISO")) {
-        close_iso();
-    }
-    ImGui::EndDisabled();
-    if (!tabs.empty() && (disc_open || !tabs[(size_t)current]->needs_disc())) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
-        tabs[(size_t)current]->toolbar(*this);
-    }
-    /* tabs */
-    if (ImGui::BeginTabBar("##tabs")) {
-        for (size_t i = 0; i < tabs.size(); i++) {
-            ImGuiTabItemFlags fl = select_req == (int)i ? ImGuiTabItemFlags_SetSelected : 0;
+    ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x, height));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, p.bg);
+    ImGui::Begin("##tabstrip", nullptr, k_fixed);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float bottom = y0 + height;
+    float line_y = std::floor(bottom) - 0.5f;
 
-            if (ImGui::BeginTabItem(tabs[i]->title(), nullptr, fl)) {
-                if (select_req < 0 || select_req == (int)i) {
-                    current = (int)i;
-                }
-                ImGui::EndTabItem();
+    dl->AddLine(ImVec2(0, line_y), ImVec2(io.DisplaySize.x, line_y), p.line, 1.0f);
+    ImFont* fb = ui::font(ui::Font::BodyBold);
+    ImFont* fr = ui::font(ui::Font::Body);
+    ImFont* fbadge = ui::font(ui::Font::CaptionBold);
+    float x = ui::px(10);
+    float tab_h = std::round(ui::px(34));
+    float top = bottom - tab_h;
+    int clicked = -1;
+
+    for (size_t i = 0; i < tabs.size(); i++) {
+        Tab* t = tabs[i].get();
+        bool active = (int)i == current && (disc_open || !t->needs_disc());
+        bool enabled = disc_open || !t->needs_disc();
+        int badge = std::strcmp(t->id(), "patch") == 0 && disc_open ? pending_.n : 0;
+        float tw = fb->CalcTextSizeA(fb->FontSize, FLT_MAX, 0, t->title()).x;
+        std::string bs = std::to_string(badge);
+        float bw = badge > 0 ? std::round(fbadge->CalcTextSizeA(fbadge->FontSize, FLT_MAX, 0, bs.c_str()).x + ui::px(10)) : 0.0f;
+        float w = std::round(tw + ui::px(32) + (badge > 0 ? ui::px(7) + bw : 0.0f));
+        ImRect bb(ImVec2(x, top), ImVec2(x + w, bottom));
+        ImGuiID id = ImGui::GetID(t->id());
+
+        ImGui::SetCursorScreenPos(bb.Min);
+        ImGui::ItemSize(bb.GetSize());
+        if (!enabled) {
+            ImGui::BeginDisabled();
+        }
+        bool hovered = false, held = false;
+        if (ImGui::ItemAdd(bb, id)) {
+            if (ImGui::ButtonBehavior(bb, id, &hovered, &held) && enabled) {
+                clicked = (int)i;
+            }
+            float r = ui::px(5);
+            if (active) {
+                dl->AddRectFilled(ImVec2(bb.Min.x, bb.Min.y), ImVec2(bb.Max.x, bottom + 1), p.panel, r, ImDrawFlags_RoundCornersTop);
+                float x0 = std::floor(bb.Min.x) + 0.5f, x1 = std::floor(bb.Max.x) - 0.5f, y = std::floor(bb.Min.y) + 0.5f;
+                dl->PathLineTo(ImVec2(x0, bottom));
+                dl->PathArcTo(ImVec2(x0 + r, y + r), r, IM_PI, IM_PI * 1.5f, 6);
+                dl->PathArcTo(ImVec2(x1 - r, y + r), r, IM_PI * 1.5f, IM_PI * 2.0f, 6);
+                dl->PathLineTo(ImVec2(x1, bottom));
+                dl->PathStroke(p.line, ImDrawFlags_None, 1.0f);
+            } else if (hovered && enabled) {
+                dl->AddRectFilled(ImVec2(bb.Min.x, bb.Min.y + ui::px(2)), ImVec2(bb.Max.x, bottom - 1), ui::mix(p.bg, p.panel, 0.6f), r, ImDrawFlags_RoundCornersTop);
+            }
+            ImFont* f = active ? fb : fr;
+            ImU32 tc = active ? p.text : (hovered && enabled) ? p.text : p.dim;
+            if (!enabled) {
+                tc = ui::with_alpha(p.dim, 0.55f);
+            }
+            float ty = std::round(bb.Min.y + (tab_h - f->FontSize) * 0.5f);
+            dl->AddText(f, f->FontSize, ImVec2(bb.Min.x + ui::px(16), ty), tc, t->title());
+            if (badge > 0) {
+                float bx = bb.Min.x + ui::px(16) + tw + ui::px(7), bh = std::round(fbadge->FontSize + ui::px(2));
+                float by = std::round(bb.Min.y + (tab_h - bh) * 0.5f);
+                dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), p.well, ui::px(3));
+                dl->AddRect(ImVec2(bx + 0.5f, by + 0.5f), ImVec2(bx + bw - 0.5f, by + bh - 0.5f), out_of_date_n > 0 ? p.warn : p.line, ui::px(3), 0, 1.0f);
+                dl->AddText(fbadge, fbadge->FontSize, ImVec2(bx + ui::px(5), by + std::round((bh - fbadge->FontSize) * 0.5f)), p.text, bs.c_str());
+            }
+            ImGui::RenderNavCursor(bb, id);
+        }
+        if (badge > 0) {
+            ui::tooltip(out_of_date_n > 0 ? (std::to_string(badge) + " pending, " + std::to_string(out_of_date_n) + " out of date").c_str()
+                                          : (std::to_string(badge) + " pending").c_str());
+        }
+        if (!enabled) {
+            ImGui::EndDisabled();
+        }
+        x += w + ui::px(2);
+    }
+    if (!disc_open) {
+        const char* why = loading ? "Opening the disc image..." : "Open a disc image to use the tabs.";
+        ImFont* c = ui::font(ui::Font::Caption);
+        float w = c->CalcTextSizeA(c->FontSize, FLT_MAX, 0, why).x;
+        dl->AddText(c, c->FontSize, ImVec2(io.DisplaySize.x - w - ui::px(10), std::round(y0 + (height - c->FontSize) * 0.5f)), p.dim, why);
+    }
+    ImGui::End();
+    if (clicked >= 0) {
+        select_tab(tabs[(size_t)clicked]->id());
+    }
+    /* Ctrl+Tab / Ctrl+Shift+Tab: the next or previous tab */
+    if (disc_open && io.KeyCtrl && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Tab, false) && !tabs.empty()) {
+        int n = (int)tabs.size(), i = current;
+        for (int k = 0; k < n; k++) {
+            i = (i + (io.KeyShift ? n - 1 : 1)) % n;
+            if (disc_open || !tabs[(size_t)i]->needs_disc()) {
+                break;
             }
         }
-        select_req = -1;
-        ImGui::EndTabBar();
+        select_tab(tabs[(size_t)i]->id());
     }
-    height = ImGui::GetWindowHeight();
+}
+
+void App::Impl::draw_toolbar_row(float y0, float& height)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    Tab* cur = tabs[(size_t)current].get();
+
+    height = std::round(ui::px(12) + ImGui::GetFrameHeight() + ui::px(2));
+    ImGui::SetNextWindowPos(ImVec2(0, y0));
+    ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x, height));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui::px(12), ui::px(12)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::Begin("##toolbar", nullptr, k_fixed);
+    ImGui::PopStyleVar(3);
+    ImGui::PushID(cur->id());
+    ui::toolbar_begin();
+    as_tab(cur, [&] { cur->toolbar(*this); });
+    ui::toolbar_end();
+    ImGui::PopID();
     ImGui::End();
 }
 
 void App::Impl::draw_status(float& height)
 {
     ImGuiIO& io = ImGui::GetIO();
-    const ImGuiStyle& st = ImGui::GetStyle();
-    float h = ImGui::GetFrameHeight() + st.WindowPadding.y * 2.0f;
+    const ui::Palette& p = ui::pal();
 
-    height = h;
-    ImGui::SetNextWindowPos(ImVec2(0, io.DisplaySize.y - h));
-    ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x, h));
-    ImGui::Begin("##status", nullptr,
-                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+    height = std::round(ui::px(26));
+    ImGui::SetNextWindowPos(ImVec2(0, io.DisplaySize.y - height));
+    ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x, height));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui::px(12), 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ui::px(18), 0));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, p.bg);
+    ImGui::Begin("##status", nullptr, k_fixed);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(4);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float top = io.DisplaySize.y - height;
+    dl->AddLine(ImVec2(0, std::floor(top) + 0.5f), ImVec2(io.DisplaySize.x, std::floor(top) + 0.5f), p.line, 1.0f);
+
+    std::vector<std::string> parts;
+    Tab* cur = tabs.empty() ? nullptr : tabs[(size_t)current].get();
+    if (!disc_open) {
+        parts.push_back(loading ? "Opening " + file_name_of(loading_path) + "..." : std::string("No disc open"));
+    } else {
+        if (cur != nullptr) {
+            as_tab(cur, [&] { cur->status(*this, parts); });
+        }
+        parts.push_back(pending_summary());
+    }
+    float ty = std::round((height - ui::font(ui::Font::Caption)->FontSize) * 0.5f);
+    ImGui::SetCursorPos(ImVec2(ui::px(12), ty));
+    for (size_t i = 0; i < parts.size(); i++) {
+        if (i > 0) {
+            ImGui::SameLine();
+        }
+        ui::rich(parts[i], -1.0f, ui::Font::Caption, p.dim);
+    }
+    /* the right end: running jobs, then the last warning or error for a while */
+    float right = io.DisplaySize.x - ui::px(12);
+    float fh = std::round(height - ui::px(8));
+    std::vector<JobImpl*> shown;
     for (auto& j : jobs) {
+        shown.push_back(j.get());
+    }
+    for (size_t k = shown.size(); k-- > 0;) {
+        JobImpl* j = shown[k];
         std::string t;
         {
             std::lock_guard<std::mutex> lock(j->m);
             t = j->text;
         }
-        ImGui::PushID(j.get());
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(j->spec.title.c_str());
-        ImGui::SameLine();
-        ImGui::ProgressBar((float)j->frac.load(), ImVec2(160, 0), t.empty() ? nullptr : t.c_str());
-        ImGui::SameLine();
-        ImGui::BeginDisabled(j->cancel);
-        if (ImGui::SmallButton("Cancel")) {
+        ImGui::PushID(j);
+        float cw = ui::button_width("Cancel", ui::Button_Small);
+        float bar = ui::px(150);
+        ImFont* c = ui::font(ui::Font::Caption);
+        float tw = c->CalcTextSizeA(c->FontSize, FLT_MAX, 0, j->spec.title.c_str()).x;
+        float x = right - cw - ui::px(8) - bar - ui::px(8) - tw;
+        if (x < ui::px(200)) {
+            ImGui::PopID();
+            break;
+        }
+        ImGui::SetCursorScreenPos(ImVec2(x, top + ty));
+        ui::rich(j->spec.title, -1.0f, ui::Font::Caption, p.text);
+        ImGui::SetCursorScreenPos(ImVec2(x + tw + ui::px(8), top + std::round((height - ui::px(6)) * 0.5f)));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::px(3));
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, p.line2);
+        ImGui::ProgressBar((float)j->frac.load(), ImVec2(bar, ui::px(6)), "");
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(2);
+        ui::tooltip(t.empty() ? j->spec.title.c_str() : t.c_str());
+        ImGui::SetCursorScreenPos(ImVec2(right - cw, top + std::round((height - fh) * 0.5f)));
+        ImGui::BeginDisabled(j->cancel.load());
+        if (ui::button("Cancel", ui::Button_Small)) {
             j->cancel = true;
             j->fkp.cancel = 1;
         }
         ImGui::EndDisabled();
-        ImGui::SameLine();
+        right = x - ui::px(18);
         ImGui::PopID();
     }
-    if (!log_lines.empty()) {
-        const LogLine& l = log_lines.back();
-        ImVec4 col = l.level == Level::Error ? ImVec4(1.0f, 0.45f, 0.4f, 1) : l.level == Level::Warn ? ImVec4(1.0f, 0.8f, 0.3f, 1) : ImVec4(0.75f, 0.75f, 0.75f, 1);
-
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(col, "%s", l.text.c_str());
-        if (ImGui::IsItemClicked()) {
-            show_log = true;
+    if (!notice.text.empty() && std::chrono::steady_clock::now() - notice_t < std::chrono::seconds(12)) {
+        ImFont* c = ui::font(ui::Font::Caption);
+        std::string t = notice.text;
+        float is = ui::px(12);
+        float avail = right - ui::px(400);
+        float maxw = std::min(ui::px(620), right - avail);
+        while (t.size() > 8 && c->CalcTextSizeA(c->FontSize, FLT_MAX, 0, t.c_str()).x > maxw - is - ui::px(6)) {
+            t = t.substr(0, t.size() - 4) + "...";
+            t.erase(t.size() - 4, 1);
         }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Click for the log");
+        float tw = c->CalcTextSizeA(c->FontSize, FLT_MAX, 0, t.c_str()).x;
+        float x = right - tw - is - ui::px(6);
+        if (x > ImGui::GetCursorScreenPos().x + ui::px(40)) {
+            ImU32 col = notice.level == Level::Error ? p.err : p.warn;
+            ImRect bb(ImVec2(x, top), ImVec2(right, top + height));
+            ImGui::SetCursorScreenPos(bb.Min);
+            ImGui::InvisibleButton("##notice", bb.GetSize());
+            if (ImGui::IsItemClicked()) {
+                show_log = true;
+            }
+            ui::tooltip((notice.text + "\n\nClick for the log (View > Log).").c_str());
+            ui::draw_icon(dl, notice.level == Level::Error ? ui::Icon::Error : ui::Icon::Warning, ImVec2(x, std::round(top + (height - is) * 0.5f)), is, col);
+            dl->AddText(c, c->FontSize, ImVec2(x + is + ui::px(6), top + ty), col, t.c_str());
         }
     }
     ImGui::End();
 }
 
-void App::Impl::draw_start_screen(float x, float y, float w, float h)
+void App::Impl::draw_log_strip(float y_bottom, float& height)
 {
-    ImGui::SetNextWindowPos(ImVec2(x, y));
-    ImGui::SetNextWindowSize(ImVec2(w, h));
-    ImGui::Begin("##start", nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings);
-    float col_w = std::min(640.0f, w - 40.0f);
-    ImGui::SetCursorPos(ImVec2(std::max(20.0f, (w - col_w) * 0.5f), 40.0f));
-    ImGui::BeginGroup();
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + col_w);
-    ImGui::SetWindowFontScale(1.4f);
-    ImGui::TextUnformatted("Falsebound Kingdom Toolkit");
-    ImGui::SetWindowFontScale(1.0f);
-    ImGui::TextDisabled("Models, imports and disc patches for Yu-Gi-Oh! The Falsebound Kingdom (GameCube, USA, GYFEA4).");
-    ImGui::Spacing();
-    ImGui::TextWrapped("Open your own disc image to start. The toolkit only reads it: patched copies, mod folders and patch files are always new files.");
-    ImGui::Spacing();
-    if (loading) {
-        ImGui::Text("Opening %s ...", file_name_of(loading_path).c_str());
-        for (auto& j : jobs) {
-            if (j->spec.title.rfind("Opening", 0) == 0) {
-                std::string t;
-                {
-                    std::lock_guard<std::mutex> lock(j->m);
-                    t = j->text;
-                }
-                ImGui::ProgressBar((float)j->frac.load(), ImVec2(col_w, 0), t.c_str());
-            }
-        }
-    } else {
-        ImGui::BeginDisabled(dlg_open);
-        if (ImGui::Button("Open ISO...", ImVec2(200, 36))) {
-            open_iso_dialog();
-        }
-        ImGui::EndDisabled();
-    }
-    if (!open_error.empty()) {
-        ImGui::Spacing();
-        ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1), "%s", open_error.c_str());
-    }
-    std::vector<std::string> rec = recent();
-    if (!rec.empty()) {
-        ImGui::Spacing();
-        ImGui::SeparatorText("Recent");
-        ImGui::BeginDisabled(loading);
-        for (size_t i = 0; i < rec.size(); i++) {
-            std::error_code ec;
-            bool there;
-            {
-                /* looked up at most every 3 s (a recent image on a slow or missing drive must not stall the frame) */
-                auto now = std::chrono::steady_clock::now();
-                auto it = exists_cache.find(rec[i]);
-
-                if (it == exists_cache.end() || now - it->second.second > std::chrono::seconds(3)) {
-                    exists_cache[rec[i]] = { fs::exists(u8path(rec[i]), ec), now };
-                }
-                there = exists_cache[rec[i]].first;
-            }
-
-            ImGui::PushID((int)i);
-            if (ImGui::Selectable(file_name_of(rec[i]).c_str(), false, there ? 0 : ImGuiSelectableFlags_Disabled)) {
-                open_iso(rec[i]);
-            }
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s%s", folder_of(rec[i]).c_str(), there ? "" : "  (missing)");
-            ImGui::PopID();
-        }
-        ImGui::EndDisabled();
-        bool reopen = setting("reopen_last", "1") == "1";
-        if (ImGui::Checkbox("Reopen the last ISO when the toolkit starts", &reopen)) {
-            set_setting("reopen_last", reopen ? "1" : "0");
-        }
-    }
-    ImGui::Spacing();
-    ImGui::SeparatorText("Tabs");
-    for (auto& t : tabs) {
-        ImGui::BulletText("%s", t->title());
-    }
-    ImGui::PopTextWrapPos();
-    ImGui::EndGroup();
-    ImGui::End();
-}
-
-void App::Impl::draw_log_window()
-{
-    if (!show_log) {
-        return;
-    }
     ImGuiIO& io = ImGui::GetIO();
 
-    ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x * 0.6f, io.DisplaySize.y * 0.4f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.2f, io.DisplaySize.y * 0.5f), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Log", &show_log)) {
-        if (ImGui::SmallButton("Clear")) {
-            log_lines.clear();
-        }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Copy")) {
+    height = std::round(std::min(ui::px(200), io.DisplaySize.y * 0.3f));
+    ImGui::SetNextWindowPos(ImVec2(0, y_bottom - height));
+    ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x, height));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui::px(12), ui::px(4)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::Begin("##logstrip", nullptr, k_fixed);
+    ImGui::PopStyleVar(3);
+    ui::FrameOpts fo;
+    fo.height = -ui::px(6);
+    char sub[48];
+    std::snprintf(sub, sizeof(sub), "%zu lines", log_lines.size());
+    fo.sub = sub;
+    fo.header = [this]() {
+        if (ui::button("Copy", ui::Button_Small)) {
             std::string all;
             for (auto& l : log_lines) {
                 all += l.text + "\n";
             }
-            ImGui::SetClipboardText(all.c_str());
+            if (!testing_) {
+                ImGui::SetClipboardText(all.c_str());
+            }
         }
-        ImGui::BeginChild("##lines", ImVec2(0, 0), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
-        for (auto& l : log_lines) {
-            ImVec4 col = l.level == Level::Error ? ImVec4(1.0f, 0.45f, 0.4f, 1) : l.level == Level::Warn ? ImVec4(1.0f, 0.8f, 0.3f, 1) : ImVec4(0.85f, 0.85f, 0.85f, 1);
-            ImGui::TextColored(col, "%s", l.text.c_str());
+        ImGui::SameLine();
+        if (ui::button("Clear", ui::Button_Small)) {
+            log_lines.clear();
         }
-        if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4) {
-            ImGui::SetScrollHereY(1.0f);
+        ImGui::SameLine();
+        if (ui::icon_button("##closelog", ui::Icon::Close, "Hide the log (View > Log)", true, ui::Button_Ghost)) {
+            show_log = false;
         }
-        ImGui::EndChild();
+    };
+    if (ui::begin_frame("Log", fo)) {
+        if (ui::begin_well("##lines", ImVec2(0, 0), ImGuiWindowFlags_HorizontalScrollbar)) {
+            const ui::Palette& p = ui::pal();
+            ImGui::PushFont(ui::font(ui::Font::MonoCaption));
+            ImGui::Indent(ui::px(6));
+            for (auto& l : log_lines) {
+                ImGui::PushStyleColor(ImGuiCol_Text, l.level == Level::Error ? p.err : l.level == Level::Warn ? p.warn : p.text);
+                ImGui::TextUnformatted(l.text.c_str());
+                ImGui::PopStyleColor();
+            }
+            ImGui::Unindent(ui::px(6));
+            ImGui::PopFont();
+            if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4) {
+                ImGui::SetScrollHereY(1.0f);
+            }
+        }
+        ui::end_well();
     }
+    ui::end_frame();
+    ImGui::End();
+}
+
+void App::Impl::open_guide(int i)
+{
+    if (i < 0 || i >= (int)(sizeof(k_guides) / sizeof(k_guides[0]))) {
+        return;
+    }
+    fs::path p = u8path(exe_dir()) / "guides" / k_guides[i][2];
+    auto u8 = p.u8string();
+    std::string s(u8.begin(), u8.end());
+    std::error_code ec;
+
+    if (!fs::exists(p, ec)) {
+        log(Level::Warn, "the guide %s is not next to the program (%s)", k_guides[i][2], s.c_str());
+        return;
+    }
+    if (testing_) {
+        log(Level::Info, "guide: %s (a test run opens nothing)", s.c_str());
+        return;
+    }
+#ifdef _WIN32
+    std::wstring w = p.wstring();
+    HINSTANCE h = ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if ((INT_PTR)h <= 32) { /* no program for .md files: Notepad shows it */
+        ShellExecuteW(nullptr, L"open", L"notepad.exe", w.c_str(), nullptr, SW_SHOWNORMAL);
+    }
+#endif
+    log(Level::Info, "opened the guide %s", s.c_str());
+}
+
+void App::Impl::start_apply_fkp()
+{
+    open_file_dialog("start_fkp", "Choose the .fkp patch to apply", { { "Falsebound Kingdom patch (*.fkp)", "fkp" }, { "All files", "*" } },
+                     setting("patch_fkp_dir"), [this](Context&, const std::string& fkp) {
+                         set_setting("patch_fkp_dir", folder_of(fkp));
+                         fkp_after_open = fkp;
+                         if (disc_open) {
+                             apply_fkp_after_open();
+                         } else {
+                             log(Level::Info, "%s waits for your disc image", file_name_of(fkp).c_str());
+                             std::string start = setting("last_iso");
+                             open_file_dialog("open_iso", "Choose your disc image (the patch is applied to a copy of its files)",
+                                              { { "GameCube disc image (*.iso, *.gcm)", "iso;gcm" }, { "All files", "*" } },
+                                              start.empty() ? std::string() : folder_of(start), [](Context& c, const std::string& p) { c.open_iso(p); });
+                         }
+                     });
+}
+
+void App::Impl::apply_fkp_after_open()
+{
+    std::string fkp = fkp_after_open;
+    Tab* p = find_tab("patch");
+
+    fkp_after_open.clear();
+    if (p == nullptr) {
+        return;
+    }
+    select_tab("patch");
+    as_tab(p, [&] { return p->navigate(*this, "fkp:" + fkp); });
+}
+
+void App::Impl::draw_start_screen(float x, float y, float w, float h)
+{
+    const ui::Palette& p = ui::pal();
+
+    ImGui::SetNextWindowPos(ImVec2(x, y));
+    ImGui::SetNextWindowSize(ImVec2(w, h));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui::px(24), ui::px(24)));
+    ImGui::Begin("##start", nullptr, k_fixed & ~(ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse));
+    ImGui::PopStyleVar(3);
+
+    float main_w = std::min(ui::px(1180), w - ui::px(48));
+    bool two = main_w >= ui::px(860);
+    float gap = ui::px(28);
+    float col_w = two ? std::floor((main_w - gap) * 0.5f) : main_w;
+    ImGuiStorage* st = ImGui::GetStateStorage();
+    ImGuiID hid = ImGui::GetID("##starth");
+    float content_h = st->GetFloat(hid, ui::px(520));
+    float top = std::max(ui::px(24), std::min(ui::px(96), (h - content_h) * 0.35f));
+    float x0 = std::max(ui::px(24), std::round((w - main_w) * 0.5f));
+    float y_start = ImGui::GetCursorPosY();
+
+    /* left column */
+    ImGui::SetCursorPos(ImVec2(x0, top));
+    ImGui::BeginGroup();
+    {
+        ImGui::PushFont(ui::font(ui::Font::Title));
+        ImGui::TextUnformatted("Falsebound Kingdom Toolkit");
+        ImGui::PopFont();
+        ImGui::Dummy(ImVec2(1, ui::px(0)));
+        ui::rich("Edit models, scripts, cut-scenes, text and game data for Yu-Gi-Oh! The Falsebound Kingdom, and share the result as a "
+                 "small patch.",
+                 col_w, ui::Font::Body, p.dim);
+        ImGui::Dummy(ImVec2(1, ui::px(10)));
+        if (loading) {
+            ui::rich("Opening **" + file_name_of(loading_path) + "**...", col_w);
+            for (auto& j : jobs) {
+                if (j->spec.title.rfind("Opening", 0) == 0) {
+                    std::string t;
+                    {
+                        std::lock_guard<std::mutex> lock(j->m);
+                        t = j->text;
+                    }
+                    ImGui::PushStyleColor(ImGuiCol_FrameBg, p.line2);
+                    ImGui::ProgressBar((float)j->frac.load(), ImVec2(col_w, ui::px(8)), "");
+                    ImGui::PopStyleColor();
+                    ui::rich(t, col_w, ui::Font::Caption, p.dim);
+                }
+            }
+        } else {
+            if (ui::button("Open disc image...", ui::Button_Primary | ui::Button_Large, nullptr, "Choose your .iso or .gcm image (Ctrl+O)", !dlg_open)) {
+                open_iso_dialog();
+            }
+            ImGui::SameLine(0, ui::px(8));
+            if (ui::button("Apply someone's .fkp patch...", ui::Button_Large, nullptr,
+                           "Choose the .fkp file, then your disc image: its changes open in the Patch tab, ready to write a patched copy", !dlg_open)) {
+                start_apply_fkp();
+            }
+        }
+        ImGui::Dummy(ImVec2(1, ui::px(1)));
+        ui::rich("Use your own GameCube disc image (USA, GYFEA4). The toolkit only reads it; everything it writes is a new file. Compressed "
+                 "images (.rvz, .ciso) open for viewing only.",
+                 col_w, ui::Font::Caption, p.dim);
+        if (!open_error.empty()) {
+            ImGui::Dummy(ImVec2(1, ui::px(2)));
+            ImGui::PushItemWidth(col_w);
+            ImGui::BeginChild("##err", ImVec2(col_w, 0), ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
+            ui::banner(ui::Status::Error, "Cannot open the disc", open_error.substr(open_error.find(':') == std::string::npos ? 0 : open_error.find(':') + 2));
+            ImGui::EndChild();
+            ImGui::PopItemWidth();
+        }
+        ImGui::Dummy(ImVec2(1, ui::px(6)));
+
+        /* Recent */
+        std::vector<std::string> rec = recent();
+        std::vector<long long> times = recent_times();
+        ui::FrameOpts fo;
+        fo.width = col_w;
+        if (ui::begin_frame("Recent", fo)) {
+            if (rec.empty()) {
+                ui::empty_state("No disc images opened yet", "Open your disc image to start; it is listed here next time.");
+            } else {
+                float row_h = std::round(ui::font(ui::Font::Body)->FontSize + ui::px(14));
+                float well_h = row_h * (float)rec.size() + 2.0f;
+                if (ui::begin_well("##recent", ImVec2(0, well_h), ImGuiWindowFlags_NoScrollbar)) {
+                    ImGui::BeginDisabled(loading);
+                    for (size_t i = 0; i < rec.size(); i++) {
+                        std::error_code ec;
+                        bool there;
+                        {
+                            /* looked up at most every 3 s (a recent image on a slow or missing drive must not stall the frame) */
+                            auto now = std::chrono::steady_clock::now();
+                            auto it = exists_cache.find(rec[i]);
+
+                            if (it == exists_cache.end() || now - it->second.second > std::chrono::seconds(3)) {
+                                exists_cache[rec[i]] = { fs::exists(u8path(rec[i]), ec), now };
+                            }
+                            there = exists_cache[rec[i]].first;
+                        }
+                        ImGui::PushID((int)i);
+                        ImVec2 rp = ImGui::GetCursorScreenPos();
+                        float rw = ImGui::GetContentRegionAvail().x;
+                        ImDrawList* dl = ImGui::GetWindowDrawList();
+                        if (i + 1 < rec.size()) {
+                            float ly = std::floor(rp.y + row_h) - 0.5f;
+                            dl->AddLine(ImVec2(rp.x, ly), ImVec2(rp.x + rw, ly), p.line2, 1.0f);
+                        }
+                        float link_w = ImGui::CalcTextSize("Open").x;
+                        float time_w = ui::px(96);
+                        float path_w = rw - ui::px(20) - time_w - ui::px(10) - link_w - ui::px(10);
+                        float ty = rp.y + std::round((row_h - ImGui::GetFontSize()) * 0.5f);
+                        /* the path, shortened with an ellipsis at the end when it does not fit */
+                        {
+                            ImFont* m = ui::font(ui::Font::Mono);
+                            std::string s = rec[i];
+                            float my = rp.y + std::round((row_h - m->FontSize) * 0.5f);
+                            ImGui::PushFont(m);
+                            ImGui::RenderTextEllipsis(dl, ImVec2(rp.x + ui::px(10), my), ImVec2(rp.x + ui::px(10) + path_w, my + m->FontSize),
+                                                      rp.x + ui::px(10) + path_w, rp.x + ui::px(10) + path_w, s.c_str(), nullptr, nullptr);
+                            ImGui::PopFont();
+                        }
+                        ImGui::SetCursorScreenPos(ImVec2(rp.x + ui::px(10), rp.y));
+                        ImGui::InvisibleButton("##path", ImVec2(path_w, row_h));
+                        ui::tooltip(rec[i].c_str());
+                        std::string when = there ? when_text(i < times.size() ? times[i] : 0) : std::string("Missing");
+                        ImGui::SetCursorScreenPos(ImVec2(rp.x + ui::px(10) + path_w + ui::px(10), ty + 1.0f));
+                        ImGui::PushFont(ui::font(ui::Font::Caption));
+                        ImGui::PushStyleColor(ImGuiCol_Text, there ? p.dim : p.warn);
+                        ImGui::TextUnformatted(when.c_str());
+                        ImGui::PopStyleColor();
+                        ImGui::PopFont();
+                        ImGui::SetCursorScreenPos(ImVec2(rp.x + rw - ui::px(10) - link_w, ty));
+                        ImGui::BeginDisabled(!there);
+                        if (ui::link("Open", there ? nullptr : "The file is not there any more")) {
+                            open_iso(rec[i]);
+                        }
+                        ImGui::EndDisabled();
+                        ImGui::SetCursorScreenPos(ImVec2(rp.x, rp.y + row_h));
+                        ImGui::PopID();
+                    }
+                    ImGui::EndDisabled();
+                }
+                ui::end_well();
+            }
+            bool reopen = setting("reopen_last", "1") == "1";
+            if (ui::checkbox("Reopen the last disc image when the toolkit starts", &reopen)) {
+                set_setting("reopen_last", reopen ? "1" : "0");
+            }
+        }
+        ui::end_frame();
+        ImGui::Dummy(ImVec2(1, ui::px(4)));
+
+        /* Guides */
+        if (ui::begin_frame("Guides", fo)) {
+            ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(0, ui::px(3)));
+            if (ImGui::BeginTable("##guides", 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoPadOuterX)) {
+                ImGui::TableSetupColumn("g", ImGuiTableColumnFlags_WidthFixed, ui::px(164));
+                ImGui::TableSetupColumn("h", ImGuiTableColumnFlags_WidthStretch);
+                for (int i = 0; i < (int)(sizeof(k_guides) / sizeof(k_guides[0])); i++) {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    ImGui::PushID(i);
+                    if (ui::link(k_guides[i][0], k_guides[i][2])) {
+                        open_guide(i);
+                    }
+                    ImGui::PopID();
+                    ImGui::TableSetColumnIndex(1);
+                    ImGui::PushFont(ui::font(ui::Font::Caption));
+                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::round(ui::font(ui::Font::Body)->Ascent - ui::font(ui::Font::Caption)->Ascent));
+                    ImGui::PushStyleColor(ImGuiCol_Text, p.dim);
+                    ImGui::TextUnformatted(k_guides[i][1]);
+                    ImGui::PopStyleColor();
+                    ImGui::PopFont();
+                }
+                ImGui::EndTable();
+            }
+            ImGui::PopStyleVar();
+        }
+        ui::end_frame();
+    }
+    ImGui::EndGroup();
+    float left_h = ImGui::GetItemRectSize().y;
+
+    /* right column: what each tab does */
+    float rx = two ? x0 + col_w + gap : x0;
+    float ry = two ? top : ImGui::GetCursorPosY() + ui::px(12);
+    ImGui::SetCursorPos(ImVec2(rx, ry + (two ? ui::px(8) : 0.0f)));
+    ImGui::BeginGroup();
+    {
+        ui::FrameOpts fo;
+        fo.width = col_w;
+        if (ui::begin_frame("What each tab does", fo)) {
+            if (ui::begin_props("##tabs", 104, ui::PropsLook::Strong)) {
+                for (auto& t : tabs) {
+                    ui::prop_label(t->title());
+                    ui::rich(tab_blurb(t->id()));
+                }
+                ui::end_props();
+            }
+            ImVec2 lp = ImGui::GetCursorScreenPos();
+            float lw = ImGui::GetContentRegionAvail().x;
+            ImGui::GetWindowDrawList()->AddLine(ImVec2(lp.x, std::floor(lp.y) + 0.5f), ImVec2(lp.x + lw, std::floor(lp.y) + 0.5f), p.line2, 1.0f);
+            ImGui::Dummy(ImVec2(1, ui::px(2)));
+            ui::rich("Every tab ends the same way: Add to patch, then write the .fkp file in Patch. To play someone else's mod, apply their "
+                     ".fkp to your disc and write a patched copy.",
+                     0, ui::Font::Caption, p.dim);
+        }
+        ui::end_frame();
+    }
+    ImGui::EndGroup();
+    float right_h = ImGui::GetItemRectSize().y;
+    st->SetFloat(hid, two ? std::max(left_h, right_h) : left_h + right_h + ui::px(12));
+    (void)y_start;
     ImGui::End();
 }
 
@@ -1293,35 +2167,42 @@ void App::Impl::draw_about()
 
     if (show_about) {
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.4f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowSize(ImVec2(560, 0));
+        ImGui::SetNextWindowSize(ImVec2(ui::px(580), 0));
         if (ImGui::Begin("About the Falsebound Kingdom Toolkit", &show_about, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
-            ImGui::TextWrapped("Falsebound Kingdom Toolkit (fk_toolkit): a model viewer and extractor, a model importer and a disc patcher for "
-                               "Yu-Gi-Oh! The Falsebound Kingdom (GameCube, USA, GYFEA4). The models are drawn with the game's own model library "
-                               "(HSD) through Aurora.");
+            ui::rich("**Falsebound Kingdom Toolkit** (`fk_toolkit`): models, model imports, mission scripts, cut-scenes, text and game "
+                     "data, scenes and disc patches for Yu-Gi-Oh! The Falsebound Kingdom (GameCube, USA, GYFEA4). The models are drawn with "
+                     "the game's own model library (HSD) through Aurora.");
             ImGui::Spacing();
-            ImGui::TextWrapped("It reads your own disc image and never writes to it. Exports, imported archives and patched images contain the "
-                               "game's data: keep them private. Share .fkp patch files, which carry only your own changes.");
+            ui::rich("It reads your own disc image and never writes to it. Exports, imported archives and patched images contain the "
+                     "game's data: keep them private. Share .fkp patch files, which carry only your own changes.");
             ImGui::Spacing();
-            ImGui::TextDisabled("Tabs: ");
+            std::string tl;
             for (auto& t : tabs) {
-                ImGui::SameLine();
-                ImGui::TextDisabled("%s", t->title());
+                tl += (tl.empty() ? "" : ", ") + std::string(t->title());
             }
-            ImGui::TextDisabled("Command-line twin of the Patch tab: fk_isotool. Dear ImGui %s.", ImGui::GetVersion());
+            ui::rich("~~Tabs: " + tl + ". Command-line twins: fk_isotool, fk_script, fk_event, fk_data.~~", 0, ui::Font::Caption);
+            ui::rich(std::string("~~Type: ") + ui::ui_face_name() + "; code in " + ui::mono_face_name() +
+                         " (SIL Open Font License 1.1, in fonts/ next to the program). Dear ImGui " + ImGui::GetVersion() + ".~~",
+                     0, ui::Font::Caption);
         }
         ImGui::End();
     }
     if (show_docs) {
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.4f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowSize(ImVec2(620, 0));
+        ImGui::SetNextWindowSize(ImVec2(ui::px(640), 0));
         if (ImGui::Begin("Documentation", &show_docs, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
-            ImGui::TextWrapped("The documentation comes with the toolkit:");
-            ImGui::BulletText("README.md: what the toolkit is, how to start it, every tab, the command-line options and test hooks");
-            ImGui::BulletText("IMPORT.md: importing a model from Blender (glTF), the archive writer, disc patches and .fkp files");
-            ImGui::BulletText("isotool/fk_iso.h: the patcher library; fk_isotool: the command-line twin of the Patch tab");
-            ImGui::BulletText("tk_tab.h: writing a new tab");
+            ui::rich("The guides come with the toolkit, in `guides/` next to the program (Help > Guides opens them):");
             ImGui::Spacing();
-            ImGui::TextDisabled("Settings file: %s", settings.file.empty() ? "(none)" : settings.file.c_str());
+            if (ui::begin_props("##docs", 110)) {
+                ui::prop_rich("README.md", "What the toolkit is, every tab, the command-line options and the test hooks.");
+                ui::prop_rich("SCRIPTS.md", "Mission scripts: commands, the checker, a worked example (`fk_script`).");
+                ui::prop_rich("EVENTS.md", "Cut-scenes and new cut-scene numbers (`fk_event`).");
+                ui::prop_rich("DATA.md", "The game's tables and the text bank (`fk_data`).");
+                ui::prop_rich("IMPORT.md", "Importing a model from Blender (glTF), disc patches and .fkp files (`fk_isotool`).");
+                ui::end_props();
+            }
+            ImGui::Spacing();
+            ui::rich("~~Settings file: `" + (settings.file.empty() ? std::string("(none)") : settings.file) + "`~~", 0, ui::Font::Caption);
         }
         ImGui::End();
     }
@@ -1336,13 +2217,15 @@ void App::Impl::draw_error_popup()
     }
     ImGuiIO& io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.4f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(520, 0));
+    ImGui::SetNextWindowSize(ImVec2(ui::px(540), 0));
     if (ImGui::BeginPopupModal("Cannot open the disc", nullptr, ImGuiWindowFlags_NoSavedSettings)) {
-        ImGui::TextWrapped("%s", open_error.c_str());
+        ui::status(ui::Status::Error, open_error.c_str());
         ImGui::Spacing();
-        ImGui::TextWrapped("The toolkit needs Yu-Gi-Oh! The Falsebound Kingdom for the GameCube, USA version (game id GYFEA4), as a plain "
-                           ".iso/.gcm image made from your own disc (patching needs a plain image; viewing also reads RVZ).");
-        if (ImGui::Button("OK", ImVec2(120, 0)) || installs != popup_installs) { /* a disc opened since: the message is old */
+        ui::rich("The toolkit needs Yu-Gi-Oh! The Falsebound Kingdom for the GameCube, USA version (game id `GYFEA4`), as a plain "
+                 ".iso/.gcm image made from your own disc (patching needs a plain image; viewing also reads RVZ).",
+                 0, ui::Font::Body, ui::pal().dim);
+        ImGui::Spacing();
+        if (ui::button("OK", ui::Button_Primary) || installs != popup_installs) { /* a disc opened since: the message is old */
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
@@ -1485,16 +2368,56 @@ bool App::Impl::run_test_action(const std::string& action)
         exiting = true;
         return true;
     }
+    if (verb == "theme") { /* theme:dark|light (View > Theme, saved) */
+        if (arg != "dark" && arg != "light") {
+            return false;
+        }
+        set_ui_theme(arg == "light" ? ui::Theme::Light : ui::Theme::Dark);
+        return true;
+    }
+    if (verb == "textsize") { /* textsize:<percent> (View > Text size, saved) */
+        int pct = std::atoi(arg.c_str());
+        if (pct < 75 || pct > 200) {
+            return false;
+        }
+        set_text_size(pct);
+        return true;
+    }
+    if (verb == "start.applyfkp") { /* the start screen's "Apply someone's .fkp patch...": dialogs start_fkp, then open_iso */
+        start_apply_fkp();
+        return true;
+    }
+    if (verb == "start.guide") { /* start.guide:<0..4>: README, SCRIPTS, EVENTS, DATA, IMPORT (a test run only logs the path) */
+        int i = std::atoi(arg.c_str());
+        if (i < 0 || i > 4) {
+            return false;
+        }
+        open_guide(i);
+        return true;
+    }
+    if (verb == "start.reopen") {
+        set_setting("reopen_last", arg != "0" ? "1" : "0");
+        return true;
+    }
+    if (verb == "expectpatchsummary") { /* the status bar's patch text contains `arg` */
+        std::string s = pending_summary();
+        if (s.find(arg) == std::string::npos) {
+            test_fail("patch summary \"" + s + "\" has no \"" + arg + "\"");
+        } else {
+            log(Level::Info, "[test-ui] ok: %s", s.c_str());
+        }
+        return true;
+    }
     /* the former viewer's actions */
     if (verb == "model" || verb == "modeltex" || verb == "tpl" || verb == "allmonsters" || verb == "alltextures" || verb == "browse") {
         Tab* v = find_tab("viewer");
-        return v != nullptr && v->test_action(*this, verb, arg);
+        return v != nullptr && as_tab(v, [&] { return v->test_action(*this, verb, arg); });
     }
     size_t dot = verb.find('.');
     if (dot != std::string::npos) {
         Tab* t = find_tab(verb.substr(0, dot).c_str());
 
-        return t != nullptr && t->test_action(*this, verb.substr(dot + 1), arg);
+        return t != nullptr && as_tab(t, [&] { return t->test_action(*this, verb.substr(dot + 1), arg); });
     }
     return false;
 }
@@ -1547,6 +2470,9 @@ int App::Impl::run_loop()
                 paused = false;
             }
         }
+        if (!exiting && !paused) {
+            ui::before_frame(); /* fonts rebuilt here when the text size or the display density changed */
+        }
         if (exiting || paused || !aurora_begin_frame()) {
             continue;
         }
@@ -1554,12 +2480,14 @@ int App::Impl::run_loop()
         ImGuiIO& io = ImGui::GetIO();
         float sx = io.DisplaySize.x > 0 ? (float)ws.fb_width / io.DisplaySize.x : 1.0f;
         float sy = io.DisplaySize.y > 0 ? (float)ws.fb_height / io.DisplaySize.y : 1.0f;
+        const ui::Palette& pal = ui::pal();
 
         poll_dialog();
         poll_jobs();
+        update_freshness();
         test_step();
         for (auto& t : tabs) {
-            t->frame(*this);
+            as_tab(t.get(), [&] { t->frame(*this); });
         }
         update_title();
 
@@ -1572,48 +2500,104 @@ int App::Impl::run_loop()
             vp_w = io.DisplaySize.x;
             vp_h = io.DisplaySize.y;
         } else {
-            draw_menu();
-            float top_h = 0, status_h = 0;
-            float y0 = ImGui::GetFrameHeight(); /* the main menu bar */
+            float menu_h = 0, strip_h = 0, status_h = 0, log_h = 0, tool_h = 0;
+            const float W = io.DisplaySize.x, H = io.DisplaySize.y;
 
-            draw_top(y0, top_h);
+            draw_menu(menu_h);
+            draw_tab_strip(menu_h, strip_h);
             draw_status(status_h);
+            if (show_log) {
+                draw_log_strip(H - status_h, log_h);
+            }
             cur = tabs.empty() ? nullptr : tabs[(size_t)current].get();
             can_show = cur != nullptr && (disc_open || !cur->needs_disc());
-            float body_y = y0 + top_h, body_h = std::max(10.0f, io.DisplaySize.y - body_y - status_h);
+            float top = menu_h + strip_h;
 
             if (!can_show) {
-                draw_start_screen(0, body_y, io.DisplaySize.x, body_h);
+                draw_start_screen(0, top, W, std::max(10.0f, H - top - status_h - log_h));
                 vp_w = vp_h = 0;
             } else {
+                draw_toolbar_row(top, tool_h);
+                float body_y = top + tool_h, body_h = std::max(10.0f, H - body_y - status_h - log_h);
                 bool vp = cur->wants_viewport();
-                float pw = vp ? std::min(panel_w, io.DisplaySize.x - 100.0f) : io.DisplaySize.x;
+                const ImGuiWindowFlags panel_flags = ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar |
+                                                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
+                                                     ImGuiWindowFlags_NoBringToFrontOnFocus;
 
-                ImGui::SetNextWindowPos(ImVec2(0, body_y));
-                ImGui::SetNextWindowSize(ImVec2(pw, body_h));
-                ImGui::Begin("##panel", nullptr,
-                             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
-                                 ImGuiWindowFlags_NoSavedSettings);
-                ImGui::PushID(cur->id());
-                cur->draw_panel(*this);
-                ImGui::PopID();
-                ImGui::End();
-                vp_x = vp ? pw : 0;
-                vp_y = body_y;
-                vp_w = vp ? io.DisplaySize.x - pw : 0;
-                vp_h = vp ? body_h : 0;
-                if (vp) {
-                    cur->draw_viewport_ui(*this);
-                    if (engine_busy()) {
-                        ImDrawList* dl = ImGui::GetForegroundDrawList();
-                        std::string t = "Working: " + engine_job->spec.title + " (the view returns when it is done)";
-                        ImVec2 ts = ImGui::CalcTextSize(t.c_str());
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui::px(12), ui::px(10)));
+                if (cur->full_body()) {
+                    /* the tab lays out the whole body; the ground is painted around the viewport it places */
+                    vp_placed = false;
+                    vp_w = vp_h = 0;
+                    ImGui::SetNextWindowPos(ImVec2(0, body_y));
+                    ImGui::SetNextWindowSize(ImVec2(W, body_h));
+                    ImGui::Begin("##body", nullptr, panel_flags | ImGuiWindowFlags_NoBackground);
+                    ImGui::PopStyleVar(3);
+                    ImGui::PushID(cur->id());
+                    as_tab(cur, [&] { cur->draw_panel(*this); });
+                    ImGui::PopID();
+                    ImGui::End();
+                    ImDrawList* bg = ImGui::GetBackgroundDrawList();
+                    if (vp && vp_placed) {
+                        float x0 = vp_x, y0 = vp_y, x1 = vp_x + vp_w, y1 = vp_y + vp_h;
+                        bg->AddRectFilled(ImVec2(0, body_y), ImVec2(W, y0), pal.panel);
+                        bg->AddRectFilled(ImVec2(0, y1), ImVec2(W, body_y + body_h), pal.panel);
+                        bg->AddRectFilled(ImVec2(0, y0), ImVec2(x0, y1), pal.panel);
+                        bg->AddRectFilled(ImVec2(x1, y0), ImVec2(W, y1), pal.panel);
+                        as_tab(cur, [&] { cur->draw_viewport_ui(*this); });
+                    } else {
+                        bg->AddRectFilled(ImVec2(0, body_y), ImVec2(W, body_y + body_h), pal.panel);
+                        vp_w = vp_h = 0;
+                    }
+                } else {
+                    float split_w = std::round(ui::px(8));
+                    float pw = vp ? std::round(std::max(ui::px(220), std::min(panel_w, W - ui::px(200)))) : W;
 
-                        dl->AddText(ImVec2(vp_x + (vp_w - ts.x) * 0.5f, vp_y + vp_h * 0.5f), IM_COL32(230, 230, 230, 255), t.c_str());
+                    ImGui::SetNextWindowPos(ImVec2(0, body_y));
+                    ImGui::SetNextWindowSize(ImVec2(pw, body_h));
+                    ImGui::Begin("##panel", nullptr, panel_flags);
+                    ImGui::PopStyleVar(3);
+                    ImGui::PushID(cur->id());
+                    as_tab(cur, [&] { cur->draw_panel(*this); });
+                    ImGui::PopID();
+                    ImGui::End();
+                    vp_x = vp ? pw + split_w : 0;
+                    vp_y = body_y;
+                    vp_w = vp ? W - pw - split_w : 0;
+                    vp_h = vp ? body_h : 0;
+                    if (vp) {
+                        /* the divider between the panel and the view (drag; saved when let go) */
+                        ImGui::SetNextWindowPos(ImVec2(pw, body_y));
+                        ImGui::SetNextWindowSize(ImVec2(split_w, body_h));
+                        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+                        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+                        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+                        ImGui::Begin("##split", nullptr, panel_flags | ImGuiWindowFlags_NoScrollbar);
+                        ImGui::PopStyleVar(3);
+                        float w = pw;
+                        if (ui::splitter("##panelsplit", &w, ui::px(220), W - ui::px(200), body_h)) {
+                            panel_w = w;
+                        }
+                        if (ImGui::IsItemActive()) {
+                            panel_dragging = true;
+                        } else if (panel_dragging) {
+                            panel_dragging = false;
+                            set_setting("panel_width", std::to_string((int)panel_w));
+                        }
+                        ImGui::End();
+                        as_tab(cur, [&] { cur->draw_viewport_ui(*this); });
                     }
                 }
+                if (vp && vp_w > 0 && engine_busy()) {
+                    ImDrawList* dl = ImGui::GetForegroundDrawList();
+                    std::string t = "Working: " + engine_job->spec.title + " (the view returns when it is done)";
+                    ImVec2 ts = ImGui::CalcTextSize(t.c_str());
+
+                    dl->AddText(ImVec2(std::round(vp_x + (vp_w - ts.x) * 0.5f), std::round(vp_y + vp_h * 0.5f)), pal.dim, t.c_str());
+                }
             }
-            draw_log_window();
             draw_about();
             draw_error_popup();
         }
@@ -1621,13 +2605,14 @@ int App::Impl::run_loop()
         /* the viewport */
         {
             MvView clear{};
-            clear.bg[0] = 0.16f;
-            clear.bg[1] = 0.17f;
-            clear.bg[2] = 0.20f;
+            ImVec4 c = ui::v4(pal.panel);
+            clear.bg[0] = c.x;
+            clear.bg[1] = c.y;
+            clear.bg[2] = c.z;
             mv_draw_clear(&clear);
         }
         if (can_show && cur->wants_viewport() && vp_w > 0 && vp_h > 0 && !engine_busy()) {
-            cur->render(*this, (int)(vp_x * sx), (int)(vp_y * sy), (int)(vp_w * sx), (int)(vp_h * sy));
+            as_tab(cur, [&] { cur->render(*this, (int)(vp_x * sx), (int)(vp_y * sy), (int)(vp_w * sx), (int)(vp_h * sy)); });
         }
         aurora_end_frame();
     }
@@ -1642,7 +2627,7 @@ int App::Impl::run_loop()
     engine_job = nullptr;
     if (disc_open) {
         for (auto& t : tabs) {
-            t->on_disc_closing(*this);
+            as_tab(t.get(), [&] { t->on_disc_closing(*this); });
         }
         free_disc(disc_);
         disc_open = false;
@@ -1669,6 +2654,11 @@ int App::run(const char* aurora_user_path, std::shared_ptr<void> preloaded)
 
     a.testing_ = !o.test_ui.empty() || !o.test_ui_file.empty();
     a.init_settings(aurora_user_path);
+    /* the design system: theme and text size from the settings, the code face next to the program */
+    ui::set_theme(a.setting("ui_theme", "dark") == "light" ? ui::Theme::Light : ui::Theme::Dark);
+    ui::set_scale((float)std::max(75, std::min(200, std::atoi(a.setting("ui_text_size", "100").c_str()))) / 100.0f);
+    ui::init(exe_dir());
+    a.log(Level::Info, "type: %s; code: %s", ui::ui_face_name(), ui::mono_face_name());
     /* tabs, in registration order */
     std::vector<TabEntry> reg = tab_registry();
     std::stable_sort(reg.begin(), reg.end(), [](const TabEntry& x, const TabEntry& y) { return x.order < y.order; });

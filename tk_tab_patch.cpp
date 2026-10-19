@@ -811,6 +811,6 @@ bool PatchTab::test_action(Context& ctx, const std::string& verb, const std::str
 
 } // namespace
 
-TK_REGISTER_TAB(PatchTab, 30);
+TK_REGISTER_TAB(PatchTab, 90);
 
 } // namespace tk
