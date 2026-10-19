@@ -919,8 +919,7 @@ void ViewerTab::draw_side(Context& ctx)
                     ui::rich(std::string("`") + cat->e[selected].path + "`");
                     if (n > 1) {
                         ui::prop_label("Image");
-                        ImGui::SetNextItemWidth(-FLT_MIN);
-                        ImGui::SliderInt("##img", &tpl_image, 0, n - 1, "%d");
+                        ui::slider_int("##img", &tpl_image, 0, n - 1, "%d");
                     }
                     ui::end_props();
                 }

@@ -371,7 +371,7 @@ private:
     void save_text_dialog(Context& ctx);
     void save_block_dialog(Context& ctx);
     /* layout */
-    float list_css = 400.0f; /* the list's width (CSS px, setting events_list_w) */
+    float list_css = 470.0f; /* the list's width (CSS px, setting events_list_w) */
     bool list_loaded = false, list_dragging = false;
     float check_h = 0, check_rows_h = 0;
     int theme_seen = -1;
@@ -1814,19 +1814,27 @@ void EventsTab::draw_list(Context& ctx)
         int shown = 0;
 
         if (ui::begin_well("##evlistwell", ImVec2(0, 0))) {
-            if (ui::begin_table("##evtbl", 4, ImGuiTableFlags_SizingStretchProp, ImVec2(0, -1))) {
-                static const char* const heads[] = { "No.", "Id", "Started by", "First line" };
-                static const bool right[] = { true, false, false, false };
-                static const char* const tips[] = { "The script's number (the game's own: -1 to 50; more with More cut-scene numbers)",
-                                                    "The id a mission script's event command names it by: group/number", "The mission scripts that play it, or what starts it",
-                                                    "Its first line of dialogue" };
+            /* Started by and First line get the width; when the list is narrow the Id column goes first (the row's tooltip names it) */
+            const bool show_id = ImGui::GetContentRegionAvail().x >= ui::px(430);
+            const int ncol = show_id ? 4 : 3;
+            if (ui::begin_table(show_id ? "##evtbl" : "##evtbl3", ncol, ImGuiTableFlags_SizingStretchProp, ImVec2(0, -1))) {
+                static const char* const heads4[] = { "No.", "Id", "Started by", "First line" };
+                static const bool right4[] = { true, false, false, false };
+                static const char* const tips4[] = { "The script's number (the game's own: -1 to 50; more with More cut-scene numbers)",
+                                                     "The id a mission script's event command names it by: group/number", "The mission scripts that play it, or what starts it",
+                                                     "Its first line of dialogue" };
+                static const char* const heads3[] = { "No.", "Started by", "First line" };
+                static const bool right3[] = { true, false, false };
+                static const char* const tips3[] = { tips4[0], tips4[2], tips4[3] };
                 const float mono_dy = std::round(ui::font(ui::Font::Body)->Ascent - ui::font(ui::Font::Mono)->Ascent);
 
                 ImGui::TableSetupColumn("No.", ImGuiTableColumnFlags_WidthFixed, std::round(ui::px(36)));
-                ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, std::round(ui::px(70)));
-                ImGui::TableSetupColumn("Started by", ImGuiTableColumnFlags_WidthFixed, std::round(ui::px(78)));
-                ImGui::TableSetupColumn("First line", ImGuiTableColumnFlags_WidthStretch);
-                ui::table_headers(heads, 4, right, tips);
+                if (show_id) {
+                    ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, std::round(ui::px(62)));
+                }
+                ImGui::TableSetupColumn("Started by", ImGuiTableColumnFlags_WidthStretch, 0.8f);
+                ImGui::TableSetupColumn("First line", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+                ui::table_headers(show_id ? heads4 : heads3, ncol, show_id ? right4 : right3, show_id ? tips4 : tips3);
                 for (size_t k = 0; k < sects.size(); k++) {
                     const Sect& s = sects[k];
                     int e = s.number + 1;
@@ -1863,28 +1871,25 @@ void EventsTab::draw_list(Context& ctx)
                         ImGui::EndTooltip();
                     }
                     ui::cell_right(std::to_string(s.number).c_str(), ui::Font::Mono);
-                    ImGui::TableNextColumn();
-                    ImGui::PushFont(ui::font(ui::Font::Mono));
-                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + mono_dy);
-                    if (s.number < 0) {
-                        ui::text_dim("%s", idt.c_str());
-                    } else {
-                        ImGui::TextUnformatted(idt.c_str());
+                    if (show_id) {
+                        ImGui::TableNextColumn();
+                        ImGui::PushFont(ui::font(ui::Font::Mono));
+                        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + mono_dy);
+                        ui::text_fit(idt, 0, s.number < 0 ? ui::pal().dim : 0, false);
+                        ImGui::PopFont();
                     }
-                    ImGui::PopFont();
+                    /* the row's tooltip (above) already shows the whole of both texts */
                     ImGui::TableNextColumn();
                     if (by_files) {
                         ImGui::PushFont(ui::font(ui::Font::Mono));
                         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + mono_dy);
-                        ImGui::TextUnformatted(fit_text(who, ImGui::GetContentRegionAvail().x).c_str());
+                        ui::text_fit(who, 0, 0, false);
                         ImGui::PopFont();
                     } else {
-                        ImGui::PushStyleColor(ImGuiCol_Text, ui::pal().dim);
-                        ImGui::TextUnformatted(fit_text(who, ImGui::GetContentRegionAvail().x).c_str());
-                        ImGui::PopStyleColor();
+                        ui::text_fit(who, 0, ui::pal().dim, false);
                     }
                     ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(fit_text(m.first_text, ImGui::GetContentRegionAvail().x).c_str());
+                    ui::text_fit(m.first_text, 0, 0, false);
                     ImGui::PopID();
                 }
                 ui::end_table();
@@ -3287,9 +3292,10 @@ void EventsTab::draw_panel(Context& ctx)
     }
     keys(ctx);
     if (!list_loaded) {
-        float w = (float)std::atof(ctx.setting("events_list_w", "400").c_str());
+        /* wider than the Scripts list: Started by and First line need the room */
+        float w = (float)std::atof(ctx.setting("events_list_w", "470").c_str());
 
-        list_css = w >= 200.0f && w <= 1200.0f ? w : 400.0f;
+        list_css = w >= 200.0f && w <= 1200.0f ? w : 470.0f;
         list_loaded = true;
     }
     const ImVec2 avail = ImGui::GetContentRegionAvail();

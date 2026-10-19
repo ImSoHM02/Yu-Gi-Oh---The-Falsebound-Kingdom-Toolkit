@@ -48,6 +48,10 @@
  *   banner                     a warning (or error) line in a frame: icon, bold title, then the sentence. Text only.
  *   empty_state                a block that teaches what to do when a list is empty.
  *   splitter                   a draggable divider between a side list and the main area.
+ *   text_fit / fit             text cut with an ellipsis to its cell, the full text in a tooltip (every list and table cell that
+ *                              can overflow uses it; fit(.., words) cuts sentences at a word).
+ *   slider_float / slider_int  a thin track with a round grab and the value in a field beside it (never under the grab).
+ *   drag_float / drag_floatn   drag fields (Scene's positions and turns).
  * Keyboard: Tab / Shift+Tab and the arrow keys move a visible focus ring (the accent) over every control; Space or Enter presses.
  */
 #ifndef TK_UI_H
@@ -243,6 +247,25 @@ void focus_ring_last();
 std::string thousands(unsigned long long n);
 /* "16.7 KB", "1.46 GB", "1,236 B". */
 std::string human_size(unsigned long long n);
+
+/* ---- text that fits, sliders and drags ----------------------------------------------------------------------------------------- */
+
+/* `text` cut to `width` pixels in font `f` (Font::Count = the current font) with an ellipsis when it is wider; only its first line.
+ * words = true cuts at a word boundary (sentences: the status bar's message). */
+std::string fit(const std::string& text, float width, Font f = Font::Count, bool words = false);
+/* The one way to put text that can overflow into a list or table cell: the text on the current line, cut with an ellipsis to `width`
+ * (0 = the width left in the cell or window), the full text in a tooltip when it was cut (tip = false: none, when the row's own tooltip
+ * already shows it). col 0 = the text colour. Draws in the current font. Returns true when it was cut. */
+bool text_fit(const std::string& text, float width = 0, ImU32 col = 0, bool tip = true);
+
+/* A slider whose value never sits under its grab: a thin track with a round grab, then the value in a small field beside it. Drag or
+ * click the track; click the value (or Ctrl+click anywhere) to type one; with the keyboard focus, Space then the arrow keys move it and
+ * Enter types it. Typed values are kept within lo..hi. width: > 0 that wide, <= 0 the width left on the line plus `width`. */
+bool slider_float(const char* id, float* v, float lo, float hi, const char* fmt = "%.2f", float width = 0);
+bool slider_int(const char* id, int* v, int lo, int hi, const char* fmt = "%d", float width = 0);
+/* Drag fields (the value in a well, dragged sideways; Ctrl+click or double click types it). n = 1..4 components. */
+bool drag_float(const char* id, float* v, float speed, float lo, float hi, const char* fmt = "%.2f", float width = 0);
+bool drag_floatn(const char* id, float* v, int n, float speed, float lo, float hi, const char* fmt = "%.2f", float width = 0);
 
 } // namespace tk::ui
 

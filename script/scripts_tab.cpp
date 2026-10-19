@@ -63,6 +63,48 @@ std::string lower(std::string s)
     return s;
 }
 
+/* The briefing's sentence for a tooltip: the game's line break code [100] as a space. */
+std::string win_full_text(const std::string& desc)
+{
+    std::string s;
+    for (size_t i = 0; i < desc.size(); i++) {
+        if (desc.compare(i, 5, "[100]") == 0 || desc[i] == '\n') {
+            if (!s.empty() && s.back() != ' ') {
+                s += ' ';
+            }
+            i += desc[i] == '\n' ? 0 : 4;
+        } else {
+            s += desc[i];
+        }
+    }
+    return s;
+}
+
+/* The script list's short form of a win condition. Almost every one starts with the side that has to do it ("Yugi's forces free
+ * MAKHAD.", "Kaiba's forces take control of[100]RIZ-PHONN."), which the Story column says already: the short form drops that subject,
+ * shortens "take control of" to "take" and drops the full stop ("Free MAKHAD", "Take RIZ-PHONN", "Wipe out Bandit Keith's team",
+ * "Survive until time runs out"). Conditions about someone else ("Mai's team defeats Joey.", "All teams enter CRAW-VALLEY.") keep their
+ * words. The whole sentence stays in the tooltip and the filter. */
+std::string win_short_of(const std::string& desc)
+{
+    std::string s = win_full_text(desc);
+    while (!s.empty() && (s.back() == '.' || s.back() == ' ')) {
+        s.pop_back();
+    }
+    size_t f = s.find("'s forces ");
+    if (f != std::string::npos && f > 0 && f < 24 && s.find(' ') >= f) {
+        s = s.substr(f + 10);
+        static const char k_take[] = "take control of ";
+        if (s.rfind(k_take, 0) == 0) {
+            s = "take " + s.substr(sizeof(k_take) - 1);
+        }
+        if (!s.empty() && s[0] >= 'a' && s[0] <= 'z') {
+            s[0] = (char)(s[0] - 'a' + 'A');
+        }
+    }
+    return s;
+}
+
 std::string folder_of(const std::string& p)
 {
     size_t s = p.find_last_of("/\\");
@@ -146,6 +188,7 @@ struct Script {
     int number = 0;
     int stage = -1;        /* map stage from the mission table, -1 when the script has none */
     std::string desc;      /* the first win condition */
+    std::string win_short; /* the list's short form of it ("Free MAKHAD"; win_short_of) */
     bool loaded = false;
     bool modified = false;
     std::vector<uint8_t> orig;
@@ -608,6 +651,7 @@ void ScriptsTab::on_disc_opened(Context& ctx)
 
             if (win != 0xFFFF && names != nullptr && fks_msg_text(names, win, t, sizeof(t))) {
                 s.desc = t;
+                s.win_short = win_short_of(s.desc);
             }
         }
         free(b);
@@ -2689,12 +2733,9 @@ void ScriptsTab::draw_list(Context& ctx)
                     if (s.desc.empty()) {
                         ui::text_dim("%s", s.stage < 0 ? "Story ending" : "");
                     } else {
-                        std::string t = fit_text(s.desc, ImGui::GetContentRegionAvail().x);
-
-                        ImGui::TextUnformatted(t.c_str());
-                        if (t != s.desc) {
-                            ui::tooltip(s.desc.c_str());
-                        }
+                        /* the short form, cut to the column; the briefing's whole sentence on hover either way */
+                        ui::text_fit(s.win_short.empty() ? s.desc : s.win_short, 0, 0, false);
+                        ui::tooltip(win_full_text(s.desc).c_str());
                     }
                     ImGui::PopID();
                 }

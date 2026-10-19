@@ -266,6 +266,11 @@ private:
     Context* ctx_ = nullptr;
     float tree_w = 0;                          /* the tables column (a splitter; setting data_tree_w) */
     float bank_h = 0, used_h = 0, changes_h = 0, used_nat = 0; /* heights of the last frame (the frames above fill what they leave) */
+    float insp_foot_h = 0;                                      /* the record's foot (raw bytes, row buttons), last frame */
+    bool open_more_cols = false;                                /* test hook data.columnsmenu: open the Columns... popup */
+    std::string used_all;                                       /* Used by's "and N more": the group listed in full (popup) */
+    std::string open_used_all;                                  /* test hook data.usedall: open that group's full list */
+    int close_small = 0;                                        /* test hook data.closepopups: frames left to close those two */
     bool cat_open[5] = { true, true, false, false, true };
     bool cat_seen[5] = {};
     std::vector<int> tcount;                   /* edits per table */
@@ -279,6 +284,9 @@ private:
         int msg = -1;
     };
     std::vector<Ref> refs;                     /* Used by */
+    std::string used_label(const Ref& r);
+    void used_go(Context& ctx, const Ref& r);
+    void draw_used_all(Context& ctx);
     std::string refs_key;
     std::string widths_key;                    /* column widths of the current table */
     std::vector<float> col_w;
@@ -1760,7 +1768,12 @@ void DataTab::compute_widths(const FkdTable* t)
         }
         float lab = std::max(word, tw(hf, f->label) * 0.55f);
         float cap = f->width == 0 ? ui::px(280) : ui::px(240);
-        col_w[(size_t)fi] = std::round(std::max(ui::px(40), std::min(cap, std::max(val[(size_t)fi], lab)) + pad));
+        float inner = std::max(ui::px(40) - pad, std::min(cap, std::max(val[(size_t)fi], lab)));
+        /* the header wraps to two lines at most: the column is as wide as the wider of them (up to the cap), so no label is cut in a word */
+        for (const std::string& ln : wrap2(f->label, inner, hf)) {
+            inner = std::max(inner, std::min(cap, tw(hf, ln)));
+        }
+        col_w[(size_t)fi] = std::round(inner + pad);
     }
     name_w = std::round(std::min(ui::px(260), name_max) + pad);
     id_w = std::round(id_max + pad);
@@ -1826,32 +1839,86 @@ void DataTab::draw_table(Context& ctx, const FkdTable* t)
         ImGui::SameLine(0, ui::px(14));
         ui::checkbox("Edited rows only", &v.edited_only);
         if (t->groups[1] != nullptr) {
+            /* the column groups on this one line, in their order; those that do not fit go into a "Columns..." popup (the last
+             * groups first), so the toggles never wrap to a line of their own */
+            std::vector<size_t> gs;
+            for (size_t g = 0; g < v.groups_on.size(); g++) {
+                bool any = false;
+                for (int fi = 0; fi < t->nf; fi++) {
+                    any = any || (t->f[fi].group == g && !is_name_field(t, &t->f[fi]));
+                }
+                if (any) { /* a group with only the name column has no toggle */
+                    gs.push_back(g);
+                }
+            }
+            const float sp = ui::px(10);
+            const float box_gap = std::round(ui::px(14)) + ui::px(6);
+            const float more_w = ui::button_width("Columns" TK_ELLIPSIS);
+            ImFont* cf = ui::font(ui::Font::Caption);
+            const float cap_w = cf->CalcTextSizeA(cf->FontSize, FLT_MAX, 0, "Columns").x;
             ImGui::SameLine(0, ui::px(14));
+            const float right_edge = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+            float x = ImGui::GetCursorScreenPos().x + 1.0f + ui::px(12) + cap_w;
+            size_t inline_n = 0;
+            {
+                float total = 0;
+                for (size_t k = 0; k < gs.size(); k++) {
+                    total += sp + box_gap + ImGui::CalcTextSize(t->groups[gs[k]]).x;
+                }
+                if (x + total <= right_edge) {
+                    inline_n = gs.size();
+                } else {
+                    float used = 0;
+                    for (size_t k = 0; k < gs.size(); k++) {
+                        float w = sp + box_gap + ImGui::CalcTextSize(t->groups[gs[k]]).x;
+                        if (x + used + w + sp + more_w > right_edge) {
+                            break;
+                        }
+                        used += w;
+                        inline_n = k + 1;
+                    }
+                }
+            }
             ImVec2 q = ImGui::GetCursorScreenPos();
             float h = ImGui::GetFrameHeight();
             ImGui::GetWindowDrawList()->AddLine(ImVec2(std::floor(q.x) + 0.5f, q.y + ui::px(3)), ImVec2(std::floor(q.x) + 0.5f, q.y + h - ui::px(3)), p.line, 1.0f);
             ImGui::Dummy(ImVec2(1, h));
             ImGui::SameLine(0, ui::px(12));
             ImGui::AlignTextToFramePadding();
-            ImGui::PushFont(ui::font(ui::Font::Caption));
+            ImGui::PushFont(cf);
             ImGui::TextColored(ui::v4(p.dim), "Columns");
             ImGui::PopFont();
-            for (size_t g = 0; g < v.groups_on.size(); g++) {
-                bool any = false;
-                for (int fi = 0; fi < t->nf; fi++) {
-                    any = any || (t->f[fi].group == g && !is_name_field(t, &t->f[fi]));
-                }
-                if (!any) {
-                    continue; /* a group with only the name column */
-                }
+            for (size_t k = 0; k < inline_n; k++) {
+                size_t g = gs[k];
                 bool on = v.groups_on[g];
-                float cw = ImGui::CalcTextSize(t->groups[g]).x + ui::px(24);
-                float right_edge = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
-                if (ImGui::GetItemRectMax().x + ui::px(10) + cw <= right_edge) { /* else it starts the next line */
-                    ImGui::SameLine(0, ui::px(10));
-                }
+                ImGui::SameLine(0, sp);
                 if (ui::checkbox(t->groups[g], &on)) {
                     v.groups_on[g] = on;
+                }
+            }
+            if (inline_n < gs.size()) {
+                std::string tip = "More column groups: ";
+                for (size_t k = inline_n; k < gs.size(); k++) {
+                    tip += std::string(k > inline_n ? ", " : "") + t->groups[gs[k]] + (v.groups_on[gs[k]] ? "" : " (hidden)");
+                }
+                ImGui::SameLine(0, sp);
+                if (ui::button("Columns" TK_ELLIPSIS, 0, nullptr, tip.c_str()) || open_more_cols) {
+                    open_more_cols = false;
+                    ImGui::OpenPopup("##morecols");
+                }
+                ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + ui::px(2)));
+                if (ImGui::BeginPopup("##morecols")) {
+                    if (close_small > 0) {
+                        ImGui::CloseCurrentPopup();
+                    }
+                    for (size_t k = inline_n; k < gs.size(); k++) {
+                        size_t g = gs[k];
+                        bool on = v.groups_on[g];
+                        if (ui::checkbox(t->groups[g], &on)) {
+                            v.groups_on[g] = on;
+                        }
+                    }
+                    ImGui::EndPopup();
                 }
             }
         }
@@ -1897,51 +1964,57 @@ void DataTab::draw_table(Context& ctx, const FkdTable* t)
                     ImGui::GetWindowDrawList()->AddLine(ImVec2(std::floor(r.Min.x) + 0.5f, r.Min.y), ImVec2(std::floor(r.Min.x) + 0.5f, r.Max.y), p.line, 1.0f);
                 }
             };
-            /* the group row: each group's name over its columns */
+            /* the group row: each group's name once over all its columns (no dividers inside a group), the name staying in view while
+             * the table scrolls sideways; drawn from the first (frozen, always shown) column, so a group whose first column has scrolled
+             * out of view keeps its name */
             if (grouped) {
                 ImFont* gf = ui::font(ui::Font::Caption);
                 ImGui::TableNextRow(ImGuiTableRowFlags_Headers, std::round(gf->FontSize + ui::px(8)));
-                float frozen_x = 0;
-                for (int c = 0; c < ncols; c++) {
-                    if (!ImGui::TableSetColumnIndex(c)) {
-                        continue;
-                    }
-                    ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, p.panel);
-                    if (c == 1) {
-                        frozen_x = tbl->Columns[1].MaxX;
-                    }
-                    if (!group_start(c)) {
-                        continue;
-                    }
-                    int last = c;
-                    while (last + 1 < ncols && !group_start(last + 1)) {
-                        last++;
-                    }
-                    ImRect a = ImGui::TableGetCellBgRect(tbl, c), b = ImGui::TableGetCellBgRect(tbl, last);
-                    float x0 = std::max(a.Min.x, frozen_x), x1 = std::min(b.Max.x, tbl->InnerClipRect.Max.x);
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, p.panel);
+                if (ImGui::TableSetColumnIndex(0)) {
+                    const float frozen_x = tbl->Columns[1].MaxX;
+                    const float clip_x1 = tbl->InnerClipRect.Max.x;
+                    ImRect row = ImGui::TableGetCellBgRect(tbl, 0);
                     ImDrawList* dl = ImGui::GetWindowDrawList();
-                    if (x1 > x0) {
-                        dl->PushClipRect(ImVec2(x0, a.Min.y), ImVec2(x1, a.Max.y), false);
-                        dl->AddText(gf, gf->FontSize, ImVec2(std::round(a.Min.x + ui::px(8)), std::round(a.Min.y + ui::px(4))), p.dim,
-                                    t->groups[t->f[fields[(size_t)c - 2]].group]);
-                        dl->PopClipRect();
+                    dl->PushClipRect(ImVec2(frozen_x, row.Min.y), ImVec2(clip_x1, row.Max.y), false);
+                    for (int c = 2; c < ncols; c++) {
+                        if (!group_start(c)) {
+                            continue;
+                        }
+                        int last = c;
+                        while (last + 1 < ncols && !group_start(last + 1)) {
+                            last++;
+                        }
+                        float gx0 = tbl->Columns[c].MinX, gx1 = tbl->Columns[last].MaxX;
+                        float x0 = std::max(gx0, frozen_x), x1 = std::min(gx1, clip_x1);
+                        if (x1 - x0 > ui::px(20)) {
+                            const char* gname = t->groups[t->f[fields[(size_t)c - 2]].group];
+                            std::string shown = ui::fit(gname, x1 - x0 - ui::px(16), ui::Font::Caption);
+                            dl->AddText(gf, gf->FontSize, ImVec2(std::round(x0 + ui::px(8)), std::round(row.Min.y + ui::px(4))), p.dim, shown.c_str());
+                        }
+                        if (gx0 > frozen_x) { /* the line between two groups */
+                            dl->AddLine(ImVec2(std::floor(gx0) + 0.5f, row.Min.y), ImVec2(std::floor(gx0) + 0.5f, row.Max.y), p.line, 1.0f);
+                        }
                     }
-                    dl->AddLine(ImVec2(a.Min.x, std::floor(a.Max.y) - 0.5f), ImVec2(b.Max.x, std::floor(a.Max.y) - 0.5f), p.line2, 1.0f);
-                    vline(c);
+                    dl->AddLine(ImVec2(frozen_x, std::floor(row.Max.y) - 0.5f), ImVec2(clip_x1, std::floor(row.Max.y) - 0.5f), p.line2, 1.0f);
+                    dl->PopClipRect();
                 }
             }
             /* the column names, wrapped to two lines, with what each member does */
             ImGui::TableNextRow(ImGuiTableRowFlags_Headers, std::round(hf->FontSize * 2.0f + ui::px(10)));
+            ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, p.panel);
             for (int c = 0; c < ncols; c++) {
                 if (!ImGui::TableSetColumnIndex(c)) {
                     continue;
                 }
-                ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, p.panel);
                 ImRect r = ImGui::TableGetCellBgRect(tbl, c);
                 const FkdField* f = c >= 2 ? &t->f[fields[(size_t)c - 2]] : nullptr;
                 const char* label = c == 0 ? "Id" : c == 1 ? (t->name_text >= 0 ? "Name" : "Row") : f->label;
                 float inner = r.GetWidth() - ui::px(16);
                 std::vector<std::string> lines = wrap2(label, inner, hf);
+                for (std::string& ln : lines) { /* a column narrowed by hand: an ellipsis, never half a word (the tooltip has the name) */
+                    ln = ui::fit(ln, std::max(1.0f, inner), ui::Font::CaptionBold);
+                }
                 float y = r.Max.y - ui::px(5) - hf->FontSize * (float)lines.size();
                 ImDrawList* dl = ImGui::GetWindowDrawList();
                 for (const std::string& ln : lines) {
@@ -2522,6 +2595,7 @@ void DataTab::draw_inspector(Context& ctx, float height)
     }
     fo.sub = sub;
     fo.sub_color = p.text;
+    fo.scroll = false; /* the values scroll in a child; the raw bytes and the row's buttons stay at the frame's foot */
     std::string title = record_name(t) + "##insp";
     if (ui::begin_frame(title.c_str(), fo)) {
         if (r < 0 || r >= t->rows || !fkd_row_exists(t, r)) {
@@ -2529,6 +2603,11 @@ void DataTab::draw_inspector(Context& ctx, float height)
         } else {
             char name[200];
             fkd_row_name(db, t, r, name, sizeof(name));
+            const float foot = insp_foot_h > 0 ? insp_foot_h : ui::px(220);
+            const float vals_h = std::max(ui::px(60), std::floor(ImGui::GetContentRegionAvail().y - foot - ImGui::GetStyle().ItemSpacing.y));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+            ImGui::BeginChild("##recvals", ImVec2(0, vals_h), ImGuiChildFlags_NavFlattened);
+            ImGui::PopStyleVar();
             ImGui::PushFont(ui::font(ui::Font::BodyBold));
             ImGui::TextWrapped("%s", name);
             ImGui::PopFont();
@@ -2575,9 +2654,14 @@ void DataTab::draw_inspector(Context& ctx, float height)
                         }
                     }
                 }
-                /* the record's bytes */
-                uint32_t a0 = 0, a1 = 0;
-                if (record_span(t, r, a0, a1)) {
+                ui::end_props();
+            }
+            ImGui::EndChild();
+            /* the foot: the record's bytes, then Open model and Revert row (always in view) */
+            ImGui::BeginGroup();
+            uint32_t a0 = 0, a1 = 0;
+            if (record_span(t, r, a0, a1) && ui::begin_props("##raw", 96)) {
+                {
                     ui::prop_heading("Raw bytes");
                     char b[32];
                     std::snprintf(b, sizeof(b), "0x%08X", a0);
@@ -2630,6 +2714,8 @@ void DataTab::draw_inspector(Context& ctx, float height)
             if (ui::button("Revert row", 0, nullptr, "Every value of this row back to the disc's", any && !t->readonly)) {
                 revert_row(ctx, t, r);
             }
+            ImGui::EndGroup();
+            insp_foot_h = std::ceil(ImGui::GetItemRectSize().y);
         }
     }
     ui::end_frame();
@@ -2659,50 +2745,58 @@ void DataTab::draw_used_by(Context& ctx, float cap)
         if (ui::begin_props("##used", 84)) {
             for (const std::string& g : groups) {
                 ui::prop_label(g.c_str());
-                int n = 0, shown = 0;
+                int n = 0, shown = 0, line = 1;
                 for (const Ref& r : refs) {
                     n += r.group == g;
                 }
+                /* at most two lines per kind: the links that fit, then "and N more" (a link that lists every one) */
+                const float right_edge = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+                const float line_x = ImGui::GetCursorScreenPos().x;
                 for (size_t i = 0; i < refs.size(); i++) {
                     const Ref& r = refs[i];
                     if (r.group != g) {
                         continue;
                     }
-                    float right_edge = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
-                    if (shown == 3) {
-                        char more[32];
-                        std::snprintf(more, sizeof(more), "and %d more", n - shown);
-                        if (ImGui::GetItemRectMax().x + ui::px(6) + ImGui::CalcTextSize(more).x <= right_edge) {
-                            ImGui::SameLine(0, ui::px(6));
-                        }
-                        ui::text_dim("%s", more);
+                    std::string label = used_label(r);
+                    float lw = ImGui::CalcTextSize(label.c_str()).x;
+                    bool same = shown > 0 && ImGui::GetItemRectMax().x + ui::px(8) + lw <= right_edge;
+                    int at_line = shown > 0 && !same ? line + 1 : line;
+                    if (at_line > 2) {
                         break;
                     }
-                    ImGui::PushID((int)i);
-                    std::string label;
-                    char b[32];
-                    if (r.msg >= 0) {
-                        std::snprintf(b, sizeof(b), "0x%03X", r.msg);
-                        label = std::string(b) + " " + lower(r.f->label);
-                    } else if (text_view()) {
-                        label = row_id_text(r.t, r.row) + " " + lower(r.f->label);
-                    } else {
-                        label = row_id_text(r.t, r.row);
+                    if (at_line == 2 && n - shown > 1) { /* the last line keeps room for "and N more" */
+                        char more[32];
+                        std::snprintf(more, sizeof(more), "and %d more", n - shown - 1);
+                        float x_end = (same ? ImGui::GetItemRectMax().x + ui::px(8) : line_x) + lw;
+                        if (x_end + ui::px(8) + ImGui::CalcTextSize(more).x > right_edge) {
+                            break;
+                        }
                     }
-                    if (shown > 0 && ImGui::GetItemRectMax().x + ui::px(8) + ImGui::CalcTextSize(label.c_str()).x <= right_edge) {
+                    ImGui::PushID((int)i);
+                    if (same) {
                         ImGui::SameLine(0, ui::px(8));
                     }
+                    line = at_line;
                     if (ui::link(label.c_str(), r.msg >= 0 ? "Open the message" : "Go to the row")) {
-                        if (r.msg >= 0) {
-                            apply_text_editor(ctx);
-                            pick_view(ntables());
-                            select_text(r.msg, true);
-                        } else {
-                            go_to_cell(r.t, r.row, (int)(r.f - r.t->f));
-                        }
+                        used_go(ctx, r);
                     }
                     ImGui::PopID();
                     shown++;
+                }
+                if (shown < n) {
+                    char more[32];
+                    std::snprintf(more, sizeof(more), "and %d more", n - shown);
+                    if (shown > 0 && ImGui::GetItemRectMax().x + ui::px(8) + ImGui::CalcTextSize(more).x <= right_edge) {
+                        ImGui::SameLine(0, ui::px(8));
+                    }
+                    ImGui::PushID(g.c_str());
+                    if (ui::link(more, "List every one") || open_used_all == g) {
+                        used_all = g;
+                        open_used_all.clear();
+                        ImGui::OpenPopup("##usedall");
+                    }
+                    draw_used_all(ctx);
+                    ImGui::PopID();
                 }
             }
             ui::end_props();
@@ -2711,6 +2805,71 @@ void DataTab::draw_used_by(Context& ctx, float cap)
         used_nat = ImGui::GetCursorPosY() + ImGui::GetScrollY();
     }
     ui::end_frame();
+}
+
+std::string DataTab::used_label(const Ref& r)
+{
+    char b[32];
+    if (r.msg >= 0) {
+        std::snprintf(b, sizeof(b), "0x%03X", r.msg);
+        return std::string(b) + " " + lower(r.f->label);
+    }
+    if (text_view()) {
+        return row_id_text(r.t, r.row) + " " + lower(r.f->label);
+    }
+    return row_id_text(r.t, r.row);
+}
+
+void DataTab::used_go(Context& ctx, const Ref& r)
+{
+    if (r.msg >= 0) {
+        apply_text_editor(ctx);
+        pick_view(ntables());
+        select_text(r.msg, true);
+    } else {
+        go_to_cell(r.t, r.row, (int)(r.f - r.t->f));
+    }
+}
+
+/* Used by's "and N more": every reference of one kind, as links (a click goes there and closes the list). */
+void DataTab::draw_used_all(Context& ctx)
+{
+    ImGui::SetNextWindowSizeConstraints(ImVec2(ui::px(260), 0), ImVec2(ui::px(520), ui::px(420)));
+    if (!ImGui::BeginPopup("##usedall")) {
+        return;
+    }
+    if (close_small > 0) {
+        ImGui::CloseCurrentPopup();
+    }
+    int n = 0;
+    for (const Ref& r : refs) {
+        n += r.group == used_all;
+    }
+    ImGui::PushFont(ui::font(ui::Font::BodyBold));
+    ImGui::Text("%s", used_all.c_str());
+    ImGui::PopFont();
+    ImGui::SameLine(0, ui::px(8));
+    ui::text_dim("%d", n);
+    float right_edge = ImGui::GetWindowPos().x + ui::px(500);
+    int k = 0;
+    for (size_t i = 0; i < refs.size(); i++) {
+        const Ref& r = refs[i];
+        if (r.group != used_all) {
+            continue;
+        }
+        std::string label = used_label(r);
+        if (k > 0 && ImGui::GetItemRectMax().x + ui::px(10) + ImGui::CalcTextSize(label.c_str()).x <= right_edge) {
+            ImGui::SameLine(0, ui::px(10));
+        }
+        ImGui::PushID((int)i);
+        if (ui::link(label.c_str(), r.msg >= 0 ? "Open the message" : "Go to the row")) {
+            used_go(ctx, r);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::PopID();
+        k++;
+    }
+    ImGui::EndPopup();
 }
 
 void DataTab::draw_changes_frame(Context& ctx)
@@ -2909,7 +3068,7 @@ void DataTab::draw_panel(Context& ctx)
         float y = y0 + insp_h + sp;
         if (!refs.empty()) {
             ImGui::SetCursorPosY(y);
-            draw_used_by(ctx, std::max(ui::px(90), std::round(avail.y * 0.3f)));
+            draw_used_by(ctx, std::max(ui::px(90), std::round(avail.y * 0.24f)));
             used_h = ImGui::GetItemRectMax().y - ImGui::GetWindowPos().y - y + ImGui::GetScrollY();
             y += used_h + sp;
         }
@@ -2919,6 +3078,9 @@ void DataTab::draw_panel(Context& ctx)
     }
     ImGui::EndChild();
     draw_changes_popup(ctx);
+    if (close_small > 0) {
+        close_small--;
+    }
 }
 
 /* ---- links from other tabs --------------------------------------------------------------------------------------------------------- */
@@ -3274,6 +3436,14 @@ bool DataTab::test_action(Context& ctx, const std::string& verb, const std::stri
         }
         return true;
     }
+    if (verb == "columnsmenu") { /* the "Columns..." popup of the groups that do not fit on the line (when there are such) */
+        open_more_cols = true;
+        return true;
+    }
+    if (verb == "usedall") { /* usedall:<kind>: Used by's "and N more" list of that kind ("Enemy armies"), when it has more */
+        open_used_all = arg;
+        return true;
+    }
     if (verb == "columns") { /* columns:<group>=1|0 */
         std::string g, on;
 
@@ -3356,6 +3526,7 @@ bool DataTab::test_action(Context& ctx, const std::string& verb, const std::stri
     if (verb == "closepopups") {
         open_changes = false;
         close_changes = true;
+        close_small = 2; /* the Columns... and "and N more" lists too (they close on their next frame) */
         return true;
     }
     if (verb == "gotochange") { /* the n-th change of the list, as a click in the Changes window */

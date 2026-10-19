@@ -1831,22 +1831,19 @@ namespace {
 bool prop_drag3(const char* label, const char* id, float* v, float speed, float lo, float hi, const char* fmt)
 {
     ui::prop_label(label);
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    return ImGui::DragFloat3(id, v, speed, lo, hi, fmt);
+    return ui::drag_floatn(id, v, 3, speed, lo, hi, fmt);
 }
 
 bool prop_drag(const char* label, const char* id, float* v, float speed, float lo, float hi, const char* fmt)
 {
     ui::prop_label(label);
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    return ImGui::DragFloat(id, v, speed, lo, hi, fmt);
+    return ui::drag_float(id, v, speed, lo, hi, fmt);
 }
 
 bool prop_slider(const char* label, const char* id, float* v, float lo, float hi, const char* fmt)
 {
     ui::prop_label(label);
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    return ImGui::SliderFloat(id, v, lo, hi, fmt);
+    return ui::slider_float(id, v, lo, hi, fmt);
 }
 
 bool prop_choice(const char* label, const char* id, int* v, const char* const* names, int n)
@@ -2110,8 +2107,7 @@ void SceneTab::object_ui(Context& ctx)
             ui::prop_label("Frame");
             ui::checkbox("Play", &o->playing, "Play the set");
             ImGui::SameLine(0, ui::px(10));
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::SliderFloat("##frame", &o->frame, 0.0f, (float)lens[o->set], "%.1f")) {
+            if (ui::slider_float("##frame", &o->frame, 0.0f, (float)lens[o->set], "%.1f")) {
                 o->playing = false;
                 dirty = true;
             }
@@ -2269,8 +2265,7 @@ void SceneTab::background_ui(Context& ctx)
         int& idx = arena ? S.arena : S.stage;
         int maxi = arena ? MV_ARENAS - 1 : MV_STAGES - 1;
         ui::prop_label(arena ? "Arena" : "Stage");
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::SliderInt("##place", &idx, 0, maxi)) {
+        if (ui::slider_int("##place", &idx, 0, maxi)) {
             dirty = true;
         }
         prop_choice("Time", "##time", &S.time, kTimeNames, 3);
@@ -2346,8 +2341,11 @@ void SceneTab::lights_ui()
             ui::prop_label("");
             ui::checkbox("Follows the camera##fill", &S.fill_follows);
             float yd = S.fill_yaw * 180.0f / kPi, pd = S.fill_pitch * 180.0f / kPi;
-            if (prop_slider(S.fill_follows ? "From" : "Yaw", "##fy", &yd, -180.0f, 180.0f, S.fill_follows ? "%.0f deg (0 = the camera's side)" : "%.0f deg")) {
+            if (prop_slider(S.fill_follows ? "From" : "Yaw", "##fy", &yd, -180.0f, 180.0f, "%.0f deg")) {
                 S.fill_yaw = yd * kPi / 180.0f;
+            }
+            if (S.fill_follows) {
+                ui::tooltip("0 deg is the camera's side; near 180 deg the light comes from behind the models (a rim light)");
             }
             if (prop_slider("Height", "##fp", &pd, -89.0f, 89.0f, "%.0f deg")) {
                 S.fill_pitch = pd * kPi / 180.0f;
@@ -2363,8 +2361,7 @@ void SceneTab::camera_ui()
         prop_slider("Field of view", "##fov", &S.fov, 10.0f, 90.0f, "%.0f");
         float yp[2] = { S.yaw * 180.0f / kPi, S.pitch * 180.0f / kPi };
         ui::prop_label("Yaw, pitch");
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::DragFloat2("##yp", yp, 0.5f, -360.0f, 360.0f, "%.1f")) {
+        if (ui::drag_floatn("##yp", yp, 2, 0.5f, -360.0f, 360.0f, "%.1f")) {
             S.yaw = yp[0] * kPi / 180.0f;
             S.pitch = std::max(-1.5f, std::min(1.5f, yp[1] * kPi / 180.0f));
         }

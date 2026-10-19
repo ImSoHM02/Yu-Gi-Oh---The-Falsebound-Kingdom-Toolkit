@@ -1996,4 +1996,186 @@ std::string human_size(unsigned long long n)
     return b;
 }
 
+/* ---- text that fits, sliders and drags ----------------------------------------------------------------------------------------- */
+
+std::string fit(const std::string& text, float width, Font f, bool words)
+{
+    ImFont* fo = f == Font::Count ? ImGui::GetFont() : font(f);
+    float fs = f == Font::Count ? ImGui::GetFontSize() : fo->FontSize;
+    auto tw = [&](const char* a, const char* b) { return fo->CalcTextSizeA(fs, FLT_MAX, 0.0f, a, b).x; };
+    size_t nl = text.find('\n');
+    std::string line = nl == std::string::npos ? text : text.substr(0, nl);
+
+    if (nl == std::string::npos && tw(line.c_str(), nullptr) <= width) {
+        return line;
+    }
+    const float ew = tw(TK_ELLIPSIS, nullptr);
+    size_t n = line.size();
+    while (n > 0 && tw(line.c_str(), line.c_str() + n) + ew > width) {
+        n--;
+        while (n > 0 && ((unsigned char)line[n] & 0xC0) == 0x80) {
+            n--; /* never half a UTF-8 character */
+        }
+    }
+    if (words && n < line.size()) {
+        size_t sp = line.rfind(' ', n);
+        if (sp != std::string::npos && sp >= n / 2) {
+            n = sp;
+        }
+    }
+    std::string t = line.substr(0, n);
+    while (!t.empty() && (t.back() == ' ' || (words && (t.back() == ',' || t.back() == ';' || t.back() == ':' || t.back() == '(')))) {
+        t.pop_back();
+    }
+    return t + TK_ELLIPSIS;
+}
+
+bool text_fit(const std::string& text, float width, ImU32 col, bool tip)
+{
+    float w = width > 0 ? width : ImGui::GetContentRegionAvail().x;
+    std::string t = fit(text, std::max(1.0f, w));
+    bool cut = t != text;
+
+    if (col != 0) {
+        ImGui::PushStyleColor(ImGuiCol_Text, col);
+    }
+    ImGui::TextUnformatted(t.c_str());
+    if (col != 0) {
+        ImGui::PopStyleColor();
+    }
+    if (cut && tip) {
+        tooltip(text.c_str());
+    }
+    return cut;
+}
+
+namespace {
+
+bool slider_scalar(const char* id_str, ImGuiDataType dt, void* v, const void* lo, const void* hi, const char* fmt, float width)
+{
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    if (w->SkipItems) {
+        return false;
+    }
+    ImGuiContext& g = *GImGui;
+    const ImGuiID id = w->GetID(id_str);
+    const float h = ImGui::GetFrameHeight();
+    const float total = std::round(width > 0 ? width : std::max(px(90), ImGui::GetContentRegionAvail().x + width));
+    ImFont* f = font(Font::Body);
+    char a[64], b[64], cur[64];
+
+    ImGui::DataTypeFormatString(a, sizeof(a), dt, lo, fmt);
+    ImGui::DataTypeFormatString(b, sizeof(b), dt, hi, fmt);
+    float vw = std::max(f->CalcTextSizeA(f->FontSize, FLT_MAX, 0, a).x, f->CalcTextSizeA(f->FontSize, FLT_MAX, 0, b).x);
+    vw = std::round(std::min(total * 0.45f, std::max(px(46), vw + px(18))));
+    const float gap = std::round(px(8));
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImRect frame(p, ImVec2(p.x + total, p.y + h));
+    const ImRect track(p, ImVec2(p.x + total - vw - gap, p.y + h));
+    const ImRect field(ImVec2(track.Max.x + gap, p.y), frame.Max);
+
+    ImGui::ItemSize(frame.GetSize(), ImGui::GetStyle().FramePadding.y);
+    if (!ImGui::ItemAdd(frame, id, &frame, ImGuiItemFlags_Inputable)) {
+        return false;
+    }
+    const bool hovered = ImGui::ItemHoverable(frame, id, g.LastItemData.ItemFlags);
+    const bool disabled = (g.LastItemData.ItemFlags & ImGuiItemFlags_Disabled) != 0;
+    bool typing = ImGui::TempInputIsActive(id);
+    if (!typing) {
+        const bool clicked = hovered && ImGui::IsMouseClicked(0, ImGuiInputFlags_None, id);
+        const bool on_field = clicked && field.Contains(g.IO.MousePos);
+        const bool make_active = clicked || g.NavActivateId == id;
+        if (make_active && clicked) {
+            ImGui::SetKeyOwner(ImGuiKey_MouseLeft, id);
+        }
+        if (make_active &&
+            ((clicked && (g.IO.KeyCtrl || on_field)) || (g.NavActivateId == id && (g.NavActivateFlags & ImGuiActivateFlags_PreferInput)))) {
+            typing = true;
+        }
+        if (make_active) {
+            std::memcpy(&g.ActiveIdValueOnActivation, v, ImGui::DataTypeGetInfo(dt)->Size);
+        }
+        if (make_active && !typing) {
+            ImGui::SetActiveID(id, w);
+            ImGui::SetFocusID(id, w);
+            ImGui::FocusWindow(w);
+            g.ActiveIdUsingNavDirMask |= (1 << ImGuiDir_Left) | (1 << ImGuiDir_Right);
+        }
+    }
+    if (typing) {
+        /* the whole control becomes a text field (kept within lo..hi) */
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, g_pal.well);
+        bool r = ImGui::TempInputScalar(frame, id, id_str, dt, v, fmt, lo, hi);
+        ImGui::PopStyleColor();
+        return r;
+    }
+
+    /* the behaviour on the track only: a grab as wide as the round grab drawn */
+    const float rad = std::round(px(6));
+    ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, rad * 2.0f);
+    ImRect grab;
+    const ImRect beh(ImVec2(track.Min.x - 2.0f, track.Min.y), ImVec2(track.Max.x + 2.0f, track.Max.y)); /* SliderBehavior pads by 2 */
+    bool changed = ImGui::SliderBehavior(beh, id, dt, v, lo, hi, fmt, ImGuiSliderFlags_None, &grab);
+    ImGui::PopStyleVar();
+    if (changed) {
+        ImGui::MarkItemEdited(id);
+    }
+    const bool held = g.ActiveId == id;
+    ImDrawList* dl = w->DrawList;
+    const float cy = std::round(frame.GetCenter().y);
+    const float th = std::max(2.0f, std::round(px(4)));
+    float gx = grab.Max.x > grab.Min.x ? std::round(grab.GetCenter().x) : track.Min.x + rad;
+    gx = std::clamp(gx, track.Min.x + rad, track.Max.x - rad);
+    const ImU32 rest = g_pal.line;
+    const ImU32 fill = disabled ? g_pal.line : g_pal.dim;
+    dl->AddRectFilled(ImVec2(track.Min.x + rad, cy - th * 0.5f), ImVec2(track.Max.x - rad, cy + th * 0.5f), rest, th * 0.5f);
+    dl->AddRectFilled(ImVec2(track.Min.x + rad, cy - th * 0.5f), ImVec2(gx, cy + th * 0.5f), fill, th * 0.5f);
+    const ImU32 knob = disabled ? g_pal.line : held ? g_pal.text : hovered ? mixc(g_pal.dim, g_pal.text, 0.55f) : mixc(g_pal.dim, g_pal.text, 0.25f);
+    dl->AddCircleFilled(ImVec2(gx, cy), rad + 1.0f, g_pal.panel, 20);
+    dl->AddCircleFilled(ImVec2(gx, cy), rad, knob, 20);
+
+    /* the value, in a field of its own beside the track */
+    const bool field_hot = hovered && field.Contains(g.IO.MousePos) && !held;
+    const float r = ImGui::GetStyle().FrameRounding;
+    dl->AddRectFilled(field.Min, field.Max, field_hot ? g_pal.hover : g_pal.well, r);
+    add_rect_px(dl, field.Min, field.Max, field_hot ? mixc(g_pal.line, g_pal.dim, 0.45f) : g_pal.line, r);
+    const int cur_n = ImGui::DataTypeFormatString(cur, sizeof(cur), dt, v, fmt);
+    std::string shown = fit(std::string(cur, (size_t)std::max(0, cur_n)), field.GetWidth() - px(12), Font::Body);
+    float tw = f->CalcTextSizeA(f->FontSize, FLT_MAX, 0, shown.c_str()).x;
+    dl->AddText(f, f->FontSize, ImVec2(std::round(field.Max.x - px(7) - tw), std::round(field.Min.y + (h - f->FontSize) * 0.5f)),
+                disabled ? g_pal.dim : g_pal.text, shown.c_str());
+    if (field_hot) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
+    }
+    ImGui::RenderNavCursor(frame, id);
+    return changed;
+}
+
+} // namespace
+
+bool slider_float(const char* id, float* v, float lo, float hi, const char* fmt, float width)
+{
+    return slider_scalar(id, ImGuiDataType_Float, v, &lo, &hi, fmt != nullptr ? fmt : "%.2f", width);
+}
+
+bool slider_int(const char* id, int* v, int lo, int hi, const char* fmt, float width)
+{
+    return slider_scalar(id, ImGuiDataType_S32, v, &lo, &hi, fmt != nullptr ? fmt : "%d", width);
+}
+
+bool drag_floatn(const char* id, float* v, int n, float speed, float lo, float hi, const char* fmt, float width)
+{
+    float wd = width > 0 ? width : ImGui::GetContentRegionAvail().x + width;
+    ImGui::SetNextItemWidth(std::max(px(40), wd));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, ImVec2(px(4), ImGui::GetStyle().ItemInnerSpacing.y));
+    bool r = ImGui::DragScalarN(id, ImGuiDataType_Float, v, std::clamp(n, 1, 4), speed, &lo, &hi, fmt);
+    ImGui::PopStyleVar();
+    return r;
+}
+
+bool drag_float(const char* id, float* v, float speed, float lo, float hi, const char* fmt, float width)
+{
+    return drag_floatn(id, v, 1, speed, lo, hi, fmt, width);
+}
+
 } // namespace tk::ui

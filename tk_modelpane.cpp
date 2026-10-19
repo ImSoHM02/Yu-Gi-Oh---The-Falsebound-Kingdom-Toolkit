@@ -101,8 +101,7 @@ namespace {
 bool prop_slider(const char* label, const char* id, float* v, float lo, float hi, const char* fmt)
 {
     ui::prop_label(label);
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    return ImGui::SliderFloat(id, v, lo, hi, fmt);
+    return ui::slider_float(id, v, lo, hi, fmt);
 }
 
 /* An int flag of MvView as a ui::checkbox. */
@@ -185,11 +184,9 @@ void ModelPane::anim_ui()
         ui::prop_label("Speed");
         ui::checkbox("Play", &playing, "Play the set at 30 frames per second");
         ImGui::SameLine(0, ui::px(10));
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::SliderFloat("##speed", &speed, 0.1f, 2.0f, "%.1fx");
+        ui::slider_float("##speed", &speed, 0.1f, 2.0f, "%.1fx");
         ui::prop_label("Frame");
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::SliderFloat("##frame", &frame, 0.0f, (float)lens[anim_set], "%.1f");
+        ui::slider_float("##frame", &frame, 0.0f, (float)lens[anim_set], "%.1f");
     }
     ui::end_props();
 }
