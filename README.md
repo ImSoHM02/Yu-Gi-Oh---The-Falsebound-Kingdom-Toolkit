@@ -27,9 +27,12 @@ C compiler.
 
 ## Starting it
 
-Double-click `fk_toolkit.exe`. The start screen has **Open ISO...** (a native file dialog for `.iso`/`.gcm`), the recently opened images,
-and the option to reopen the last image at start (on by default). Opening runs in the background with a progress bar; the image is
-checked first:
+Double-click `fk_toolkit.exe`. The start screen has **Open disc image…** (a native file dialog for `.iso`/`.gcm`; `Ctrl+O`) and
+**Apply someone's .fkp patch…** (it asks for the `.fkp` file, then for your disc image, and opens the Patch tab with the patch's entries in
+the pending list, ready to write a patched copy), the recently opened images with when they were opened (**Open** on each; a missing file
+says so), the option to reopen the last image at start (on by default), the guides (README, SCRIPTS, EVENTS, DATA and IMPORT, opened with
+the program Windows uses for `.md` files, else Notepad; they are copied to `guides/` next to the program) and what each tab does. The tabs
+stay disabled until a disc is open. Opening runs in the background with a progress bar; the image is checked first:
 
 * a plain image must carry the GameCube disc magic, the game id `GYFEA4` and the retail `main.dol` (SHA-1
   `1fad2150196a99221f9f52bf748eb25b17076825`); anything else is refused with the reason ("this is disc GALE01, not ...",
@@ -37,25 +40,42 @@ checked first:
 * compressed images (RVZ...) open for viewing through nod; the Patch tab needs a plain image.
 
 After loading, the SHA-1 of the whole image is computed in the background (about 8 s; the status bar shows it, Cancel stops it) and the
-Patch tab shows it. **File > Close ISO** and opening another image work without a
+Patch tab shows it. **File > Close disc image** and opening another image work without a
 restart: running jobs are cancelled first, the tabs free what they hold, and the pending patch list is emptied.
 
 `fk_toolkit --disc <iso>` opens the image at start (a wrong image ends the program with the reason, as before).
 
 ### The window
 
-* **Menu bar.** File (Open ISO... `Ctrl+O`, Recent, Close ISO, Exit), View (the log window, the panel width, the current tab's view
-  options), Tools (switch tabs, the current tab's tools, open the settings folder), Help (About, where the documentation is).
-* **Toolbar row.** Open ISO / Close ISO, then the current tab's common actions.
-* **Tabs.** Model Viewer, Scene, Import, Patch, Scripts, Cut-scenes, Text & Data (and every tab that registers itself, see "Writing a tab").
-* **Status bar.** Every running job with its progress bar and a Cancel button, and the last log line (click it for the log window).
-  Nothing blocks the window: loading, exports, imports, image writes and checks run on worker threads. While a job that uses the
-  game's HSD library runs (an export or an import), the 3D view pauses and says so.
+* **Menu bar.** File (Open disc image… `Ctrl+O`, Apply someone's .fkp patch…, Recent, Close disc image, Exit), Edit (the current tab's
+  edit commands), View (Theme: dark or light; Text size: 90 to 150 %; Log; the current tab's view options), Tools (switch tabs, the
+  current tab's tools, open the settings folder), Help (Guides, where the documentation is, About). The open disc is named at the right
+  of the menu bar (file name, game id, retail or not; the full path as a tooltip).
+* **Tabs.** Model Viewer, Scene, Import, Scripts, Cut-scenes, Text & Data, Patch (and every tab that registers itself, see "Writing a
+  tab"). The Patch tab carries the number of pending entries. `Ctrl+Tab` and `Ctrl+Shift+Tab` go to the next and previous tab.
+* **Toolbar row.** A full-width row under the tabs with the current tab's actions in named clusters, and the tab's one primary action at
+  the right end (on the Patch tab: Update all while entries are out of date, else Write .fkp patch…).
+* **Status bar.** The same order on every tab: what is selected, where it is, its size, then the pending patch ("Patch: 3 pending, 1 out
+  of date"). At the right, every running job with its progress bar and a Cancel button, and for a while the last warning or error (click
+  it for the log). Nothing blocks the window: loading, exports, imports, image writes and checks run on worker threads. While a job that
+  uses the game's HSD library runs (an export or an import), the 3D view pauses and says so.
+* **Log.** View > Log shows the log as a strip above the status bar (Copy, Clear, hide).
+* **Divider.** Tabs with a 3D view have a draggable divider between their panel and the view (the width is remembered).
+
+### Look and layout
+
+One design system for every tab (`tk_ui.h`, which lists the tokens and components): a dark (default) and a light theme, grouped content
+in titled frames, recessed wells for lists, tables and editors, property sheets with right-aligned labels, toolbars of named clusters, one
+accent-coloured primary action per tab, amber only for warnings, teal only for "changed", and an icon next to every status. Text is set in
+Segoe UI (from the Windows fonts folder; without it the embedded Noto Sans), code, ids, offsets and bytes in Cascadia Mono (in `fonts/`
+next to the program, with its SIL Open Font License). View > Text size scales the whole interface. Tab and Shift+Tab move a visible focus
+ring over the controls, the arrow keys move it within a group, Space or Enter presses.
 
 ### Settings
 
 `fk_toolkit.ini` in the toolkit's user folder (`%APPDATA%\fk_toolkit\`, or `--user-dir <dir>`), next to Aurora's `imgui.ini`. It keeps
-the recent images and the last one, the export folder, the panel width and the last folders of each dialog. On the first start the
+the recent images (and when they were opened) and the last one, the export folder, the panel width, the theme (`ui_theme`), the text size
+(`ui_text_size`, percent) and the last folders of each dialog. On the first start the
 former viewer's `fk_modelview.ini` (`%APPDATA%\fk_modelview\`, or the same `--user-dir`) is taken over (its export folder); the old file
 is left alone. Tools > Open the settings folder shows it.
 
@@ -209,29 +229,37 @@ whole workflow, what the importer does and what it refuses):
 
 ## Patch tab
 
-The disc patcher (`fk_iso.h`; `fk_isotool` does the same from the command line, byte for byte):
+The disc patcher (`fk_iso.h`; `fk_isotool` does the same from the command line, byte for byte). Toolbar: **Apply a .fkp patch…** (to the
+pending list; the arrow beside it also applies one straight to a new patched image) and **Verify a patched image…**; the primary action
+at the right is **Update all (N)** while entries are out of date, else **Write .fkp patch…**.
 
-* **Disc**: name and path, game id, `main.dol` SHA-1, the image SHA-1 (once computed), size, file count and the file system table; a
-  browsable, filterable table of the 179 files with sizes and offsets. Select a file to **Replace file...** or **Save original...**; for
-  the archives with fixed-size records (`Model/MONSTER.MRG` 0x80000, `Texture/PICTURE.MRG` and `MINIMAP.MRG` 0x1240, `GENERAL.MRG` and
-  `BASE.MRG` 0x1840, `sd_intr/SECTL.MRG` 0x100) pick a record and **Replace record...** / **Save record...**.
-* **Pending replacements**: what the outputs will contain: records from the Import tab, scripts from the Scripts tab, `main.dol` from
-  the Text & Data tab (named `&&systemdata/main.dol`: it is written in place and never grows) and files or records replaced here by
-  hand, with their size and where they came from; move them up or down, remove one, or clear the list. Each addition is checked against the disc
-  (the file exists, the record exists and the data fits it); a later replacement of the same target replaces the earlier one.
-* **Outputs** (a mod name is used for `mod.ini`):
-  * **Patched ISO...**: a new image (save dialog). Never the open image (any spelling or link of it is refused), never over the source;
-    the free space of the output drive is checked first (the image needs about 1.46 GB); written as `<name>.partial` and renamed at the
-    end, so a cancelled or failed write leaves nothing. Records are written in place and zero-filled to their stride; a whole file that
-    fits its old size is written in place, a larger one is moved to the free area of the disc (`IMPORT.md`, "fk_isotool").
-  * **Mod folder...**: shown disabled for now ("Not available yet"; `fk_isotool --mod-dir` says the same).
-  * **.fkp patch file...**: only what is new (COPY ranges point into the receiver's own disc).
-* **.fkp patch files and checks**: apply an `.fkp` to the pending list, or straight to a new patched image (the source
-  and result SHA-1 of every entry are checked; a damaged patch or one made for another disc adds nothing); **Verify a patched image...**
-  compares an image with the open disc (file tables, every file's SHA-1, changed records, placement and overlaps); after a write,
-  "Verify the image just written" does it for the new image.
-* **Report**: the lines of the last job, green when it worked, red with the reason when it did not. Every job has progress and Cancel in
-  the status bar.
+* **Disc** (read only, never changed): the image, the game, whether the game code (`main.dol`) is the retail one and its SHA-1, the image
+  SHA-1 (once computed), the size and the file count.
+* **Files on the disc**: the 179 files and the game code, filterable by path and by folder, with sizes, offsets and what the pending list
+  replaces in each ("Replaced", "1 record"). Select a file to **Replace file…** or **Save original…**; for the archives with fixed-size
+  records (`Model/MONSTER.MRG` 0x80000, `Texture/PICTURE.MRG` and `MINIMAP.MRG` 0x1240, `GENERAL.MRG` and `BASE.MRG` 0x1840,
+  `sd_intr/SECTL.MRG` 0x100) **Replace record…** picks a record and replaces it or saves the original record. The game code is listed as
+  "Game code (main.dol)" (its disc path `&&systemdata/main.dol` is the tooltip): it is written in place and never grows.
+* **Pending replacements**: what the outputs will contain, in order: scripts from the Scripts tab, the game code from Text & Data or
+  Cut-scenes, records from the Import tab, files or records replaced here by hand and entries of applied `.fkp` files. Each row says
+  where it came from and when it was built, how it fits ("16,688 to 16,864 bytes, fits in place", "401 KB of its 512 KB slot", "moves to
+  free space") and its state: **Fits in place**, **Fits its slot**, **Moves to free space**, or **Out of date** when the tab it was built
+  from has changed since ("Scripts has 2 newer changed lines"); **Update** on the row, or Update all, builds it again from the tab. A later
+  replacement of the same target replaces the earlier one, which stays listed struck through as **Superseded** until the list is cleared.
+  Each addition is checked against the disc (the file exists, the record exists and the data fits it). Clear list, Move up, Move down,
+  Remove.
+* **Outputs** (the mod name goes into the `.fkp` file); a banner says when entries are out of date (writing then uses the older builds):
+  * **Write .fkp patch…**: only what is new (COPY ranges point into the receiver's own disc), with the estimated size. After writing, the
+    tab rebuilds every entry from the file on a copy of the disc and compares them ("Verified on a copy of this disc: all 3 entries
+    rebuild with matching SHA-1").
+  * **Write patched ISO…**: a new image (save dialog). Never the open image (any spelling or link of it is refused), never over the
+    source; the free space of the output drive is checked first (the image needs about 1.46 GB); written as `<name>.partial` and renamed at
+    the end, so a cancelled or failed write leaves nothing. Records are written in place and zero-filled to their stride; a whole file
+    that fits its old size is written in place, a larger one is moved to the free area of the disc (`IMPORT.md`, "fk_isotool").
+  * **Mod folder…**: shown disabled for now ("Not available yet"; `fk_isotool --mod-dir` says the same).
+* **Report**: the last write or check: what went into the file per entry ("Copied from your disc: 16,402 bytes. New: 462 bytes."), the
+  check of it, or the reason it failed. After writing an image, the toolbar has "Verify the image just written". Every job has progress and
+  Cancel in the status bar.
 
 ## Scripts tab
 
@@ -500,20 +528,27 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
 * **Dialog answers**: `TK_TEST_PICK_<ID>=<path>` answers the dialog `<id>` (upper case) from another thread, as the dialog would;
   several answers for repeated dialogs are separated by `|` (the last one repeats); `cancel` answers like a cancelled dialog. During a test
   run a dialog without an answer is cancelled and logged, never opened. `MV_TEST_PICK` still answers the export folder dialog.
-  Dialog ids: `data_export`, `data_import`, `data_dump`, `scripts_save_txt`, `scripts_save_lsc`, `scripts_open_txt`, `scripts_export_dir`, `events_save_txt`, `events_open_txt`, `events_save_block`, `open_iso`, `export_dir`, `import_gltf`, `import_save_dat`, `patch_repl_file`, `patch_extract`, `patch_out_iso`,
+  Dialog ids: `start_fkp`, `data_export`, `data_import`, `data_dump`, `scripts_save_txt`, `scripts_save_lsc`, `scripts_open_txt`, `scripts_export_dir`, `events_save_txt`, `events_open_txt`, `events_save_block`, `open_iso`, `export_dir`, `import_gltf`, `import_save_dat`, `patch_repl_file`, `patch_extract`, `patch_out_iso`,
   `patch_mod_dir`, `patch_fkp_save`, `patch_fkp_open`, `patch_verify_iso`, `scene_open`, `scene_save`, `scene_capture`, `scene_bg_image`.
 * **Actions** (`verb:arg`):
-  * app: `open` (the Open ISO dialog) or `open:<path>`, `recent:<n>`, `close`, `tab:<id>`, `wait:<frames>`, `shot:<png>` (the
+  * app: `open` (the Open disc image dialog) or `open:<path>`, `recent:<n>`, `close`, `tab:<id>`, `wait:<frames>`, `shot:<png>` (the
     toolkit's own window capture), `expect:<text>` (a log line since the last expect contains the text; consecutive expects match in
-    order), `expectnot:<text>`, `mark`, `cancelsoon:<frames>` (cancel the jobs of the next action after that many frames), `log:1|0`,
-    `about:1|0`, `exit`;
+    order), `expectnot:<text>`, `mark`, `cancelsoon:<frames>` (cancel the jobs of the next action after that many frames), `log:1|0` (the
+    log strip), `about:1|0`, `exit`, `theme:dark|light`, `textsize:<percent>` (75 to 200; both saved like the View menu's),
+    `navkey:<tab|shift+tab|space|enter|esc|up|down|left|right>[*<n>]` (keyboard navigation through ImGui's input queue),
+    `expectpatchsummary:<text>` (the status bar's patch text contains it), `uigallery:1|0` (every component of `tk_ui.h` in one window, in the
+    current theme); the start screen: `start.applyfkp` (dialogs `start_fkp`, then
+    `open_iso`), `start.guide:<0..4>` (README, SCRIPTS, EVENTS, DATA, IMPORT; a test run only logs the path), `start.reopen:1|0`;
   * Model Viewer (`viewer.`): `select:<sel>`, `set:<n>`, `frame:<f>`, `expectmodel:<text>`, and `model`, `modeltex`, `tpl`,
     `allmonsters`, `alltextures`, `browse` (also without the `viewer.` prefix, as in the former viewer);
   * Import (`import.`): `gltf[:<path>]`, `donor:<id>`, `texfmt:auto|cmpr|rgb5a3|rgba8`, `keepmatanim:1|0`, `run`,
     `preview:original|imported`, `expectpreview:original|imported`, `save`, `addpatch`, `showviewer`, `unoverride`;
   * Patch (`patch.`): `addfile:<disc path>`, `addrecord:<disc path>:<index>`, `extract:<disc path>[:<index>]`, `remove:<i>`, `up:<i>`,
     `down:<i>`, `clear`, `expectpending:<n>`, `name:<mod name>`, `writeiso`, `writemod`, `writefkp`, `applyfkp`, `applyfkpiso`,
-    `applyfkpmod`, `verify[:<image>]`, `verifylast`, `expectok:1|0`;
+    `applyfkpmod`, `verify[:<image>]`, `verifylast`, `expectok:1|0`, `updateall`, `update:<i>` (the row's Update), `select:<i>|old<k>` (a
+    row of the pending list or a superseded one), `selectfile:<disc path>`, `filter:<text>`, and the checks `expectstale:<n>` (entries out
+    of date), `expectsuperseded:<n>`, `expectorigin:<i>:<tab id>` (the tab that built entry i; empty for one replaced by hand or from an
+    .fkp);
   * Scripts (`scripts.`): `select:<file>` (`y01`), `loadtext[:<path>]`, `savetxt`, `savelsc`, `addpatch`, `build`, `revert`, `undo`, `redo`,
     `edit:<line>:<text>`, `editsel:<text>`, `insert:<after line>:<text>`, `delete:<line>`, `find:<text>`, `goto:<label>`, `insertcmd:<command>`,
     `beginedit:<line>` (the caret to the line's end, the editor focused), `openfinder[:<text>]`, `opendiff`, `closepopups`, and the checks `expectok:1|0`, `expecterrors:<n>`,
@@ -622,7 +657,7 @@ The tab framework is `tk_tab.h` (read its comments first). A tab is one file and
         }
     };
     }
-    TK_REGISTER_TAB(ScriptsTab, 40);   // order: Model Viewer 10, Import 20, Patch 30
+    TK_REGISTER_TAB(ScriptsTab, 40);   // order: Model Viewer 10, Scene 15, Import 20, Scripts 40, Cut-scenes 45, Text & Data 50, Patch 90
 
 A folder may add sources or libraries with a `tk_tab.cmake` file next to the tab (included by `CMakeLists.txt` after the `fk_toolkit`
 target exists, e.g. `target_sources(fk_toolkit PRIVATE ${CMAKE_CURRENT_LIST_DIR}/script_asm.c)`). Re-run CMake's configure (any build
@@ -640,8 +675,13 @@ What a tab gets through `tk::Context`:
 * native file dialogs (`open_file_dialog`, `save_file_dialog`, `folder_dialog`; answers on the main thread; the dialog `id` is the
   test-hook name);
 * the Patch tab's pending list (`pending()`, `add_pending(...)`, `pending_changed()`);
-* the viewport (`wants_viewport()`, `draw_viewport_ui`, `render` for GX/HSD drawing), the toolbar (`toolbar`) and the View and Tools
-  menus (`view_menu`, `tools_menu`);
+* the viewport (`wants_viewport()`, `draw_viewport_ui`, `render` for GX/HSD drawing; with `full_body()` the tab lays out the whole body
+  and places the view with `place_viewport`), the toolbar row (`toolbar`: `ui::toolbar_cluster`, `ui::toolbar_right`, `ui::primary_slot`),
+  the status bar (`status`: selection, location, size) and the Edit, View and Tools menus (`edit_menu`, `view_menu`, `tools_menu`);
+* the design system (`tk_ui.h`: tokens, fonts, icons, frames, wells, tables, property sheets, buttons, checkboxes, segmented controls,
+  split buttons, banners, empty states, edited markers, the divider);
+* patch freshness: `patch_state(this, path, record)` gives the primary slot's state (Add to patch / In the patch / Update patch); a tab that
+  adds entries reports `patch_version` (changes with its content), and `patch_rebuild` / `patch_stale_note` for the Patch tab's Update;
 * test hooks (`test_action(verb, arg)`, `test_fail`, `idle()`).
 
 Every Tab and Context call is on the main thread; nothing may block it.
@@ -652,7 +692,9 @@ Every Tab and Context call is on the main thread; nothing may block it.
 |---|---|
 | `tk_main.cpp` | options, the command-line modes, Aurora and HSD start-up, `--override`, `--import` |
 | `tk_app.cpp/.h` | the application: window, menus, toolbar, tabs, status bar, log, start screen, disc loading, settings, jobs, dialogs, pending list, test runner |
-| `tk_tab.h` | the tab framework (Tab, Context, Job, JobSpec, TK_REGISTER_TAB) |
+| `tk_tab.h` | the tab framework (Tab, Context, Job, JobSpec, PendingInfo, TK_REGISTER_TAB) |
+| `tk_ui.h/.cpp` | the design system: theme tokens, fonts, icons and components (frames, wells, tables, property sheets, toolbar, buttons, status texts) |
+| `third_party/fonts/` | Cascadia Mono (SIL OFL 1.1, copied to `fonts/` next to the program) and the embedded Noto Sans fallback (SIL OFL 1.1; `tools/make_fonts.py` makes it) |
 | `tk_tab_viewer.cpp`, `tk_viewer.h` | Model Viewer tab |
 | `tk_tab_import.cpp` | Import tab |
 | `tk_tab_patch.cpp` | Patch tab |
@@ -676,6 +718,7 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `isotool/fk_iso.c/.h` | the disc patcher library; `isotool/fk_isotool.c` its command-line front end |
 | `mv_*.c/.h` | the viewer and importer core (disc, catalogue, model, HSD drawing, export, archive graph and writer, glTF import, texture codecs) |
 | `tools/gltf_edit_test.py` | test edits of an exported glTF without Blender |
+| `tools/make_fonts.py` | makes the embedded Noto Sans subset (`third_party/fonts/noto_sans_*.inc`) |
 
 ## glTF export
 
@@ -743,6 +786,27 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### The redesign, phase 1: design system, shell, start screen, Patch tab (2026-10-19)
+
+Driven by the test hooks (no clicks; in-app captures only), window on the second monitor, a scratch user folder:
+
+* Captures of every tab in the dark and the light theme at 1600x900, and of the start screen and the Patch tab at 1280x720 and 1920x1080,
+  compared with the design boards.
+* Patch freshness: a script added from the Scripts tab, the game code from Text & Data, then a newer script edit: the entry is out of
+  date (the tab's badge, the row, the banner, the status bar), Update all builds it again, the older build stays listed as superseded; the
+  tab that built each entry (`patch.expectorigin`).
+* Write .fkp patch…: the tab's check rebuilds both entries from the written file with matching SHA-1; the start screen's Apply someone's
+  .fkp patch… then opens that file on the disc again (two entries in the list, built by no tab).
+* Text size 125 % and back (the fonts are rebuilt while the program runs), keyboard focus on the start screen.
+* Every earlier test flow of the toolkit (Scene, Text & Data, the code editor, Cut-scenes, the Bytes view, More cut-scene numbers, the GUI
+  flows; 42 flows at 1280x720) on the new build and on the build before it: the same results, except the code editor's mouse flow at
+  1280x720, where a shift-click on the last, partly hidden line now scrolls the editor while the button is down and selects one line more
+  (the editor is shorter by the toolbar row; the flow passes at 1600x900). Flows that failed before as well need input files that are no
+  longer kept (an `.fkp`, glTF models, a cut-scene text). `fk_script roundtrip` 56/56, `fk_event roundtrip` byte-identical, `fk_data
+  roundtrip` byte-identical.
+
+Not verified: real clicks and hover, the native dialogs, a system without Segoe UI (the embedded face), high-DPI.
 
 ### The Scene tab: draw order, hidden parts, held items, fill light, framing (2026-10-18)
 

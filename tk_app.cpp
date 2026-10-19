@@ -355,6 +355,7 @@ struct App::Impl : public Context {
     bool show_log = false;    /* View > Log: the log strip above the status bar */
     bool show_about = false, show_docs = false;
     bool show_metrics = false;
+    bool show_gallery = false; /* uigallery: test action: every component of tk_ui.h */
     /* the last warning or error, shown at the right of the status bar for a while */
     LogLine notice{ Level::Info, "" };
     std::chrono::steady_clock::time_point notice_t{};
@@ -1543,12 +1544,8 @@ void App::Impl::draw_menu(float& height)
         }
         ImGui::MenuItem("Log", nullptr, &show_log);
         if (can_tab) {
-            float y = ImGui::GetCursorPosY();
             ImGui::Separator();
-            float y2 = ImGui::GetCursorPosY();
             as_tab(cur, [&] { cur->view_menu(*this); });
-            (void)y;
-            (void)y2;
         }
         ImGui::EndMenu();
     }
@@ -2392,6 +2389,10 @@ bool App::Impl::run_test_action(const std::string& action)
         show_about = arg != "0";
         return true;
     }
+    if (verb == "uigallery") { /* uigallery:1|0: the design system's components in one window */
+        show_gallery = arg != "0";
+        return true;
+    }
     if (verb == "exit") {
         exiting = true;
         return true;
@@ -2654,6 +2655,7 @@ int App::Impl::run_loop()
             }
             draw_about();
             draw_error_popup();
+            ui::gallery(&show_gallery);
         }
 
         /* the viewport */

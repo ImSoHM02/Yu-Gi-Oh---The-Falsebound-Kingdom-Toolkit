@@ -8,7 +8,8 @@
  *   1. one file `<folder>/<name>_tab.cpp` (any folder directly under port/toolkit; CMake globs `*_tab.cpp` there, and a folder
  *      may add more sources or libraries with a `tk_tab.cmake` file that CMake includes),
  *   2. in it a class derived from tk::Tab and the line `TK_REGISTER_TAB(MyTab, 40);` (the number orders the tabs: Model Viewer 10,
- *      Import 20, Patch 30).
+ *      Scene 15, Import 20, Scripts 40, Cut-scenes 45, Text & Data 50, Patch 90 (last)).
+ *   3. draw it with the design system, tk_ui.h (tokens, frames, wells, tables, property sheets, toolbar clusters, the primary slot).
  *
  * Threads: every Tab method and every Context method runs on the main thread (the frame loop), except JobSpec::work, which runs
  * on a worker thread and may only use the tk::Job it is given (progress, cancel, log) and data it owns. Nothing may block the

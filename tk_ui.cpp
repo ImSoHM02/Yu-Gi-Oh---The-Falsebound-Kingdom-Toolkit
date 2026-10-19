@@ -1735,6 +1735,207 @@ bool splitter(const char* id_str, float* size, float min_size, float max_size, f
     return changed;
 }
 
+/* ---- the gallery ------------------------------------------------------------------------------------------------------------------ */
+
+void gallery(bool* open)
+{
+    if (!*open) {
+        return;
+    }
+    ImGuiIO& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(std::min(io.DisplaySize.x - px(40), px(1180)), std::min(io.DisplaySize.y - px(40), px(800))), ImGuiCond_Appearing);
+    if (!ImGui::Begin("Components", open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::End();
+        return;
+    }
+    static bool ck1 = true, ck2 = false, ck3 = true;
+    static int seg = 0;
+    static float split = 260;
+    static char filt[64] = "";
+    static int combo = 0;
+    static int sel_row = 1;
+
+    /* toolbar */
+    toolbar_begin();
+    toolbar_cluster("Script");
+    button("Open text" TK_ELLIPSIS);
+    ImGui::SameLine();
+    button("Save .lsc" TK_ELLIPSIS);
+    toolbar_cluster("Edit");
+    icon_button("##undo", Icon::Undo, "Undo (Ctrl+Z)");
+    ImGui::SameLine();
+    icon_button("##redo", Icon::Redo, "Redo (Ctrl+Y)", false);
+    ImGui::SameLine();
+    button("Duplicate");
+    toolbar_gap();
+    button("Delete line", Button_Ghost);
+    toolbar_cluster("Find");
+    button("Find", 0, "Ctrl+F");
+    ImGui::SameLine();
+    static const char* const items[] = { "Apply to the list", "Apply to a new ISO" TK_ELLIPSIS };
+    split_button("Apply a .fkp patch" TK_ELLIPSIS, items, 2, "More ways");
+    toolbar_right();
+    button("Build");
+    ImGui::SameLine();
+    primary_slot(PatchSlot::Update);
+    toolbar_end();
+    ImGui::Dummy(ImVec2(1, px(4)));
+
+    ImGui::BeginChild("##gl", ImVec2(split, 0), ImGuiChildFlags_NavFlattened);
+    {
+        FrameOpts fo;
+        fo.sub = "3 states";
+        if (begin_frame("Primary slot", fo)) {
+            primary_slot(PatchSlot::Add);
+            primary_slot(PatchSlot::Update);
+            primary_slot(PatchSlot::InPatch);
+        }
+        end_frame();
+        if (begin_frame("Status texts")) {
+            status(Status::Ok, "Fits in place");
+            status(Status::Warn, "Out of date");
+            status(Status::Error, "Does not fit");
+            status(Status::Info, "Moves to free space");
+            status(Status::Superseded, "Superseded");
+            status(Status::Changed, "Changed");
+        }
+        end_frame();
+        if (begin_frame("Icons")) {
+            const Icon all[] = { Icon::Check, Icon::Warning, Icon::Info, Icon::Error, Icon::Superseded, Icon::ChevronDown, Icon::ChevronRight,
+                                 Icon::Undo, Icon::Redo, Icon::Search, Icon::Close };
+            for (Icon i : all) {
+                icon(i, g_pal.text, px(16));
+                ImGui::SameLine(0, px(10));
+            }
+            ImGui::NewLine();
+        }
+        end_frame();
+        FrameOpts lf;
+        lf.height = -1;
+        if (begin_frame("Empty list", lf)) {
+            if (begin_well("##ew", ImVec2(0, -1))) {
+                empty_state("Nothing pending yet", "Use **Add to patch** in a tab; everything you add is listed here.");
+            }
+            end_well();
+        }
+        end_frame();
+    }
+    ImGui::EndChild();
+    ImGui::SameLine(0, 0);
+    splitter("##gsplit", &split, px(200), px(500));
+    ImGui::SameLine(0, 0);
+    ImGui::BeginChild("##gr", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+    {
+        FrameOpts fo;
+        fo.sub = "y01.lsc \xC2\xB7 ~~11 lines changed~~";
+        fo.header = [&] {
+            static const char* const v[] = { "Text", "Bytes", "Both" };
+            segmented("##view", &seg, v, 3);
+            ImGui::SameLine();
+            checkbox("Original bytes", &ck2);
+            ImGui::SameLine();
+            checkbox("Autocomplete", &ck3);
+        };
+        if (begin_frame("Frame with controls on the border", fo)) {
+            input_filter("##gf", "Filter scripts", filt, sizeof(filt), px(260));
+            ImGui::SameLine(0, px(6));
+            static const char* const st[] = { "All stories", "Yugi", "Seto", "Joey" };
+            if (begin_combo("##gc", st[combo], px(140))) {
+                for (int i = 0; i < 4; i++) {
+                    if (ImGui::Selectable(st[i], combo == i)) {
+                        combo = i;
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::SameLine(0, px(10));
+            checkbox("Edited rows only", &ck1);
+            if (begin_well("##gt", ImVec2(0, px(150)))) {
+                if (begin_table("##t", 4, ImGuiTableFlags_SizingStretchProp, ImVec2(0, -1))) {
+                    ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, px(60));
+                    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
+                    ImGui::TableSetupColumn("Speed", ImGuiTableColumnFlags_WidthFixed, px(60));
+                    ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, px(70));
+                    static const char* const n[] = { "Id", "Name", "Speed", "Size" };
+                    static const bool r[] = { false, false, true, true };
+                    table_headers(n, 4, r);
+                    static const char* const names[] = { "Blue-Eyes White Dragon", "Seiyaryu", "Kaiser Dragon", "Curse of Dragon" };
+                    for (int i = 0; i < 4; i++) {
+                        ImGui::TableNextRow();
+                        ImGui::TableSetColumnIndex(0);
+                        ImGui::PushID(i);
+                        if (selectable_row("##r", sel_row == i)) {
+                            sel_row = i;
+                        }
+                        ImGui::PushFont(font(Font::Mono));
+                        ImGui::Text("0x%02X", i);
+                        ImGui::PopFont();
+                        ImGui::TableSetColumnIndex(1);
+                        ImGui::TextUnformatted(names[i]);
+                        ImGui::TableSetColumnIndex(2);
+                        if (i == 0) {
+                            edited_cell();
+                        }
+                        cell_right(i == 0 ? "2" : "1");
+                        ImGui::TableSetColumnIndex(3);
+                        cell_right("112");
+                        ImGui::PopID();
+                    }
+                    end_table();
+                }
+            }
+            end_well();
+        }
+        end_frame();
+        if (begin_frame("Property sheet")) {
+            if (begin_props("##p", 96)) {
+                prop_heading("Stats");
+                prop_label("Speed");
+                ImGui::TextUnformatted("2");
+                was("1");
+                prop_rich("File offset", "`0x0590`");
+                prop_label("Fits");
+                status(Status::Ok, "In place");
+                prop_heading("Raw bytes");
+                prop_rich("Record", "`00 02 04 02 00 02 70 05`");
+                end_props();
+            }
+            button("Revert row");
+            ImGui::SameLine();
+            button("Revert all", Button_Danger);
+            ImGui::SameLine();
+            if (link("Go to line")) {
+            }
+        }
+        end_frame();
+        if (begin_frame("Banners")) {
+            banner(Status::Warn, "1 entry is out of date", "`y01.lsc` has 2 newer changed lines in Scripts. Writing now uses the older build.");
+            banner(Status::Error, "Cannot open the disc", "this is disc GALE01, not Yu-Gi-Oh! The Falsebound Kingdom.");
+        }
+        end_frame();
+        if (begin_frame("Editor gutter")) {
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            float lh = font(Font::Mono)->FontSize + 4;
+            for (int i = 0; i < 3; i++) {
+                if (i > 0) {
+                    edited_bar(dl, p.x + px(4), p.y + lh * (float)i, p.y + lh * (float)(i + 1));
+                }
+                char b[64];
+                std::snprintf(b, sizeof(b), "%2d", 12 + i);
+                dl->AddText(font(Font::Mono), font(Font::Mono)->FontSize, ImVec2(p.x + px(14), p.y + lh * (float)i + 2), g_pal.comment, b);
+                dl->AddText(font(Font::Mono), font(Font::Mono)->FontSize, ImVec2(p.x + px(44), p.y + lh * (float)i + 2), i == 0 ? g_pal.link : g_pal.text,
+                            i == 0 ? "MOD_WELCOME:" : i == 1 ? "    message 0x0B20 speaker=\"Mako\"" : "    give mode=monster id=0x00 level=5");
+            }
+            ImGui::Dummy(ImVec2(px(400), lh * 3));
+        }
+        end_frame();
+    }
+    ImGui::EndChild();
+    ImGui::End();
+}
+
 /* ---- helpers ------------------------------------------------------------------------------------------------------------------- */
 
 void tooltip(const char* text)

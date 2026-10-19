@@ -230,6 +230,9 @@ void empty_state(const char* title, const std::string& markup);
  * the two children (it takes `thickness` px of width and the full available height). Returns true while it changed this frame. */
 bool splitter(const char* id, float* size, float min_size, float max_size, float height = 0);
 
+/* Every component in one window, in the current theme (the test action `uigallery:1`; a reference for new layouts). */
+void gallery(bool* open);
+
 /* ---- small helpers ----------------------------------------------------------------------------------------------------------- */
 
 /* A tooltip for the last item (also when it is disabled). */
