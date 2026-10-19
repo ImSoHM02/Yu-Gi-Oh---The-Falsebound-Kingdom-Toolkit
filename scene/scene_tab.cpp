@@ -1951,11 +1951,7 @@ void SceneTab::objects_ui(Context& ctx)
                 ImGui::SameLine(0, ui::px(6));
                 ImGui::AlignTextToFramePadding();
                 std::string l = std::to_string(i + 1) + ". " + (o.label.empty() ? "(not loaded)" : o.label);
-                if (o.visible) {
-                    ImGui::TextUnformatted(l.c_str());
-                } else {
-                    ui::text_dim("%s", l.c_str());
-                }
+                ui::text_fit(l, 0, o.visible ? 0 : ui::pal().dim);
                 ImGui::PopID();
             }
         }
@@ -2036,7 +2032,7 @@ void SceneTab::joints_ui(Context& ctx)
                         if (!tags.empty()) {
                             ImGui::SameLine(0, 0);
                             ImGui::PushFont(ui::font(ui::Font::Caption));
-                            ImGui::TextColored(ui::v4(p.dim), "%s", tags.c_str());
+                            ui::text_fit(tags, 0, p.dim);
                             ImGui::PopFont();
                         }
                         if (j == sel_joint && scroll_joint) {

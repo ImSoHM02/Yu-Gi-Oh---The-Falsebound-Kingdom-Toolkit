@@ -423,7 +423,8 @@ void EventsTab::on_disc_closing(Context& ctx)
         edited += s.modified ? 1 : 0;
     }
     if (edited > 0) {
-        ctx.log(Level::Warn, "Cut-scenes: %d edited script(s) were dropped with the disc (save the text first next time)", edited);
+        ctx.log(Level::Warn, "Cut-scenes: %d edited %s lost when the disc closed. To keep edits, use Save text%s before closing.",
+                edited, edited == 1 ? "cut-scene was" : "cut-scenes were", TK_ELLIPSIS);
     }
     editor.bind(nullptr, nullptr);
     editor.unfocus();
@@ -3065,7 +3066,7 @@ void EventsTab::draw_lookup(Context& ctx)
                 ImGui::SameLine(0, 0);
                 ui::text_mono("%s", id);
                 ImGui::SameLine(0, ui::px(10));
-                ImGui::TextUnformatted(t.c_str());
+                ui::text_fit(t, ImGui::GetContentRegionAvail().x - ui::px(8));
                 if (pick && ImGui::IsMouseDoubleClicked(0)) {
                     use_message(ctx, i);
                     ImGui::CloseCurrentPopup();

@@ -687,7 +687,8 @@ void ScriptsTab::on_disc_closing(Context& ctx)
         edited += s.modified ? 1 : 0;
     }
     if (edited > 0) {
-        ctx.log(Level::Warn, "Scripts: %d edited script(s) were dropped with the disc (save the text first next time)", edited);
+        ctx.log(Level::Warn, "Scripts: %d edited %s lost when the disc closed. To keep edits, use Save text%s before closing.",
+                edited, edited == 1 ? "script was" : "scripts were", TK_ELLIPSIS);
     }
     editor.bind(nullptr, nullptr);
     editor.unfocus();
@@ -4184,7 +4185,7 @@ void ScriptsTab::draw_finder(Context& ctx)
                     ImGui::TextUnformatted(ids);
                 }
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(text.c_str());
+                ui::text_fit(win_full_text(text));
                 ImGui::PopID();
             }
             ui::end_table();
@@ -4758,10 +4759,10 @@ void ScriptsTab::draw_bytediff_popup(Context& ctx)
                     }
                     ImGui::TableNextColumn();
                     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + mono_dy);
-                    ImGui::TextUnformatted(oldh.c_str());
+                    ui::text_fit(oldh);
                     ImGui::TableNextColumn();
                     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + mono_dy);
-                    ui::text_colored(ui::pal().change, "%s", newh.c_str());
+                    ui::text_fit(newh, 0, ui::pal().change);
                     ImGui::PopFont();
                     ImGui::TableNextColumn();
                     std::string m = c.whole ? std::string(c.what) + ": " + c.old_v + "  ->  " + c.new_v : std::string(c.what) + ": " + c.old_v + " -> " + c.new_v;
@@ -4771,7 +4772,7 @@ void ScriptsTab::draw_bytediff_popup(Context& ctx)
                     } else if (c.whole && c.was_slot < 0) {
                         m += " (new)";
                     }
-                    ImGui::TextUnformatted(m.c_str());
+                    ui::text_fit(m, 0, 0, false);
                     ui::tooltip(m.c_str());
                     ImGui::PopID();
                 }

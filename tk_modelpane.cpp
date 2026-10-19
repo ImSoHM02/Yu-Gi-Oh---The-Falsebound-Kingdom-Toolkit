@@ -423,7 +423,7 @@ int catalog_list(const char* id, const MvCatalog* cat, int group, const std::str
                         ImGui::PopFont();
                         ImGui::TableSetColumnIndex(1);
                     }
-                    ImGui::TextUnformatted(name.empty() ? (sid.empty() ? cat->e[i].label : "(no name)") : name.c_str());
+                    ui::text_fit(name.empty() ? (sid.empty() ? std::string(cat->e[i].label) : std::string("(no name)")) : name);
                     ImGui::PopID();
                 }
             }

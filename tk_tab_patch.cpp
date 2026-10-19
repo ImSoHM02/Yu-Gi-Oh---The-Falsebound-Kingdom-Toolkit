@@ -891,12 +891,13 @@ void PatchTab::draw_files(Context& ctx)
                         sel_record = 0;
                     }
                     if (dol) {
-                        ImGui::TextUnformatted("Game code (main.dol)");
-                        ui::tooltip(FK_DOL_PATH);
+                        if (!ui::text_fit("Game code (main.dol)")) {
+                            ui::tooltip(FK_DOL_PATH);
+                        }
                     } else {
                         ImGui::PushFont(ui::font(ui::Font::Mono));
                         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + mono_dy);
-                        ImGui::TextUnformatted(df.path);
+                        ui::text_fit(df.path);
                         ImGui::PopFont();
                     }
                     ImGui::TableSetColumnIndex(1);
@@ -1070,7 +1071,11 @@ void PatchTab::draw_pending(Context& ctx, float height)
             bool dol = is_dol(pi.path);
             ImFont* nf = dol ? (old ? body : bold) : (old ? mono : monob);
             ImU32 nc = old ? p.dim : p.text;
-            std::string shown = name + (old && pi.built != 0 ? ", built " + clock_text(pi.built) : "");
+            std::string shown_full = name + (old && pi.built != 0 ? ", built " + clock_text(pi.built) : "");
+            float name_max = std::max(ui::px(60), rw - c_ord - c_fit - c_st - ui::px(30));
+            ImGui::PushFont(nf);
+            std::string shown = ui::fit(shown_full, name_max);
+            ImGui::PopFont();
             float ny = y1 + std::round(body->Ascent - nf->Ascent);
             float nw = nf->CalcTextSizeA(nf->FontSize, FLT_MAX, 0, shown.c_str()).x;
             dl->AddText(nf, nf->FontSize, ImVec2(wx, ny), nc, shown.c_str());
@@ -1078,10 +1083,10 @@ void PatchTab::draw_pending(Context& ctx, float height)
                 float sy = std::round(y1 + body->FontSize * 0.55f) + 0.5f;
                 dl->AddLine(ImVec2(wx, sy), ImVec2(wx + nw, sy), p.dim, 1.0f);
             }
-            if (dol) {
+            if (dol || shown != shown_full) {
                 ImGui::SetCursorScreenPos(ImVec2(wx, y1));
                 ImGui::InvisibleButton("##dolname", ImVec2(std::max(1.0f, nw), body->FontSize));
-                ui::tooltip(FK_DOL_PATH);
+                ui::tooltip(dol ? (shown_full + "\n" FK_DOL_PATH).c_str() : shown_full.c_str());
             }
             /* from */
             std::string from;
@@ -1104,12 +1109,7 @@ void PatchTab::draw_pending(Context& ctx, float height)
             }
             float max_from = std::max(ui::px(40), rw - c_ord - c_fit - c_st - ui::px(30) - (pi.out_of_date ? ui::px(50) : 0.0f));
             std::string from_full = from;
-            if (cap->CalcTextSizeA(cap->FontSize, FLT_MAX, 0, from.c_str()).x > max_from) { /* shortened, the whole line in the tooltip */
-                while (from.size() > 4 && cap->CalcTextSizeA(cap->FontSize, FLT_MAX, 0, (from + TK_ELLIPSIS).c_str()).x > max_from) {
-                    from.pop_back();
-                }
-                from += TK_ELLIPSIS;
-            }
+            from = ui::fit(from, max_from, ui::Font::Caption); /* shortened, the whole line in the tooltip */
             float fw = std::min(max_from, cap->CalcTextSizeA(cap->FontSize, FLT_MAX, 0, from.c_str()).x);
             dl->AddText(cap, cap->FontSize, ImVec2(wx, y2 + ui::px(1)), p.dim, from.c_str());
             if (from != from_full) {
@@ -1133,9 +1133,16 @@ void PatchTab::draw_pending(Context& ctx, float height)
             std::string st_text;
             std::string fit = fit_text(ctx, pi, size, old, &st, &st_text);
             float fitx = rp.x + rw - c_st - c_fit;
-            ImGui::PushClipRect(ImVec2(fitx, rp.y), ImVec2(fitx + c_fit - ui::px(8), rp.y + row_h), true);
-            dl->AddText(cap, cap->FontSize, ImVec2(fitx, std::round(rp.y + (row_h - cap->FontSize) * 0.5f)), p.dim, fit.c_str());
-            ImGui::PopClipRect();
+            {
+                std::string fit_shown = ui::fit(fit, c_fit - ui::px(8), ui::Font::Caption);
+                float fy = std::round(rp.y + (row_h - cap->FontSize) * 0.5f);
+                dl->AddText(cap, cap->FontSize, ImVec2(fitx, fy), p.dim, fit_shown.c_str());
+                if (fit_shown != fit) {
+                    ImGui::SetCursorScreenPos(ImVec2(fitx, fy));
+                    ImGui::InvisibleButton("##fit", ImVec2(std::max(1.0f, c_fit - ui::px(8)), cap->FontSize));
+                    ui::tooltip(fit.c_str());
+                }
+            }
             ImGui::SetCursorScreenPos(ImVec2(rp.x + rw - c_st, std::round(rp.y + (row_h - body->FontSize) * 0.5f)));
             ui::status(st, st_text.c_str());
             ImGui::SetCursorScreenPos(ImVec2(rp.x, rp.y + row_h + 1.0f));

@@ -362,7 +362,8 @@ void DataTab::on_disc_closing(Context& ctx)
         int n = fkd_change_count(db);
 
         if (n > 0) {
-            ctx.log(Level::Warn, "Text & Data: %d edit(s) were dropped with the disc (export them first next time)", n);
+            ctx.log(Level::Warn, "Text & Data: %d %s lost when the disc closed. To keep edits, use Export edits%s before closing.", n,
+                    n == 1 ? "edit was" : "edits were", TK_ELLIPSIS);
         }
     }
     fkd_db_free(db);
@@ -1590,11 +1591,18 @@ void DataTab::draw_tree(Context& ctx, float height)
                     ui::tooltip(t->doc);
                 }
                 ImFont* f = on ? bold : body;
-                dl->AddText(f, f->FontSize, ImVec2(ip.x + ui::px(28), std::round(ip.y + (row_h - f->FontSize) * 0.5f)), p.text, label);
+                float ew = 0;
+                std::string e;
                 if (n > 0) {
-                    std::string e = edits_text(n);
-                    float ew = cap->CalcTextSizeA(cap->FontSize, FLT_MAX, 0, e.c_str()).x;
+                    e = edits_text(n);
+                    ew = cap->CalcTextSizeA(cap->FontSize, FLT_MAX, 0, e.c_str()).x;
                     dl->AddText(cap, cap->FontSize, ImVec2(ip.x + rw - ew - ui::px(10), std::round(ip.y + (row_h - cap->FontSize) * 0.5f)), p.change, e.c_str());
+                }
+                std::string shown = ui::fit(label, std::max(ui::px(30), rw - ui::px(28) - ui::px(14) - (ew > 0 ? ew + ui::px(10) : 0.0f)),
+                                            on ? ui::Font::BodyBold : ui::Font::Body);
+                dl->AddText(f, f->FontSize, ImVec2(ip.x + ui::px(28), std::round(ip.y + (row_h - f->FontSize) * 0.5f)), p.text, shown.c_str());
+                if (shown != label && t == nullptr) {
+                    ui::tooltip(label);
                 }
                 ImGui::PopID();
             }
@@ -2077,10 +2085,11 @@ void DataTab::draw_table(Context& ctx, const FkdTable* t)
                             ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, hit_bg);
                         }
                         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + cell_pad);
-                        ImGui::TextColored(ui::v4(name_changed ? p.change : p.text), "%s", name);
+                        bool cut = ui::text_fit(name, 0, name_changed ? p.change : p.text, t->name_text < 0);
                         if (t->name_text >= 0) {
-                            char tip[160];
-                            std::snprintf(tip, sizeof(tip), "Message %d (0x%X); edit it in Messages (right click: Go to the message)", t->name_text + r, t->name_text + r);
+                            char tip[400];
+                            std::snprintf(tip, sizeof(tip), "%s%sMessage %d (0x%X); edit it in Messages (right click: Go to the message)", cut ? name : "",
+                                          cut ? "\n" : "", t->name_text + r, t->name_text + r);
                             ui::tooltip(tip);
                             if (ImGui::BeginPopupContextItem("##namectx")) {
                                 if (ImGui::MenuItem("Go to the message")) {
@@ -2226,11 +2235,15 @@ void DataTab::draw_table(Context& ctx, const FkdTable* t)
                             /* the value */
                             ImFont* vf = ui::font(mono_field(f) ? ui::Font::Mono : ch ? ui::Font::BodyBold : ui::Font::Body);
                             ImDrawList* dl = ImGui::GetWindowDrawList();
-                            float tw = vf->CalcTextSizeA(vf->FontSize, FLT_MAX, 0, s.c_str()).x;
+                            ImGui::PushFont(vf);
+                            const std::string shown = ui::fit(s, std::max(1.0f, cw)); /* a long message: an ellipsis, the whole text on hover */
+                            ImGui::PopFont();
+                            const bool cut = shown != s;
+                            float tw = vf->CalcTextSizeA(vf->FontSize, FLT_MAX, 0, shown.c_str()).x;
                             float tx = right_aligned(f) ? cp.x + cw - tw : cp.x;
                             float ty = std::round(cp.y + (row_h - vf->FontSize) * 0.5f + (mono_field(f) ? mono_dy * 0.0f : 0.0f));
                             dl->PushClipRect(ImVec2(cp.x, cp.y), ImVec2(cp.x + cw, cp.y + row_h), true);
-                            dl->AddText(vf, vf->FontSize, ImVec2(std::round(std::max(cp.x, tx)), ty), ch ? p.change : p.text, s.c_str());
+                            dl->AddText(vf, vf->FontSize, ImVec2(std::round(std::max(cp.x, tx)), ty), ch ? p.change : p.text, shown.c_str());
                             dl->PopClipRect();
                             if (sel) {
                                 ImRect cr = ImGui::TableGetCellBgRect(tbl, c + 2);
@@ -2246,7 +2259,8 @@ void DataTab::draw_table(Context& ctx, const FkdTable* t)
                                     int w = 0;
                                     fkd_text_get(db, m, 1, &ob, &w);
                                     std::string orig = buf_str(ob);
-                                    ImGui::SetTooltip("%s: %s (message %d)\n%s%s%s", name, f->label, m, f->doc, ch ? "\nOriginal: " : "", ch ? one_line(orig).c_str() : "");
+                                    ImGui::SetTooltip("%s: %s (message %d)\n%s%s%s%s%s", name, f->label, m, cut ? one_line(s).c_str() : "", cut ? "\n" : "", f->doc,
+                                                      ch ? "\nOriginal: " : "", ch ? one_line(orig).c_str() : "");
                                 } else {
                                     char key[96];
                                     std::string extra;
@@ -2261,7 +2275,8 @@ void DataTab::draw_table(Context& ctx, const FkdTable* t)
                                     if (t->readonly) {
                                         extra += "\nRead-only.";
                                     }
-                                    ImGui::SetTooltip("%s: %s (%s)\n%s\nRange: %s%s%s%s%s", name, f->label, key, f->doc, range, en[0] ? "\nMeaning: " : "", en,
+                                    ImGui::SetTooltip("%s: %s (%s)\n%s%s%s\nRange: %s%s%s%s%s", name, f->label, key, cut ? s.c_str() : "", cut ? "\n" : "", f->doc, range,
+                                                      en[0] ? "\nMeaning: " : "", en,
                                                       ch ? ("\nOriginal: " + fmt_value(t, r, f, o)).c_str() : "", extra.c_str());
                                 }
                             }
@@ -2420,7 +2435,7 @@ void DataTab::draw_text(Context& ctx)
                     ImGui::PopFont();
                     ImGui::TableSetColumnIndex(1);
                     fkd_text_role(db, id, role, sizeof(role));
-                    ui::text_dim("%s", role);
+                    ui::text_fit(role, 0, p.dim);
                     ImGui::TableSetColumnIndex(2);
                     if (ch) {
                         ui::edited_cell();
@@ -2428,7 +2443,7 @@ void DataTab::draw_text(Context& ctx)
                     if (hit) {
                         ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, hit_bg);
                     }
-                    ImGui::TextColored(ui::v4(ch ? p.change : p.text), "%s", text_cache[(size_t)id].c_str());
+                    ui::text_fit(text_cache[(size_t)id], 0, ch ? p.change : p.text);
                     ImGui::PopID();
                 }
             }

@@ -38,6 +38,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <regex>
 #include <thread>
 
 #include "tk_options.h"
@@ -216,6 +217,8 @@ struct Settings {
 struct LogLine {
     Level level;
     std::string text;
+    Tab* source = nullptr; /* the tab whose code (or job) logged it; null: the app */
+    size_t serial = 0;     /* its number among every line ever logged (View > Log finds it by this) */
 };
 
 struct JobImpl;
@@ -227,6 +230,7 @@ struct Incoming {
 
 struct JobImpl : public Job {
     JobSpec spec;
+    Tab* owner = nullptr; /* the tab that started it (its log lines are that tab's) */
     std::thread th;
     std::atomic<bool> finished{ false };
     std::atomic<bool> cancel{ false };
@@ -268,7 +272,7 @@ struct JobImpl : public Job {
             report.emplace_back(level, line);
         }
         std::lock_guard<std::mutex> lock(g_incoming.m);
-        g_incoming.lines.push_back({ level, line });
+        g_incoming.lines.push_back({ level, line, owner });
     }
     FkProgress* fk_progress() override
     {
@@ -356,9 +360,17 @@ struct App::Impl : public Context {
     bool show_about = false, show_docs = false;
     bool show_metrics = false;
     bool show_gallery = false; /* uigallery: test action: every component of tk_ui.h */
-    /* the last warning or error, shown at the right of the status bar for a while */
+    /* the status bar's message (at its right, for 12 s): the last warning or error of any tab, or the current tab's last note that
+     * has a plain sentence (plain_message); notice_plain is what it shows, "<Tab>: <sentence>" */
     LogLine notice{ Level::Info, "" };
+    std::string notice_plain;
     std::chrono::steady_clock::time_point notice_t{};
+    /* View > Log opened from the status bar's message: that line, highlighted and scrolled to */
+    size_t log_focus = (size_t)-1;
+    bool log_focus_scroll = false;
+    std::chrono::steady_clock::time_point log_focus_t{};
+    /* warnings that edits were lost when the disc closed: the start screen's banner until a disc opens again */
+    std::vector<std::string> dropped_notes;
 
     /* patch freshness (tk_tab.h "patch freshness") */
     struct Meta {
@@ -380,6 +392,8 @@ struct App::Impl : public Context {
     };
     std::deque<NavKey> navkeys;
     int navkey_phase = 0;
+    bool test_mouse = false; /* mouse: test action */
+    float test_mouse_x = 0, test_mouse_y = 0;
     void step_navkeys()
     {
         if (navkeys.empty()) {
@@ -471,10 +485,11 @@ struct App::Impl : public Context {
         va_end(ap);
         add_log(level, line);
     }
-    void add_log(Level level, const std::string& text)
+    void add_log(Level level, const std::string& text) { add_log_from(level, text, acting_tab); }
+    void add_log_from(Level level, const std::string& text, Tab* source)
     {
         std::printf("%s%s\n", level == Level::Error ? "error: " : level == Level::Warn ? "warning: " : "", text.c_str());
-        log_lines.push_back({ level, text });
+        log_lines.push_back({ level, text, source, log_total });
         while (log_lines.size() > 4000) {
             log_lines.pop_front();
         }
@@ -482,11 +497,19 @@ struct App::Impl : public Context {
         if (testing_) {
             test_log.push_back(text);
         }
-        if (level != Level::Info && text.rfind("[test-ui]", 0) != 0) {
-            notice = { level, text };
+        if (text.rfind("[test-ui]", 0) == 0 || text.rfind("[size]", 0) == 0) {
+            return;
+        }
+        bool curated = false;
+        std::string plain = plain_message(text, source, curated);
+        /* a warning or an error always; a note only when it has a plain sentence and comes from a tab (it shows on that tab) */
+        if (level != Level::Info || (curated && source != nullptr)) {
+            notice = log_lines.back();
+            notice_plain = plain;
             notice_t = std::chrono::steady_clock::now();
         }
     }
+    std::string plain_message(const std::string& raw, Tab* source, bool& curated);
 
     bool start_job(JobSpec spec) override;
     bool job_running() const override { return !jobs.empty(); }
@@ -786,8 +809,18 @@ void App::Impl::close_iso()
 
 void App::Impl::do_close()
 {
+    const size_t mark = log_total;
     for (auto& t : tabs) {
         as_tab(t.get(), [&] { t->on_disc_closing(*this); });
+    }
+    /* a tab's warning while it closes is edits that are lost: the start screen keeps it in a banner (the status bar's 12 s are too
+     * short to be sure it was read) */
+    dropped_notes.clear();
+    for (const LogLine& l : log_lines) {
+        if (l.serial >= mark && l.level == Level::Warn && l.source != nullptr) {
+            bool c = false;
+            dropped_notes.push_back(plain_message(l.text, l.source, c));
+        }
     }
     fk_job_clear(&pending_);
     pending_changed();
@@ -805,6 +838,7 @@ void App::Impl::install_disc(std::shared_ptr<Loaded> ld)
     disc_ = ld->d;
     ld->d = Disc(); /* ownership moved */
     disc_open = true;
+    dropped_notes.clear();
     installs++;
     remember_recent(disc_.path);
     log(Level::Info, "opened %s: %s, main.dol %s%s, %d catalogue entries%s", disc_.name.c_str(), disc_.game_id.c_str(),
@@ -923,6 +957,7 @@ bool App::Impl::start_job(JobSpec spec)
     JobImpl* raw = j.get();
 
     j->spec = std::move(spec);
+    j->owner = acting_tab;
     if (raw->spec.engine) {
         engine_job = raw;
     }
@@ -951,7 +986,7 @@ void App::Impl::poll_jobs()
             in.swap(g_incoming.lines);
         }
         for (auto& l : in) {
-            add_log(l.level, l.text);
+            add_log_from(l.level, l.text, l.source);
         }
     }
     for (size_t i = 0; i < jobs.size();) {
@@ -973,7 +1008,11 @@ void App::Impl::poll_jobs()
                 std::lock_guard<std::mutex> lock(owned->m);
                 rep = owned->report;
             }
-            owned->spec.done(*this, owned->ok, owned->cancel.load(), rep);
+            if (owned->owner != nullptr) { /* its messages are the tab's */
+                as_tab(owned->owner, [&] { owned->spec.done(*this, owned->ok, owned->cancel.load(), rep); });
+            } else {
+                owned->spec.done(*this, owned->ok, owned->cancel.load(), rep);
+            }
         }
         if (!owned->ok && owned->cancel && !owned->spec.done) {
             log(Level::Warn, "%s: cancelled", owned->spec.title.c_str());
@@ -1737,6 +1776,99 @@ void App::Impl::draw_toolbar_row(float y0, float& height)
     ImGui::End();
 }
 
+/* A log line as the status bar says it: "<Tab>: <sentence>". The log keeps the raw line (the test runner's expect: reads it); this
+ * drops the tab's own prefix ("Scripts: ", "[scene] ", "import: "), rewrites the common internal messages in plain words, makes
+ * "1 edit(s)" a plural that agrees and starts with a capital. `curated` says the sentence is one written for people (a note is only
+ * shown when it is). */
+std::string App::Impl::plain_message(const std::string& raw, Tab* source, bool& curated)
+{
+    static const struct {
+        const char* prefix;
+        const char* tab;
+        bool curated; /* a tab's note with this prefix is already a sentence for people */
+    } k_prefixes[] = { { "Scripts: ", "scripts", true },     { "Cut-scenes: ", "events", true }, { "Text & Data: ", "data", true },
+                       { "[scene] ", "scene", false },       { "import refused: ", "import", false }, { "import: ", "import", false },
+                       { "glTF: ", "viewer", false } };
+    static const struct {
+        std::regex re;
+        const char* to;
+    } k_rules[] = {
+        { std::regex(R"(^removed the meshes of (\d+) joints?; \d+ DObjs?, (\d+) PObjs? as rigid pieces on their joints$)"),
+          "$1 joints had no mesh; $2 parts imported as rigid pieces." },
+        { std::regex(R"(^removed the meshes of (\d+) joints?; \d+ DObjs?, (\d+) PObjs?, \d+ envelopes? on joint_(\d+)$)"),
+          "$1 joints had no mesh; $2 parts imported, skinned to joint $3." },
+        { std::regex(R"(^(\d+) meshes, \d+ primitives, \d+ vertices, (\d+) triangles -> .*archive (\d+) -> (\d+) bytes.*$)"),
+          "Imported $1 meshes ($2 triangles); the model file is now $4 bytes (it was $3)." },
+        { std::regex(R"(^loads: (\d+) joints, \d+ DObjs, (\d+) PObjs \(\d+ envelope\), (\d+) textures$)"),
+          "The imported model loads: $1 joints, $2 parts, $3 textures." },
+        { std::regex(R"(^pending: (.+?) record (\d+) \(\d+ bytes\) from .*$)"), "Added $1 record $2 to the patch." },
+        { std::regex(R"(^pending: (.+?) \(\d+ bytes\) from .*$)"), "Added $1 to the patch." },
+        { std::regex(R"(^removed (.+) from the pending list$)"), "Removed $1 from the patch." },
+        { std::regex(R"(^updated (\d+) of (\d+) out-of-date entries$)"), "Updated $1 of $2 out-of-date patch entries." },
+        { std::regex(R"(^not added: (.*)$)"), "Not added to the patch: $1" },
+        { std::regex(R"(^(.*): NOT built$)"), "$1 was not built." },
+        { std::regex(R"(^saved (.+)$)"), "Saved $1" },
+        { std::regex(R"(^opened (.+) \(\d+ objects\)$)"), "Opened $1" },
+        { std::regex(R"(^added (.+)$)"), "Added $1 to the scene." },
+    };
+    std::string body = raw;
+    std::string who = source != nullptr ? source->title() : "";
+    bool prefix_curated = false, refused = false;
+
+    curated = false;
+    for (const auto& p : k_prefixes) {
+        if (body.rfind(p.prefix, 0) == 0) {
+            body = body.substr(std::strlen(p.prefix));
+            prefix_curated = p.curated;
+            refused = std::strcmp(p.prefix, "import refused: ") == 0;
+            if (who.empty()) {
+                Tab* t = find_tab(p.tab);
+                who = t != nullptr ? t->title() : "";
+            }
+            break;
+        }
+    }
+    curated = prefix_curated;
+    for (const auto& r : k_rules) {
+        if (std::regex_match(body, r.re)) {
+            body = std::regex_replace(body, r.re, r.to);
+            curated = true;
+            break;
+        }
+    }
+    if (refused) {
+        body = "Not imported: " + body;
+        curated = true;
+    }
+    /* "1 edit(s)" -> "1 edit", "3 edit(s)" -> "3 edits"; a leftover "(s)" -> "s" */
+    {
+        static const std::regex plural(R"((\b\d+) ([A-Za-z-]+)\(s\))");
+        std::string out;
+        std::sregex_iterator it(body.begin(), body.end(), plural), end;
+        size_t last = 0;
+        for (; it != end; ++it) {
+            const std::smatch& m = *it;
+            out += body.substr(last, (size_t)m.position(0) - last);
+            out += m[1].str() + " " + m[2].str() + (m[1].str() == "1" ? "" : "s");
+            last = (size_t)(m.position(0) + m.length(0));
+        }
+        out += body.substr(last);
+        body.clear();
+        for (size_t i = 0; i < out.size(); i++) {
+            if (out.compare(i, 3, "(s)") == 0) {
+                body += 's';
+                i += 2;
+            } else {
+                body += out[i];
+            }
+        }
+    }
+    if (!body.empty() && body[0] >= 'a' && body[0] <= 'z') {
+        body[0] = (char)(body[0] - 'a' + 'A');
+    }
+    return who.empty() ? body : who + ": " + body;
+}
+
 void App::Impl::draw_status(float& height)
 {
     ImGuiIO& io = ImGui::GetIO();
@@ -1819,33 +1951,35 @@ void App::Impl::draw_status(float& height)
         right = x - ui::px(18);
         ImGui::PopID();
     }
-    if (!notice.text.empty() && std::chrono::steady_clock::now() - notice_t < std::chrono::seconds(12)) {
+    /* the message: a warning or an error of any tab, or a note of this tab (12 s); cut at a word with the whole sentence in a tooltip;
+     * a click opens View > Log at its line */
+    const bool fresh = !notice.text.empty() && std::chrono::steady_clock::now() - notice_t < std::chrono::seconds(12);
+    const bool here = notice.level != Level::Info || (disc_open && notice.source != nullptr && notice.source == cur);
+    if (fresh && here) {
         ImFont* c = ui::font(ui::Font::Caption);
-        std::string t = notice.text;
         float is = ui::px(12);
-        float avail = right - ui::px(400);
-        float maxw = std::min(ui::px(620), right - avail);
-        if (c->CalcTextSizeA(c->FontSize, FLT_MAX, 0, t.c_str()).x > maxw - is - ui::px(6)) {
-            while (t.size() > 8 && c->CalcTextSizeA(c->FontSize, FLT_MAX, 0, (t + TK_ELLIPSIS).c_str()).x > maxw - is - ui::px(6)) {
-                t.pop_back();
-                while (!t.empty() && ((unsigned char)t.back() & 0xC0) == 0x80) {
-                    t.pop_back(); /* never half a UTF-8 character */
-                }
-            }
-            t += TK_ELLIPSIS;
-        }
+        float left_end = ImGui::GetCursorScreenPos().x;
+        float maxw = std::min(ui::px(640), right - std::max(left_end + ui::px(40), right - ui::px(640)));
+        std::string t = ui::fit(notice_plain, std::max(ui::px(60), maxw - is - ui::px(6)), ui::Font::Caption, true);
         float tw = c->CalcTextSizeA(c->FontSize, FLT_MAX, 0, t.c_str()).x;
         float x = right - tw - is - ui::px(6);
-        if (x > ImGui::GetCursorScreenPos().x + ui::px(40)) {
-            ImU32 col = notice.level == Level::Error ? p.err : p.warn;
+        if (x > left_end + ui::px(20)) {
+            ImU32 col = notice.level == Level::Error ? p.err : notice.level == Level::Warn ? p.warn : p.dim;
             ImRect bb(ImVec2(x, top), ImVec2(right, top + height));
             ImGui::SetCursorScreenPos(bb.Min);
             ImGui::InvisibleButton("##notice", bb.GetSize());
             if (ImGui::IsItemClicked()) {
                 show_log = true;
+                log_focus = notice.serial;
+                log_focus_scroll = true;
+                log_focus_t = std::chrono::steady_clock::now();
             }
-            ui::tooltip((notice.text + "\n\nClick for the log (View > Log).").c_str());
-            ui::draw_icon(dl, notice.level == Level::Error ? ui::Icon::Error : ui::Icon::Warning, ImVec2(x, std::round(top + (height - is) * 0.5f)), is, col);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            }
+            ui::tooltip((notice_plain + "\n\nClick to see it in the log (View > Log).").c_str());
+            ui::Icon ic = notice.level == Level::Error ? ui::Icon::Error : notice.level == Level::Warn ? ui::Icon::Warning : ui::Icon::Info;
+            ui::draw_icon(dl, ic, ImVec2(x, std::round(top + (height - is) * 0.5f)), is, col);
             dl->AddText(c, c->FontSize, ImVec2(x + is + ui::px(6), top + ty), col, t.c_str());
         }
     }
@@ -1893,14 +2027,26 @@ void App::Impl::draw_log_strip(float y_bottom, float& height)
             const ui::Palette& p = ui::pal();
             ImGui::PushFont(ui::font(ui::Font::MonoCaption));
             ImGui::Indent(ui::px(6));
+            const bool focus_on = log_focus != (size_t)-1 && std::chrono::steady_clock::now() - log_focus_t < std::chrono::seconds(8);
+            bool scrolled = false;
             for (auto& l : log_lines) {
+                if (focus_on && l.serial == log_focus) { /* the status bar's message: highlighted, scrolled into view once */
+                    ImVec2 a = ImGui::GetCursorScreenPos();
+                    ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(ImGui::GetWindowPos().x, a.y), ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowWidth(), a.y + ImGui::GetTextLineHeight()),
+                                                              p.sel);
+                    if (log_focus_scroll) {
+                        ImGui::SetScrollHereY(0.5f);
+                        log_focus_scroll = false;
+                        scrolled = true;
+                    }
+                }
                 ImGui::PushStyleColor(ImGuiCol_Text, l.level == Level::Error ? p.err : l.level == Level::Warn ? p.warn : p.text);
                 ImGui::TextUnformatted(l.text.c_str());
                 ImGui::PopStyleColor();
             }
             ImGui::Unindent(ui::px(6));
             ImGui::PopFont();
-            if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4) {
+            if (!scrolled && !focus_on && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4) {
                 ImGui::SetScrollHereY(1.0f);
             }
         }
@@ -2040,6 +2186,20 @@ void App::Impl::draw_start_screen(float x, float y, float w, float h)
             ui::banner(ui::Status::Error, "Cannot open the disc", open_error.substr(open_error.find(':') == std::string::npos ? 0 : open_error.find(':') + 2));
             ImGui::EndChild();
             ImGui::PopItemWidth();
+        }
+        if (!dropped_notes.empty() && !loading) {
+            /* edits lost when the disc closed: in full, until a disc opens again or it is dismissed */
+            std::string all;
+            for (const std::string& n : dropped_notes) {
+                all += (all.empty() ? "" : " ") + n;
+            }
+            ImGui::Dummy(ImVec2(1, ui::px(2)));
+            ImGui::BeginChild("##dropped", ImVec2(col_w, 0), ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
+            ui::banner(ui::Status::Warn, "Edits were not kept", all);
+            ImGui::EndChild();
+            if (ui::link("Dismiss", "Hide this warning (the log keeps it)")) {
+                dropped_notes.clear();
+            }
         }
         ImGui::Dummy(ImVec2(1, ui::px(6)));
 
@@ -2357,6 +2517,53 @@ bool App::Impl::run_test_action(const std::string& action)
         show_log = arg != "0";
         return true;
     }
+    if (verb == "noticeclick") { /* a click on the status bar's message: View > Log at its line */
+        if (notice.text.empty()) {
+            test_fail("noticeclick: the status bar has no message");
+            return true;
+        }
+        show_log = true;
+        log_focus = notice.serial;
+        log_focus_scroll = true;
+        log_focus_t = std::chrono::steady_clock::now();
+        notice_t = std::chrono::steady_clock::now(); /* keep it shown for the capture */
+        return true;
+    }
+    if (verb == "expectnotice") { /* the status bar's message (its plain sentence) contains `arg` */
+        if (notice_plain.find(arg) == std::string::npos) {
+            test_fail("status bar message \"" + notice_plain + "\" has no \"" + arg + "\"");
+        } else {
+            log(Level::Info, "[test-ui] ok: notice %s", notice_plain.c_str());
+        }
+        return true;
+    }
+    if (verb == "expectdropped") { /* the start screen's "Edits were not kept" banner contains `arg` */
+        std::string all;
+        for (const std::string& n : dropped_notes) {
+            all += n + " ";
+        }
+        if (all.find(arg) == std::string::npos) {
+            test_fail("start banner \"" + all + "\" has no \"" + arg + "\"");
+        } else {
+            log(Level::Info, "[test-ui] ok: dropped %s", all.c_str());
+        }
+        return true;
+    }
+    if (verb == "mouse") { /* mouse:<x>,<y> moves the pointer there (window pixels) and keeps it there; mouse:off lets it go */
+        float mx = 0, my = 0;
+        if (arg == "off") {
+            test_mouse = false;
+            ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+            return true;
+        }
+        if (std::sscanf(arg.c_str(), "%f,%f", &mx, &my) != 2) {
+            return false;
+        }
+        test_mouse = true;
+        test_mouse_x = mx;
+        test_mouse_y = my;
+        return true;
+    }
     if (verb == "window") { /* window:max | window:restore | window:full | window:windowed | window:WxH (through SDL, no OS input) */
         SDL_Window* w = aurora_get_window();
         int ww = 0, wh = 0;
@@ -2540,6 +2747,9 @@ int App::Impl::run_loop()
         poll_jobs();
         update_freshness();
         step_navkeys();
+        if (test_mouse) { /* mouse: test action: the pointer held at a point (hover states in captures) */
+            io.AddMousePosEvent(test_mouse_x, test_mouse_y);
+        }
         test_step();
         for (auto& t : tabs) {
             as_tab(t.get(), [&] { t->frame(*this); });
