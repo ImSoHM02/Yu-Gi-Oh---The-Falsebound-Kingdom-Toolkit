@@ -83,27 +83,35 @@ bool SceneTab::add_chain(SceneObject& o, int end)
 
 void SceneTab::ik_ui(SceneObject& o)
 {
-    ImGui::SeparatorText("IK (move a hand or foot)");
+    const ui::Palette& p = ui::pal();
+
     if (sel_joint >= 0 && sel_joint < mv_model_joint_count(o.model)) {
         char b[80];
-        std::snprintf(b, sizeof(b), "New IK chain ending at joint %d", sel_joint);
-        if (ImGui::Button(b)) {
+        std::snprintf(b, sizeof(b), "New chain ending at joint %d", sel_joint);
+        if (ui::button(b, 0, nullptr, "An IK chain from a joint above to the selected hand or foot")) {
             if (!add_chain(o, sel_joint)) {
                 ik_last = IkResult{};
                 ik_last.note = "joint " + std::to_string(sel_joint) + " has no joint above it the IK can turn";
             }
         }
     } else {
-        ImGui::TextDisabled("Select the hand or foot joint, then make a chain for it.");
+        ui::rich("Select the hand or foot joint, then make a chain for it.", 0, ui::Font::Caption, p.dim);
     }
-    for (size_t i = 0; i < o.ik.size(); i++) {
-        const IkChain& c = o.ik[i];
-        char l[96];
-        std::snprintf(l, sizeof(l), "joint %d from joint %d, %s%s##ik%zu", c.end, c.root, c.solver == IK_CCD ? "joint by joint" : "two bones",
-                      c.pinned ? ", pinned" : "", i);
-        if (ImGui::Selectable(l, (int)i == o.ik_sel)) {
-            o.ik_sel = (int)i;
+    if (!o.ik.empty()) {
+        float row_h = ImGui::GetTextLineHeightWithSpacing();
+        float h = std::round(std::min(ui::px(110), row_h * (float)o.ik.size() + ui::px(4)));
+        if (ui::begin_well("##ikchains", ImVec2(0, h))) {
+            for (size_t i = 0; i < o.ik.size(); i++) {
+                const IkChain& c = o.ik[i];
+                char l[96];
+                std::snprintf(l, sizeof(l), "Joint %d from joint %d, %s%s##ik%zu", c.end, c.root, c.solver == IK_CCD ? "joint by joint" : "two bones",
+                              c.pinned ? ", pinned" : "", i);
+                if (ImGui::Selectable(l, (int)i == o.ik_sel)) {
+                    o.ik_sel = (int)i;
+                }
+            }
         }
+        ui::end_well();
     }
     if (o.ik_sel < 0 || o.ik_sel >= (int)o.ik.size()) {
         return;
@@ -111,54 +119,70 @@ void SceneTab::ik_ui(SceneObject& o)
     IkChain& c = o.ik[(size_t)o.ik_sel];
     bool solve = false;
 
-    /* the root: any joint above the end */
-    std::vector<int> anc = ik_ancestors(o.model, c.end);
-    char prev[48];
-    std::snprintf(prev, sizeof(prev), "joint %d (%d up)", c.root, (int)(ik_chain(o.model, c.root, c.end).size() - 1));
-    ImGui::SetNextItemWidth(-60);
-    if (ImGui::BeginCombo("Root", prev)) {
-        for (size_t k = 0; k < anc.size(); k++) {
-            char l[48];
-            std::snprintf(l, sizeof(l), "joint %d (%zu up)%s", anc[k], k + 1, ik_joint_fixed(o.model, anc[k]) ? "  game IK" : "");
-            if (ImGui::Selectable(l, anc[k] == c.root)) {
-                c.root = anc[k];
-                solve = true;
+    if (ui::begin_props("##ik", 64)) {
+        /* the root: any joint above the end */
+        std::vector<int> anc = ik_ancestors(o.model, c.end);
+        char prev[48];
+        std::snprintf(prev, sizeof(prev), "Joint %d (%d up)", c.root, (int)(ik_chain(o.model, c.root, c.end).size() - 1));
+        ui::prop_label("Root");
+        if (ui::begin_combo("##root", prev, ImGui::GetContentRegionAvail().x)) {
+            for (size_t k = 0; k < anc.size(); k++) {
+                char l[48];
+                std::snprintf(l, sizeof(l), "Joint %d (%zu up)%s", anc[k], k + 1, ik_joint_fixed(o.model, anc[k]) ? ", game IK" : "");
+                if (ImGui::Selectable(l, anc[k] == c.root)) {
+                    c.root = anc[k];
+                    solve = true;
+                }
             }
+            ImGui::EndCombo();
         }
-        ImGui::EndCombo();
+        static const char* const solvers[2] = { "Two bones (bends at the elbow or knee)", "Joint by joint (longer chains, tails)" };
+        static const char* const short_solvers[2] = { "Two bones", "Joint by joint" };
+        ui::prop_label("Solver");
+        if (ui::begin_combo("##solver", short_solvers[std::clamp(c.solver, 0, 1)], ImGui::GetContentRegionAvail().x)) {
+            for (int i = 0; i < 2; i++) {
+                if (ImGui::Selectable(solvers[i], c.solver == i)) {
+                    c.solver = i;
+                    solve = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ui::prop_label("Target");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        solve |= ImGui::DragFloat3("##target", c.target, 0.1f, -100000.0f, 100000.0f, "%.2f");
+        if (c.solver == IK_TWO_BONE) {
+            ui::prop_label("Bend to");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            solve |= ImGui::DragFloat3("##pole", c.pole, 0.1f, -100000.0f, 100000.0f, "%.2f");
+        }
+        ui::prop_label("");
+        if (ui::checkbox("Pinned", &c.pinned, "The chain keeps its end on the target when the model or another limb moves")) {
+            dirty = true;
+            solve = c.pinned;
+        }
+        ui::end_props();
     }
-    static const char* const solvers[2] = { "Two bones (bends at the elbow or knee)", "Joint by joint (longer chains, tails)" };
-    ImGui::SetNextItemWidth(-60);
-    solve |= ImGui::Combo("Solver", &c.solver, solvers, 2);
-    ImGui::SetNextItemWidth(-60);
-    solve |= ImGui::DragFloat3("Target", c.target, 0.1f, -100000.0f, 100000.0f, "%.2f");
     if (c.solver == IK_TWO_BONE) {
-        ImGui::SetNextItemWidth(-60);
-        solve |= ImGui::DragFloat3("Bend to", c.pole, 0.1f, -100000.0f, 100000.0f, "%.2f");
-        if (ImGui::Button("Bend as now")) {
+        if (ui::button("Bend as now", ui::Button_Small, nullptr, "Put the bend point where the limb bends now")) {
             std::vector<float> w;
             pose_fn(o)(o.edits, w);
             ik_default_pole(o.model, c, w, vp.eye, c.pole);
         }
-        ImGui::SameLine();
+        ImGui::SameLine(0, ui::px(4));
     }
-    if (ImGui::Button("Target to the joint")) {
+    if (ui::button("Target to the joint", ui::Button_Small, nullptr, "Move the target onto the chain's end")) {
         std::vector<float> w;
         if (pose_fn(o)(o.edits, w)) {
             std::memcpy(c.target, &w[(size_t)c.end * 16 + 12], sizeof(c.target));
         }
     }
-    ImGui::SameLine();
-    if (ImGui::Checkbox("Pinned", &c.pinned)) {
-        dirty = true;
-        solve = c.pinned;
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Solve")) {
+    ImGui::SameLine(0, ui::px(4));
+    if (ui::button("Solve", ui::Button_Small)) {
         solve = true;
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Delete chain")) {
+    ImGui::SameLine(0, ui::px(4));
+    if (ui::button("Delete chain", ui::Button_Small)) {
         o.ik.erase(o.ik.begin() + o.ik_sel);
         o.ik_sel = std::min(o.ik_sel, (int)o.ik.size() - 1);
         dirty = true;
@@ -168,12 +192,21 @@ void SceneTab::ik_ui(SceneObject& o)
         ik_last = solve_chain(o, c);
     }
     if (!ik_last.note.empty() || ik_last.reach > 0) {
-        ImGui::TextDisabled("%s%.2f from the target (reach %.1f)%s%s", ik_last.out_of_reach ? "Out of reach: " : "", ik_last.error, ik_last.reach,
-                           ik_last.note.empty() ? "" : "; ", ik_last.note.c_str());
+        char b[300];
+        std::snprintf(b, sizeof(b), "%s%.2f from the target (reach %.1f)%s%s", ik_last.out_of_reach ? "Out of reach: " : "", ik_last.error, ik_last.reach,
+                      ik_last.note.empty() ? "" : "; ", ik_last.note.c_str());
+        if (ik_last.out_of_reach) {
+            ui::icon(ui::Icon::Warning, p.warn);
+            ImGui::SameLine(0, ui::px(5));
+            ui::rich(b, 0, ui::Font::Caption, p.warn);
+        } else {
+            ui::rich(b, 0, ui::Font::Caption, p.dim);
+        }
     }
-    ImGui::TextDisabled("Drag the square in the view (on a plane facing the camera); the circle is the bend point. Pinned chains keep "
-                        "their end on the target when the model or another limb moves. The result is ordinary joint turns: fine-tune them "
-                        "with the rings. Joints marked game IK follow the game's own IK and are left alone.");
+    ui::rich("Drag the square in the view (on a plane facing the camera); the circle is the bend point. Pinned chains keep their end on the "
+             "target when the model or another limb moves. The result is ordinary joint turns: fine-tune them with the rings. Joints marked "
+             "game IK follow the game's own IK and are left alone.",
+             0, ui::Font::Caption, p.dim);
 }
 
 /* The target square: a drag moves it on the plane through it that faces the camera, and the chain follows. */
@@ -372,51 +405,74 @@ void SceneTab::anim_dialog(Context& ctx)
 
 void SceneTab::anim_ui(Context& ctx)
 {
-    if (!ImGui::TreeNodeEx("Animation", ImGuiTreeNodeFlags_DefaultOpen)) {
-        return;
-    }
+    const ui::Palette& p = ui::pal();
     static const char* const fmts[3] = { "Animated PNG (APNG)", "GIF", "PNG frames" };
-    ImGui::SetNextItemWidth(-60);
-    ImGui::Combo("Format", &S.anim_format, fmts, 3);
-    int fps_i = S.anim_fps == 60 ? 1 : 0;
     static const char* const fpss[2] = { "30 fps (the game's rate)", "60 fps (in-between poses)" };
-    ImGui::SetNextItemWidth(-60);
-    if (ImGui::Combo("Rate", &fps_i, fpss, 2)) {
-        S.anim_fps = fps_i ? 60 : 30;
-    }
     const SceneObject* o = cur();
-    ImGui::Checkbox("Play the selected model's set", &S.anim_play);
-    if (S.anim_play && o != nullptr && o->model != nullptr && o->set >= 0) {
-        int lens[MV_MAX_SETS];
-        mv_model_anim_lengths(o->model, lens);
-        float range[2] = { S.anim_start, S.anim_end < 0 ? (float)lens[o->set] : S.anim_end };
-        ImGui::SetNextItemWidth(-60);
-        if (ImGui::DragFloat2("Frames", range, 0.5f, 0.0f, (float)lens[o->set], "%.1f")) {
-            S.anim_start = std::max(0.0f, range[0]);
-            S.anim_end = range[1] >= (float)lens[o->set] ? -1.0f : std::max(S.anim_start, range[1]);
+
+    if (ui::begin_props("##animcap", 72)) {
+        ui::prop_label("Format");
+        if (ui::begin_combo("##fmt", fmts[std::clamp(S.anim_format, 0, 2)], ImGui::GetContentRegionAvail().x)) {
+            for (int i = 0; i < 3; i++) {
+                if (ImGui::Selectable(fmts[i], S.anim_format == i)) {
+                    S.anim_format = i;
+                }
+            }
+            ImGui::EndCombo();
         }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Whole set")) {
-            S.anim_start = 0;
-            S.anim_end = -1;
+        int fps_i = S.anim_fps == 60 ? 1 : 0;
+        ui::prop_label("Rate");
+        if (ui::begin_combo("##rate", fpss[fps_i], ImGui::GetContentRegionAvail().x)) {
+            for (int i = 0; i < 2; i++) {
+                if (ImGui::Selectable(fpss[i], fps_i == i)) {
+                    S.anim_fps = i ? 60 : 30;
+                }
+            }
+            ImGui::EndCombo();
         }
-    } else if (S.anim_play) {
-        ImGui::TextDisabled("The selected model shows its rest pose: pick an animation set to play.");
-    }
-    ImGui::Checkbox("The other models play too", &S.anim_scene);
-    ImGui::SetNextItemWidth(-60);
-    ImGui::DragFloat("Turntable", &S.turn_deg, 1.0f, -3600.0f, 3600.0f, "%.0f degrees");
-    if (!(S.anim_play && o != nullptr && o->set >= 0)) {
-        ImGui::SetNextItemWidth(-60);
-        ImGui::DragInt("Length", &S.turn_frames, 1.0f, 1, 3600, "%d frames");
-    }
-    ImGui::Checkbox("Loop (leave out the last frame, which repeats the first)", &S.anim_loop);
-    if (S.anim_format == ANIM_GIF && S.cap_transparent) {
-        ImGui::Checkbox("GIF: see-through background (1 bit)", &S.gif_transparent);
-        if (!S.gif_transparent) {
-            ImGui::SameLine();
-            ImGui::ColorEdit3("over", S.gif_bg, ImGuiColorEditFlags_NoInputs);
+        ui::prop_label("");
+        ui::checkbox("Play the selected model's set", &S.anim_play);
+        if (S.anim_play && o != nullptr && o->model != nullptr && o->set >= 0) {
+            int lens[MV_MAX_SETS];
+            mv_model_anim_lengths(o->model, lens);
+            float range[2] = { S.anim_start, S.anim_end < 0 ? (float)lens[o->set] : S.anim_end };
+            ui::prop_label("Frames");
+            float bw = ui::button_width("Whole set", ui::Button_Small);
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - bw - ui::px(6));
+            if (ImGui::DragFloat2("##range", range, 0.5f, 0.0f, (float)lens[o->set], "%.1f")) {
+                S.anim_start = std::max(0.0f, range[0]);
+                S.anim_end = range[1] >= (float)lens[o->set] ? -1.0f : std::max(S.anim_start, range[1]);
+            }
+            ImGui::SameLine(0, ui::px(6));
+            if (ui::button("Whole set", ui::Button_Small)) {
+                S.anim_start = 0;
+                S.anim_end = -1;
+            }
+        } else if (S.anim_play) {
+            ui::prop_label("");
+            ui::rich("The selected model shows its rest pose: pick an animation set to play.", 0, ui::Font::Caption, p.dim);
         }
+        ui::prop_label("");
+        ui::checkbox("The other models play too", &S.anim_scene);
+        ui::prop_label("Turntable");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::DragFloat("##turn", &S.turn_deg, 1.0f, -3600.0f, 3600.0f, "%.0f degrees");
+        if (!(S.anim_play && o != nullptr && o->set >= 0)) {
+            ui::prop_label("Length");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::DragInt("##len", &S.turn_frames, 1.0f, 1, 3600, "%d frames");
+        }
+        ui::prop_label("");
+        ui::checkbox("Loop", &S.anim_loop, "Leave out the last frame, which repeats the first");
+        if (S.anim_format == ANIM_GIF && S.cap_transparent) {
+            ui::prop_label("");
+            ui::checkbox("GIF: see-through background (1 bit)", &S.gif_transparent);
+            if (!S.gif_transparent) {
+                ui::prop_label("Over");
+                ImGui::ColorEdit3("##gifbg", S.gif_bg, ImGuiColorEditFlags_NoInputs);
+            }
+        }
+        ui::end_props();
     }
     std::string why;
     int n = anim_plan(why);
@@ -425,28 +481,29 @@ void SceneTab::anim_ui(Context& ctx)
         double raw = (double)w * h * 4 * n;
         double est = raw * (S.anim_format == ANIM_GIF ? 0.12 : 0.3);
         int tiles = ((w + 719) / 720) * ((h + 719) / 720) * (S.cap_transparent ? 2 : 1);
-        ImGui::TextDisabled("%d frames of %dx%d (%.1f s), about %.0f MB, roughly %.0f s to make", n, w, h, n / (double)(S.anim_fps == 60 ? 60 : 30),
-                            est / 1048576.0, n * tiles * 3.0 / 60.0);
+        char b[200];
+        std::snprintf(b, sizeof(b), "%d frames of %dx%d (%.1f s), about %.0f MB, roughly %.0f s to make", n, w, h, n / (double)(S.anim_fps == 60 ? 60 : 30),
+                      est / 1048576.0, n * tiles * 3.0 / 60.0);
+        ui::rich(b, 0, ui::Font::Caption, p.dim);
         if ((long long)w * h > 3840LL * 2160LL) {
-            ImGui::TextColored(ImVec4(1, 0.5f, 0.3f, 1), "Larger than 3840x2160 in all: refused for animations.");
+            ui::status(ui::Status::Warn, "Larger than 3840x2160 in all: refused for animations");
         } else if (est > 1024.0 * 1048576.0) {
-            ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "That is a big file.");
+            ui::status(ui::Status::Warn, "That is a big file");
         }
     } else {
-        ImGui::TextDisabled("%s", why.c_str());
+        ui::rich(why, 0, ui::Font::Caption, p.dim);
     }
-    ImGui::BeginDisabled(cap.running || write_running || objs.empty() || n <= 0);
-    if (ImGui::Button("Capture animation...")) {
+    if (ui::button("Capture animation" TK_ELLIPSIS, 0, nullptr, "Save the animation as a file", !(cap.running || write_running || objs.empty() || n <= 0))) {
         anim_dialog(ctx);
     }
-    ImGui::EndDisabled();
     if (cap.running && cap.anim) {
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) {
+        ImGui::SameLine(0, ui::px(6));
+        if (ui::button("Cancel")) {
             cap.cancel = true;
         }
-        ImGui::ProgressBar((float)cap.frame / (float)std::max(1, cap.nframes), ImVec2(-1, 0),
+        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, p.accent);
+        ImGui::ProgressBar((float)cap.frame / (float)std::max(1, cap.nframes), ImVec2(-FLT_MIN, 0),
                            (std::to_string(cap.frame) + " of " + std::to_string(cap.nframes) + " frames").c_str());
+        ImGui::PopStyleColor();
     }
-    ImGui::TreePop();
 }
