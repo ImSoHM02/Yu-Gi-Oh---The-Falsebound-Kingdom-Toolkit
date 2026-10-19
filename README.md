@@ -267,80 +267,108 @@ The mission script editor (`SCRIPTS.md` is the reference for the text format, ev
 command-line twin). The 56 mission scripts (`y01..y23`, `s01..s22`, `j01..j11`) are the programs that run the game's missions: dialogues,
 gifts of monsters, enemy squads, battles and the tests that tell when something happens. The tab needs a plain image (the Patch tab's rule).
 
-* **Script list** (left): file, story, map number and the first win condition of each script, with a filter and a story switch. A script
-  you have edited carries a `*`. Edits are kept while you look at other scripts and are dropped when the disc is closed (save the text first).
-* **Editor** (right): the disassembly as one document you edit like code in a code editor (VS Code, Notepad++): a free caret,
-  selections, the clipboard, undo, indenting, comments, line moves (keys below). One line is one 16-byte command slot. Colours mark
-  directives, labels, commands, conditions, numbers, names and comments; the gutter shows the line number, the slot number the line will
-  have in the file and a bar for problems (red errors, yellow warnings) and for lines that differ from the disc's version (green). A line
-  with a problem is underlined with a squiggle; hovering the squiggle or the bar shows the messages. Every label in a jump or call is a link:
-  **Ctrl+click** it to jump there, **Back** (or Alt+Left) returns. A click in the gutter selects the line. A right click offers Cut, Copy,
-  Paste, Select all, Toggle comment, Duplicate, Delete and Insert line, Insert command and Back. The line under the editor shows the
-  caret ("Ln 51, Col 11") and how much is selected. Names in comments and message texts come from the disc's text bank. A line's `;~`
-  bytes (see "original bytes" below) stay with its command while you edit: they move with Alt+Up/Down and with Enter in front of the
-  command; a copied or duplicated line has none (its unread bytes become zero, which the game does not mind), and when two command lines
-  are joined, the joined line keeps the first one's.
+* **Toolbar** (the row under the tabs): **Script** (Open text…, Save text…, Save .lsc…), **Edit** (Undo, Redo, Duplicate, Insert
+  command…, and apart from them Delete line), **Find** (Find Ctrl+F, Go to line Ctrl+G, Back to line N: where the last jump came from).
+  At the right end **Build** and the primary action from the Patch tab's list: **Add to patch**, **Update patch** when the script changed
+  since it was added, or "In the patch" when the patch has this version. In a narrow window the shortcuts move from the buttons into
+  their tooltips. The Edit menu has Undo, Redo, Find, Replace, Go to line, Back, Duplicate, Delete line, Line below, Toggle comment,
+  Insert command, Revert line and Revert file.
+* **Mission scripts** (left, in a frame behind a divider you can drag; 360 px by default, remembered): file, story, map number and the
+  first win condition of each script (cut with "…", the whole text in the tooltip), with a filter and a story switch. An edited script's
+  file cell is tinted with the change colour and a corner mark. Edits are kept while you look at other scripts and are dropped when the
+  disc is closed (save the text first).
+* **Editor** (the middle frame, titled with the file name, then story, mission, map and "N lines changed" in the change colour): the
+  frame's border carries the view switch **Text | Bytes | Both** and the tick boxes **Original bytes**, **Unreachable code** and
+  **Autocomplete** (on a row inside the frame when the window is narrow). The text is the disassembly as one document you edit like code in
+  a code editor (VS Code, Notepad++): a free caret, selections, the clipboard, undo, indenting, comments, line moves (keys below). One line
+  is one 16-byte command slot. Labels and jump targets are in the link colour, ids, references and hex values in a warm tan, strings and
+  comments in their own colours, the rest plain; the gutter shows the line number, the slot number the line will have in the file and a
+  bar for problems (red errors, amber warnings) or for lines that differ from the disc's version (teal; View > "Change bars in the
+  editor" hides them). A line with a problem is underlined with a squiggle; hovering the squiggle or the bar shows the messages. Every
+  label in a jump or call is a link: **Ctrl+click** it to jump there (it is underlined under the pointer), **Back** (or Alt+Left)
+  returns. A click in the gutter selects the line; the editor does not scroll while the mouse button is held (dragging past an edge
+  scrolls). A right click offers Cut, Copy, Paste, Select all, Toggle comment, Duplicate, Delete and Insert line, Insert command and
+  Back. Names in comments and message texts come from the disc's text bank. A line's `;~` bytes (see "Original bytes" below) stay with its
+  command while you edit: they move with Alt+Up/Down and with Enter in front of the command; a copied or duplicated line has none (its
+  unread bytes become zero, which the game does not mind), and when two command lines are joined, the joined line keeps the first one's.
 * **Check** (below the editor): the text is assembled and checked a moment after you stop typing (and at once before Build, Save and Add to
-  patch); the list shows errors, warnings and notes, and a click on a message selects its line. **Build** runs the check with unreachable
-  code included. A script with errors cannot be saved as `.lsc` or added to the patch.
-* **Insert command...** lists every opcode by group with its meaning and a template of its arguments and puts the template at the caret: on
+  patch). **Errors**, **Warnings** and **Notes** are tick boxes with their counts that filter the list; the slot count ("305 of 1,024
+  command slots used") is on the right. Each row has the status, the line, the message and, where the message itself says what would mend
+  it (its own advice, or the valid range it names), a dim "Fix: …" line; **Go to line** selects the line, and a message about a
+  condition's taken block also offers **Go to the block**. Messages about the header (`node 3: …`, `reward skill card …`) point at their
+  directive line. **Build** runs the check with unreachable code included. A script with errors cannot be saved as `.lsc` or added to the
+  patch.
+* **Selected line** (right): the caret's line and its label (or the label it is under), its slot ("(new)" for an added line; a label
+  shows the slot of the command it names), the lines that jump to a label (links), the file and disc offsets of its bytes and the bytes
+  themselves, and **Revert line**: back to the disc's version of that line (a new line goes away; Undo brings it back).
+* **Changes**: what was added (commands, checks, labels), lines removed, jump targets moved (labels of the disc's version that sit at
+  another slot now: the build moves every jump to them), the command slots used (and "was N"), whether it fits (a script is always the
+  same size and is written in place), and its state in the patch (Not added, Current, or Out of date with when it was built and how many
+  lines changed since). **List changes…** lists the lines that differ from the disc's version, **Show bytes** the byte changes (below),
+  and **Revert file** returns to the disc's version (Undo brings your edits back).
+* **Names on this line**: the messages, monsters, marshals and skill cards the caret's line names, with their ids; a name opens the
+  lookup at its id. **Look up a name…** looks up the game's message texts, monsters, marshals and skill cards by text or id (a double
+  click writes a message id into the `msg=` of the caret's line, or at the caret when the line has none); monsters, marshals and skill
+  cards can also be typed as their name in quotes.
+* **Insert command…** lists every opcode by group with its meaning and a template of its arguments and puts the template at the caret: on
   a blank line it fills the line, with the caret in front of a line's code it goes above that line, otherwise below it; the first argument's
-  value is selected, so typing replaces it. **Look up names...** looks up the game's message texts, monsters, marshals and skill cards by
-  text or id (a double click writes a message id into the `msg=` of the caret's line, or at the caret when the line has none); monsters,
-  marshals and skill cards can also be typed as their name in quotes. **Line below**, **Duplicate** and **Delete line** work on the caret's
-  line (or the selected lines).
-* **Autocomplete** (the tick box in the toolbar, also in the View menu; on by default and remembered in `fk_toolkit.ini`): while you type, a
-  list offers command names (at the start of an indented line) and directives (after a `.`), the argument names of the line's command that
-  are not written yet (`mode=`, `id=`, `taken=`), and values: the names a field knows (`dir=in`, `owner=player`, `mode=start_unit`), labels
-  and `next`/`return` for branch targets, and the game's monster, marshal and skill card names in quotes (`id="Silver Fang"`; for `give`
-  and `remove` by the line's `mode`/`kind`). The list filters as you type (beginnings first, then words that contain the text);
-  **Up/Down** (Page Up/Down) choose, **Enter** or **Tab** accept, **Esc** closes it, **Ctrl+Space** opens it anywhere. It never takes a
-  key you meant as text: any other key is typed as usual, a space or a comma closes the list, and when the word typed already is the
-  chosen item Enter makes a new line and Tab indents. Accepting an argument name opens the list of its values. With Autocomplete on, the
-  editor also shows the arguments of the command being written above its line (the one the caret is in in brackets, with its
-  meaning) and closes a quote you open. Switched off: no list, no hint, no closing quote; Enter and Tab only edit.
-* **Find (Ctrl+F)** searches the open script in the view you are in. Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the
-  previous one, Esc closes the bar; the counter says "3 of 17" or "No matches", the search wraps at the end with a note, every match is
-  marked and the current one is selected (in the text: the matching characters) and scrolled to; the search continues from the caret. The
-  query starts with the selected text (one line, up to 60 characters), or with up to 8 selected bytes (as hex). In the **text** the search covers the lines as shown, comments included, so `Blue-Eyes` finds the lines
-  that name it in their comments; **Match case** and **Whole word** are off by default, and the matches follow every edit. In the
-  **bytes**, **Text** searches the Decoded column, the meaning of every header field and argument (`Monster Reborn` finds `0x0099`,
-  reward card 1) and the ASCII column; **Hex** searches byte values as a hex editor does (`1B 11 11`, spaces optional, `??` for any
-  byte), across rows. In **Both** the search runs in the pane used last (or the one picked with "in: text / bytes"), and the usual sync
-  selects the other side. **All scripts** lists the matches in all 56 scripts; a click opens that script at the match. **Replace** (the
-  tick box in the bar, or **Ctrl+H**; text only) adds a replacement field: **Replace** (or Enter in the field) replaces the selected match
-  and selects the next one, **Replace all** replaces every match in the script as one Undo step and says how many; Match case and Whole
-  word apply. **Ctrl+G** (Go to) takes a line number as `:12` or `line 12` (in the text Ctrl+G starts the field with `:`), or a hex offset
-  (with or without `0x`) in the offset mode shown, file or disc image, and refuses one outside the file.
-* **Save text... / Open text...** write and read the text of the current script; **Save .lsc...** writes the built 16,688-byte file;
-  **Revert** returns to the disc's version (**Undo** brings your edits back); **Undo** / **Redo** (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z) step
-  through every edit of the script, typing and toolbar actions alike (a run of typed characters, of Backspaces or of Deletes is one step;
-  the caret and selection come back with it); **Changes...** lists the lines that differ from the disc's version.
+  value is selected, so typing replaces it. **Duplicate** and **Delete line** (and Line below in the Edit menu) work on the caret's line
+  (or the selected lines).
+* **Autocomplete** (the tick box on the editor frame, also in the View menu; on by default and remembered in `fk_toolkit.ini`): while you
+  type, a list offers command names (at the start of an indented line) and directives (after a `.`), the argument names of the line's
+  command that are not written yet (`mode=`, `id=`, `taken=`), and values: the names a field knows (`dir=in`, `owner=player`,
+  `mode=start_unit`), labels and `next`/`return` for branch targets, and the game's monster, marshal and skill card names in quotes
+  (`id="Silver Fang"`; for `give` and `remove` by the line's `mode`/`kind`). The list filters as you type (beginnings first, then words
+  that contain the text); **Up/Down** (Page Up/Down) choose, **Enter** or **Tab** accept, **Esc** closes it, **Ctrl+Space** opens it
+  anywhere. It never takes a key you meant as text: any other key is typed as usual, a space or a comma closes the list, and when the word
+  typed already is the chosen item Enter makes a new line and Tab indents. Accepting an argument name opens the list of its values. With
+  Autocomplete on, the editor also shows the arguments of the command being written above its line (the one the caret is in in brackets,
+  with its meaning) and closes a quote you open. Switched off: no list, no hint, no closing quote; Enter and Tab only edit.
+* **Find (Ctrl+F)** opens a bar at the top of the editor frame and searches the open script in the view you are in. Enter or F3 goes to the
+  next match, Shift+Enter or Shift+F3 to the previous one (also the Previous and Next buttons), Esc closes the bar; the counter says "3 of
+  17" or "No matches", the search wraps at the end with a note, every match is marked (a blend of the selection and accent colours) and the
+  current one is outlined and selected (in the text: the matching characters) and scrolled to; the search continues from the caret. The
+  query starts with the selected text (one line, up to 60 characters), or with up to 8 selected bytes (as hex). In the **text** the search
+  covers the lines as shown, comments included, so `Blue-Eyes` finds the lines that name it in their comments; **Match case** and **Whole
+  word** are off by default, and the matches follow every edit. In the **bytes**, "Bytes as" **Text** searches the Decoded column, the
+  meaning of every header field and argument (`Monster Reborn` finds `0x0099`, reward card 1) and the ASCII column; **Hex** searches byte
+  values as a hex editor does (`1B 11 11`, spaces optional, `??` for any byte), across rows. In **Both** the search runs in the pane used
+  last (or the one picked with "In: Text | Bytes"), and the usual sync selects the other side. **All scripts** lists the matches in all 56
+  scripts; a click opens that script at the match. **Replace** (the tick box in the bar, or **Ctrl+H**; text only) adds a replacement
+  field: **Replace** (or Enter in the field) replaces the selected match and selects the next one, **Replace all** replaces every match in
+  the script as one Undo step and says how many; Match case and Whole word apply. **Go to line (Ctrl+G)** takes a line number as `:12` or
+  `line 12` (in the text Ctrl+G starts the field with `:`), or a hex offset (with or without `0x`) in the offset mode shown, file or disc
+  image, and refuses one outside the file.
+* **Save text… / Open text…** write and read the text of the current script; **Save .lsc…** writes the built 16,688-byte file; **Undo** /
+  **Redo** (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z) step through every edit of the script, typing and toolbar actions alike (a run of typed
+  characters, of Backspaces or of Deletes is one step; the caret and selection come back with it).
 * **Add to patch** builds the script and puts it in the Patch tab's pending list as the replacement of the disc's file (`y01.lsc`...). The
   Patch tab then writes a patched image or an `.fkp` patch file, as for any other replacement.
 * **View: Text / Bytes / Both.** The command names of the text are the toolkit's; the game only sees bytes. **Bytes** shows the file as a
   hex editor (HxD) shows it: an offset column, 16 bytes per row and an ASCII column, hex in upper case and 0-based, so the numbers match
   HxD one to one. From 0x130 on every row is one command slot (slot N at 0x130 + N * 0x10), and a **Decoded** column names the command
-  of the row. **Offsets** switches between offsets in the file (HxD on the extracted `y01.lsc`) and in the opened disc image (HxD on the
-  whole image). Colours mark the header fields, each slot's kind byte, opcode byte and arguments; bytes the game does not read are grey,
-  empty slots dark, a line marks where a command starts; the legend explains them. Hovering a byte names it:
-  `y01.lsc +0x0234 (ISO 0x56FFA6D4): slot 16, opcode 35 (give), argument 'mode' = 2 (start_unit)`, with the argument's meaning, the
-  header field's text form, and the text line that made it. A click selects the byte's line in the text (and all its bytes), Shift+click
-  selects a range. **Both** puts the text and the bytes side by side: selecting a line selects its bytes and scrolls there, clicking a byte
-  selects its line, and with **follow scrolling** scrolling one side scrolls the other. The reward line maps to its 3 header bytes, an
-  `enemy_squad` line to its two slots.
+  of the row. A row of controls over the bytes has **Offsets** (In the file: HxD on the extracted `y01.lsc`; In the disc image: HxD on the
+  whole image), Follow scrolling (Both), Copy as hex, Copy offset, Export listing… and Export changes…, then how many bytes differ and the
+  legend. Tints mark the header fields, each slot's kind byte, opcode byte and arguments; bytes the game does not read are dim, empty
+  slots fainter, a line marks where a command starts. Hovering a byte names it: `y01.lsc +0x0234 (ISO 0x56FFA6D4): slot 16, opcode 35
+  (give), argument 'mode' = 2 (start_unit)`, with the argument's meaning, the header field's text form, and the text line that made it.
+  A click selects the byte's line in the text (and all its bytes), Shift+click selects a range. **Both** puts the text and the bytes side
+  by side: selecting a line selects its bytes and scrolls there, clicking a byte selects its line, and with **Follow scrolling** scrolling
+  one side scrolls the other. The reward line maps to its 3 header bytes, an `enemy_squad` line to its two slots.
 * The Bytes view always shows the build of the current text (it is rebuilt after every change); bytes that differ from the disc's file are
-  yellow and underlined. While the text does not assemble it shows the disc's bytes and says so. **Changes as bytes...** lists every change
-  as file offset, ISO offset, old and new bytes and meaning (`0x0099  0x56FFA539  1B -> 2A  reward card 1: 0x1B (Monster Reborn) -> 0x2A
-  (Polymerization)`); a row selects its bytes. Inserting or deleting lines moves every later slot: the list then says which commands moved
-  and shows each rewritten slot whole (old and new bytes with both decoded).
-* **Copy as hex** (`1B 11 11`) and **Copy offset** (in the current offset mode) put the selection on the clipboard. **Export listing...**
+  in the change colour and underlined. While the text does not assemble it shows the disc's bytes and says so. **Show bytes** (in Changes)
+  lists every change as file offset, disc offset, old and new bytes and meaning (`0x0099  0x56FFA539  1B -> 2A  reward card 1: 0x1B
+  (Monster Reborn) -> 0x2A (Polymerization)`); a row selects its bytes. Inserting or deleting lines moves every later slot: the list then
+  says which commands moved and shows each rewritten slot whole (old and new bytes with both decoded).
+* **Copy as hex** (`1B 11 11`) and **Copy offset** (in the current offset mode) put the selection on the clipboard. **Export listing…**
   writes the whole script as an annotated listing (`y01_bytes.txt`, the same as `fk_script hexdump --annotate`) for people without the
-  toolkit: the layout explained at the top, then every row with the meaning of each slot and header field; **Export changes...** writes the
+  toolkit: the layout explained at the top, then every row with the meaning of each slot and header field; **Export changes…** writes the
   change list (`y01_byte_changes.txt`, as `fk_script bytediff`). Both ask for a folder and remember it.
+* **Status bar**: the caret's line and label, column, slot and file offset (and how much is selected), the slots used, then the patch
+  summary.
 
-Settings: the last script, the Autocomplete switch and the last folder of the dialogs are remembered. The tab edits the scripts only; the
-text bank is the game's and is not changed.
+Settings: the last script, the list's width, the Autocomplete switch and the last folder of the dialogs are remembered. The tab edits the
+scripts only; the text bank is the game's and is not changed.
 
 ### Editor keys
 
@@ -409,32 +437,51 @@ its `event` command (`EVENTS.md` is the reference: the format, every command, th
 The 52 scripts are one block of byte code in `main.dol`; the tab edits all of them at once and **Add to patch** puts `main.dol` with the
 new block in the Patch tab's list (written in place: `main.dol` never grows). It needs a plain image.
 
-* **The list** (left): every script with its number, its id (`group/number`, what a mission's `event` command names), the mission
-  scripts or the part of the game that start it, and its first line of dialogue; `*` marks an edited one. The filter takes a number, an
-  id, a file name or words of the dialogue; hovering shows size, offset and command counts.
-* **The editor**: the code editor of the Scripts tab (same keys, Undo per script, Find and Replace, Autocomplete under the same tick box,
-  label links with Ctrl+click and Back). The gutter shows each command's offset in the block (hex). Every `talk` line shows its message
-  beside it, updated as you type; the status line shows the caret command's bytes and where they are in the block and in `main.dol`.
-* **The check** runs a moment after the typing stops, over the whole block: errors and warnings below the editor with the script and
-  line (a click goes there), squiggles in the text, and the bar of the room ("24780 / 24784 bytes (4 free)"). A block with errors is
-  not built.
-* **Toolbar**: **Build**, **Add to patch** (when the Text & Data tab's `main.dol` is already in the list, the cut-scenes go into that
-  one; the Text & Data tab does the same the other way round), **Undo** / **Redo**, **Insert command** (a template of any of the 21
-  commands below the caret), **Look up...** (the messages, searchable, a double click puts the id into the caret's `talk` line or adds
-  one; the pictures and portraits the script loads; the scene models and event textures with their sizes; monster and marshal names),
-  **Changes...** (every edited script with its new and removed lines and the bytes that differ), **Room...** (what is free and the
-  button that removes every `mark` command: 153 bytes nothing reads), **Revert** (this script or all), **File** (Save text..., Open
-  text..., Save block file...: the offset table and the commands as one file).
+The layout is the Scripts tab's: the list on the left behind a divider, the editor and the check in the middle, panels on the right.
+
+* **Toolbar**: **Cut-scenes** (Open text…, Save text…, Save block…: the offset table and the commands as one file), **Edit** (Undo, Redo,
+  Duplicate, Insert command…: a template of any of the 21 commands below the caret, and apart from them Delete line), **Find** (Find
+  Ctrl+F, Go to line Ctrl+G, Back). At the right end **Build** and the primary action for the game code (`main.dol`) in the Patch tab's
+  list: **Add to patch**, **Update patch** after newer edits, or "In the patch". When the Text & Data tab's game code is already in the
+  list, the cut-scenes go into that one (the Text & Data tab does the same the other way round). The Edit menu has Undo, Redo, Find,
+  Replace, Go to line, Back, Duplicate, Delete line, Line below, Toggle comment, Insert command, Revert line, Revert script and Revert
+  all; the Tools menu has New cut-scene…, Cut-scene room… and Remove every mark command.
+* **Cut-scene scripts** (left; 400 px by default, remembered): every script with its number, its id (`group/number`, what a mission's
+  `event` command names), the mission scripts or the part of the game that start it, and its first line of dialogue; an edited one's
+  number cell is tinted with the change colour. The filter takes a number, an id, a file name or words of the dialogue; hovering a row
+  shows size, offset and command counts.
+* **The editor** (titled "Script N" with the id, the mission scripts, the size and offset and "N lines changed"; Autocomplete on its
+  border, the same setting as the Scripts tab's): the code editor of the Scripts tab (same keys, Undo per script, label links with
+  Ctrl+click and Back). The gutter shows each command's offset in the block (hex). Every `talk` line shows its message beside it, updated
+  as you type. **Find (Ctrl+F)** opens a bar at the top of the frame: Previous and Next, Match case, Replace (Ctrl+H; Replace and Replace
+  all), All scripts, and **Go to** a line of the script (`:12`, Ctrl+G).
+* **Check** (below): the check runs a moment after the typing stops, over the whole block: **Errors** and **Warnings** as filter tick boxes
+  with counts, the bytes used on the right, and rows with the line (or "Script N, line M" in another script), the message, a "Fix: …" line
+  where the message says what would mend it, and **Go to line**. Squiggles mark the lines in the text. A block with errors is not built.
+* **Block** (right): a meter of the block's room (the scripts, the `mark` commands nothing reads and that can go, the free room) with its
+  legend, the bytes used and free ("4 bytes, or 157 without the marks"), the script count, and whether it fits the game's own block, uses
+  the code patch, or does not fit. **Room…** explains the room and has the button that removes every `mark` command (153 bytes) and the
+  option More cut-scene numbers; **New cut-scene…** adds one.
+* **Selected line**: the caret's line and label, the lines that jump to a label, its offset in the block, its address and its offset in
+  `main.dol`, the command's bytes, and **Revert line**.
+* **Changes**: this script's changed and removed lines, all edited scripts with the bytes that differ, and the state in the patch.
+  **List changes…** shows every edited script with its new and removed lines; **Revert script** and **Revert all** return to the disc's
+  version (Undo brings each script back).
+* **Names on this line**: the message of a `talk` line. **Look up a name…** has the messages (searchable; a double click puts the id into
+  the caret's `talk` line or adds one), the pictures and portraits the script loads, the scene models and event textures with their sizes,
+  and monster and marshal names.
 * **Scripts tab link**: right-click a mission script's `event` line > Open this cut-scene. The Scripts tab's completion offers every
   cut-scene id after `event group=` and `number=`, the new ones too.
-* **More cut-scene numbers** (off by default; Room... or **New cut-scene...**): "Allow new cut-scene numbers (patches main.dol code)".
+* **More cut-scene numbers** (off by default; Room… or **New cut-scene…**): "Allow new cut-scene numbers (patches main.dol code)".
   It changes 15 instructions of the game's cut-scene player so that the block can have new scripts (numbers 51 to 254, each with an
   id a mission script plays) and up to 44,944 bytes instead of 24,784; the tables then live at the end of the text bank's region, and the
-  text bank is stored with identical messages once. **New cut-scene...** adds the next number with a group and number and a short
+  text bank is stored with identical messages once. **New cut-scene…** adds the next number with a group and number and a short
   template; the Room window lists the 15 instructions (address, the game's word, the patched word) and has **Undo the patch** (removes
-  the new cut-scenes: the game's own code and tables come back). An image that already has the patch opens with the option on and
-  "extended: N scripts" in the toolbar; an image whose cut-scene code another tool changed is refused. `EVENTS.md` "More cut-scene
-  numbers" has the layout, every instruction and a worked example.
+  the new cut-scenes: the game's own code and tables come back). An image that already has the patch opens with the option on, and the
+  Block frame says "Uses the code patch" while the block needs it; an image whose cut-scene code another tool changed is refused.
+  `EVENTS.md` "More cut-scene numbers" has the layout, every instruction and a worked example.
+* **Status bar**: the caret's line, label and script, column and block offset (and how much is selected), the bytes used, then the patch
+  summary.
 
 Edits live until the disc is closed (save the text to keep them).
 

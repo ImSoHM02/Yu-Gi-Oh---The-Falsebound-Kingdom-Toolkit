@@ -105,7 +105,12 @@ std::vector<std::string> split_lines(const std::string& t)
     return out;
 }
 
-const ImU32 COL_GHOST = IM_COL32(105, 105, 120, 255);
+/* A Find match: a blend of the selection and the accent colour; the current one gets an accent outline. */
+ImU32 hit_fill(bool current)
+{
+    const tk::ui::Palette& p = tk::ui::pal();
+    return current ? tk::ui::mix(p.sel, p.accent, 0.35f) : tk::ui::mix(p.sel, p.accent, 0.12f);
+}
 
 } // namespace
 
@@ -1372,10 +1377,26 @@ void CodeEdit::handle_mouse(bool text_hov, bool gutter_hov, const ImRect& text_r
 
 void CodeEdit::ensure_visible()
 {
+    if (want_reveal && bound()) {
+        Pos p = clamp(reveal_pos);
+        Pos keep = st->caret;
+
+        want_reveal = false;
+        st->caret = p; /* measure the position as if it were the caret, then put the caret back */
+        want_visible = true;
+        ensure_visible();
+        st->caret = keep;
+        return;
+    }
     if (!want_visible || !bound()) {
         return;
     }
     want_visible = false;
+    /* a click in the editor holds the mouse button: the view stays where it is until the button goes up (dragging past an edge
+     * scrolls by itself in handle_mouse), so the release lands on the line that was pressed */
+    if (dragging && ImGui::GetIO().MouseDown[0]) {
+        return;
+    }
     ImGuiWindow* win = ImGui::GetCurrentWindow();
     float sy = win->ScrollTarget.y < FLT_MAX ? win->ScrollTarget.y : win->Scroll.y;
     float sx = win->ScrollTarget.x < FLT_MAX ? win->ScrollTarget.x : win->Scroll.x;
@@ -1532,9 +1553,9 @@ bool CodeEdit::body(const EdView& v)
             }
             float x0 = text_origin.x + font->CalcTextSizeA(fs, FLT_MAX, 0.0f, t, t + c0).x, x1 = text_origin.x + font->CalcTextSizeA(fs, FLT_MAX, 0.0f, t, t + c1).x;
 
-            dl->AddRectFilled(ImVec2(x0, y), ImVec2(x1, y + lh), (int)k == cur_hit ? IM_COL32(255, 190, 40, 165) : IM_COL32(230, 160, 40, 70));
+            dl->AddRectFilled(ImVec2(x0, y), ImVec2(x1, y + lh), hit_fill((int)k == cur_hit));
             if ((int)k == cur_hit) {
-                dl->AddRect(ImVec2(x0, y), ImVec2(x1, y + lh), IM_COL32(255, 230, 120, 255));
+                dl->AddRect(ImVec2(std::floor(x0) + 0.5f, y + 0.5f), ImVec2(std::floor(x1) - 0.5f, y + lh - 0.5f), tk::ui::pal().accent);
             }
         }
         float x = text_origin.x;
@@ -1546,15 +1567,15 @@ bool CodeEdit::body(const EdView& v)
             if (!sg.label.empty()) {
                 bool hot = text_hov && io.MousePos.y >= y && io.MousePos.y < y + lh && io.MousePos.x >= x && io.MousePos.x < x + w;
 
-                dl->AddLine(ImVec2(x, ty + fs), ImVec2(x + w, ty + fs), sg.col, hot && io.KeyCtrl ? 2.0f : 1.0f);
-                if (hot) {
+                if (hot) { /* a label reference is underlined only under the pointer */
+                    dl->AddLine(ImVec2(x, ty + fs), ImVec2(x + w, ty + fs), sg.col, io.KeyCtrl ? 2.0f : 1.0f);
                     hot_label = &sg.label;
                 }
             }
             x += w;
         }
         if (!l.ghost.empty()) {
-            dl->AddText(ImVec2(x, ty), COL_GHOST, l.ghost.c_str());
+            dl->AddText(ImVec2(x, ty), ghost_col != 0 ? ghost_col : tk::ui::pal().comment, l.ghost.c_str());
         }
         if (l.diag != 0) {
             /* a squiggle under the code (not under the comment) */
@@ -1718,8 +1739,9 @@ void CodeEdit::draw_completion()
         while (clip.Step()) {
             for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) {
                 const CompItem& it = comp_items[(size_t)i];
-                static const ImU32 kind_col[] = { IM_COL32(235, 235, 235, 255), IM_COL32(150, 170, 205, 255), IM_COL32(200, 180, 255, 255),
-                                                  IM_COL32(120, 235, 140, 255), IM_COL32(255, 190, 140, 255), IM_COL32(205, 150, 255, 255) };
+                const tk::ui::Palette& pl = tk::ui::pal();
+                /* command, argument, value, label, name, directive: the editor's own colours */
+                const ImU32 kind_col[] = { pl.text, pl.text, pl.ref, pl.link, pl.str, pl.text };
 
                 ImGui::PushID(i);
                 ImVec2 c = ImGui::GetCursorScreenPos();
@@ -1735,13 +1757,37 @@ void CodeEdit::draw_completion()
                     ImGui::SetScrollHereY(-1.0f);
                 }
                 ImDrawList* dl = ImGui::GetWindowDrawList();
+                /* the typed text inside the item: marked like a Find match */
+                {
+                    std::string typed = st->caret.line < nlines() && comp_start <= st->caret.col
+                                            ? L(st->caret.line).body.substr((size_t)comp_start, (size_t)(st->caret.col - comp_start))
+                                            : std::string();
+                    std::string lab = it.label, low = typed;
 
+                    for (char& ch : lab) {
+                        ch = (char)std::tolower((unsigned char)ch);
+                    }
+                    for (char& ch : low) {
+                        ch = (char)std::tolower((unsigned char)ch);
+                    }
+                    if (!low.empty() && low[0] == '"' && (lab.empty() || lab[0] != '"')) {
+                        low.erase(0, 1);
+                    }
+                    size_t at = low.empty() ? std::string::npos : lab.find(low);
+
+                    if (at != std::string::npos) {
+                        float x0 = ImGui::CalcTextSize(it.label.c_str(), it.label.c_str() + at).x;
+                        float x1 = ImGui::CalcTextSize(it.label.c_str(), it.label.c_str() + at + low.size()).x;
+
+                        dl->AddRectFilled(ImVec2(c.x + x0, c.y), ImVec2(c.x + x1, c.y + ImGui::GetTextLineHeight()), hit_fill(i == comp_sel));
+                    }
+                }
                 dl->AddText(c, kind_col[std::max(0, std::min(it.kind, 5))], it.label.c_str());
                 if (!it.detail.empty()) {
                     float lw = ImGui::CalcTextSize(it.label.c_str()).x;
 
                     dl->PushClipRect(ImVec2(c.x + lw + 16.0f, c.y), ImVec2(c.x + ImGui::GetContentRegionAvail().x, c.y + row_h), true);
-                    dl->AddText(ImVec2(c.x + lw + 16.0f, c.y), IM_COL32(140, 140, 155, 255), it.detail.c_str());
+                    dl->AddText(ImVec2(c.x + lw + 16.0f, c.y), pl.dim, it.detail.c_str());
                     dl->PopClipRect();
                 }
                 ImGui::PopID();

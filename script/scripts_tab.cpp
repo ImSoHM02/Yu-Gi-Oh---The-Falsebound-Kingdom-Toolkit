@@ -11,6 +11,7 @@
  * the context.
  */
 #include "tk_tab.h"
+#include "tk_ui.h"
 #include "code_edit.h"
 
 #include <imgui.h>
@@ -18,7 +19,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cfloat>
 #include <chrono>
+#include <cmath>
+#include <ctime>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -147,6 +151,8 @@ struct Script {
     std::vector<uint8_t> orig;
     std::vector<Line> lines;
     std::vector<std::string> orig_norm; /* normalized code lines of the original dump */
+    std::vector<std::pair<std::string, std::string>> orig_lines; /* the original dump's lines (body, ';~' bytes): Revert line */
+    int orig_slots = -1;                /* command slots the disc's version uses */
     std::vector<Snapshot> undo, redo;
     int sel = -1;      /* the caret's line (the line the Bytes view and the lookups use) */
     int sel_seen = -1; /* `sel` as last matched with the caret: a different value was set from outside (a jump, a match) */
@@ -155,23 +161,42 @@ struct Script {
     long long iso_off = -1; /* where the file starts in the disc image */
 };
 
-/* The Bytes view's colours (the legend draws the same ones). */
-const ImU32 BG_HEADER_A = IM_COL32(125, 85, 175, 95);
-const ImU32 BG_HEADER_B = IM_COL32(160, 115, 210, 95);
-const ImU32 BG_KIND = IM_COL32(40, 150, 150, 120);
-const ImU32 BG_OPCODE = IM_COL32(215, 130, 35, 150);
-const ImU32 BG_ARG_A = IM_COL32(55, 105, 200, 100);
-const ImU32 BG_ARG_B = IM_COL32(85, 145, 235, 100);
-const ImU32 BG_UNKNOWN = IM_COL32(190, 60, 60, 110);
-const ImU32 TX_BYTE = IM_COL32(225, 225, 230, 255);
-const ImU32 TX_UNUSED = IM_COL32(120, 120, 132, 255);
-const ImU32 TX_EMPTY = IM_COL32(78, 78, 90, 255);
-const ImU32 TX_CHANGED = IM_COL32(255, 215, 70, 255);
-const ImU32 LN_CHANGED = IM_COL32(240, 70, 60, 255);
-const ImU32 BG_SELECT = IM_COL32(255, 255, 255, 46);
-const ImU32 LN_SELECT = IM_COL32(255, 255, 255, 200);
-const ImU32 COL_HIT = IM_COL32(230, 160, 40, 70);      /* a Find match */
-const ImU32 COL_HIT_CUR = IM_COL32(255, 190, 40, 165); /* the current match */
+/* The Bytes view's colours (the legend draws the same ones), from the design tokens: tints of the code colours over the well. */
+struct BytePal {
+    ImU32 header_a, header_b, kind, opcode, arg_a, arg_b, unknown; /* cell tints */
+    ImU32 tx, unused, empty, changed;                              /* byte text */
+    ImU32 sel, sel_line, hit, hit_cur;                             /* selection, Find matches */
+    ImU32 slot_line, header_end, offset, decoded, decoded_dim;
+};
+
+BytePal byte_pal()
+{
+    const ui::Palette& p = ui::pal();
+    const bool dark = ui::theme() == ui::Theme::Dark;
+    BytePal b;
+
+    b.header_a = ui::mix(p.well, p.str, dark ? 0.22f : 0.20f);
+    b.header_b = ui::mix(p.well, p.str, dark ? 0.30f : 0.28f);
+    b.kind = ui::mix(p.well, p.text, dark ? 0.18f : 0.15f);
+    b.opcode = ui::mix(p.well, p.link, dark ? 0.32f : 0.22f);
+    b.arg_a = ui::mix(p.well, p.ref, dark ? 0.22f : 0.24f);
+    b.arg_b = ui::mix(p.well, p.ref, dark ? 0.30f : 0.32f);
+    b.unknown = ui::mix(p.well, p.err, dark ? 0.30f : 0.20f);
+    b.tx = p.text;
+    b.unused = p.comment;
+    b.empty = ui::mix(p.well, p.comment, 0.55f);
+    b.changed = p.change;
+    b.sel = ui::with_alpha(p.accent, dark ? 0.30f : 0.20f);
+    b.sel_line = p.accent;
+    b.hit = ui::mix(p.sel, p.accent, 0.12f);
+    b.hit_cur = ui::mix(p.sel, p.accent, 0.35f);
+    b.slot_line = p.line2;
+    b.header_end = p.line;
+    b.offset = p.dim;
+    b.decoded = p.text;
+    b.decoded_dim = p.dim;
+    return b;
+}
 
 /* A Find match: a part of a text line (line, col, len in the line as drawn) or bytes of the file (off, blen). */
 struct FindHit {
@@ -197,20 +222,6 @@ int category_of(const FksOp* op)
         return op->flow == FLOW_COND ? CAT_COND : CAT_UNIT;
     }
 }
-
-const ImU32 COL_COMMENT = IM_COL32(110, 165, 110, 255);
-const ImU32 COL_RAW = IM_COL32(105, 105, 120, 255);
-const ImU32 COL_DIRECTIVE = IM_COL32(205, 150, 255, 255);
-const ImU32 COL_LABELDEF = IM_COL32(255, 220, 120, 255);
-const ImU32 COL_COND = IM_COL32(255, 170, 90, 255);
-const ImU32 COL_FLOW = IM_COL32(110, 220, 230, 255);
-const ImU32 COL_OP = IM_COL32(235, 235, 235, 255);
-const ImU32 COL_KEY = IM_COL32(150, 170, 205, 255);
-const ImU32 COL_EQ = IM_COL32(120, 120, 135, 255);
-const ImU32 COL_NUM = IM_COL32(140, 200, 255, 255);
-const ImU32 COL_STR = IM_COL32(255, 190, 140, 255);
-const ImU32 COL_SYM = IM_COL32(200, 180, 255, 255);
-const ImU32 COL_LABELREF = IM_COL32(120, 235, 140, 255);
 
 bool is_number(const std::string& v)
 {
@@ -262,7 +273,10 @@ public:
     bool test_action(Context& ctx, const std::string& verb, const std::string& arg) override;
     void frame(Context& ctx) override;
     bool idle() const override { return inject.empty(); }
+    void toolbar(Context& ctx) override;
+    void edit_menu(Context& ctx) override;
     void view_menu(Context& ctx) override;
+    void status(Context& ctx, std::vector<std::string>& parts) override;
     /* patch freshness (tk_tab.h): a script's version is a hash of its text; the Patch tab's "Update" rebuilds it here */
     bool patch_version(Context& ctx, const std::string& disc_path, int record, uint64_t& version) override;
     bool patch_rebuild(Context& ctx, const std::string& disc_path, int record) override;
@@ -352,7 +366,6 @@ private:
     /* editor state */
     int scroll_to = -1;
     std::vector<int> back_stack;
-    float diag_h = 170.0f;
     bool show_info = true, show_warn = true, show_err = true;
     int filter_story = 0; /* 0 all, 1 y, 2 s, 3 j */
     char list_filter[64] = {};
@@ -395,15 +408,46 @@ private:
     bool load_text_file(Context& ctx, const std::string& path);
 
     /* drawing */
-    void draw_list(Context& ctx, float width);
-    void draw_toolbar(Context& ctx);
+    void draw_list(Context& ctx);
+    void draw_editor_frame(Context& ctx, float height);
+    void draw_view_checks(Context& ctx);
     void draw_editor(Context& ctx, float width, float height);
-    void draw_diagnostics(Context& ctx, float height);
+    void draw_check(Context& ctx, float column_h);
+    void draw_selected(Context& ctx);
+    void draw_changes(Context& ctx);
+    void draw_names(Context& ctx);
     void draw_finder(Context& ctx);
     void use_message_id(Context& ctx, const std::string& id);
     void draw_diff_popup(Context& ctx);
     void draw_insert_menu(Context& ctx);
+    void draw_insert_items(Context& ctx);
     const std::string& message_text(int id);
+
+    /* layout and the panels on the right */
+    float list_css = 360.0f;          /* the script list's width (CSS px, setting scripts_list_w) */
+    bool list_loaded = false, list_dragging = false;
+    float check_h = 0;                /* last frame's height of the Check frame */
+    float check_rows_h = 0;           /* last frame's height of its rows */
+    int theme_seen = -1;
+    bool names_in_data = false;       /* a name link opened the Text & Data tab */
+    std::map<std::string, std::vector<int>> label_refs; /* label -> the lines that name it */
+    struct NameRef {
+        int kind; /* 0 message, 1 monster, 2 marshal, 3 skill card */
+        int id;
+    };
+    void names_of_line(const Script& s, int line, std::vector<NameRef>& out) const;
+    void open_name(Context& ctx, int kind, int id);
+    std::string label_of_line(const Script& s, int line, bool& is_label) const;
+    int slot_of_line(const Script& s, int line) const;
+    int header_line_of(const Script& s, const std::string& msg) const;
+    void go_back();
+    bool line_revertable(const Script& s, int line) const;
+    void revert_line(Context& ctx, int line);
+    int lines_changed_since_build(const Script& s) const;
+    int pending_index(Context& ctx, const Script& s) const;
+    void open_text_dialog(Context& ctx);
+    void save_text_dialog(Context& ctx);
+    void save_lsc_dialog(Context& ctx);
 
     /* the Bytes view (SCRIPTS.md "The bytes"): the built file (or the disc's while the text does not assemble), what every byte is,
      * which line made it, and the bytes that differ from the disc's file */
@@ -440,7 +484,7 @@ private:
     std::string offset_text(long long off) const;
     std::string selection_hex() const;
     void copy_text(Context& ctx, const std::string& what, const std::string& text);
-    void draw_view_bar(Context& ctx);
+    void draw_bytes_bar(Context& ctx);
     void draw_bytes(Context& ctx, float width, float height);
     void draw_legend();
     void draw_bytediff_popup(Context& ctx);
@@ -711,12 +755,29 @@ void ScriptsTab::load_script(Context& ctx, Script& s)
     fks_buf_free(&out);
     fks_diag_free(&d);
     s.orig_norm.clear();
+    s.orig_lines.clear();
     for (const Line& l : s.lines) {
         std::string nrm = normalized(l.body);
 
         if (!nrm.empty()) {
             s.orig_norm.push_back(nrm);
         }
+        s.orig_lines.emplace_back(l.body, l.raw);
+    }
+    {
+        /* the slots the disc's version uses, counted as the check counts them ("was N" in Changes) */
+        std::string t = text_of(s);
+        std::vector<uint8_t> b(FKS_LSC_SIZE);
+        std::vector<int> sl(FKS_CMD_COUNT, 0);
+        FksDiag d2 = {};
+
+        s.orig_slots = 0;
+        if (fks_assemble(t.data(), t.size(), names, b.data(), sl.data(), &d2)) {
+            for (int v : sl) {
+                s.orig_slots += v > 0 ? 1 : 0;
+            }
+        }
+        fks_diag_free(&d2);
     }
     s.loaded = true;
     s.modified = false;
@@ -753,6 +814,7 @@ void ScriptsTab::recolor(Line& l)
     l.seg_version = label_version;
     l.width = -1;
     const std::string& s = l.body;
+    const ui::Palette& P = ui::pal();
     size_t cpos = comment_start(s);
     const size_t n = cpos == std::string::npos ? s.size() : cpos;
     bool head_done = false, label_done = false;
@@ -777,7 +839,7 @@ void ScriptsTab::recolor(Line& l)
             while (j < n && (s[j] == ' ' || s[j] == '\t')) {
                 j++;
             }
-            add(i, j, COL_OP);
+            add(i, j, P.text);
             i = j;
             continue;
         }
@@ -793,22 +855,13 @@ void ScriptsTab::recolor(Line& l)
         std::string tok = s.substr(i, j - i);
 
         if (!head_done && !label_done && tok.size() > 1 && tok.back() == ':' && (std::isalpha((unsigned char)tok[0]) || tok[0] == '_')) {
-            add(i, j, COL_LABELDEF);
+            add(i, j, P.link);
             label_done = true;
             i = j;
             continue;
         }
         if (!head_done) {
-            ImU32 col = COL_OP;
-
-            if (tok[0] == '.') {
-                col = COL_DIRECTIVE;
-            } else if (tok == "marker" || tok == "skip" || tok == "call" || tok == "raw" || tok == "goto" || tok == "return" || tok == "return_all") {
-                col = COL_FLOW;
-            } else if (tok.rfind("if_", 0) == 0 || tok.rfind("battle_", 0) == 0) {
-                col = COL_COND;
-            }
-            add(i, j, col);
+            add(i, j, P.text); /* commands and directives are plain text */
             head_done = true;
             i = j;
             continue;
@@ -828,8 +881,8 @@ void ScriptsTab::recolor(Line& l)
         size_t a = i;
 
         if (eq != std::string::npos) {
-            add(i, eq, COL_KEY);
-            add(eq, eq + 1, COL_EQ);
+            add(i, eq, P.text);
+            add(eq, eq + 1, P.text);
             a = eq + 1;
         }
         while (a <= j) {
@@ -846,24 +899,24 @@ void ScriptsTab::recolor(Line& l)
 
             if (!item.empty()) {
                 if (item[0] == '"') {
-                    add(a, b, COL_STR);
+                    add(a, b, P.str);
                 } else if (is_number(item)) {
-                    add(a, b, COL_NUM);
+                    add(a, b, item.find_first_of("xX") != std::string::npos ? P.ref : P.text); /* hex values and ids */
                 } else if (labels.count(item) != 0) {
-                    add(a, b, COL_LABELREF, item);
+                    add(a, b, P.link, item);
                 } else {
-                    add(a, b, COL_SYM);
+                    add(a, b, P.text);
                 }
             }
             if (b < j) {
-                add(b, b + 1, COL_EQ);
+                add(b, b + 1, P.text);
             }
             a = b + 1;
         }
         i = j;
     }
     if (cpos != std::string::npos) {
-        add(cpos, s.size(), COL_COMMENT);
+        add(cpos, s.size(), P.comment);
     }
     l.ghost = show_raw && !l.raw.empty() ? "  ;~ " + l.raw : std::string();
     l.disp = l.body + l.ghost;
@@ -913,6 +966,34 @@ void ScriptsTab::refresh(Context& ctx, bool strict_check)
         }
     }
     label_version++;
+    /* the lines that name each label (Selected line: "Reached from") */
+    label_refs.clear();
+    for (size_t k = 0; k < s->lines.size(); k++) {
+        const std::string& b = s->lines[k].body;
+        size_t cs = comment_start(b);
+        std::string code = cs == std::string::npos ? b : b.substr(0, cs);
+        std::string w;
+        bool q = false;
+
+        code.push_back(' ');
+        for (char ch : code) {
+            if (ch == '"') {
+                q = !q;
+            }
+            if (!q && (ch == ' ' || ch == '\t' || ch == ',' || ch == '=')) {
+                if (!w.empty() && labels.count(w) != 0) {
+                    std::vector<int>& r = label_refs[w];
+
+                    if (r.empty() || r.back() != (int)k) {
+                        r.push_back((int)k);
+                    }
+                }
+                w.clear();
+            } else {
+                w.push_back(ch);
+            }
+        }
+    }
     /* slots, diagnostics per line */
     for (Line& l : s->lines) {
         l.slot = -1;
@@ -1419,26 +1500,12 @@ void ScriptsTab::ed_context_menu()
     Script* s = current();
 
     ImGui::Separator();
-    if (ImGui::BeginMenu("Insert command")) {
-        for (int c = 0; c < CAT_COUNT; c++) {
-            if (ImGui::BeginMenu(cat_names[c])) {
-                for (int k = 0; k < fks_op_count(); k++) {
-                    const FksOp* op = fks_op_at(k);
-
-                    if (category_of(op) == c && ImGui::MenuItem(op->name) && ctxp != nullptr) {
-                        insert_command(*ctxp, op);
-                    }
-                }
-                ImGui::EndMenu();
-            }
-        }
+    if (ctxp != nullptr && ImGui::BeginMenu("Insert command")) {
+        draw_insert_items(*ctxp);
         ImGui::EndMenu();
     }
-    if (s != nullptr && ImGui::MenuItem("Back", nullptr, false, !back_stack.empty())) {
-        int r = back_stack.back();
-
-        back_stack.pop_back();
-        jump_to_row(r, false);
+    if (s != nullptr && ImGui::MenuItem("Back", "Alt+Left", false, !back_stack.empty())) {
+        go_back();
     }
     /* an `event` line: its cut-scene in the Cut-scenes tab */
     std::string link = s != nullptr ? event_link_of_line(s->ed.caret.line) : std::string();
@@ -1738,6 +1805,7 @@ void ScriptsTab::view_menu(Context& ctx)
     if (ImGui::MenuItem("Autocomplete in the script editor", nullptr, &ac)) {
         set_autocomplete(ctx, ac);
     }
+    ImGui::MenuItem("Change bars in the editor", nullptr, &show_diff);
 }
 
 namespace {
@@ -2424,278 +2492,696 @@ const char* story_name(char c)
     return c == 'y' ? "Yugi" : c == 's' ? "Seto" : "Joey";
 }
 
-void ScriptsTab::draw_list(Context& ctx, float width)
+#define MIDDOT "\xC2\xB7"
+
+/* `text` cut with an ellipsis to fit `w` pixels in the current font. */
+std::string fit_text(const std::string& text, float w)
 {
-    ImGui::BeginChild("##scripts_list", ImVec2(width, 0), ImGuiChildFlags_Borders);
-    ImGui::TextUnformatted("Mission scripts");
-    ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##sf", "filter (name, text)", list_filter, sizeof(list_filter));
-    ImGui::SetNextItemWidth(-1);
-    {
-        const char* items[] = { "All stories", "Yugi (y)", "Seto (s)", "Joey (j)" };
-
-        ImGui::Combo("##story", &filter_story, items, 4);
+    if (ImGui::CalcTextSize(text.c_str()).x <= w) {
+        return text;
     }
-    ImGui::Separator();
-    std::string f = lower(list_filter);
+    const float ew = ImGui::CalcTextSize(TK_ELLIPSIS).x;
+    size_t n = text.size();
 
-    if (ImGui::BeginTable("##tbl", 4, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("File", ImGuiTableColumnFlags_WidthFixed, 74.0f);
-        ImGui::TableSetupColumn("Story", ImGuiTableColumnFlags_WidthFixed, 46.0f);
-        ImGui::TableSetupColumn("Map", ImGuiTableColumnFlags_WidthFixed, 34.0f);
-        ImGui::TableSetupColumn("Win condition");
-        ImGui::TableHeadersRow();
-        for (size_t i = 0; i < scripts.size(); i++) {
-            const Script& s = scripts[i];
+    while (n > 0 && ImGui::CalcTextSize(text.c_str(), text.c_str() + n).x + ew > w) {
+        n--;
+        while (n > 0 && ((unsigned char)text[n] & 0xC0) == 0x80) {
+            n--;
+        }
+    }
+    std::string t = text.substr(0, n);
 
-            if (filter_story != 0 && s.story != "ysj"[filter_story - 1]) {
-                continue;
-            }
-            if (!f.empty() && lower(s.file).find(f) == std::string::npos && lower(s.desc).find(f) == std::string::npos &&
-                lower(story_name(s.story)).find(f) == std::string::npos) {
-                continue;
-            }
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::PushID((int)i);
-            std::string label = s.file + (s.modified ? " *" : "");
+    while (!t.empty() && t.back() == ' ') {
+        t.pop_back();
+    }
+    return t + TK_ELLIPSIS;
+}
 
-            if (ImGui::Selectable(label.c_str(), (int)i == cur, ImGuiSelectableFlags_SpanAllColumns)) {
-                select_script(ctx, (int)i);
-            }
-            ImGui::PopID();
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(story_name(s.story));
-            ImGui::TableNextColumn();
-            if (s.stage >= 0) {
-                ImGui::Text("%d", s.stage);
-            } else {
-                ImGui::TextDisabled("-");
-            }
-            ImGui::TableNextColumn();
-            if (s.desc.empty()) {
-                ImGui::TextDisabled(s.stage < 0 ? "(story ending)" : "");
-            } else {
-                ImGui::TextUnformatted(s.desc.c_str());
-                if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("%s", s.desc.c_str());
-                }
+/* A frame's subtitle is one dim run; this draws a part of it again in another colour ("12 lines changed" in the change colour). The
+ * position is the one ui::end_frame gives the subtitle: `p0` is where the frame began, `head_h` the height of its header row. */
+void overdraw_subtitle(ImVec2 p0, float head_h, const std::string& title, const std::string& before, const std::string& part, ImU32 col)
+{
+    ImFont* tf = ui::font(ui::Font::FrameTitle);
+    ImFont* sf = ui::font(ui::Font::Caption);
+    float border_y = std::round(p0.y + std::round(head_h) * 0.5f);
+    float tx = p0.x + ui::px(9) + ui::px(6);
+    float ty = std::round(border_y - tf->FontSize * 0.5f);
+    float tw = tf->CalcTextSizeA(tf->FontSize, FLT_MAX, 0, title.c_str()).x;
+    float sx = tx + tw + ui::px(8) + sf->CalcTextSizeA(sf->FontSize, FLT_MAX, 0, before.c_str()).x;
+    float sy = ty + std::round(tf->Ascent - sf->Ascent);
+    float pw = sf->CalcTextSizeA(sf->FontSize, FLT_MAX, 0, part.c_str()).x;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+
+    dl->AddRectFilled(ImVec2(sx, sy), ImVec2(sx + pw + 1.0f, sy + sf->FontSize), ui::pal().panel);
+    dl->AddText(sf, sf->FontSize, ImVec2(sx, sy), col, part.c_str());
+}
+
+std::string plural(int n, const char* one, const char* many)
+{
+    return ui::thousands((unsigned long long)std::max(0, n)) + " " + (n == 1 ? one : many);
+}
+
+/* "a, b and c" */
+std::string join_and(const std::vector<std::string>& v)
+{
+    std::string o;
+
+    for (size_t i = 0; i < v.size(); i++) {
+        o += (i == 0 ? "" : i + 1 == v.size() ? " and " : ", ") + v[i];
+    }
+    return o;
+}
+
+/* The "Fix: ..." line of a check message: only where the message itself states the remedy or the valid range (ui::rich markup). */
+std::string fix_of(const std::string& m)
+{
+    char b[160];
+
+    if (m.find("give `taken` a target") != std::string::npos) {
+        return "give `taken` a label to call.";
+    }
+    if (m.find("start that block with a marker") != std::string::npos) {
+        return "start the taken block with a `marker` command.";
+    }
+    if (m.find("needs no marker (or marker mode=3)") != std::string::npos) {
+        return "remove the marker from that block, or use `marker mode=3`.";
+    }
+    if (m.find("0 frames divides by zero") != std::string::npos) {
+        return "use 1 frame or more.";
+    }
+    if (m.find("(1..99 expected)") != std::string::npos) {
+        return "use a level from 1 to 99.";
+    }
+    if (m.find("is beyond the text bank") != std::string::npos) {
+        std::snprintf(b, sizeof(b), "use a message id from `0x0000` to `0x%04X` (Look up a name" TK_ELLIPSIS " lists them).", FKS_TEXT_MESSAGES - 1);
+        return b;
+    }
+    if (m.find("is not a roster monster (0..0xB0)") != std::string::npos) {
+        return "use a monster id from `0x00` to `0xB0`.";
+    }
+    if (m.find("is not in the monster table (0..0xBA)") != std::string::npos) {
+        return "use a monster id from `0x00` to `0xBA`.";
+    }
+    size_t at = m.find("does not exist (");
+
+    if (at != std::string::npos) {
+        size_t a = at + 16, e = m.find(')', a), dd = m.find("..", a);
+
+        if (e != std::string::npos && dd != std::string::npos && dd < e) {
+            std::string lo = m.substr(a, dd - a), hi = m.substr(dd + 2, e - dd - 2);
+
+            if (!lo.empty() && !hi.empty() && lo.find(' ') == std::string::npos && hi.find(' ') == std::string::npos) {
+                return "use a value from `" + lo + "` to `" + hi + "`.";
             }
         }
-        ImGui::EndTable();
     }
-    ImGui::EndChild();
+    return std::string();
+}
+
+/* A check message without its "slot N (offset 0x...): " prefix (the row says the line). */
+std::string message_display(const std::string& m)
+{
+    if (m.rfind("slot ", 0) == 0) {
+        size_t e = m.find("): ");
+
+        if (e != std::string::npos && e < 40) {
+            return m.substr(e + 3);
+        }
+    }
+    return m;
+}
+
+void ScriptsTab::draw_list(Context& ctx)
+{
+    ui::FrameOpts fo;
+    char sub[16];
+
+    std::snprintf(sub, sizeof(sub), "%zu", scripts.size());
+    fo.sub = sub;
+    fo.height = -1;
+    if (ui::begin_frame("Mission scripts", fo)) {
+        const float combo_w = std::round(ui::px(100));
+        static const char* const stories[] = { "All stories", "Yugi", "Seto", "Joey" };
+
+        ui::input_filter("##sf", "Filter scripts", list_filter, sizeof(list_filter), ImGui::GetContentRegionAvail().x - combo_w - ui::px(8), false);
+        ui::tooltip("A file name, story or win condition");
+        ImGui::SameLine(0, ui::px(8));
+        if (ui::begin_combo("##story", stories[filter_story], combo_w)) {
+            for (int k = 0; k < 4; k++) {
+                if (ImGui::Selectable(stories[k], filter_story == k)) {
+                    filter_story = k;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        std::string f = lower(list_filter);
+        int shown = 0;
+
+        if (ui::begin_well("##slistwell", ImVec2(0, 0))) {
+            if (ui::begin_table("##tbl", 4, ImGuiTableFlags_SizingStretchProp, ImVec2(0, -1))) {
+                static const char* const heads[] = { "File", "Story", "Map", "Win condition" };
+                static const char* const tips[] = { "The script's file on the disc (an edited one is marked)", "Whose story it belongs to",
+                                                    "The map stage the mission plays on", "The first win condition of the mission's briefing" };
+
+                ImGui::TableSetupColumn("File", ImGuiTableColumnFlags_WidthFixed, std::round(ui::px(76)));
+                ImGui::TableSetupColumn("Story", ImGuiTableColumnFlags_WidthFixed, std::round(ui::px(44)));
+                ImGui::TableSetupColumn("Map", ImGuiTableColumnFlags_WidthFixed, std::round(ui::px(40)));
+                ImGui::TableSetupColumn("Win condition", ImGuiTableColumnFlags_WidthStretch);
+                ui::table_headers(heads, 4, nullptr, tips);
+                const float mono_dy = std::round(ui::font(ui::Font::Body)->Ascent - ui::font(ui::Font::Mono)->Ascent);
+
+                for (size_t i = 0; i < scripts.size(); i++) {
+                    const Script& s = scripts[i];
+
+                    if (filter_story != 0 && s.story != "ysj"[filter_story - 1]) {
+                        continue;
+                    }
+                    if (!f.empty() && lower(s.file).find(f) == std::string::npos && lower(s.desc).find(f) == std::string::npos &&
+                        lower(story_name(s.story)).find(f) == std::string::npos) {
+                        continue;
+                    }
+                    shown++;
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::PushID((int)i);
+                    if (s.modified) {
+                        ui::edited_cell();
+                    }
+                    if (ui::selectable_row("##row", (int)i == cur)) {
+                        select_script(ctx, (int)i);
+                    }
+                    if (s.modified) {
+                        ui::tooltip("Edited (not the disc's version)");
+                    }
+                    ImGui::PushFont(ui::font(ui::Font::Mono));
+                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + mono_dy);
+                    ImGui::TextUnformatted(s.file.c_str());
+                    ImGui::PopFont();
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(story_name(s.story));
+                    ImGui::TableNextColumn();
+                    if (s.stage >= 0) {
+                        ImGui::Text("%d", s.stage);
+                    } else {
+                        ui::text_dim("\xE2\x80\x93");
+                    }
+                    ImGui::TableNextColumn();
+                    if (s.desc.empty()) {
+                        ui::text_dim("%s", s.stage < 0 ? "Story ending" : "");
+                    } else {
+                        std::string t = fit_text(s.desc, ImGui::GetContentRegionAvail().x);
+
+                        ImGui::TextUnformatted(t.c_str());
+                        if (t != s.desc) {
+                            ui::tooltip(s.desc.c_str());
+                        }
+                    }
+                    ImGui::PopID();
+                }
+                ui::end_table();
+            }
+            if (shown == 0) {
+                ui::empty_state("No script matches.", "Clear the filter or pick **All stories**.");
+            }
+        }
+        ui::end_well();
+    }
+    ui::end_frame();
+}
+
+void ScriptsTab::draw_insert_items(Context& ctx)
+{
+    for (int c = 0; c < CAT_COUNT; c++) {
+        if (ImGui::BeginMenu(cat_names[c])) {
+            for (int i = 0; i < fks_op_count(); i++) {
+                const FksOp* op = fks_op_at(i);
+
+                if (category_of(op) != c) {
+                    continue;
+                }
+                if (ImGui::MenuItem(op->name)) {
+                    insert_command(ctx, op);
+                }
+                if (ImGui::IsItemHovered()) {
+                    std::string tip = std::string(op->doc) + "\n\n" + template_of(op);
+
+                    ImGui::SetTooltip("%s", tip.c_str());
+                }
+            }
+            ImGui::EndMenu();
+        }
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem("marker mode=" TK_ELLIPSIS)) {
+        insert_pseudo(ctx, "    marker             mode=40");
+    }
+    if (ImGui::MenuItem("skip")) {
+        insert_pseudo(ctx, "    skip");
+    }
+    if (ImGui::MenuItem("call target=<label>")) {
+        insert_pseudo(ctx, "    call               target=L0000");
+    }
+    if (ImGui::MenuItem("label")) {
+        insert_pseudo(ctx, "NEW_LABEL:");
+    }
+    if (ImGui::MenuItem("comment")) {
+        insert_pseudo(ctx, "    ; ");
+    }
 }
 
 void ScriptsTab::draw_insert_menu(Context& ctx)
 {
     if (ImGui::BeginPopup("##insert")) {
-        for (int c = 0; c < CAT_COUNT; c++) {
-            if (ImGui::BeginMenu(cat_names[c])) {
-                for (int i = 0; i < fks_op_count(); i++) {
-                    const FksOp* op = fks_op_at(i);
-
-                    if (category_of(op) != c) {
-                        continue;
-                    }
-                    if (ImGui::MenuItem(op->name)) {
-                        insert_command(ctx, op);
-                    }
-                    if (ImGui::IsItemHovered()) {
-                        std::string tip = std::string(op->doc) + "\n\n" + template_of(op);
-
-                        ImGui::SetTooltip("%s", tip.c_str());
-                    }
-                }
-                ImGui::EndMenu();
-            }
-        }
-        ImGui::Separator();
-        if (ImGui::MenuItem("marker mode=...")) {
-            insert_pseudo(ctx, "    marker             mode=40");
-        }
-        if (ImGui::MenuItem("skip")) {
-            insert_pseudo(ctx, "    skip");
-        }
-        if (ImGui::MenuItem("call target=<label>")) {
-            insert_pseudo(ctx, "    call               target=L0000");
-        }
-        if (ImGui::MenuItem("label")) {
-            insert_pseudo(ctx, "NEW_LABEL:");
-        }
-        if (ImGui::MenuItem("comment")) {
-            insert_pseudo(ctx, "    ; ");
-        }
+        draw_insert_items(ctx);
         ImGui::EndPopup();
     }
 }
 
-void ScriptsTab::draw_toolbar(Context& ctx)
+void ScriptsTab::go_back()
+{
+    if (!back_stack.empty()) {
+        int r = back_stack.back();
+
+        back_stack.pop_back();
+        jump_to_row(r, false);
+        want_editor_focus = true;
+    }
+}
+
+void ScriptsTab::open_text_dialog(Context& ctx)
+{
+    end_edit(ctx, true);
+    ctx.open_file_dialog("scripts_open_txt", "Load script text into this script", { { "Script text", "txt" }, { "All files", "*" } }, ctx.setting("scripts_dir"),
+                         [this](Context& c, const std::string& p) {
+                             c.set_setting("scripts_dir", folder_of(p));
+                             load_text_file(c, p);
+                         });
+}
+
+void ScriptsTab::save_text_dialog(Context& ctx)
 {
     Script* s = current();
 
     if (s == nullptr) {
         return;
     }
-    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-    bool first_item = true;
-    /* puts the next button on this row, or on a new one when it does not fit */
-    auto place = [&](const char* label) {
-        float w = ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    end_edit(ctx, true);
+    ctx.save_file_dialog("scripts_save_txt", "Save the script text", { { "Script text", "txt" }, { "All files", "*" } },
+                         ctx.setting("scripts_dir").empty() ? s->file.substr(0, 3) + ".txt" : ctx.setting("scripts_dir") + "/" + s->file.substr(0, 3) + ".txt",
+                         [this](Context& c, const std::string& p) {
+                             c.set_setting("scripts_dir", folder_of(p));
+                             save_text(c, p);
+                         });
+}
 
-        if (!first_item && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + w < right) {
-            ImGui::SameLine();
-        }
-        first_item = false;
-    };
+void ScriptsTab::save_lsc_dialog(Context& ctx)
+{
+    Script* s = current();
 
-    place("Build");
-    if (ImGui::Button("Build")) {
-        build(ctx);
+    if (s == nullptr) {
+        return;
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Assemble the text and run the full check (including unreachable code)");
+    end_edit(ctx, true);
+    ctx.save_file_dialog("scripts_save_lsc", "Save the built script", { { "Mission script", "lsc" }, { "All files", "*" } },
+                         ctx.setting("scripts_dir").empty() ? s->file : ctx.setting("scripts_dir") + "/" + s->file, [this](Context& c, const std::string& p) {
+                             c.set_setting("scripts_dir", folder_of(p));
+                             save_lsc(c, p);
+                         });
+}
+
+void ScriptsTab::toolbar(Context& ctx)
+{
+    ctxp = &ctx;
+    Script* s = current();
+    const bool on = plain && s != nullptr && s->loaded;
+    /* below 1440 px the shortcut hints move from the buttons into their tooltips, so the row fits */
+    const bool wide = ImGui::GetIO().DisplaySize.x >= 1440.0f;
+
+    if (on) {
+        editor.bind(&s->lines, &s->ed);
     }
-    place("Add to patch");
-    if (ImGui::Button("Add to patch")) {
-        add_to_patch(ctx);
+    ui::toolbar_cluster("Script");
+    if (ui::button("Open text" TK_ELLIPSIS, 0, nullptr, "Load script text from a file into this script (Undo brings the old text back)", on)) {
+        open_text_dialog(ctx);
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Build, and put the file in the Patch tab's pending list as the replacement of %s", s->file.c_str());
+    ImGui::SameLine();
+    if (ui::button("Save text" TK_ELLIPSIS, 0, nullptr, "Save the text of this script to a file", on)) {
+        save_text_dialog(ctx);
     }
-    place("Patch tab");
-    if (ImGui::Button("Patch tab")) {
-        ctx.select_tab("patch");
+    ImGui::SameLine();
+    if (ui::button("Save .lsc" TK_ELLIPSIS, 0, nullptr, "Build the script and save the .lsc file", on)) {
+        save_lsc_dialog(ctx);
     }
-    place("Save text...");
-    if (ImGui::Button("Save text...")) {
-        end_edit(ctx, true);
-        ctx.save_file_dialog("scripts_save_txt", "Save the script text", { { "Script text", "txt" }, { "All files", "*" } },
-                             ctx.setting("scripts_dir").empty() ? s->file.substr(0, 3) + ".txt" : ctx.setting("scripts_dir") + "/" + s->file.substr(0, 3) + ".txt",
-                             [this](Context& c, const std::string& p) {
-                                 c.set_setting("scripts_dir", folder_of(p));
-                                 save_text(c, p);
-                             });
-    }
-    place("Save .lsc...");
-    if (ImGui::Button("Save .lsc...")) {
-        end_edit(ctx, true);
-        ctx.save_file_dialog("scripts_save_lsc", "Save the built script", { { "Mission script", "lsc" }, { "All files", "*" } },
-                             ctx.setting("scripts_dir").empty() ? s->file : ctx.setting("scripts_dir") + "/" + s->file, [this](Context& c, const std::string& p) {
-                                 c.set_setting("scripts_dir", folder_of(p));
-                                 save_lsc(c, p);
-                             });
-    }
-    place("Open text...");
-    if (ImGui::Button("Open text...")) {
-        end_edit(ctx, true);
-        ctx.open_file_dialog("scripts_open_txt", "Load script text into this script", { { "Script text", "txt" }, { "All files", "*" } }, ctx.setting("scripts_dir"),
-                             [this](Context& c, const std::string& p) {
-                                 c.set_setting("scripts_dir", folder_of(p));
-                                 load_text_file(c, p);
-                             });
-    }
-    place("Revert");
-    if (ImGui::Button("Revert")) {
-        revert(ctx);
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Back to the disc's version of %s (Undo brings the edits back)", s->file.c_str());
-    }
-    place("Undo");
-    ImGui::BeginDisabled(s->undo.empty());
-    if (ImGui::Button("Undo")) {
+    ui::toolbar_cluster("Edit");
+    if (ui::icon_button("##undo", ui::Icon::Undo, "Undo (Ctrl+Z)", on && !s->undo.empty())) {
         do_undo(ctx, false);
-    }
-    ImGui::EndDisabled();
-    place("Redo");
-    ImGui::BeginDisabled(s->redo.empty());
-    if (ImGui::Button("Redo")) {
-        do_undo(ctx, true);
-    }
-    ImGui::EndDisabled();
-    place("Insert command...");
-    if (ImGui::Button("Insert command...")) {
-        ImGui::OpenPopup("##insert");
-    }
-    draw_insert_menu(ctx);
-    place("Find (Ctrl+F)");
-    if (ImGui::Button("Find (Ctrl+F)")) {
-        open_find_bar(false);
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Search this script (text, or bytes in the Bytes view). Enter / F3 next, Shift+Enter / Shift+F3 previous, Esc closes;\n"
-                          "Ctrl+G goes to an offset");
-    }
-    place("Look up names...");
-    if (ImGui::Button("Look up names...")) {
-        open_finder = true;
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Look up message texts, monsters, marshals and skill cards of the game by text or id (not only those in this script)");
-    }
-    place("Changes...");
-    if (ImGui::Button("Changes...")) {
-        open_diff = true;
-    }
-    editor.bind(&s->lines, &s->ed);
-    place("Line below");
-    if (ImGui::Button("Line below")) {
-        editor.insert_line_below(false);
         want_editor_focus = true;
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("A new line below the caret's line (Ctrl+Enter; Ctrl+Shift+Enter above)");
+    ImGui::SameLine();
+    if (ui::icon_button("##redo", ui::Icon::Redo, "Redo (Ctrl+Y)", on && !s->redo.empty())) {
+        do_undo(ctx, true);
+        want_editor_focus = true;
     }
-    place("Duplicate");
-    if (ImGui::Button("Duplicate")) {
+    ImGui::SameLine();
+    if (ui::button("Duplicate", 0, nullptr, "Duplicate the caret's line or the selected lines (Ctrl+D)", on)) {
         editor.duplicate_lines();
         want_editor_focus = true;
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Duplicate the caret's line or the selected lines (Ctrl+D)");
+    ImGui::SameLine();
+    if (ui::button("Insert command" TK_ELLIPSIS, 0, nullptr, "A command's template at the caret, by category", on)) {
+        ImGui::OpenPopup("##insert");
     }
-    place("Delete line");
-    if (ImGui::Button("Delete line")) {
+    draw_insert_menu(ctx);
+    ui::toolbar_gap();
+    if (ui::button("Delete line", ui::Button_Ghost, nullptr, "Delete the caret's line or the selected lines (Ctrl+Shift+K)", on)) {
         editor.delete_lines();
         want_editor_focus = true;
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Delete the caret's line or the selected lines (Ctrl+Shift+K)");
+    ui::toolbar_cluster("Find");
+    if (ui::button("Find", 0, wide ? "Ctrl+F" : nullptr,
+                   "Search this script: the text, or the bytes in the Bytes view (Ctrl+F). Enter / F3 next, Shift+Enter / Shift+F3 previous, Esc closes", on)) {
+        open_find_bar(false);
     }
-    place("Back");
-    ImGui::BeginDisabled(back_stack.empty());
-    if (ImGui::Button("Back")) {
-        int r = back_stack.back();
+    ImGui::SameLine();
+    if (ui::button("Go to line", 0, wide ? "Ctrl+G" : nullptr, "Go to a line (\":12\"), or to an offset in hex (Ctrl+G)", on)) {
+        open_find_bar(true);
+    }
+    ImGui::SameLine();
+    {
+        std::string b = back_stack.empty() ? std::string("Back to line###back") : "Back to line " + std::to_string(back_stack.back() + 1) + "###back";
 
-        back_stack.pop_back();
-        jump_to_row(r, false);
-    }
-    ImGui::EndDisabled();
-    place("original bytes");
-    if (ImGui::Checkbox("original bytes", &show_raw)) {
-        for (Line& l : s->lines) {
-            l.seg_version = -1;
+        if (ui::button(b.c_str(), 0, nullptr,
+                       back_stack.empty() ? "Back to where a jump came from (Alt+Left): no jump yet" : "Back to where the last jump came from (Alt+Left)",
+                       on && !back_stack.empty())) {
+            go_back();
         }
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Show the bytes of each command that the game ignores (the ';~' comments)");
+    ui::toolbar_right();
+    if (ui::button("Build", 0, nullptr, "Build the .lsc file and run the full check (including unreachable code)", on)) {
+        build(ctx);
     }
-    place("changes");
-    ImGui::Checkbox("changes", &show_diff);
-    place("unreachable code");
-    if (ImGui::Checkbox("unreachable code", &strict)) {
+    ImGui::SameLine();
+    {
+        PatchState ps = on ? ctx.patch_state(this, s->file, -1) : PatchState::NotIn;
+        ui::PatchSlot slot = ps == PatchState::InPatch ? ui::PatchSlot::InPatch : ps == PatchState::OutOfDate ? ui::PatchSlot::Update : ui::PatchSlot::Add;
+        std::string tip = !on ? std::string("No script open")
+                          : !built_ok ? std::string("Fix the errors first: the script does not build")
+                          : slot == ui::PatchSlot::Update ? "Build, and replace the older " + s->file + " in the patch"
+                          : slot == ui::PatchSlot::InPatch ? "The patch has this version of " + s->file
+                                                           : "Build, and put " + s->file + " in the Patch tab's pending list as the replacement of the disc's file";
+
+        if (ui::primary_slot(slot, tip.c_str(), on && built_ok)) {
+            add_to_patch(ctx);
+        }
+    }
+}
+
+void ScriptsTab::edit_menu(Context& ctx)
+{
+    ctxp = &ctx;
+    Script* s = current();
+
+    if (!plain || s == nullptr || !s->loaded) {
+        return;
+    }
+    editor.bind(&s->lines, &s->ed);
+    const int ln = s->ed.caret.line;
+
+    if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !s->undo.empty())) {
+        do_undo(ctx, false);
+        want_editor_focus = true;
+    }
+    if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !s->redo.empty())) {
+        do_undo(ctx, true);
+        want_editor_focus = true;
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem("Find", "Ctrl+F")) {
+        open_find_bar(false);
+    }
+    if (ImGui::MenuItem("Replace", "Ctrl+H", false, view_mode != VIEW_BYTES)) {
+        open_find_bar(false);
+        replace_open = true;
+    }
+    if (ImGui::MenuItem("Go to line", "Ctrl+G")) {
+        open_find_bar(true);
+    }
+    if (ImGui::MenuItem("Back", "Alt+Left", false, !back_stack.empty())) {
+        go_back();
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem("Duplicate", "Ctrl+D")) {
+        editor.duplicate_lines();
+        want_editor_focus = true;
+    }
+    if (ImGui::MenuItem("Delete line", "Ctrl+Shift+K")) {
+        editor.delete_lines();
+        want_editor_focus = true;
+    }
+    if (ImGui::MenuItem("Line below", "Ctrl+Enter")) {
+        editor.insert_line_below(false);
+        want_editor_focus = true;
+    }
+    if (ImGui::MenuItem("Toggle comment", "Ctrl+/")) {
+        editor.toggle_comment();
+        want_editor_focus = true;
+    }
+    if (ImGui::BeginMenu("Insert command")) {
+        draw_insert_items(ctx);
+        ImGui::EndMenu();
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem("Revert line", nullptr, false, line_revertable(*s, ln))) {
+        revert_line(ctx, ln);
+    }
+    if (ImGui::MenuItem("Revert file", nullptr, false, s->modified)) {
+        revert(ctx);
+    }
+}
+
+void ScriptsTab::status(Context&, std::vector<std::string>& parts)
+{
+    Script* s = current();
+
+    if (!plain || s == nullptr || !s->loaded || s->lines.empty()) {
+        return;
+    }
+    const Pos c = s->ed.caret;
+    bool is_label = false;
+    std::string lab = label_of_line(*s, c.line, is_label);
+    std::string p = "**Line " + std::to_string(c.line + 1) + "**";
+
+    if (!lab.empty()) {
+        p += is_label ? " " + lab : " in " + lab;
+    }
+    parts.push_back(p);
+    std::string q = "Col " + std::to_string(c.col + 1);
+    int slot = slot_of_line(*s, c.line);
+
+    if (slot >= 0) {
+        char b[48];
+
+        std::snprintf(b, sizeof(b), " " MIDDOT " slot %d " MIDDOT " file `0x%04X`", slot, (unsigned)(FKS_CMD_BASE + (unsigned)slot * FKS_REC));
+        q += b;
+    }
+    if (editor.bound()) {
+        std::string sel = editor.selected_text();
+
+        if (!sel.empty()) {
+            q += " " MIDDOT " " + ui::thousands(sel.size()) + " selected";
+        }
+    }
+    parts.push_back(q);
+    parts.push_back(std::to_string(slots_used) + " of " + ui::thousands(FKS_CMD_COUNT) + " slots");
+}
+
+/* The label a line is (is_label), or the one it is under; "" when none. */
+std::string ScriptsTab::label_of_line(const Script& s, int line, bool& is_label) const
+{
+    is_label = false;
+    for (int k = std::min(line, (int)s.lines.size() - 1); k >= 0; k--) {
+        const std::string& b = s.lines[(size_t)k].body;
+        size_t c = 0;
+
+        while (c < b.size() && (b[c] == ' ' || b[c] == '\t')) {
+            c++;
+        }
+        size_t e = c;
+
+        while (e < b.size() && (std::isalnum((unsigned char)b[e]) || b[e] == '_' || b[e] == '.')) {
+            e++;
+        }
+        if (e > c && e < b.size() && b[e] == ':' && (std::isalpha((unsigned char)b[c]) || b[c] == '_')) {
+            is_label = k == line;
+            return b.substr(c, e - c);
+        }
+        if (c < b.size() && b[c] == '.') {
+            return std::string(); /* the header part: no label above */
+        }
+    }
+    return std::string();
+}
+
+/* The command slot of a line; for a label line the slot of the command it names; -1 when the line makes no command. */
+int ScriptsTab::slot_of_line(const Script& s, int line) const
+{
+    if (line < 0 || line >= (int)s.lines.size()) {
+        return -1;
+    }
+    if (s.lines[(size_t)line].slot >= 0) {
+        return s.lines[(size_t)line].slot;
+    }
+    bool is_label = false;
+
+    if (label_of_line(s, line, is_label).empty() || !is_label) {
+        return -1;
+    }
+    for (size_t k = (size_t)line + 1; k < s.lines.size(); k++) {
+        if (s.lines[k].slot >= 0) {
+            return s.lines[k].slot;
+        }
+        if (!normalized(s.lines[k].body).empty() && normalized(s.lines[k].body).back() != ':') {
+            return -1;
+        }
+    }
+    return -1;
+}
+
+/* The directive line a header message is about ("node 3: ..." -> the `.node 3` line), or -1. */
+int ScriptsTab::header_line_of(const Script& s, const std::string& m) const
+{
+    std::string want;
+    int n = -1;
+
+    if (std::sscanf(m.c_str(), "node %d:", &n) == 1) {
+        want = ".node " + std::to_string(n);
+    } else if (std::sscanf(m.c_str(), "placement %d:", &n) == 1) {
+        want = ".place " + std::to_string(n);
+    } else if (m.rfind("reward", 0) == 0) {
+        want = ".reward";
+    } else if (m.rfind("win message", 0) == 0 || m.rfind("lose message", 0) == 0) {
+        want = ".messages";
+    } else if (m.rfind("entry", 0) == 0 || m.find("map entry") != std::string::npos) {
+        want = ".entry";
+    } else if (m.rfind("header", 0) == 0) {
+        want = ".header";
+    } else {
+        return -1;
+    }
+    for (size_t k = 0; k < s.lines.size(); k++) {
+        std::string t = normalized(s.lines[k].body);
+
+        if (t == want || t.rfind(want + " ", 0) == 0) {
+            return (int)k;
+        }
+    }
+    return -1;
+}
+
+void ScriptsTab::draw_view_checks(Context& ctx)
+{
+    Script* s = current();
+    bool raw = show_raw;
+
+    if (ui::checkbox("Original bytes", &raw, "Show the bytes of each command that the game ignores (the ';~' comments)")) {
+        show_raw = raw;
+        if (s != nullptr) {
+            for (Line& l : s->lines) {
+                l.seg_version = -1;
+            }
+        }
+    }
+    ImGui::SameLine();
+    bool st = strict;
+
+    if (ui::checkbox("Unreachable code", &st, "Also report commands nothing reaches")) {
+        strict = st;
         refresh(ctx, false);
     }
-    place("Autocomplete");
+    ImGui::SameLine();
     bool ac = autocomplete;
 
-    if (ImGui::Checkbox("Autocomplete", &ac)) {
+    if (ui::checkbox("Autocomplete", &ac,
+                     "Suggest command names, argument names, labels and the game's names while typing (Ctrl+Space asks), show the arguments of the command "
+                     "on the caret's line and close quotes. Off: no popup, Enter and Tab only edit.")) {
         set_autocomplete(ctx, ac);
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Suggest command names, argument names, labels and the game's names while typing (Ctrl+Space asks),\n"
-                          "show the arguments of the command on the caret's line and close quotes. Off: no popup, Enter and Tab only edit.");
+}
+
+void ScriptsTab::draw_editor_frame(Context& ctx, float height)
+{
+    Script* s = current();
+
+    if (s == nullptr) {
+        return;
+    }
+    static const char* const views[] = { "Text", "Bytes", "Both" };
+    const bool narrow = ImGui::GetContentRegionAvail().x < ui::px(860);
+    std::string sub = std::string(story_name(s->story)) + " " MIDDOT " mission " + std::to_string(s->number);
+    std::string changed;
+
+    if (s->stage >= 0) {
+        sub += " " MIDDOT " map " + std::to_string(s->stage);
+    }
+    if (changed_lines > 0) {
+        changed = plural(changed_lines, "line changed", "lines changed");
+    } else if (!removed_lines.empty()) {
+        changed = plural((int)removed_lines.size(), "line removed", "lines removed");
+    }
+    std::string sub_all = changed.empty() ? sub : sub + " " MIDDOT " " + changed;
+    ui::FrameOpts fo;
+
+    fo.sub = sub_all.c_str();
+    fo.height = height;
+    fo.header = [&]() {
+        int vm = view_mode;
+
+        if (ui::segmented("##view", &vm, views, 3)) {
+            view_mode = vm;
+        }
+        ui::tooltip("Text: the script as text. Bytes: the file as a hex editor shows it (one command slot per row). Both: side by side, the selection "
+                    "linked both ways.");
+        if (!narrow) {
+            ImGui::SameLine();
+            draw_view_checks(ctx);
+        }
+    };
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    const std::string title = s->file + "###editorframe";
+
+    if (ui::begin_frame(title.c_str(), fo)) {
+        if (narrow) {
+            draw_view_checks(ctx);
+        }
+        find_keys(ctx);
+        draw_find_bar(ctx);
+        if (view_mode != VIEW_TEXT) {
+            draw_bytes_bar(ctx);
+        }
+        float eh = std::max(ui::px(80), ImGui::GetContentRegionAvail().y);
+
+        if (view_mode == VIEW_TEXT) {
+            draw_editor(ctx, 0, eh);
+        } else if (view_mode == VIEW_BYTES) {
+            ImGui::BeginGroup();
+            draw_bytes(ctx, 0, eh);
+            ImGui::EndGroup();
+        } else {
+            /* side by side; the selection follows both ways */
+            float w = ImGui::GetContentRegionAvail().x;
+            float bw = std::floor(w * 0.5f);
+
+            draw_editor(ctx, w - bw - ui::px(10), eh);
+            ImGui::SameLine(0, ui::px(10));
+            ImGui::BeginGroup();
+            draw_bytes(ctx, bw, eh);
+            ImGui::EndGroup();
+        }
+    }
+    ui::end_frame();
+    if (!changed.empty()) {
+        overdraw_subtitle(p0, std::max(ui::font(ui::Font::FrameTitle)->FontSize, ImGui::GetFrameHeight()), s->file, sub + " " MIDDOT " ", changed,
+                          ui::pal().change);
     }
 }
 
@@ -2716,10 +3202,7 @@ void ScriptsTab::draw_editor(Context& ctx, float width, float height)
 
     v.show_diff = show_diff;
     v.autocomplete = autocomplete;
-    ImGui::BeginGroup(); /* the editor and its status line (the Both view puts the bytes beside this group) */
-    const float status_h = ImGui::GetTextLineHeightWithSpacing();
-
-    editor.draw("##editor", ImVec2(width, std::max(80.0f, height - status_h)), v, [&](float rh) {
+    editor.draw("##editor", ImVec2(width, std::max(80.0f, height)), v, [&](float rh) {
         if (ImGui::IsWindowFocused()) {
             find_pane = 0; /* Find searches the pane that was used last */
         }
@@ -2760,24 +3243,6 @@ void ScriptsTab::draw_editor(Context& ctx, float width, float height)
         text_top = (int)(ImGui::GetScrollY() / rh + 0.5f);
     });
     sync_sel(*s);
-    /* the status line: caret, selection, check state */
-    {
-        Pos c = s->ed.caret;
-        char b[200];
-        std::string sel = editor.selected_text();
-        int nl = (int)std::count(sel.begin(), sel.end(), '\n');
-
-        if (sel.empty()) {
-            std::snprintf(b, sizeof(b), "Ln %d, Col %d", c.line + 1, c.col + 1);
-        } else {
-            std::snprintf(b, sizeof(b), "Ln %d, Col %d (%zu selected%s)", c.line + 1, c.col + 1, sel.size(),
-                          nl > 0 ? (", " + std::to_string(nl + 1) + " lines").c_str() : "");
-        }
-        ImGui::TextDisabled("%s", b);
-        ImGui::SameLine(0, 18.0f);
-        ImGui::TextDisabled("%s", dirty ? "checking..." : "");
-    }
-    ImGui::EndGroup();
     if (!pending_jump.empty()) {
         std::string lab = pending_jump;
 
@@ -2791,62 +3256,759 @@ void ScriptsTab::draw_editor(Context& ctx, float width, float height)
     }
 }
 
-void ScriptsTab::draw_diagnostics(Context& ctx, float height)
+void ScriptsTab::draw_check(Context& ctx, float column_h)
 {
     Script* s = current();
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    const float avail_h = column_h;
+    int n_err = 0, n_warn = 0, n_note = 0;
+    auto slot_note = [](const FksMsg& m) { return m.level == 0 && m.line <= 0 && std::strstr(m.text, "command slots used,") != nullptr; };
 
-    ImGui::BeginChild("##diag", ImVec2(0, height), ImGuiChildFlags_Borders);
-    ImGui::Text("Check: %s", build_summary.c_str());
-    ImGui::SameLine();
-    ImGui::Checkbox("errors", &show_err);
-    ImGui::SameLine();
-    ImGui::Checkbox("warnings", &show_warn);
-    ImGui::SameLine();
-    ImGui::Checkbox("notes", &show_info);
-    if (ImGui::BeginTable("##dtbl", 3, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 52.0f);
-        ImGui::TableSetupColumn("Line", ImGuiTableColumnFlags_WidthFixed, 44.0f);
-        ImGui::TableSetupColumn("Message");
+    for (int k = 0; k < diag.n; k++) {
+        const FksMsg& m = diag.v[k];
+
+        if (slot_note(m)) {
+            continue;
+        }
+        (m.level >= 2 ? n_err : m.level == 1 ? n_warn : n_note)++;
+    }
+    if (ui::begin_frame("Check")) {
+        char l[48];
+
+        std::snprintf(l, sizeof(l), "Errors %d###chk_err", n_err);
+        ui::checkbox(l, &show_err, "Show the errors (the script does not build while it has any)");
+        ImGui::SameLine(0, ui::px(16));
+        std::snprintf(l, sizeof(l), "Warnings %d###chk_warn", n_warn);
+        ui::checkbox(l, &show_warn, "Show the warnings (the script builds, but the game may not do what the text says)");
+        ImGui::SameLine(0, ui::px(16));
+        std::snprintf(l, sizeof(l), "Notes %d###chk_note", n_note);
+        ui::checkbox(l, &show_info, "Show the notes");
+        {
+            std::string used = std::to_string(slots_used) + " of " + ui::thousands(FKS_CMD_COUNT) + " command slots used";
+            ui::FontScope cap(ui::Font::Caption);
+            float tw = ImGui::CalcTextSize(used.c_str()).x;
+
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + ui::px(10), ImGui::GetWindowContentRegionMax().x - tw));
+            ImGui::AlignTextToFramePadding();
+            ui::text_dim("%s", used.c_str());
+            ui::tooltip("Command slots: a mission script is always 16,688 bytes, room for 1,024 commands");
+        }
         std::vector<int> order;
 
         for (int k = 0; k < diag.n; k++) {
             int lv = diag.v[k].level;
 
+            if (slot_note(diag.v[k])) {
+                continue;
+            }
             if ((lv >= 2 && show_err) || (lv == 1 && show_warn) || (lv == 0 && show_info)) {
                 order.push_back(k);
             }
         }
-        std::stable_sort(order.begin(), order.end(), [this](int a, int b) {
-            int la = diag.v[a].line > 0 ? diag.v[a].line : 1 << 30, lb = diag.v[b].line > 0 ? diag.v[b].line : 1 << 30;
+        std::vector<int> line_of(order.size());
 
-            return la < lb;
-        });
-        for (int k : order) {
-            const FksMsg& m = diag.v[k];
+        for (size_t i = 0; i < order.size(); i++) {
+            const FksMsg& m = diag.v[order[i]];
 
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::PushID(k);
-            ImGui::PushStyleColor(ImGuiCol_Text, m.level >= 2 ? IM_COL32(240, 100, 100, 255) : m.level == 1 ? IM_COL32(235, 205, 80, 255) : IM_COL32(150, 160, 175, 255));
-            bool pick = ImGui::Selectable(m.level >= 2 ? "error" : m.level == 1 ? "warning" : "note", false, ImGuiSelectableFlags_SpanAllColumns);
-
-            ImGui::PopStyleColor();
-            ImGui::TableNextColumn();
-            if (m.line > 0) {
-                ImGui::Text("%d", m.line);
-            }
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(m.text);
-            if (pick && m.line > 0 && s != nullptr) {
-                end_edit(ctx, true);
-                jump_to_row(m.line - 1, true);
-                want_editor_focus = true;
-            }
-            ImGui::PopID();
+            line_of[i] = m.line > 0 ? m.line - 1 : s != nullptr ? header_line_of(*s, m.text) : -1;
         }
-        ImGui::EndTable();
+        {
+            std::vector<size_t> idx(order.size());
+
+            for (size_t i = 0; i < idx.size(); i++) {
+                idx[i] = i;
+            }
+            std::stable_sort(idx.begin(), idx.end(), [&](size_t a, size_t b) {
+                int la = line_of[a] >= 0 ? line_of[a] : 1 << 30, lb = line_of[b] >= 0 ? line_of[b] : 1 << 30;
+                return la < lb;
+            });
+            std::vector<int> o2, l2;
+
+            for (size_t i : idx) {
+                o2.push_back(order[i]);
+                l2.push_back(line_of[i]);
+            }
+            order.swap(o2);
+            line_of.swap(l2);
+        }
+        const float row_pad = ui::px(5);
+        const float min_h = ui::px(34);
+        const float max_h = std::max(min_h, std::round(avail_h * 0.32f));
+        float well_h = std::min(max_h, std::max(min_h, check_rows_h + ImGui::GetStyle().ItemSpacing.y + 3.0f));
+
+        ImGui::Dummy(ImVec2(1, ui::px(2)));
+        if (ui::begin_well("##chkwell", ImVec2(0, std::round(well_h)))) {
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec2 o = ImGui::GetCursorScreenPos();
+            const float inner_w = ImGui::GetContentRegionAvail().x;
+            const float x_status = o.x + ui::px(8), x_line = o.x + ui::px(118), x_msg = o.x + ui::px(198);
+            float y = o.y;
+
+            if (order.empty()) {
+                ImGui::SetCursorScreenPos(ImVec2(x_status, y + row_pad + 1.0f));
+                if (diag.n == 0 || n_err + n_warn + n_note == 0) {
+                    ImGui::TextUnformatted("No errors, warnings or notes.");
+                } else {
+                    ui::text_dim("Nothing to show with these filters.");
+                }
+                y = ImGui::GetCursorScreenPos().y + row_pad;
+            }
+            for (size_t i = 0; i < order.size(); i++) {
+                const FksMsg& m = diag.v[order[i]];
+                const int line = line_of[i];
+                const std::string text = m.text;
+                const std::string shown = message_display(text);
+                const std::string fix = fix_of(text);
+                const bool block = text.find("taken block") != std::string::npos;
+                const ui::Status st = m.level >= 2 ? ui::Status::Error : m.level == 1 ? ui::Status::Warn : ui::Status::Info;
+                /* the links on the right */
+                const char* go_line = "Go to line";
+                const char* go_block = "Go to the block";
+                float lw = ImGui::CalcTextSize(go_line).x + (block ? ImGui::CalcTextSize("  " MIDDOT "  ").x + ImGui::CalcTextSize(go_block).x : 0.0f);
+                float x_links = o.x + inner_w - ui::px(10) - lw;
+                float msg_w = std::max(ui::px(80), x_links - ui::px(16) - x_msg);
+                float y0 = y + row_pad;
+
+                ImGui::PushID((int)i);
+                ImGui::SetCursorScreenPos(ImVec2(x_status, y0));
+                ui::status(st, m.level >= 2 ? "Error" : m.level == 1 ? "Warning" : "Note");
+                float y_end = ImGui::GetItemRectMax().y;
+
+                if (line >= 0) {
+                    ImGui::SetCursorScreenPos(ImVec2(x_line, y0));
+                    ImGui::Text("Line %d", line + 1);
+                }
+                ImGui::SetCursorScreenPos(ImVec2(x_msg, y0));
+                ImGui::PushTextWrapPos(x_msg + msg_w - ImGui::GetWindowPos().x);
+                ImGui::TextUnformatted(shown.c_str());
+                ImGui::PopTextWrapPos();
+                if (shown != text) {
+                    ui::tooltip(text.c_str());
+                }
+                y_end = std::max(y_end, ImGui::GetItemRectMax().y);
+                if (!fix.empty()) {
+                    ImGui::SetCursorScreenPos(ImVec2(x_msg, y_end + ui::px(2)));
+                    ui::rich("Fix: " + fix, msg_w, ui::Font::Caption, ui::pal().dim);
+                    y_end = std::max(y_end, ImGui::GetItemRectMax().y);
+                }
+                if (line >= 0) {
+                    ImGui::SetCursorScreenPos(ImVec2(x_links, y0));
+                    if (ui::link(go_line, "Go to that line")) {
+                        end_edit(ctx, true);
+                        jump_to_row(line, true);
+                        want_editor_focus = true;
+                    }
+                    if (block) {
+                        ImGui::SameLine(0, 0);
+                        ui::text_dim("  " MIDDOT "  ");
+                        ImGui::SameLine(0, 0);
+                        if (ui::link(go_block, "The taken block, where the condition calls") && s != nullptr && line < (int)s->lines.size()) {
+                            std::string tk = std::string(" ") + s->lines[(size_t)line].body;
+                            size_t at = tk.find(" taken=");
+
+                            if (at != std::string::npos) {
+                                std::string lab = tk.substr(at + 7, tk.find_first_of(" \t;", at + 7) - at - 7);
+                                auto it = labels.find(lab);
+
+                                if (it != labels.end()) {
+                                    end_edit(ctx, true);
+                                    jump_to_row(it->second, true);
+                                    want_editor_focus = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                y = y_end + row_pad;
+                if (i + 1 < order.size()) {
+                    float hy = std::floor(y) + 0.5f;
+
+                    dl->AddLine(ImVec2(o.x, hy), ImVec2(o.x + inner_w, hy), ui::pal().line2, 1.0f);
+                }
+                ImGui::PopID();
+            }
+            check_rows_h = y - o.y;
+            ImGui::SetCursorScreenPos(ImVec2(o.x, y - 1.0f));
+            ImGui::Dummy(ImVec2(1, 1));
+        }
+        ui::end_well();
     }
-    ImGui::EndChild();
+    ui::end_frame();
+    check_h = ImGui::GetItemRectMax().y - p0.y;
+}
+
+int ScriptsTab::pending_index(Context& ctx, const Script& s) const
+{
+    const FkJob& pj = ctx.pending();
+
+    for (int i = 0; i < pj.n; i++) {
+        if (pj.r[i].record < 0 && lower(pj.r[i].path) == lower(s.file)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int ScriptsTab::lines_changed_since_build(const Script& s) const
+{
+    auto b = built_lines.find(s.file);
+
+    if (b == built_lines.end()) {
+        return -1;
+    }
+    std::multiset<std::string> was(b->second.begin(), b->second.end());
+    int added = 0;
+
+    for (const Line& l : s.lines) {
+        auto it = was.find(l.body);
+
+        if (it != was.end()) {
+            was.erase(it);
+        } else {
+            added++;
+        }
+    }
+    return std::max(added, (int)was.size());
+}
+
+/* Revert line: the changed lines are paired with the disc's lines (a longest common subsequence of the code); the caret's line gets its
+ * disc line back, or goes away when it is purely new. */
+bool ScriptsTab::line_revertable(const Script& s, int line) const
+{
+    return line >= 0 && line < (int)s.lines.size() && s.lines[(size_t)line].diff != 0;
+}
+
+void ScriptsTab::revert_line(Context& ctx, int line)
+{
+    Script* s = current();
+
+    if (s == nullptr || !line_revertable(*s, line)) {
+        return;
+    }
+    flush(ctx);
+    const std::vector<std::pair<std::string, std::string>>& o = s->orig_lines;
+    std::vector<std::string> on(o.size()), cn(s->lines.size());
+
+    for (size_t k = 0; k < o.size(); k++) {
+        on[k] = normalized(o[k].first);
+    }
+    for (size_t k = 0; k < s->lines.size(); k++) {
+        cn[k] = normalized(s->lines[k].body);
+    }
+    const size_t n = on.size(), m = cn.size();
+
+    if (n * m > 6000000) {
+        return;
+    }
+    std::vector<uint16_t> t((n + 1) * (m + 1), 0);
+
+    for (size_t a = n; a-- > 0;) {
+        for (size_t b = m; b-- > 0;) {
+            t[a * (m + 1) + b] = on[a] == cn[b] ? (uint16_t)(t[(a + 1) * (m + 1) + b + 1] + 1) : std::max(t[(a + 1) * (m + 1) + b], t[a * (m + 1) + b + 1]);
+        }
+    }
+    std::vector<int> match(m, -1); /* current line -> original line */
+    size_t a = 0, b = 0;
+
+    while (a < n && b < m) {
+        if (on[a] == cn[b]) {
+            match[b++] = (int)a++;
+        } else if (t[(a + 1) * (m + 1) + b] >= t[a * (m + 1) + b + 1]) {
+            a++;
+        } else {
+            b++;
+        }
+    }
+    /* the gap around the line: the unmatched current lines between two matched ones, and the original lines between their partners */
+    int b0 = line, b1 = line;
+
+    while (b0 > 0 && match[(size_t)b0 - 1] < 0) {
+        b0--;
+    }
+    while (b1 + 1 < (int)m && match[(size_t)b1 + 1] < 0) {
+        b1++;
+    }
+    int a0 = b0 > 0 ? match[(size_t)b0 - 1] + 1 : 0;
+    int a1 = b1 + 1 < (int)m ? match[(size_t)b1 + 1] : (int)n;
+    /* pair by order, skipping the gap's lines that are the same as the disc's (blank lines and comments) */
+    std::vector<int> cur_rows, orig_rows;
+
+    for (int k = b0; k <= b1; k++) {
+        if (s->lines[(size_t)k].diff) {
+            cur_rows.push_back(k);
+        }
+    }
+    for (int k = a0; k < a1; k++) {
+        if (!on[(size_t)k].empty()) {
+            orig_rows.push_back(k);
+        }
+    }
+    size_t at = (size_t)(std::find(cur_rows.begin(), cur_rows.end(), line) - cur_rows.begin());
+
+    push_undo(*s);
+    if (at < orig_rows.size()) {
+        Line& l = s->lines[(size_t)line];
+
+        l.body = o[(size_t)orig_rows[at]].first;
+        l.raw = o[(size_t)orig_rows[at]].second;
+        l.seg_version = -1;
+        l.width = -1;
+        ctx.log(Level::Info, "Scripts: line %d is the disc's line again (Undo brings your version back)", line + 1);
+    } else {
+        s->lines.erase(s->lines.begin() + line);
+        if (s->lines.empty()) {
+            s->lines.emplace_back();
+        }
+        ctx.log(Level::Info, "Scripts: the new line %d was removed (Undo brings it back)", line + 1);
+    }
+    int r = std::min(line, (int)s->lines.size() - 1);
+
+    set_caret_range(*s, Pos{ r, sted::indent_of(s->lines[(size_t)r].body) }, Pos{ r, sted::indent_of(s->lines[(size_t)r].body) });
+    edit_version++;
+    dirty = false;
+    refresh(ctx, false);
+    editor.bind(&s->lines, &s->ed);
+}
+
+/* The messages, monsters, marshals and skill cards a line names (from the build of the line, so quoted names count too). */
+void ScriptsTab::names_of_line(const Script& s, int line, std::vector<NameRef>& out) const
+{
+    out.clear();
+    if (line < 0 || line >= (int)s.lines.size()) {
+        return;
+    }
+    auto add = [&](int kind, int id) {
+        for (const NameRef& r : out) {
+            if (r.kind == kind && r.id == id) {
+                return;
+            }
+        }
+        out.push_back(NameRef{ kind, id });
+    };
+    const int slot = s.lines[(size_t)line].slot;
+
+    if (asm_ok && slot >= 0 && slot < (int)FKS_CMD_COUNT) {
+        const uint8_t* rec = img + FKS_CMD_BASE + (unsigned)slot * FKS_REC;
+        const FksOp* op = rec[0] == 0 ? fks_op_by_code(rec[1]) : nullptr;
+
+        if (op == nullptr || (op->records > 1 && slot + 1 >= (int)FKS_CMD_COUNT)) {
+            return;
+        }
+        auto field = [&](const char* name) {
+            for (int k = 0; k < op->nf; k++) {
+                if (std::strcmp(op->f[k].name, name) == 0) {
+                    return fks_field_get(&op->f[k], rec);
+                }
+            }
+            return -1;
+        };
+        for (int k = 0; k < op->nf; k++) {
+            const FksField& f = op->f[k];
+            int v = fks_field_get(&f, rec);
+
+            if (op->op == 35 && std::strcmp(f.name, "id") == 0) {
+                int md = field("mode");
+
+                if (md == 0 || md == 1) {
+                    add(md == 0 ? 1 : 3, v);
+                }
+            } else if ((op->op == 36 || op->op == 43) && std::strcmp(f.name, "id") == 0) {
+                add(field("kind") == 0 ? 2 : 1, v);
+            } else if (op->op == 22 && std::strcmp(f.name, "face") == 0) {
+                int kd = field("kind");
+
+                if (v < 0xFF && (kd == 0 || kd == 1)) {
+                    add(kd == 0 ? 2 : 1, v);
+                }
+            } else if (op->op == 60 && std::strcmp(f.name, "unit") == 0) {
+                if (field("side") == 0) {
+                    add(2, v);
+                }
+            } else if (f.sem == SEM_MSG && v != 0xFFFF && f.syms == nullptr) {
+                add(0, v);
+            } else if (f.sem == SEM_MSG && v != 0xFFFF && fks_sym_name(f.syms, v) == nullptr) {
+                add(0, v);
+            } else if (f.sem == SEM_MONSTER && fks_sym_name(f.syms, v) == nullptr) {
+                add(1, v);
+            } else if (f.sem == SEM_MARSHAL && fks_sym_name(f.syms, v) == nullptr) {
+                add(2, v);
+            } else if (f.sem == SEM_SKILL && fks_sym_name(f.syms, v) == nullptr) {
+                add(3, v);
+            }
+        }
+        return;
+    }
+    /* directives: the header fields they write */
+    const std::string t = normalized(s.lines[(size_t)line].body);
+    const uint8_t* h = asm_ok ? img : s.orig.size() == FKS_LSC_SIZE ? s.orig.data() : nullptr;
+
+    if (h == nullptr) {
+        return;
+    }
+    if (t.rfind(".reward", 0) == 0) {
+        for (int k = 0; k < 3; k++) {
+            if (h[FKS_OFF_REWARD_SKILLS + k] != 0xFF) {
+                add(3, h[FKS_OFF_REWARD_SKILLS + k]);
+            }
+        }
+    } else if (t.rfind(".messages", 0) == 0) {
+        for (int k = 0; k < 6; k++) {
+            int v = h[FKS_OFF_WIN_MSG + k * 2] << 8 | h[FKS_OFF_WIN_MSG + k * 2 + 1];
+
+            if (v != 0xFFFF) {
+                add(0, v);
+            }
+        }
+    }
+}
+
+void ScriptsTab::open_name(Context& ctx, int kind, int id)
+{
+    static const char* const pre[] = { "message:", "monster:", "marshal:", "skill:" };
+    char t[40];
+
+    if (kind == 0) {
+        std::snprintf(t, sizeof(t), "message:0x%04X", id);
+    } else {
+        std::snprintf(t, sizeof(t), "%s%d", pre[kind], id);
+    }
+    Tab* d = ctx.find_tab("data");
+
+    if (d != nullptr && d->navigate(ctx, t)) {
+        ctx.select_tab("data");
+        names_in_data = true;
+        return;
+    }
+    /* the Text & Data tab does not know it: the lookup at that id */
+    find_tab = kind;
+    std::snprintf(find_text, sizeof(find_text), kind == 0 ? "0x%04X" : "0x%02X", id);
+    open_finder = true;
+}
+
+void ScriptsTab::draw_selected(Context& ctx)
+{
+    Script* s = current();
+
+    if (s == nullptr) {
+        return;
+    }
+    if (ui::begin_frame("Selected line")) {
+        const int ln = std::max(0, std::min(s->ed.caret.line, (int)s->lines.size() - 1));
+        const Line& l = s->lines[(size_t)ln];
+        bool is_label = false;
+        const std::string lab = label_of_line(*s, ln, is_label);
+        const int slot = slot_of_line(*s, ln);
+
+        if (ui::begin_props("##selprops", 84)) {
+            ui::prop_rich("Line", std::to_string(ln + 1) + (lab.empty() ? std::string() : is_label ? ", label `" + lab + "`" : ", in `" + lab + "`"));
+            if (slot >= 0) {
+                ui::prop_label("Slot");
+                ImGui::Text("%d%s", slot, l.diff ? " (new)" : "");
+                if (is_label) {
+                    ui::tooltip("The slot of the command the label names");
+                }
+            }
+            if (is_label) {
+                ui::prop_label("Reached from");
+                auto it = label_refs.find(lab);
+
+                if (it == label_refs.end() || it->second.empty()) {
+                    ui::text_dim("no jump names it");
+                } else {
+                    int shown = 0;
+
+                    for (int r : it->second) {
+                        if (shown > 0) {
+                            ImGui::SameLine(0, 0);
+                            ui::text_dim(", ");
+                            ImGui::SameLine(0, 0);
+                        }
+                        if (shown == 4) {
+                            ui::text_dim("and %zu more", it->second.size() - 4);
+                            break;
+                        }
+                        std::string t = "line " + std::to_string(r + 1) + "##rf" + std::to_string(r);
+
+                        if (ui::link(t.c_str(), "Go to that line")) {
+                            jump_to_row(r, true);
+                            want_editor_focus = true;
+                        }
+                        shown++;
+                    }
+                }
+            }
+            if (slot >= 0) {
+                char b[40];
+                unsigned off = FKS_CMD_BASE + (unsigned)slot * FKS_REC;
+
+                std::snprintf(b, sizeof(b), "0x%04X", off);
+                ui::prop_label("File offset");
+                ui::text_mono("%s", b);
+                if (s->iso_off >= 0) {
+                    std::snprintf(b, sizeof(b), "0x%08llX", (unsigned long long)(s->iso_off + off));
+                    ui::prop_label("Disc offset");
+                    ui::text_mono("%s", b);
+                }
+            }
+            ui::prop_label("Bytes");
+            {
+                const float wrap = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+
+                if (!asm_ok) {
+                    ImGui::PushTextWrapPos(wrap);
+                    ui::text_dim("No build: the text has errors.");
+                    ImGui::PopTextWrapPos();
+                } else if (is_label) {
+                    ImGui::PushTextWrapPos(wrap);
+                    ui::text_dim("A label has no bytes of its own.");
+                    ImGui::PopTextWrapPos();
+                } else if (ln < (int)line_range.size() && line_range[(size_t)ln].second > 0) {
+                    std::string hx;
+                    char h[4];
+                    const auto& r = line_range[(size_t)ln];
+
+                    for (int k = 0; k < r.second && k < 32; k++) {
+                        std::snprintf(h, sizeof(h), "%02X", view[(size_t)(r.first + k)]);
+                        hx += (k == 0 ? "" : k % 6 == 0 ? "\n" : " ") + std::string(h); /* rows of 6 */
+                    }
+                    ui::FontScope mono(ui::Font::Mono);
+
+                    ImGui::PushTextWrapPos(wrap);
+                    ImGui::TextUnformatted(hx.c_str());
+                    ImGui::PopTextWrapPos();
+                } else {
+                    std::string t = normalized(l.body);
+
+                    ImGui::PushTextWrapPos(wrap);
+                    ui::text_dim(t.empty() && comment_start(l.body) != std::string::npos ? "A comment has no bytes." : "This line makes no bytes.");
+                    ImGui::PopTextWrapPos();
+                }
+            }
+            ui::end_props();
+        }
+        ImGui::Dummy(ImVec2(1, ui::px(4)));
+        const bool rv = line_revertable(*s, ln);
+
+        if (ui::button("Revert line", 0, nullptr, rv ? "Back to the disc's version of this line (a new line goes away); Undo brings it back" : "This line is the disc's own",
+                       rv)) {
+            revert_line(ctx, ln);
+        }
+    }
+    ui::end_frame();
+}
+
+void ScriptsTab::draw_changes(Context& ctx)
+{
+    Script* s = current();
+
+    if (s == nullptr) {
+        return;
+    }
+    if (ui::begin_frame("Changes")) {
+        if (ui::begin_props("##chgprops", 84)) {
+            /* what the lines new or changed against the disc are */
+            int cmds = 0, checks = 0, labs = 0, dirs = 0;
+
+            for (const Line& l : s->lines) {
+                if (!l.diff) {
+                    continue;
+                }
+                std::string t = normalized(l.body);
+                std::string head = t.substr(0, t.find(' '));
+
+                if (!head.empty() && head.back() == ':') {
+                    labs++;
+                    std::string rest = t.find(' ') == std::string::npos ? std::string() : t.substr(t.find(' ') + 1);
+
+                    head = rest.substr(0, rest.find(' '));
+                    if (head.empty()) {
+                        continue;
+                    }
+                }
+                const FksOp* op = fks_op_by_name(head.c_str());
+
+                if (head[0] == '.') {
+                    dirs++;
+                } else if (op != nullptr && op->flow == FLOW_COND) {
+                    checks++;
+                } else {
+                    cmds++;
+                }
+            }
+            std::vector<std::string> parts;
+
+            if (cmds) {
+                parts.push_back(plural(cmds, "command", "commands"));
+            }
+            if (checks) {
+                parts.push_back(plural(checks, "check", "checks"));
+            }
+            if (labs) {
+                parts.push_back(plural(labs, "label", "labels"));
+            }
+            if (dirs) {
+                parts.push_back(plural(dirs, "header line", "header lines"));
+            }
+            ui::prop("Added", "%s", parts.empty() ? "nothing" : join_and(parts).c_str());
+            if (!removed_lines.empty()) {
+                ui::prop("Removed", "%s", plural((int)removed_lines.size(), "line", "lines").c_str());
+            }
+            /* jump targets of the disc's version (labels named after their slot) that sit at another slot now */
+            int moved = 0;
+
+            for (const auto& kv : labels) {
+                const std::string& n = kv.first;
+
+                if (n.size() == 5 && n[0] == 'L' && std::isdigit((unsigned char)n[1]) && std::isdigit((unsigned char)n[2]) && std::isdigit((unsigned char)n[3]) &&
+                    std::isdigit((unsigned char)n[4])) {
+                    int now = slot_of_line(*s, kv.second);
+
+                    if (now >= 0 && now != std::atoi(n.c_str() + 1)) {
+                        moved++;
+                    }
+                }
+            }
+            if (moved > 0) {
+                ui::prop("Moved", "%s", plural(moved, "jump target", "jump targets").c_str());
+                ui::tooltip("Labels of the disc's version (named after their slot) that sit at another slot now; the build moves every jump to them");
+            }
+            ui::prop_label("Slots used");
+            ImGui::Text("%d of %s", slots_used, ui::thousands(FKS_CMD_COUNT).c_str());
+            if (s->orig_slots >= 0 && s->orig_slots != slots_used) {
+                ui::was("%d", s->orig_slots);
+            }
+            ui::prop_label("Fits");
+            if (built_ok) {
+                ui::status(ui::Status::Ok, "In place");
+                ui::tooltip("A mission script is always the same size: the build is written over the disc's file");
+            } else {
+                ui::status(ui::Status::Error, "The text does not build");
+            }
+            ui::prop_label("In the patch");
+            {
+                PatchState ps = ctx.patch_state(this, s->file, -1);
+                int pi = pending_index(ctx, *s);
+                const PendingInfo* info = pi >= 0 ? ctx.pending_info(pi) : nullptr;
+                std::string when;
+
+                if (info != nullptr && info->built > 0) {
+                    std::time_t tt = (std::time_t)info->built;
+                    std::tm lt{};
+                    char b[16];
+
+#ifdef _WIN32
+                    localtime_s(&lt, &tt);
+#else
+                    localtime_r(&tt, &lt);
+#endif
+                    std::strftime(b, sizeof(b), "%H:%M", &lt);
+                    when = std::string("Built ") + b;
+                }
+                if (ps == PatchState::NotIn) {
+                    ui::status(ui::Status::Info, "Not added");
+                } else if (ps == PatchState::InPatch) {
+                    ui::status(ui::Status::Ok, "Current");
+                    if (!when.empty()) {
+                        ui::rich(when, 0, ui::Font::Caption, ui::pal().dim);
+                    }
+                } else {
+                    ui::status(ui::Status::Warn, "Out of date");
+                    int n = lines_changed_since_build(*s);
+
+                    if (n > 0) {
+                        when += (when.empty() ? "" : ", ") + plural(n, "line changed since", "lines changed since");
+                    } else if (!when.empty()) {
+                        when += ", changed since";
+                    }
+                    if (!when.empty()) {
+                        ui::rich(when, 0, ui::Font::Caption, ui::pal().dim);
+                    }
+                }
+            }
+            ui::end_props();
+        }
+        ImGui::Dummy(ImVec2(1, ui::px(4)));
+        if (ui::button("List changes" TK_ELLIPSIS, 0, nullptr, "The lines added or changed and the disc's lines gone (comments and spacing are ignored)")) {
+            open_diff = true;
+        }
+        ImGui::SameLine();
+        if (ui::button("Show bytes", 0, nullptr, "Every byte the edits change, with the offset in the file and in the disc image, old and new value and what it means")) {
+            open_bytediff = true;
+        }
+        ImGui::Dummy(ImVec2(1, ui::px(2)));
+        if (ui::button("Revert file", ui::Button_Danger, nullptr, ("Back to the disc's version of " + s->file + " (Undo brings the edits back)").c_str(), s->modified)) {
+            revert(ctx);
+        }
+    }
+    ui::end_frame();
+}
+
+void ScriptsTab::draw_names(Context& ctx)
+{
+    Script* s = current();
+
+    if (s == nullptr) {
+        return;
+    }
+    if (ui::begin_frame("Names on this line")) {
+        std::vector<NameRef> refs;
+
+        names_of_line(*s, std::max(0, std::min(s->ed.caret.line, (int)s->lines.size() - 1)), refs);
+        if (refs.empty()) {
+            ImGui::PushTextWrapPos(0.0f);
+            ui::text_dim("No message, monster, marshal or skill card on this line.");
+            ImGui::PopTextWrapPos();
+        } else if (ui::begin_props("##nameprops", 56)) {
+            for (size_t i = 0; i < refs.size(); i++) {
+                const NameRef& r = refs[i];
+                char id[16];
+
+                std::snprintf(id, sizeof(id), r.kind == 0 ? "0x%04X" : "0x%02X", r.id);
+                ui::prop_label(id, ui::Font::MonoCaption);
+                ImGui::PushID((int)i);
+                if (r.kind == 0) {
+                    const std::string& t = message_text(r.id);
+                    std::string q = t.empty() ? std::string("(no text)") : "\"" + t + "\"";
+
+                    ImGui::PushTextWrapPos(0.0f);
+                    ImGui::TextUnformatted(q.c_str());
+                    ImGui::PopTextWrapPos();
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                    }
+                    ui::tooltip("Look up this message");
+                    if (ImGui::IsItemClicked(0)) {
+                        open_name(ctx, 0, r.id);
+                    }
+                } else {
+                    const char* nm = names == nullptr ? nullptr : r.kind == 1 ? fks_monster_name(names, r.id) : r.kind == 2 ? fks_marshal_name(names, r.id)
+                                                                                                                             : fks_skill_name(names, r.id);
+                    const char* what = r.kind == 1 ? "monster" : r.kind == 2 ? "marshal" : "skill card";
+                    std::string tip = std::string("Look up this ") + what;
+
+                    if (nm == nullptr || nm[0] == '\0') {
+                        ui::text_dim("unknown %s", what);
+                    } else if (ui::link((std::string(nm) + "##nm").c_str(), tip.c_str())) {
+                        open_name(ctx, r.kind, r.id);
+                    }
+                }
+                ImGui::PopID();
+            }
+            ui::end_props();
+        }
+        ImGui::Dummy(ImVec2(1, ui::px(4)));
+        if (ui::button("Look up a name" TK_ELLIPSIS, 0, nullptr, "Look up message texts, monsters, marshals and skill cards of the game by text or id (not only those on this line)")) {
+            open_finder = true;
+        }
+        if (names_in_data) {
+            ImGui::SameLine(0, ui::px(8));
+            ImGui::PushTextWrapPos(0.0f);
+            ui::rich("Names open in Text & Data.", 0, ui::Font::Caption, ui::pal().dim);
+            ImGui::PopTextWrapPos();
+        }
+    }
+    ui::end_frame();
 }
 
 const std::string& ScriptsTab::message_text(int id)
@@ -2910,23 +4072,16 @@ void ScriptsTab::draw_finder(Context& ctx)
         ImGui::OpenPopup("Find a message, monster, marshal or skill card");
         open_finder = false;
     }
-    ImGui::SetNextWindowSize(ImVec2(760, 460), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(ui::px(760), ui::px(460)), ImGuiCond_Appearing);
     if (!ImGui::BeginPopupModal("Find a message, monster, marshal or skill card", nullptr, ImGuiWindowFlags_None)) {
         return;
     }
     Script* s = current();
-    const char* tabs[] = { "Messages", "Monsters", "Marshals", "Skill cards" };
+    static const char* const tabs[] = { "Messages", "Monsters", "Marshals", "Skill cards" };
 
-    for (int t = 0; t < 4; t++) {
-        if (t > 0) {
-            ImGui::SameLine();
-        }
-        if (ImGui::RadioButton(tabs[t], find_tab == t)) {
-            find_tab = t;
-        }
-    }
-    ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##ft", "search text or number (0x.. or decimal)", find_text, sizeof(find_text));
+    ui::segmented("##ftabs", &find_tab, tabs, 4);
+    ImGui::SameLine(0, ui::px(12));
+    ui::input_filter("##ft", "Text or id (0x.. or decimal)", find_text, sizeof(find_text), -1.0f, true);
     std::string f = lower(find_text);
     long num = -1;
 
@@ -2934,51 +4089,75 @@ void ScriptsTab::draw_finder(Context& ctx)
         num = std::strtol(find_text, nullptr, 0);
     }
     int count = find_tab == 0 ? FKS_TEXT_MESSAGES : find_tab == 1 ? FKS_MONSTER_TABLE : find_tab == 2 ? FKS_MARSHAL_COUNT : FKS_SKILL_COUNT;
+    const float foot = ImGui::GetFrameHeightWithSpacing() + ui::font(ui::Font::Caption)->FontSize * 2.0f + ui::px(26);
 
+    ImGui::Dummy(ImVec2(1, ui::px(2)));
     if (names == nullptr) {
-        ImGui::TextUnformatted("The text bank is not available.");
-    } else if (ImGui::BeginTable("##ftbl", 2, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp, ImVec2(0, -ImGui::GetFrameHeightWithSpacing() * 2))) {
-        ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, 70.0f);
-        ImGui::TableSetupColumn("Text");
-        int shown = 0;
+        ui::empty_state("The text bank is not available.", "This disc's game code has no text bank the toolkit can read.");
+    } else if (ui::begin_well("##fwell", ImVec2(0, -foot))) {
+        if (ui::begin_table("##ftbl", 2, ImGuiTableFlags_SizingStretchProp, ImVec2(0, -1))) {
+            static const char* const heads[] = { "Id", "Text" };
 
-        for (int id = 0; id < count && shown < 400; id++) {
-            std::string text = find_tab == 0 ? message_text(id)
-                               : find_tab == 1 ? std::string(fks_monster_name(names, id))
-                               : find_tab == 2 ? std::string(fks_marshal_name(names, id))
-                                               : std::string(fks_skill_name(names, id));
+            ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, std::round(ui::px(76)));
+            ImGui::TableSetupColumn("Text");
+            ui::table_headers(heads, 2);
+            int shown = 0;
 
-            if (!f.empty() && num < 0 && lower(text).find(f) == std::string::npos) {
-                continue;
-            }
-            if (num >= 0 && id != num) {
-                continue;
-            }
-            shown++;
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::PushID(id);
-            char ids[16];
+            for (int id = 0; id < count && shown < 400; id++) {
+                std::string text = find_tab == 0 ? message_text(id)
+                                   : find_tab == 1 ? std::string(fks_monster_name(names, id))
+                                   : find_tab == 2 ? std::string(fks_marshal_name(names, id))
+                                                   : std::string(fks_skill_name(names, id));
 
-            std::snprintf(ids, sizeof(ids), "0x%04X", id);
-            if (ImGui::Selectable(ids, false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick) && ImGui::IsMouseDoubleClicked(0) && s != nullptr) {
-                /* double click: write it into the selected line (msg= for messages) or copy it */
-                if (find_tab == 0) {
-                    use_message_id(ctx, ids);
+                if (!f.empty() && num < 0 && lower(text).find(f) == std::string::npos) {
+                    continue;
                 }
-                if (!ctx.testing()) {
-                    ImGui::SetClipboardText(ids);
+                if (num >= 0 && id != num) {
+                    continue;
                 }
+                shown++;
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::PushID(id);
+                char ids[16];
+
+                std::snprintf(ids, sizeof(ids), find_tab == 0 ? "0x%04X" : "0x%02X", id);
+                bool pick = ImGui::Selectable("##row", false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap);
+
+                ImGui::SameLine(0, 0);
+                if (pick && ImGui::IsMouseDoubleClicked(0) && s != nullptr) {
+                    /* double click: write it into the selected line (msg= for messages) or copy it */
+                    char full[16];
+
+                    std::snprintf(full, sizeof(full), "0x%04X", id);
+                    if (find_tab == 0) {
+                        use_message_id(ctx, full);
+                    }
+                    if (!ctx.testing()) {
+                        ImGui::SetClipboardText(full);
+                    }
+                }
+                {
+                    ui::FontScope mono(ui::Font::Mono);
+
+                    ImGui::TextUnformatted(ids);
+                }
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(text.c_str());
+                ImGui::PopID();
             }
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(text.c_str());
-            ImGui::PopID();
+            ui::end_table();
         }
-        ImGui::EndTable();
     }
-    ImGui::TextDisabled("Double-click a row: a message id goes into the msg= of the caret's line (or at the caret) and onto the clipboard. Monsters, marshals and");
-    ImGui::TextDisabled("skill cards can also be written as their name in quotes, for example id=\"Silver Fang\".");
-    if (ImGui::Button("Close")) {
+    if (names != nullptr) {
+        ui::end_well();
+    }
+    ImGui::Dummy(ImVec2(1, ui::px(2)));
+    ui::rich("Double-click a row: a message id goes into the `msg=` of the caret's line (or at the caret) and onto the clipboard. Monsters, marshals "
+             "and skill cards can also be written as their name in quotes, for example `id=\"Silver Fang\"`.",
+             0, ui::Font::Caption, ui::pal().dim);
+    ImGui::Dummy(ImVec2(1, ui::px(4)));
+    if (ui::button("Close") || (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsAnyItemActive())) {
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
@@ -2992,25 +4171,37 @@ void ScriptsTab::draw_diff_popup(Context&)
         ImGui::OpenPopup("Changes against the disc's version");
         open_diff = false;
     }
-    ImGui::SetNextWindowSize(ImVec2(820, 460), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(ui::px(820), ui::px(460)), ImGuiCond_Appearing);
     if (!ImGui::BeginPopupModal("Changes against the disc's version", nullptr, ImGuiWindowFlags_None)) {
         return;
     }
     if (s != nullptr) {
-        ImGui::Text("%s: %d line(s) added or changed, %zu line(s) of the disc's version gone or changed (comments and spacing are ignored)", s->file.c_str(),
-                    changed_lines, removed_lines.size());
-        ImGui::BeginChild("##difftext", ImVec2(0, -ImGui::GetFrameHeightWithSpacing()), ImGuiChildFlags_Borders);
-        for (const std::string& r : removed_lines) {
-            ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.45f, 1), "- %s", r.c_str());
-        }
-        for (size_t i = 0; i < s->lines.size(); i++) {
-            if (s->lines[i].diff) {
-                ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.55f, 1), "+ %zu: %s", i + 1, normalized(s->lines[i].body).c_str());
+        ui::rich("`" + s->file + "`: " + plural(changed_lines, "line added or changed", "lines added or changed") + ", " +
+                     plural((int)removed_lines.size(), "line", "lines") + " of the disc's version gone or changed. Comments and spacing are ignored.",
+                 0);
+        ImGui::Dummy(ImVec2(1, ui::px(2)));
+        if (ui::begin_well("##difftext", ImVec2(0, -(ImGui::GetFrameHeightWithSpacing() + ui::px(6))), ImGuiWindowFlags_HorizontalScrollbar)) {
+            ImGui::Indent(ui::px(8));
+            ImGui::Dummy(ImVec2(1, ui::px(2)));
+            ui::FontScope mono(ui::Font::Mono);
+
+            for (const std::string& r : removed_lines) {
+                ui::text_colored(ui::pal().err, "-        %s", r.c_str());
             }
+            for (size_t i = 0; i < s->lines.size(); i++) {
+                if (s->lines[i].diff) {
+                    ui::text_colored(ui::pal().change, "+  %5zu %s", i + 1, normalized(s->lines[i].body).c_str());
+                }
+            }
+            if (removed_lines.empty() && changed_lines == 0) {
+                ui::text_dim("No line differs from the disc's version.");
+            }
+            ImGui::Unindent(ui::px(8));
         }
-        ImGui::EndChild();
+        ui::end_well();
     }
-    if (ImGui::Button("Close")) {
+    ImGui::Dummy(ImVec2(1, ui::px(4)));
+    if (ui::button("Close") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
@@ -3018,7 +4209,8 @@ void ScriptsTab::draw_diff_popup(Context&)
 
 /* ---- the Bytes view: drawing ---------------------------------------------------------------------------------------------- */
 
-void ScriptsTab::draw_view_bar(Context& ctx)
+/* The row over the bytes: offsets, copy and export, then whether the bytes differ from the disc's file and the legend. */
+void ScriptsTab::draw_bytes_bar(Context& ctx)
 {
     Script* s = current();
 
@@ -3027,162 +4219,133 @@ void ScriptsTab::draw_view_bar(Context& ctx)
     }
     const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
     bool first_item = true;
-    /* the next item on this row, or on a new one when it does not fit (as the toolbar) */
+    /* the next item on this row, or on a new one when it does not fit */
     auto place = [&](float w) {
         if (!first_item && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + w < right) {
             ImGui::SameLine();
         }
         first_item = false;
     };
-    auto button_w = [](const char* label) { return ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f; };
-    auto radio_w = [](const char* label) { return ImGui::CalcTextSize(label).x + ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x; };
+    static const char* const offs[] = { "In the file", "In the disc image" };
+    ImFont* bf = ui::font(ui::Font::BodyBold);
+    float seg_w = 0;
 
-    ImGui::AlignTextToFramePadding();
-    place(ImGui::CalcTextSize("View:").x);
-    ImGui::TextUnformatted("View:");
-    place(radio_w("Text"));
-    ImGui::RadioButton("Text", &view_mode, VIEW_TEXT);
-    place(radio_w("Bytes"));
-    ImGui::RadioButton("Bytes", &view_mode, VIEW_BYTES);
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("The file as a hex editor shows it: 16 bytes per row (one command slot per row), offsets and bytes in hex");
+    for (const char* o : offs) {
+        seg_w += std::round(bf->CalcTextSizeA(bf->FontSize, FLT_MAX, 0, o).x + ui::px(22));
     }
-    place(radio_w("Both"));
-    ImGui::RadioButton("Both", &view_mode, VIEW_BOTH);
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Text and bytes side by side: selecting a line selects its bytes and the other way round");
+    {
+        ui::FontScope cap(ui::Font::Caption);
+
+        place(ImGui::CalcTextSize("Offsets").x + ui::px(6) + seg_w);
+        ImGui::AlignTextToFramePadding();
+        ui::text_dim("Offsets");
     }
-    if (view_mode == VIEW_TEXT) {
-        return;
+    ImGui::SameLine(0, ui::px(6));
+    int om = iso_offsets && s->iso_off >= 0 ? 1 : 0;
+
+    if (ui::segmented("##offsets", &om, offs, 2)) {
+        iso_offsets = om == 1 && s->iso_off >= 0;
     }
+    ui::tooltip("Offsets in the file (as a hex editor shows the file extracted from the disc), or in the opened disc image");
     if (view_mode == VIEW_BOTH) {
-        place(radio_w("follow scrolling"));
-        ImGui::Checkbox("follow scrolling", &sync_scroll);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Scrolling one side scrolls the other to the same place");
-        }
+        place(ImGui::CalcTextSize("Follow scrolling").x + ui::px(24));
+        ui::checkbox("Follow scrolling", &sync_scroll, "Scrolling one side scrolls the other to the same place");
     }
-    place(ImGui::CalcTextSize("Offsets:").x + 12.0f);
-    ImGui::Dummy(ImVec2(8.0f, 0));
-    ImGui::SameLine(0, 4.0f);
-    ImGui::TextUnformatted("Offsets:");
-    int om = iso_offsets ? 1 : 0;
-
-    place(radio_w("in the file"));
-    if (ImGui::RadioButton("in the file", &om, 0)) {
-        iso_offsets = false;
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Offsets in %s, as a hex editor shows the file extracted from the disc", s->file.c_str());
-    }
-    place(radio_w("in the disc image"));
-    ImGui::BeginDisabled(s->iso_off < 0);
-    if (ImGui::RadioButton("in the disc image", &om, 1)) {
-        iso_offsets = true;
-    }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("Offsets in the opened disc image (%s starts at 0x%08llX), as a hex editor shows the whole image", s->file.c_str(),
-                          (unsigned long long)s->iso_off);
-    }
-    ImGui::BeginDisabled(sel_a < 0);
-    place(button_w("Copy as hex"));
-    if (ImGui::Button("Copy as hex")) {
+    place(ui::button_width("Copy as hex"));
+    if (ui::button("Copy as hex", 0, nullptr, "Copy the selected bytes as hex (\"1B 11 11\"). Click a byte to select its line, Shift+click to select a range", sel_a >= 0)) {
         copy_text(ctx, "the selected bytes", selection_hex());
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("Copy the selected bytes as hex (\"1B 11 11\"). Click a byte to select its line, Shift+click to select a range");
-    }
-    place(button_w("Copy offset"));
-    if (ImGui::Button("Copy offset")) {
+    place(ui::button_width("Copy offset"));
+    if (ui::button("Copy offset", 0, nullptr, iso_offsets ? "Copy the offset of the first selected byte, in the disc image" : "Copy the offset of the first selected byte, in the file",
+                   sel_a >= 0)) {
         copy_text(ctx, "the offset", offset_text(sel_a));
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("Copy the offset of the first selected byte (%s)", iso_offsets ? "in the disc image" : "in the file");
-    }
-    ImGui::EndDisabled();
-    place(button_w("Changes as bytes..."));
-    if (ImGui::Button("Changes as bytes...")) {
-        open_bytediff = true;
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Every byte the edits change, with the offset in the file and in the disc image, old and new value and what it means");
-    }
-    place(button_w("Export listing..."));
-    if (ImGui::Button("Export listing...")) {
+    place(ui::button_width("Export listing" TK_ELLIPSIS));
+    if (ui::button("Export listing" TK_ELLIPSIS, 0, nullptr,
+                   "Write the whole script as an annotated hex listing (.txt) for people without the toolkit: offset, bytes and the meaning of every slot and "
+                   "header field")) {
         export_text(ctx, "the byte listing", s->file.substr(0, s->file.size() - 4) + "_bytes.txt",
                     [this]() { return current() != nullptr ? listing_text(*current()) : std::string(); });
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Write the whole script as an annotated hex listing (.txt) for people without the toolkit:\noffset, bytes and the meaning of every slot and header field");
-    }
-    place(button_w("Export changes..."));
-    if (ImGui::Button("Export changes...")) {
+    place(ui::button_width("Export changes" TK_ELLIPSIS));
+    if (ui::button("Export changes" TK_ELLIPSIS, 0, nullptr, "Write the byte changes against the disc's file as a .txt")) {
         export_text(ctx, "the byte changes", s->file.substr(0, s->file.size() - 4) + "_byte_changes.txt",
                     [this]() { return current() != nullptr ? changes_text(*current()) : std::string(); });
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Write the byte changes against the disc's file as a .txt");
+    /* the state of the bytes shown */
+    ImGui::Dummy(ImVec2(1, ui::px(1)));
+    if (!view_built) {
+        ui::status(ui::Status::Error, "The text does not build");
+        ImGui::SameLine(0, ui::px(8));
+        ui::text_dim("These are the disc's bytes, not linked to the lines.");
+    } else if (bdiff.bytes > 0) {
+        std::string t = ui::thousands((unsigned long long)bdiff.bytes) + (bdiff.bytes == 1 ? " byte differs" : " bytes differ") + " from the disc's file";
+
+        ui::status(ui::Status::Changed, t.c_str());
+    } else {
+        ui::status(ui::Status::Ok, "The same bytes as the disc's file.");
     }
+    draw_legend();
 }
 
 void ScriptsTab::draw_legend()
 {
+    const BytePal bp = byte_pal();
     struct Item {
         ImU32 bg, tx;
         const char* name;
         const char* tip;
     };
-    static const Item items[] = {
-        { BG_HEADER_A, TX_BYTE, "header field", "the header (0x000-0x12F): mission settings, bases, reward cards, briefing, placements, entry points" },
-        { BG_KIND, TX_BYTE, "kind", "byte +0 of a slot: 00 command, 4C marker, FF section end" },
-        { BG_OPCODE, TX_BYTE, "opcode", "byte +1 of a command: which command it is" },
-        { BG_ARG_A, TX_BYTE, "argument", "a value the command reads (16-bit values: high byte first)" },
-        { 0, TX_UNUSED, "not read", "bytes the game ignores (the original files carry leftovers there)" },
-        { 0, TX_EMPTY, "empty slot", "a slot of 16 zero bytes" },
-        { BG_UNKNOWN, TX_BYTE, "unknown", "a record that is no known command" },
-        { 0, TX_CHANGED, "changed", "differs from the disc's file (underlined)" },
+    const Item items[] = {
+        { bp.header_a, bp.tx, "Header field", "The header (0x000-0x12F): mission settings, bases, reward cards, briefing, placements, entry points" },
+        { bp.kind, bp.tx, "Kind", "Byte +0 of a slot: 00 command, 4C marker, FF section end" },
+        { bp.opcode, bp.tx, "Opcode", "Byte +1 of a command: which command it is" },
+        { bp.arg_a, bp.tx, "Argument", "A value the command reads (16-bit values: high byte first)" },
+        { 0, bp.unused, "Not read", "Bytes the game ignores (the original files carry leftovers there)" },
+        { 0, bp.empty, "Empty slot", "A slot of 16 zero bytes" },
+        { bp.unknown, bp.tx, "Unknown", "A record that is no known command" },
+        { 0, bp.changed, "Changed", "Differs from the disc's file (underlined)" },
     };
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float h = ImGui::GetTextLineHeight();
-
+    ImFont* mono = ui::font(ui::Font::MonoCaption);
+    ui::FontScope cap(ui::Font::Caption);
+    const float h = ImGui::GetTextLineHeight() + ui::px(2);
     const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    const float w = std::round(mono->CalcTextSizeA(mono->FontSize, FLT_MAX, 0, "00").x + ui::px(6));
 
-    for (size_t i = 0; i < sizeof(items) / sizeof(items[0]) + 1; i++) {
-        const bool help = i == sizeof(items) / sizeof(items[0]);
-        const float w = ImGui::CalcTextSize("00").x + 4.0f;
-        const float need = help ? ImGui::CalcTextSize("(?)").x : w + 4.0f + ImGui::CalcTextSize(items[i].name).x;
+    for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
+        const float need = w + ui::px(5) + ImGui::CalcTextSize(items[i].name).x;
 
         /* wraps like the toolbar */
-        if (i > 0 && ImGui::GetItemRectMax().x + 14.0f + need < right) {
-            ImGui::SameLine(0, 14.0f);
-        }
-        if (help) {
-            break;
+        if (i > 0 && ImGui::GetItemRectMax().x + ui::px(14) + need < right) {
+            ImGui::SameLine(0, ui::px(14));
         }
         ImVec2 p = ImGui::GetCursorScreenPos();
 
         if (items[i].bg != 0) {
-            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), items[i].bg);
+            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), items[i].bg, ui::px(2));
         }
-        dl->AddText(ImVec2(p.x + 2.0f, p.y), items[i].tx, "1B");
-        if (items[i].tx == TX_CHANGED) {
-            dl->AddLine(ImVec2(p.x + 1.0f, p.y + h), ImVec2(p.x + w - 1.0f, p.y + h), LN_CHANGED, 2.0f);
-        }
-        ImGui::Dummy(ImVec2(w, h));
-        ImGui::SameLine(0, 4.0f);
-        ImGui::TextUnformatted(items[i].name);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", items[i].tip);
-        }
-    }
+        dl->AddText(mono, mono->FontSize, ImVec2(std::round(p.x + ui::px(3)), std::round(p.y + (h - mono->FontSize) * 0.5f)), items[i].tx, "1B");
+        if (items[i].tx == bp.changed) {
+            float y = std::floor(p.y + h - 1.0f) + 0.5f;
 
-    ImGui::TextDisabled("(?)");
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("One row = 16 bytes; from 0x130 on, every row is one command slot (slot N at 0x130 + N * 0x10).\n"
-                          "Lines between rows mark where a command starts. Hover a byte for its meaning; click it to select its line in the\n"
-                          "text; Shift+click selects a range. The numbers are those a hex editor (HxD) shows: hexadecimal, 0-based.");
+            dl->AddLine(ImVec2(p.x + ui::px(2), y), ImVec2(p.x + w - ui::px(2), y), bp.changed, 1.0f);
+        }
+        ImGui::BeginGroup();
+        ImGui::Dummy(ImVec2(w, h));
+        ImGui::SameLine(0, ui::px(5));
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::round((h - ImGui::GetTextLineHeight()) * 0.5f));
+        ui::text_dim("%s", items[i].name);
+        ImGui::EndGroup();
+        ui::tooltip(items[i].tip);
     }
+    ImGui::SameLine(0, ui::px(14));
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::round((h - ImGui::GetTextLineHeight()) * 0.5f));
+    ui::icon(ui::Icon::Info, ui::pal().dim);
+    ui::tooltip("One row = 16 bytes; from 0x130 on, every row is one command slot (slot N at 0x130 + N * 0x10). Lines between rows mark where a command "
+                "starts. Hover a byte for its meaning; click it to select its line in the text; Shift+click selects a range. The numbers are those a hex "
+                "editor shows: hexadecimal, 0-based.");
+    ImGui::Dummy(ImVec2(1, ui::px(2)));
 }
 
 void ScriptsTab::draw_bytes(Context& ctx, float width, float height)
@@ -3193,264 +4356,269 @@ void ScriptsTab::draw_bytes(Context& ctx, float width, float height)
         return;
     }
     const float top_y = ImGui::GetCursorScreenPos().y;
+    const BytePal bp = byte_pal();
+    ui::FontScope mono_font(ui::Font::Mono);
 
     /* the selection follows the text's selected line */
     if (synced_sel != s->sel) {
         synced_sel = s->sel;
         select_bytes_of_line(s->sel, true);
     }
-    if (!view_built) {
-        ImGui::TextColored(ImVec4(0.95f, 0.55f, 0.45f, 1), "The text does not assemble: these are the disc's bytes, and lines are not linked to them.");
-    } else if (bdiff.bytes > 0) {
-        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1), "The bytes of the build: %d byte(s) differ from the disc's file (marked).", bdiff.bytes);
-    } else {
-        ImGui::TextDisabled("The bytes of the build (the same as the disc's file).");
-    }
-    draw_legend();
-
     const float cw = ImGui::CalcTextSize("0").x;
-    const float rh = ImGui::GetTextLineHeightWithSpacing() + 1.0f;
-    const float x_off = 4.0f;
+    const float rh = std::round(ImGui::GetTextLineHeightWithSpacing() + ui::px(3));
+    const float x_off = ui::px(8);
     const float x_hex = x_off + cw * 10.0f;
     const float cell = cw * 3.0f;
     const float x_asc = x_hex + cell * 16.0f + cw;
     const float x_dec = x_asc + cw * 17.0f + cw;
     const float content_w = x_dec + cw * 90.0f;
+    const float pad_y = std::round((rh - ImGui::GetTextLineHeight()) * 0.5f);
     ImDrawList* dl = nullptr;
 
-    /* column header (HxD: "Offset(h) 00 01 ...") */
+    /* column header (as a hex editor: "Offset(h) 00 01 ...") */
     {
         ImVec2 p = ImGui::GetCursorScreenPos();
         ImDrawList* d = ImGui::GetWindowDrawList();
         char b[8];
         float vis_w = width > 0 ? width : ImGui::GetContentRegionAvail().x;
+        const float hh = ImGui::GetTextLineHeight() + ui::px(6);
 
-        d->PushClipRect(p, ImVec2(p.x + vis_w, p.y + ImGui::GetTextLineHeight()), true);
-        p.x += ImGui::GetStyle().WindowPadding.x - bytes_scroll_x; /* line up with the rows inside the child window */
-        d->AddText(ImVec2(p.x + x_off, p.y), IM_COL32(150, 150, 165, 255), "Offset(h)");
+        d->PushClipRect(p, ImVec2(p.x + vis_w, p.y + hh), true);
+        p.x += 1.0f - bytes_scroll_x; /* line up with the rows inside the well */
+        d->AddText(ImVec2(p.x + x_off, p.y), bp.offset, "Offset(h)");
         for (int k = 0; k < 16; k++) {
             std::snprintf(b, sizeof(b), "%02X", k);
-            d->AddText(ImVec2(p.x + x_hex + cell * (float)k, p.y), IM_COL32(150, 150, 165, 255), b);
+            d->AddText(ImVec2(p.x + x_hex + cell * (float)k, p.y), bp.offset, b);
         }
-        d->AddText(ImVec2(p.x + x_asc, p.y), IM_COL32(150, 150, 165, 255), "ASCII");
-        d->AddText(ImVec2(p.x + x_dec, p.y), IM_COL32(150, 150, 165, 255), "Decoded");
+        d->AddText(ImVec2(p.x + x_asc, p.y), bp.offset, "ASCII");
+        d->AddText(ImVec2(p.x + x_dec, p.y), bp.offset, "Decoded");
         d->PopClipRect();
-        ImGui::Dummy(ImVec2(std::min(content_w, vis_w), ImGui::GetTextLineHeight()));
+        ImGui::Dummy(ImVec2(std::min(content_w, vis_w), hh - ImGui::GetStyle().ItemSpacing.y));
     }
-    ImGui::BeginChild("##bytes", ImVec2(width, std::max(80.0f, height - (ImGui::GetCursorScreenPos().y - top_y))), ImGuiChildFlags_Borders,
-                      ImGuiWindowFlags_HorizontalScrollbar);
-    if (ImGui::IsWindowFocused()) {
-        find_pane = 1;
-    }
-    dl = ImGui::GetWindowDrawList();
-    const int rows = (int)FKS_LSC_SIZE / 16;
-    const float view_h = ImGui::GetWindowHeight();
+    if (ui::begin_well("##bytes", ImVec2(width, std::max(80.0f, height - (ImGui::GetCursorScreenPos().y - top_y))), ImGuiWindowFlags_HorizontalScrollbar)) {
+        if (ImGui::IsWindowFocused()) {
+            find_pane = 1;
+        }
+        dl = ImGui::GetWindowDrawList();
+        const int rows = (int)FKS_LSC_SIZE / 16;
+        const float view_h = ImGui::GetWindowHeight();
 
-    if (byte_scroll_row >= 0) {
-        float y = (float)byte_scroll_row * rh;
-        float top = ImGui::GetScrollY();
+        if (byte_scroll_row >= 0) {
+            float y = (float)byte_scroll_row * rh;
+            float top = ImGui::GetScrollY();
 
-        if (y < top || y + rh > top + view_h - rh) {
-            ImGui::SetScrollY(std::max(0.0f, y - view_h * 0.35f));
+            if (y < top || y + rh > top + view_h - rh) {
+                ImGui::SetScrollY(std::max(0.0f, y - view_h * 0.35f));
+                bytes_sync_quiet = 3;
+            }
+            byte_scroll_row = -1;
+        } else if (test_scroll_bytes >= 0) {
+            ImGui::SetScrollY((float)test_scroll_bytes * rh);
+            test_scroll_bytes = -1;
+        } else if (bytes_follow_row >= 0) {
+            ImGui::SetScrollY((float)bytes_follow_row * rh);
+            bytes_follow_row = -1;
             bytes_sync_quiet = 3;
         }
-        byte_scroll_row = -1;
-    } else if (test_scroll_bytes >= 0) {
-        ImGui::SetScrollY((float)test_scroll_bytes * rh);
-        test_scroll_bytes = -1;
-    } else if (bytes_follow_row >= 0) {
-        ImGui::SetScrollY((float)bytes_follow_row * rh);
-        bytes_follow_row = -1;
-        bytes_sync_quiet = 3;
-    }
-    if (view_mode == VIEW_BOTH && sync_scroll) {
-        float sy = ImGui::GetScrollY();
+        if (view_mode == VIEW_BOTH && sync_scroll) {
+            float sy = ImGui::GetScrollY();
 
-        if (bytes_sync_quiet > 0) {
-            bytes_sync_quiet--;
-        } else if (sy != bytes_scroll_prev && bytes_scroll_prev >= 0 && byte_line.size() == FKS_LSC_SIZE) {
-            /* the user scrolled the bytes: the text follows with the line of the first row at the top that a line made */
-            for (int o = std::max(0, (int)(sy / rh)) * 16; o < (int)FKS_LSC_SIZE; o++) {
-                if (byte_line[(size_t)o] >= 0) {
-                    text_follow_line = byte_line[(size_t)o];
-                    break;
+            if (bytes_sync_quiet > 0) {
+                bytes_sync_quiet--;
+            } else if (sy != bytes_scroll_prev && bytes_scroll_prev >= 0 && byte_line.size() == FKS_LSC_SIZE) {
+                /* the user scrolled the bytes: the text follows with the line of the first row at the top that a line made */
+                for (int o = std::max(0, (int)(sy / rh)) * 16; o < (int)FKS_LSC_SIZE; o++) {
+                    if (byte_line[(size_t)o] >= 0) {
+                        text_follow_line = byte_line[(size_t)o];
+                        break;
+                    }
                 }
             }
+            bytes_scroll_prev = sy;
+            bytes_top = (int)(sy / rh + 0.5f);
         }
-        bytes_scroll_prev = sy;
-        bytes_top = (int)(sy / rh + 0.5f);
-    }
-    ImVec2 origin = ImGui::GetCursorScreenPos();
-    ImVec2 mouse = ImGui::GetMousePos();
-    bool hovered_win = ImGui::IsWindowHovered();
-    int hot = -1;
+        ImVec2 origin = ImGui::GetCursorScreenPos();
+        ImVec2 mouse = ImGui::GetMousePos();
+        bool hovered_win = ImGui::IsWindowHovered();
+        int hot = -1;
 
-    ImGuiListClipper clip;
-    clip.Begin(rows, rh);
-    while (clip.Step()) {
-        for (int r = clip.DisplayStart; r < clip.DisplayEnd; r++) {
-            const unsigned row = (unsigned)r * 16u;
-            ImVec2 p(origin.x, origin.y + (float)r * rh);
-            char b[32];
+        ImGuiListClipper clip;
+        clip.Begin(rows, rh);
+        while (clip.Step()) {
+            for (int r = clip.DisplayStart; r < clip.DisplayEnd; r++) {
+                const unsigned row = (unsigned)r * 16u;
+                ImVec2 p(origin.x, origin.y + (float)r * rh);
+                const float ty = p.y + pad_y;
+                char b[32];
 
-            ImGui::SetCursorScreenPos(p);
-            ImGui::Dummy(ImVec2(content_w, rh));
-            /* slot boundaries: a line over every row where a record starts; brighter at the header's end */
-            if (row >= FKS_CMD_BASE) {
-                const FksUnit& u0 = bmap->unit[bmap->of[row]];
-                bool starts = u0.slot == (int)((row - FKS_CMD_BASE) / 16);
+                ImGui::SetCursorScreenPos(p);
+                ImGui::Dummy(ImVec2(content_w, rh));
+                /* slot boundaries: a line over every row where a record starts; stronger at the header's end */
+                if (row >= FKS_CMD_BASE) {
+                    const FksUnit& u0 = bmap->unit[bmap->of[row]];
+                    bool starts = u0.slot == (int)((row - FKS_CMD_BASE) / 16);
 
-                if (starts) {
-                    dl->AddLine(ImVec2(p.x + x_hex - 2.0f, p.y), ImVec2(p.x + x_asc - cw * 0.5f, p.y),
-                                row == FKS_CMD_BASE ? IM_COL32(220, 220, 235, 200) : IM_COL32(95, 95, 110, 200));
+                    if (starts) {
+                        float ly = std::floor(p.y) + 0.5f;
+
+                        dl->AddLine(ImVec2(p.x + x_hex - cw * 0.5f, ly), ImVec2(p.x + x_asc - cw * 0.5f, ly), row == FKS_CMD_BASE ? bp.header_end : bp.slot_line);
+                    }
                 }
-            }
-            std::snprintf(b, sizeof(b), "%08llX", (unsigned long long)(row + (iso_offsets && s->iso_off >= 0 ? s->iso_off : 0)));
-            dl->AddText(ImVec2(p.x + x_off, p.y), IM_COL32(140, 140, 155, 255), b);
-            for (int k = 0; k < 16; k++) {
-                const unsigned o = row + (unsigned)k;
-                const FksUnit& u = bmap->unit[bmap->of[o]];
-                ImVec2 c0(p.x + x_hex + cell * (float)k - cw * 0.5f, p.y);
-                ImVec2 c1(c0.x + cell, p.y + rh - 1.0f);
-                ImU32 bg = 0, tx = TX_BYTE;
+                std::snprintf(b, sizeof(b), "%08llX", (unsigned long long)(row + (iso_offsets && s->iso_off >= 0 ? s->iso_off : 0)));
+                dl->AddText(ImVec2(p.x + x_off, ty), bp.offset, b);
+                for (int k = 0; k < 16; k++) {
+                    const unsigned o = row + (unsigned)k;
+                    const FksUnit& u = bmap->unit[bmap->of[o]];
+                    ImVec2 c0(p.x + x_hex + cell * (float)k - cw * 0.5f, p.y + 1.0f);
+                    ImVec2 c1(c0.x + cell, p.y + rh - 1.0f);
+                    ImU32 bg = 0, tx = bp.tx;
 
-                switch (u.role) {
-                case FKS_BYTE_HEADER:
-                    bg = (u.part & 1) ? BG_HEADER_B : BG_HEADER_A;
-                    break;
-                case FKS_BYTE_KIND:
-                    bg = BG_KIND;
-                    break;
-                case FKS_BYTE_OPCODE:
-                    bg = view[(size_t)u.start - 1] == 0 ? BG_OPCODE : BG_KIND; /* a marker's or section end's second byte: part of the kind */
-                    break;
-                case FKS_BYTE_ARG:
-                    bg = (u.part & 1) ? BG_ARG_B : BG_ARG_A;
-                    break;
-                case FKS_BYTE_UNUSED:
-                    tx = TX_UNUSED;
-                    break;
-                case FKS_BYTE_EMPTY:
-                    tx = TX_EMPTY;
-                    break;
-                default:
-                    bg = BG_UNKNOWN;
-                    break;
-                }
-                /* a field spanning several cells is one block: a gap only where a field starts or ends */
-                if (bg != 0) {
-                    float l = o == u.start ? 1.5f : 0.0f, rr = o + 1 == (unsigned)u.start + u.len ? 1.5f : 0.0f;
+                    switch (u.role) {
+                    case FKS_BYTE_HEADER:
+                        bg = (u.part & 1) ? bp.header_b : bp.header_a;
+                        break;
+                    case FKS_BYTE_KIND:
+                        bg = bp.kind;
+                        break;
+                    case FKS_BYTE_OPCODE:
+                        bg = view[(size_t)u.start - 1] == 0 ? bp.opcode : bp.kind; /* a marker's or section end's second byte: part of the kind */
+                        break;
+                    case FKS_BYTE_ARG:
+                        bg = (u.part & 1) ? bp.arg_b : bp.arg_a;
+                        break;
+                    case FKS_BYTE_UNUSED:
+                        tx = bp.unused;
+                        break;
+                    case FKS_BYTE_EMPTY:
+                        tx = bp.empty;
+                        break;
+                    default:
+                        bg = bp.unknown;
+                        break;
+                    }
+                    /* a field spanning several cells is one block: a gap only where a field starts or ends */
+                    if (bg != 0) {
+                        float l = o == u.start ? 1.5f : 0.0f, rr = o + 1 == (unsigned)u.start + u.len ? 1.5f : 0.0f;
 
-                    dl->AddRectFilled(ImVec2(c0.x + l, c0.y), ImVec2(c1.x - rr, c1.y), bg);
-                }
-                bool changed = view_built && s->orig.size() == FKS_LSC_SIZE && s->orig[o] != view[o];
+                        dl->AddRectFilled(ImVec2(c0.x + l, c0.y), ImVec2(c1.x - rr, c1.y), bg);
+                    }
+                    bool changed = view_built && s->orig.size() == FKS_LSC_SIZE && s->orig[o] != view[o];
 
-                if (changed) {
-                    tx = TX_CHANGED;
-                    dl->AddLine(ImVec2(c0.x + 2.0f, c1.y - 1.0f), ImVec2(c1.x - 2.0f, c1.y - 1.0f), LN_CHANGED, 2.0f);
-                }
-                const uint8_t hit = find_open && find_hits_pane == 1 && byte_hit.size() == FKS_LSC_SIZE ? byte_hit[o] : 0;
+                    if (changed) {
+                        float uy = std::floor(c1.y - 1.0f) + 0.5f;
 
-                if (hit != 0) {
-                    dl->AddRectFilled(c0, c1, hit == 2 ? COL_HIT_CUR : COL_HIT);
-                }
-                if ((int)o >= sel_a && (int)o <= sel_b) {
-                    dl->AddRectFilled(c0, c1, BG_SELECT);
-                }
-                std::snprintf(b, sizeof(b), "%02X", view[o]);
-                dl->AddText(ImVec2(c0.x + cw * 0.5f, p.y), tx, b);
-                /* ASCII */
-                char ch[2] = { (char)(view[o] >= 0x20 && view[o] < 0x7F ? view[o] : '.'), 0 };
-                ImVec2 a0(p.x + x_asc + cw * (float)k, p.y);
+                        tx = bp.changed;
+                        dl->AddLine(ImVec2(c0.x + 3.0f, uy), ImVec2(c1.x - 3.0f, uy), bp.changed, 1.0f);
+                    }
+                    const uint8_t hit = find_open && find_hits_pane == 1 && byte_hit.size() == FKS_LSC_SIZE ? byte_hit[o] : 0;
 
-                if (hit != 0) {
-                    dl->AddRectFilled(a0, ImVec2(a0.x + cw, p.y + rh - 1.0f), hit == 2 ? COL_HIT_CUR : COL_HIT);
-                }
-                if ((int)o >= sel_a && (int)o <= sel_b) {
-                    dl->AddRectFilled(a0, ImVec2(a0.x + cw, p.y + rh - 1.0f), BG_SELECT);
-                }
-                dl->AddText(a0, changed ? TX_CHANGED : (u.role == FKS_BYTE_EMPTY || u.role == FKS_BYTE_UNUSED ? TX_UNUSED : IM_COL32(190, 190, 200, 255)), ch);
-                if (hovered_win && mouse.y >= p.y && mouse.y < p.y + rh &&
-                    ((mouse.x >= c0.x && mouse.x < c1.x) || (mouse.x >= a0.x && mouse.x < a0.x + cw))) {
-                    hot = (int)o;
-                }
-            }
-            /* the selection's outline */
-            if (sel_a >= 0 && (int)row <= sel_b && (int)row + 15 >= sel_a) {
-                int a = std::max(sel_a, (int)row) - (int)row, e = std::min(sel_b, (int)row + 15) - (int)row;
-
-                dl->AddRect(ImVec2(p.x + x_hex + cell * (float)a - cw * 0.5f, p.y), ImVec2(p.x + x_hex + cell * (float)(e + 1) - cw * 0.5f, p.y + rh - 1.0f),
-                            LN_SELECT);
-            }
-            /* decoded column */
-            {
-                FksBuf t = {};
-                ImU32 col = IM_COL32(170, 200, 170, 255);
-
-                if (row < FKS_CMD_BASE) {
-                    int last = -1;
-
-                    fks_buf_puts(&t, "header:");
-                    for (unsigned k = row; k < row + 16; k++) {
-                        int g = bmap->unit[bmap->of[k]].group;
-
-                        if (g != last) {
-                            fks_buf_puts(&t, last >= 0 ? ", " : " ");
-                            if (g == 0) {
-                                fks_buf_puts(&t, "mission settings");
-                            } else if (g <= 8) {
-                                fks_buf_printf(&t, "base %d", g - 1);
-                            } else if (g == 9) {
-                                fks_buf_puts(&t, "reward cards");
-                            } else if (g == 10) {
-                                fks_buf_puts(&t, "briefing messages");
-                            } else if (g <= 26) {
-                                fks_buf_printf(&t, "placement %d", g - 11);
-                            } else {
-                                fks_buf_puts(&t, "entry points");
-                            }
-                            last = g;
+                    if (hit != 0) {
+                        dl->AddRectFilled(c0, c1, hit == 2 ? bp.hit_cur : bp.hit);
+                        if (hit == 2) {
+                            dl->AddRect(ImVec2(std::floor(c0.x) + 0.5f, std::floor(c0.y) + 0.5f), ImVec2(std::floor(c1.x) - 0.5f, std::floor(c1.y) - 0.5f), bp.sel_line);
                         }
                     }
-                    col = IM_COL32(190, 160, 225, 255);
-                } else {
-                    int slot = (int)((row - FKS_CMD_BASE) / 16);
+                    if ((int)o >= sel_a && (int)o <= sel_b) {
+                        dl->AddRectFilled(c0, c1, bp.sel);
+                    }
+                    std::snprintf(b, sizeof(b), "%02X", view[o]);
+                    dl->AddText(ImVec2(c0.x + cw * 0.5f, ty), tx, b);
+                    /* ASCII */
+                    char ch[2] = { (char)(view[o] >= 0x20 && view[o] < 0x7F ? view[o] : '.'), 0 };
+                    ImVec2 a0(p.x + x_asc + cw * (float)k, p.y + 1.0f);
 
-                    fks_buf_printf(&t, "%4d  ", slot);
-                    fks_slot_text(view.data(), bmap.get(), slot, &t);
-                    if (bmap->unit[bmap->of[row]].role == FKS_BYTE_EMPTY) {
-                        col = TX_EMPTY;
+                    if (hit != 0) {
+                        dl->AddRectFilled(a0, ImVec2(a0.x + cw, p.y + rh - 1.0f), hit == 2 ? bp.hit_cur : bp.hit);
+                    }
+                    if ((int)o >= sel_a && (int)o <= sel_b) {
+                        dl->AddRectFilled(a0, ImVec2(a0.x + cw, p.y + rh - 1.0f), bp.sel);
+                    }
+                    dl->AddText(ImVec2(a0.x, ty), changed ? bp.changed : (u.role == FKS_BYTE_EMPTY || u.role == FKS_BYTE_UNUSED ? bp.unused : bp.decoded_dim), ch);
+                    if (hovered_win && mouse.y >= p.y && mouse.y < p.y + rh && ((mouse.x >= c0.x && mouse.x < c1.x) || (mouse.x >= a0.x && mouse.x < a0.x + cw))) {
+                        hot = (int)o;
                     }
                 }
-                if (t.p != nullptr) {
-                    dl->AddText(ImVec2(p.x + x_dec, p.y), col, t.p);
+                /* the selection's outline */
+                if (sel_a >= 0 && (int)row <= sel_b && (int)row + 15 >= sel_a) {
+                    int a = std::max(sel_a, (int)row) - (int)row, e = std::min(sel_b, (int)row + 15) - (int)row;
+
+                    dl->AddRect(ImVec2(std::floor(p.x + x_hex + cell * (float)a - cw * 0.5f) + 0.5f, std::floor(p.y + 1.0f) + 0.5f),
+                                ImVec2(std::floor(p.x + x_hex + cell * (float)(e + 1) - cw * 0.5f) - 0.5f, std::floor(p.y + rh - 1.0f) - 0.5f), bp.sel_line);
                 }
-                fks_buf_free(&t);
+                /* decoded column */
+                {
+                    FksBuf t = {};
+                    ImU32 col = bp.decoded;
+
+                    if (row < FKS_CMD_BASE) {
+                        int last = -1;
+
+                        fks_buf_puts(&t, "header:");
+                        for (unsigned k = row; k < row + 16; k++) {
+                            int g = bmap->unit[bmap->of[k]].group;
+
+                            if (g != last) {
+                                fks_buf_puts(&t, last >= 0 ? ", " : " ");
+                                if (g == 0) {
+                                    fks_buf_puts(&t, "mission settings");
+                                } else if (g <= 8) {
+                                    fks_buf_printf(&t, "base %d", g - 1);
+                                } else if (g == 9) {
+                                    fks_buf_puts(&t, "reward cards");
+                                } else if (g == 10) {
+                                    fks_buf_puts(&t, "briefing messages");
+                                } else if (g <= 26) {
+                                    fks_buf_printf(&t, "placement %d", g - 11);
+                                } else {
+                                    fks_buf_puts(&t, "entry points");
+                                }
+                                last = g;
+                            }
+                        }
+                        col = bp.decoded_dim;
+                    } else {
+                        int slot = (int)((row - FKS_CMD_BASE) / 16);
+
+                        fks_buf_printf(&t, "%4d  ", slot);
+                        fks_slot_text(view.data(), bmap.get(), slot, &t);
+                        if (bmap->unit[bmap->of[row]].role == FKS_BYTE_EMPTY) {
+                            col = bp.empty;
+                        }
+                    }
+                    if (t.p != nullptr) {
+                        dl->AddText(ImVec2(p.x + x_dec, ty), col, t.p);
+                    }
+                    fks_buf_free(&t);
+                }
             }
         }
-    }
-    clip.End();
-    /* hover: outline the field, tooltip; click: select the line */
-    if (hot >= 0) {
-        const FksUnit& u = bmap->unit[bmap->of[hot]];
+        clip.End();
+        /* hover: outline the field, tooltip; click: select the line */
+        if (hot >= 0) {
+            const FksUnit& u = bmap->unit[bmap->of[hot]];
 
-        for (unsigned o = u.start; o < (unsigned)u.start + u.len; o++) {
-            unsigned r = o / 16, k = o % 16;
-            ImVec2 c0(origin.x + x_hex + cell * (float)k - cw * 0.5f, origin.y + (float)r * rh);
+            for (unsigned o = u.start; o < (unsigned)u.start + u.len; o++) {
+                unsigned r = o / 16, k = o % 16;
+                ImVec2 c0(origin.x + x_hex + cell * (float)k - cw * 0.5f, origin.y + (float)r * rh + 1.0f);
 
-            dl->AddRect(c0, ImVec2(c0.x + cell, c0.y + rh - 1.0f), IM_COL32(255, 255, 255, 150));
+                dl->AddRect(c0, ImVec2(c0.x + cell, c0.y + rh - 2.0f), ui::with_alpha(ui::pal().text, 0.55f));
+            }
+            if (hot != hover_off) {
+                hover_off = hot;
+                hover_tip = byte_tooltip(hot);
+            }
+            {
+                ui::FontScope body(ui::Font::Body);
+
+                ImGui::SetTooltip("%s", hover_tip.c_str());
+            }
+            if (ImGui::IsMouseClicked(0)) {
+                click_byte(ctx, hot, ImGui::GetIO().KeyShift);
+            }
         }
-        if (hot != hover_off) {
-            hover_off = hot;
-            hover_tip = byte_tooltip(hot);
-        }
-        ImGui::SetTooltip("%s", hover_tip.c_str());
-        if (ImGui::IsMouseClicked(0)) {
-            click_byte(ctx, hot, ImGui::GetIO().KeyShift);
-        }
+        bytes_scroll_x = ImGui::GetScrollX();
     }
-    bytes_scroll_x = ImGui::GetScrollX();
-    ImGui::EndChild();
+    ui::end_well();
 }
 
 void ScriptsTab::draw_bytediff_popup(Context& ctx)
@@ -3461,112 +4629,130 @@ void ScriptsTab::draw_bytediff_popup(Context& ctx)
         ImGui::OpenPopup("Changes as bytes");
         open_bytediff = false;
     }
-    ImGui::SetNextWindowSize(ImVec2(std::min(1100.0f, ImGui::GetIO().DisplaySize.x * 0.92f), std::min(520.0f, ImGui::GetIO().DisplaySize.y * 0.8f)), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(std::min(ui::px(1100), ImGui::GetIO().DisplaySize.x * 0.92f), std::min(ui::px(520), ImGui::GetIO().DisplaySize.y * 0.8f)),
+                             ImGuiCond_Appearing);
     if (!ImGui::BeginPopupModal("Changes as bytes", nullptr, ImGuiWindowFlags_None)) {
         return;
     }
     if (s != nullptr) {
         if (!view_built) {
-            ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.45f, 1), "The text has errors: there is no build to compare.");
+            ui::status(ui::Status::Error, "The text has errors: there is no build to compare.");
         } else {
-            ImGui::Text("%s: %d byte(s) differ from the disc's file, in %d row(s). Offsets in hex, 0-based (as in a hex editor).", s->file.c_str(), bdiff.bytes,
-                        bdiff.n);
+            ui::rich("`" + s->file + "`: " + ui::thousands((unsigned long long)bdiff.bytes) + (bdiff.bytes == 1 ? " byte differs" : " bytes differ") +
+                         " from the disc's file, in " + plural(bdiff.n, "row", "rows") + ". Offsets in hex, 0-based, as in a hex editor.",
+                     0);
             if (bdiff.moved_count > 0) {
-                ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.4f, 1), "%d command(s) moved to another slot (lines inserted or deleted)%s", bdiff.moved_count,
-                                   bdiff.moved_by != 0 ? "" : ".");
+                char b[200];
+
                 if (bdiff.moved_by != 0) {
-                    ImGui::SameLine(0, 0);
-                    ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.4f, 1), ": the original slots %d-%d are now %+d slot(s) further on.", bdiff.moved_from, bdiff.moved_to,
-                                       bdiff.moved_by);
-                }
-            }
-        }
-        if (ImGui::BeginTable("##bdtbl", 5, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp,
-                              ImVec2(0, -ImGui::GetFrameHeightWithSpacing() * 1.3f))) {
-            ImGui::TableSetupColumn("File offset", ImGuiTableColumnFlags_WidthFixed, 96.0f);
-            ImGui::TableSetupColumn("ISO offset", ImGuiTableColumnFlags_WidthFixed, 150.0f);
-            ImGui::TableSetupColumn("Old", ImGuiTableColumnFlags_WidthFixed, 150.0f);
-            ImGui::TableSetupColumn("New", ImGuiTableColumnFlags_WidthFixed, 150.0f);
-            ImGui::TableSetupColumn("Meaning");
-            ImGui::TableHeadersRow();
-            for (int i = 0; i < bdiff.n; i++) {
-                const FksByteChange& c = bdiff.v[i];
-                char a[48], b[64];
-                std::string oldh, newh;
-
-                for (unsigned k = 0; k < c.len; k++) {
-                    char h[4];
-
-                    std::snprintf(h, sizeof(h), k ? " %02X" : "%02X", c.old_b[k]);
-                    oldh += h;
-                    std::snprintf(h, sizeof(h), k ? " %02X" : "%02X", c.new_b[k]);
-                    newh += h;
-                }
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::PushID(i);
-                if (c.len == 1) {
-                    std::snprintf(a, sizeof(a), "0x%04X", c.off);
+                    std::snprintf(b, sizeof(b), "%d %s moved to another slot (lines inserted or deleted): the original slots %d-%d are now %+d further on.",
+                                  bdiff.moved_count, bdiff.moved_count == 1 ? "command" : "commands", bdiff.moved_from, bdiff.moved_to, bdiff.moved_by);
                 } else {
-                    std::snprintf(a, sizeof(a), "0x%04X-%04X", c.off, c.off + c.len - 1);
+                    std::snprintf(b, sizeof(b), "%d %s moved to another slot (lines inserted or deleted).", bdiff.moved_count,
+                                  bdiff.moved_count == 1 ? "command" : "commands");
                 }
-                if (ImGui::Selectable(a, false, ImGuiSelectableFlags_SpanAllColumns)) {
-                    sel_a = (int)c.off;
-                    sel_b = (int)(c.off + c.len - 1);
-                    sel_anchor = sel_a;
-                    byte_scroll_row = sel_a / 16;
-                    if (byte_line.size() == FKS_LSC_SIZE && byte_line[c.off] >= 0) {
-                        s->sel = byte_line[c.off];
-                        synced_sel = s->sel;
-                        scroll_to = s->sel;
-                    }
-                    if (view_mode == VIEW_TEXT) {
-                        view_mode = VIEW_BOTH;
-                    }
-                }
-                ImGui::TableNextColumn();
-                if (s->iso_off >= 0) {
-                    if (c.len == 1) {
-                        std::snprintf(b, sizeof(b), "0x%08llX", (unsigned long long)(s->iso_off + c.off));
-                    } else {
-                        std::snprintf(b, sizeof(b), "0x%08llX-%08llX", (unsigned long long)(s->iso_off + c.off), (unsigned long long)(s->iso_off + c.off + c.len - 1));
-                    }
-                    ImGui::TextUnformatted(b);
-                }
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(oldh.c_str());
-                ImGui::TableNextColumn();
-                ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1), "%s", newh.c_str());
-                ImGui::TableNextColumn();
-                std::string m = c.whole ? std::string(c.what) + ": " + c.old_v + "  ->  " + c.new_v : std::string(c.what) + ": " + c.old_v + " -> " + c.new_v;
-
-                if (c.slot >= 0 && c.was_slot >= 0 && c.was_slot != c.slot) {
-                    m += " (the command of the original slot " + std::to_string(c.was_slot) + ")";
-                } else if (c.whole && c.was_slot < 0) {
-                    m += " (new)";
-                }
-                ImGui::TextUnformatted(m.c_str());
-                if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("%s", m.c_str());
-                }
-                ImGui::PopID();
+                ui::text_dim("%s", b);
             }
-            ImGui::EndTable();
         }
+        ImGui::Dummy(ImVec2(1, ui::px(2)));
+        if (ui::begin_well("##bdwell", ImVec2(0, -(ImGui::GetFrameHeightWithSpacing() + ui::px(6))))) {
+            if (ui::begin_table("##bdtbl", 5, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_Resizable, ImVec2(0, -1))) {
+                static const char* const heads[] = { "File offset", "Disc offset", "Old", "New", "Meaning" };
+
+                ImGui::TableSetupColumn("File offset", ImGuiTableColumnFlags_WidthFixed, std::round(ui::px(110)));
+                ImGui::TableSetupColumn("Disc offset", ImGuiTableColumnFlags_WidthFixed, std::round(ui::px(170)));
+                ImGui::TableSetupColumn("Old", ImGuiTableColumnFlags_WidthFixed, std::round(ui::px(150)));
+                ImGui::TableSetupColumn("New", ImGuiTableColumnFlags_WidthFixed, std::round(ui::px(150)));
+                ImGui::TableSetupColumn("Meaning");
+                ui::table_headers(heads, 5);
+                const float mono_dy = std::round(ui::font(ui::Font::Body)->Ascent - ui::font(ui::Font::Mono)->Ascent);
+
+                for (int i = 0; i < bdiff.n; i++) {
+                    const FksByteChange& c = bdiff.v[i];
+                    char a[48], b[64];
+                    std::string oldh, newh;
+
+                    for (unsigned k = 0; k < c.len; k++) {
+                        char h[4];
+
+                        std::snprintf(h, sizeof(h), k ? " %02X" : "%02X", c.old_b[k]);
+                        oldh += h;
+                        std::snprintf(h, sizeof(h), k ? " %02X" : "%02X", c.new_b[k]);
+                        newh += h;
+                    }
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::PushID(i);
+                    if (c.len == 1) {
+                        std::snprintf(a, sizeof(a), "0x%04X", c.off);
+                    } else {
+                        std::snprintf(a, sizeof(a), "0x%04X-%04X", c.off, c.off + c.len - 1);
+                    }
+                    if (ui::selectable_row("##bd", false)) {
+                        sel_a = (int)c.off;
+                        sel_b = (int)(c.off + c.len - 1);
+                        sel_anchor = sel_a;
+                        byte_scroll_row = sel_a / 16;
+                        if (byte_line.size() == FKS_LSC_SIZE && byte_line[c.off] >= 0) {
+                            s->sel = byte_line[c.off];
+                            synced_sel = s->sel;
+                            scroll_to = s->sel;
+                        }
+                        if (view_mode == VIEW_TEXT) {
+                            view_mode = VIEW_BOTH;
+                        }
+                    }
+                    ImGui::PushFont(ui::font(ui::Font::Mono));
+                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + mono_dy);
+                    ImGui::TextUnformatted(a);
+                    ImGui::TableNextColumn();
+                    if (s->iso_off >= 0) {
+                        if (c.len == 1) {
+                            std::snprintf(b, sizeof(b), "0x%08llX", (unsigned long long)(s->iso_off + c.off));
+                        } else {
+                            std::snprintf(b, sizeof(b), "0x%08llX-%08llX", (unsigned long long)(s->iso_off + c.off), (unsigned long long)(s->iso_off + c.off + c.len - 1));
+                        }
+                        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + mono_dy);
+                        ImGui::TextUnformatted(b);
+                    }
+                    ImGui::TableNextColumn();
+                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + mono_dy);
+                    ImGui::TextUnformatted(oldh.c_str());
+                    ImGui::TableNextColumn();
+                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + mono_dy);
+                    ui::text_colored(ui::pal().change, "%s", newh.c_str());
+                    ImGui::PopFont();
+                    ImGui::TableNextColumn();
+                    std::string m = c.whole ? std::string(c.what) + ": " + c.old_v + "  ->  " + c.new_v : std::string(c.what) + ": " + c.old_v + " -> " + c.new_v;
+
+                    if (c.slot >= 0 && c.was_slot >= 0 && c.was_slot != c.slot) {
+                        m += " (the command of the original slot " + std::to_string(c.was_slot) + ")";
+                    } else if (c.whole && c.was_slot < 0) {
+                        m += " (new)";
+                    }
+                    ImGui::TextUnformatted(m.c_str());
+                    ui::tooltip(m.c_str());
+                    ImGui::PopID();
+                }
+                ui::end_table();
+            }
+        }
+        ui::end_well();
     }
-    if (ImGui::Button("Copy as text")) {
+    ImGui::Dummy(ImVec2(1, ui::px(4)));
+    if (ui::button("Copy as text", 0, nullptr, "The change listing on the clipboard")) {
         if (s != nullptr) {
             copy_text(ctx, "the byte changes", changes_text(*s));
         }
     }
     ImGui::SameLine();
-    if (ImGui::Button("Export...")) {
+    if (ui::button("Export" TK_ELLIPSIS, 0, nullptr, "Write the byte changes against the disc's file as a .txt")) {
         if (s != nullptr) {
             export_text(ctx, "the byte changes", s->file.substr(0, s->file.size() - 4) + "_byte_changes.txt", [this]() { return current() != nullptr ? changes_text(*current()) : std::string(); });
         }
     }
     ImGui::SameLine();
-    if (ImGui::Button("Close")) {
+    if (ui::button("Close") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
@@ -4358,254 +5544,263 @@ void ScriptsTab::draw_find_bar(Context& ctx)
         }
         first_item = false;
     };
-    auto check_w = [](const char* label) { return ImGui::CalcTextSize(label).x + ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x; };
+    auto check_w = [](const char* label) { return ImGui::CalcTextSize(label).x + ui::px(22); };
+    auto seg_w = [](const char* const* l, int n) {
+        ImFont* bf = ui::font(ui::Font::BodyBold);
+        float w = 0;
+
+        for (int i = 0; i < n; i++) {
+            w += std::round(bf->CalcTextSizeA(bf->FontSize, FLT_MAX, 0, l[i]).x + ui::px(22));
+        }
+        return w;
+    };
+    auto caption = [](const char* t) {
+        ui::FontScope cap(ui::Font::Caption);
+
+        ImGui::AlignTextToFramePadding();
+        ui::text_dim("%s", t);
+    };
+    const float input_w = std::round(ui::px(240));
 
     update_hits();
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(40, 44, 58, 255));
     ImGui::BeginGroup();
-    ImGui::AlignTextToFramePadding();
-    place(ImGui::CalcTextSize("Find:").x);
-    ImGui::TextUnformatted("Find:");
-    place(280.0f);
-    ImGui::SetNextItemWidth(280.0f);
+    place(input_w);
     if (find_focus) {
         ImGui::SetKeyboardFocusHere();
         find_focus = false;
     }
-    const char* hint = pane == 1 && find_mode == FIND_BYTES_HEX ? "bytes, e.g. 1B 11 ?? (Enter: next)" : "text (Enter: next, Shift+Enter: previous)";
+    const bool hex = pane == 1 && find_mode == FIND_BYTES_HEX;
+    const char* hint = hex ? "Bytes, e.g. 1B 11 ??" : pane == 0 ? "Find in this script" : "Find in the bytes";
 
-    if (ImGui::InputTextWithHint("##findq", hint, find_q, sizeof(find_q), ImGuiInputTextFlags_EnterReturnsTrue)) {
+    ui::input_filter("##findq", hint, find_q, sizeof(find_q), input_w, true);
+    find_input_active = ImGui::IsItemActive();
+    find_input_id = ImGui::GetItemID();
+    /* Enter validates the field (it lets go of the keyboard): the next match, and the field takes the keyboard again */
+    if (ImGui::IsItemDeactivated() && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) {
         find_step(ctx, ImGui::GetIO().KeyShift ? -1 : 1);
         find_focus = true; /* keep typing */
     }
-    find_input_active = ImGui::IsItemActive();
-    find_input_id = ImGui::GetItemID();
-    place(ImGui::GetFrameHeight() * 2.0f);
-    if (ImGui::ArrowButton("##prev", ImGuiDir_Up)) {
+    ui::tooltip(hex ? "Byte values as a hex editor searches them; ?? stands for any byte. Enter: next, Shift+Enter: previous"
+                    : "Enter: next, Shift+Enter: previous, Esc: close");
+    place(ui::button_width("Previous", ui::Button_Small) + ui::button_width("Next", ui::Button_Small) + ui::px(4));
+    if (ui::button("Previous", ui::Button_Small, nullptr, "Previous match (Shift+Enter, Shift+F3)")) {
         find_step(ctx, -1);
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Previous match (Shift+Enter, Shift+F3)");
-    }
-    ImGui::SameLine(0, 2.0f);
-    if (ImGui::ArrowButton("##next", ImGuiDir_Down)) {
+    ImGui::SameLine(0, ui::px(4));
+    if (ui::button("Next", ui::Button_Small, nullptr, "Next match (Enter, F3)")) {
         find_step(ctx, 1);
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Next match (Enter, F3)");
     }
     std::string counter = find_counter(hit_cur, hits.size(), find_error, find_q);
 
-    place(std::max(90.0f, ImGui::CalcTextSize(counter.c_str()).x));
+    place(std::max(ui::px(70), ImGui::CalcTextSize(counter.c_str()).x));
+    ImGui::AlignTextToFramePadding();
     if (!find_error.empty()) {
-        ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.45f, 1), "%s", counter.c_str());
-    } else if (hits.empty() && find_q[0] != '\0') {
-        ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.45f, 1), "%s", counter.c_str());
+        ui::text_colored(ui::pal().err, "%s", counter.c_str());
+    } else if (counter.empty()) {
+        ImGui::Dummy(ImVec2(ui::px(70), 1));
     } else {
-        ImGui::Text("%-12s", counter.c_str());
+        ui::text_dim("%s", counter.c_str());
     }
-    const bool hex = pane == 1 && find_mode == FIND_BYTES_HEX;
-
-    ImGui::BeginDisabled(hex);
-    place(check_w("Match case"));
-    ImGui::Checkbox("Match case", &find_case);
-    place(check_w("Whole word"));
-    ImGui::Checkbox("Whole word", &find_word);
-    ImGui::EndDisabled();
+    if (!hex) {
+        place(check_w("Match case"));
+        ui::checkbox("Match case", &find_case);
+        place(check_w("Whole word"));
+        ui::checkbox("Whole word", &find_word);
+    }
     if (view_mode == VIEW_BOTH) {
-        place(ImGui::CalcTextSize("in:").x + check_w("text") + check_w("bytes") + 12.0f);
-        ImGui::Dummy(ImVec2(10.0f, 0));
-        ImGui::SameLine(0, 0);
-        ImGui::TextUnformatted("in:");
-        ImGui::SameLine();
-        ImGui::RadioButton("text##fp", &find_pane, 0);
-        ImGui::SameLine();
-        ImGui::RadioButton("bytes##fp", &find_pane, 1);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Find searches the pane you used last; pick it here");
-        }
+        static const char* const panes[] = { "Text", "Bytes" };
+
+        place(ImGui::CalcTextSize("In").x + ui::px(6) + seg_w(panes, 2));
+        caption("In");
+        ImGui::SameLine(0, ui::px(6));
+        ui::segmented("##fpane", &find_pane, panes, 2);
+        ui::tooltip("Find searches the pane you used last; pick it here");
     }
     if (pane == 1) {
-        place(ImGui::CalcTextSize("bytes as:").x + check_w("Text") + check_w("Hex") + 12.0f);
-        ImGui::Dummy(ImVec2(10.0f, 0));
-        ImGui::SameLine(0, 0);
-        ImGui::TextUnformatted("bytes as:");
-        ImGui::SameLine();
-        ImGui::RadioButton("Text##fm", &find_mode, FIND_BYTES_TEXT);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Search the Decoded column, the meaning of every header field and argument (\"Monster Reborn\"), and the ASCII column");
-        }
-        ImGui::SameLine();
-        ImGui::RadioButton("Hex##fm", &find_mode, FIND_BYTES_HEX);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Search byte values as a hex editor does: \"1B 11 11\" (spaces optional), ?? for any byte; matches may run across rows");
-        }
+        static const char* const modes[] = { "Text", "Hex" };
+
+        place(ImGui::CalcTextSize("Bytes as").x + ui::px(6) + seg_w(modes, 2));
+        caption("Bytes as");
+        ImGui::SameLine(0, ui::px(6));
+        ui::segmented("##fmode", &find_mode, modes, 2);
+        ui::tooltip("Text: the Decoded column, the meaning of every header field and argument (\"Monster Reborn\") and the ASCII column.\nHex: byte values as a "
+                    "hex editor searches them, \"1B 11 11\" (spaces optional), ?? for any byte; matches may run across rows.");
     }
     if (pane == 0) {
         place(check_w("Replace"));
-        ImGui::Checkbox("Replace", &replace_open);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Replace matches in the text (Ctrl+H)");
-        }
+        ui::checkbox("Replace", &replace_open, "Replace matches (Ctrl+H)");
     }
     place(check_w("All scripts"));
-    ImGui::Checkbox("All scripts", &find_all);
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("List the matches in all 56 scripts; a click opens the script at the match");
-    }
-    place(ImGui::CalcTextSize("Go to:").x + 130.0f + 12.0f);
-    ImGui::Dummy(ImVec2(10.0f, 0));
-    ImGui::SameLine(0, 0);
-    ImGui::TextUnformatted("Go to:");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(130.0f);
+    ui::checkbox("All scripts", &find_all, "List the matches in all 56 scripts; a click opens the script at the match");
+    place(ImGui::CalcTextSize("Go to").x + ui::px(6) + ui::px(150) + ImGui::GetFrameHeight() + ui::px(8));
+    caption("Go to");
+    ImGui::SameLine(0, ui::px(6));
+    ImGui::SetNextItemWidth(std::round(ui::px(150)));
     if (goto_focus) {
         ImGui::SetKeyboardFocusHere();
         goto_focus = false;
     }
-    if (ImGui::InputTextWithHint("##goto", pane == 0 ? ":line or hex offset" : iso_offsets && s->iso_off >= 0 ? "disc offset (hex)" : "file offset (hex)", goto_q,
+    if (ImGui::InputTextWithHint("##goto", pane == 0 ? ":line or hex offset" : iso_offsets && s->iso_off >= 0 ? "Disc offset (hex)" : "File offset (hex)", goto_q,
                                  sizeof(goto_q), ImGuiInputTextFlags_EnterReturnsTrue)) {
         goto_offset(ctx, goto_q);
         goto_focus = goto_bad;
     }
     goto_input_active = ImGui::IsItemActive();
     goto_input_id = ImGui::GetItemID();
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Ctrl+G: go to a line (\":12\" or \"line 12\"; in the text Ctrl+G starts with ':'),\nor to an offset in hex (0x optional), %s, as a hex editor's Go to",
-                          iso_offsets ? "in the disc image" : "in the file");
+    {
+        char tip[200];
+
+        std::snprintf(tip, sizeof(tip), "Ctrl+G: go to a line (\":12\" or \"line 12\"; in the text Ctrl+G starts with ':'), or to an offset in hex (0x optional), %s",
+                      iso_offsets ? "in the disc image" : "in the file");
+        ui::tooltip(tip);
     }
-    place(ImGui::GetFrameHeight());
-    if (ImGui::Button("x##findclose")) {
+    ImGui::SameLine(0, ui::px(8));
+    if (ui::icon_button("##findclose", ui::Icon::Close, "Close (Esc)")) {
         find_open = false;
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Close (Esc)");
     }
     replace_input_active = false;
     if (replace_open && pane == 0) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Replace:");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(280.0f - ImGui::CalcTextSize("Replace:").x + ImGui::CalcTextSize("Find:").x);
+        ImGui::SetNextItemWidth(input_w);
         if (replace_focus) {
             ImGui::SetKeyboardFocusHere();
             replace_focus = false;
         }
-        if (ImGui::InputTextWithHint("##replq", "replacement (Enter: replace, then next)", replace_q, sizeof(replace_q), ImGuiInputTextFlags_EnterReturnsTrue)) {
+        if (ImGui::InputTextWithHint("##replq", "Replace with", replace_q, sizeof(replace_q), ImGuiInputTextFlags_EnterReturnsTrue)) {
             replace_one(ctx);
             replace_focus = true;
         }
         replace_input_active = ImGui::IsItemActive();
+        ui::tooltip("Enter: replace the selected match, then go to the next one");
         ImGui::SameLine();
-        if (ImGui::Button("Replace##one")) {
+        if (ui::button("Replace##one", ui::Button_Small, nullptr, "Replace the selected match and go to the next one")) {
             replace_one(ctx);
         }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Replace the selected match and go to the next one (Enter in the field)");
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Replace all")) {
+        ImGui::SameLine(0, ui::px(4));
+        if (ui::button("Replace all", ui::Button_Small, nullptr, "Replace every match in this script (one Undo step)")) {
             replace_all(ctx);
         }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Replace every match in this script (one Undo step)");
-        }
         if (!replace_note.empty()) {
-            ImGui::SameLine();
-            ImGui::TextColored(ImVec4(0.6f, 0.85f, 0.6f, 1), "%s", replace_note.c_str());
+            ImGui::SameLine(0, ui::px(10));
+            ImGui::AlignTextToFramePadding();
+            ui::status(ui::Status::Ok, replace_note.c_str());
         }
     }
     if (!find_note.empty() || !goto_note.empty()) {
         if (!find_note.empty()) {
-            ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.4f, 1), "%s", find_note.c_str());
+            ui::status(ui::Status::Info, find_note.c_str());
             if (!goto_note.empty()) {
-                ImGui::SameLine(0, 24.0f);
+                ImGui::SameLine(0, ui::px(24));
             }
         }
         if (!goto_note.empty()) {
-            ImGui::TextColored(goto_bad ? ImVec4(0.95f, 0.45f, 0.45f, 1) : ImVec4(0.6f, 0.85f, 0.6f, 1), "%s", goto_note.c_str());
+            ui::status(goto_bad ? ui::Status::Error : ui::Status::Info, goto_note.c_str());
         }
     }
     if (find_all) {
         update_all_hits(ctx);
-        ImGui::Text("%zu match(es) in all scripts%s", all_hits.size(), all_truncated ? " (the first 2000)" : "");
-        ImGui::BeginChild("##allhits", ImVec2(0, 130.0f), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
-        ImGuiListClipper clip;
+        std::string t = ui::thousands(all_hits.size()) + (all_hits.size() == 1 ? " match" : " matches") + " in all scripts" + (all_truncated ? " (the first 2,000)" : "");
 
-        clip.Begin((int)all_hits.size());
-        while (clip.Step()) {
-            for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) {
-                ImGui::PushID(i);
-                if (ImGui::Selectable(all_hits[(size_t)i].text.c_str(), false)) {
-                    pick_all_hit(ctx, (size_t)i);
+        ui::text_dim("%s", t.c_str());
+        if (ui::begin_well("##allhits", ImVec2(0, std::round(ui::px(130))), ImGuiWindowFlags_HorizontalScrollbar)) {
+            ui::FontScope mono(ui::Font::Mono);
+            ImGuiListClipper clip;
+
+            clip.Begin((int)all_hits.size());
+            while (clip.Step()) {
+                for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) {
+                    ImGui::PushID(i);
+                    if (ImGui::Selectable(all_hits[(size_t)i].text.c_str(), false)) {
+                        pick_all_hit(ctx, (size_t)i);
+                    }
+                    ImGui::PopID();
                 }
-                ImGui::PopID();
             }
+            clip.End();
         }
-        clip.End();
-        ImGui::EndChild();
+        ui::end_well();
     }
     ImGui::EndGroup();
-    ImGui::PopStyleColor();
+    ImGui::Dummy(ImVec2(1, ui::px(2)));
 }
 
 void ScriptsTab::draw_panel(Context& ctx)
 {
     ctxp = &ctx;
     load_autocomplete(ctx);
+    if ((int)ui::theme() != theme_seen) { /* the colours of the lines are rebuilt for the new theme */
+        theme_seen = (int)ui::theme();
+        label_version++;
+    }
     if (dirty && ImGui::GetTime() - dirty_t > 0.25) {
         flush(ctx); /* the check runs once the typing pauses */
     }
     if (!plain) {
-        ImGui::TextWrapped("Mission scripts need a plain disc image (.iso or .gcm); this image is compressed.");
+        ui::empty_state("Mission scripts need a plain disc image", "This image is compressed. Open the `.iso` or `.gcm` image to read and edit the scripts.");
         return;
     }
     if (scripts.empty()) {
-        ImGui::TextWrapped("No mission scripts were found on this disc.");
+        ui::empty_state("No mission scripts on this disc", "The Scripts tab lists the 56 `.lsc` files of the disc's top folder; this disc has none.");
         return;
     }
-    const float list_w = 330.0f;
+    if (!list_loaded) {
+        float w = (float)std::atof(ctx.setting("scripts_list_w", "360").c_str());
 
-    draw_list(ctx, list_w);
-    ImGui::SameLine();
-    ImGui::BeginGroup();
+        list_css = w >= 200.0f && w <= 1200.0f ? w : 360.0f;
+        list_loaded = true;
+    }
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    const float gap = std::round(ui::px(12));
+    const float split_w = std::round(ui::px(8));
+    const float right_w = std::round(std::max(ui::px(232), std::min(ui::px(300), avail.x * 0.17f)));
+    const float k = ui::px(100.0f) / 100.0f;
+    const float max_list = std::max(ui::px(220), avail.x - right_w - gap - split_w - ui::px(480));
+    float lw = std::round(std::max(ui::px(220), std::min(max_list, list_css * k)));
+
+    ImGui::BeginChild("##slist", ImVec2(lw, avail.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    draw_list(ctx);
+    ImGui::EndChild();
+    ImGui::SameLine(0, 1.0f);
+    {
+        float w = lw;
+
+        if (ui::splitter("##listsplit", &w, ui::px(220), max_list, avail.y)) {
+            list_css = w / k;
+        }
+        if (ImGui::IsItemActive()) {
+            list_dragging = true;
+        } else if (list_dragging) {
+            list_dragging = false;
+            ctx.set_setting("scripts_list_w", std::to_string((int)std::lround(list_css)));
+        }
+    }
+    ImGui::SameLine(0, ui::px(4));
+    const float mid_w = std::max(ui::px(200), avail.x - lw - 1.0f - split_w - ui::px(4) - gap - right_w);
     Script* s = current();
 
+    ImGui::BeginChild("##smid", ImVec2(mid_w, avail.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     if (s != nullptr) {
-        ImGui::Text("%s - %s mission %d%s%s", s->file.c_str(), story_name(s->story), s->number, s->stage >= 0 ? ", map " : "",
-                    s->stage >= 0 ? std::to_string(s->stage).c_str() : "");
-        ImGui::SameLine();
-        ImGui::TextColored(built_ok ? ImVec4(0.5f, 0.9f, 0.55f, 1) : ImVec4(0.95f, 0.45f, 0.45f, 1), "%s", built_ok ? "OK" : "has errors");
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", s->modified ? "(edited)" : "(as on the disc)");
-        draw_toolbar(ctx);
-        find_keys(ctx);
-        draw_view_bar(ctx);
-        draw_find_bar(ctx);
-        float total = ImGui::GetContentRegionAvail().y;
-        float dh = std::min(std::max(diag_h, 80.0f), total * 0.5f);
-        float eh = std::max(120.0f, total - dh - 6.0f);
+        const float h = ImGui::GetContentRegionAvail().y;
+        const float ch = check_h > 0 ? check_h : ui::px(110);
+        const float eh = std::max(ui::px(160), h - ch - gap);
+        const float y0 = ImGui::GetCursorPosY();
 
-        if (view_mode == VIEW_TEXT) {
-            draw_editor(ctx, 0, eh);
-        } else if (view_mode == VIEW_BYTES) {
-            ImGui::BeginGroup();
-            draw_bytes(ctx, 0, eh);
-            ImGui::EndGroup();
-        } else {
-            /* side by side; the selection follows both ways */
-            float w = ImGui::GetContentRegionAvail().x;
-            float bw = std::floor(w * 0.5f);
-
-            draw_editor(ctx, w - bw - ImGui::GetStyle().ItemSpacing.x, eh);
-            ImGui::SameLine();
-            ImGui::BeginGroup();
-            draw_bytes(ctx, bw, eh);
-            ImGui::EndGroup();
-        }
-        draw_diagnostics(ctx, 0);
+        draw_editor_frame(ctx, eh);
+        ImGui::SetCursorPosY(y0 + eh + gap);
+        draw_check(ctx, h);
+    } else {
+        ui::empty_state("No script selected", "Pick a mission script in the list on the left.");
     }
-    ImGui::EndGroup();
+    ImGui::EndChild();
+    ImGui::SameLine(0, gap);
+    ImGui::BeginChild("##sright", ImVec2(right_w, avail.y), ImGuiChildFlags_NavFlattened);
+    if (s != nullptr) {
+        draw_selected(ctx);
+        ImGui::Dummy(ImVec2(1, ui::px(6)));
+        draw_changes(ctx);
+        ImGui::Dummy(ImVec2(1, ui::px(6)));
+        draw_names(ctx);
+    }
+    ImGui::EndChild();
     draw_finder(ctx);
     draw_diff_popup(ctx);
     draw_bytediff_popup(ctx);
@@ -4889,6 +6084,9 @@ bool ScriptsTab::editor_test(Context& ctx, Script& s, const std::string& verb, c
         e.mods = (arg.find(":ctrl") != std::string::npos ? 1 : 0) | (arg.find(":shift") != std::string::npos ? 2 : 0) | (arg.find(":alt") != std::string::npos ? 4 : 0);
         e.clicks = arg.find(":x3") != std::string::npos ? 3 : arg.find(":x2") != std::string::npos ? 2 : 1;
         scroll_to = p.line;
+        if (e.type == 2) {
+            editor.reveal(p); /* the column too: the editor may be narrower than the line */
+        }
         wait(3);
         inject.push_back(e);
         return true;
@@ -4905,6 +6103,7 @@ bool ScriptsTab::editor_test(Context& ctx, Script& s, const std::string& verb, c
         pos2(arg, c + 1, e.b);
         e.type = 4;
         scroll_to = e.a.line;
+        editor.reveal(e.a);
         wait(3);
         inject.push_back(e);
         return true;
