@@ -943,8 +943,16 @@ int fk_make_patch(FkDisc* d, const FkJob* j, const char* out_path, const char* n
         delta(&ops, orig, on, r->data, r->size, &n_ops, &added);
         put32(&b, n_ops);
         put(&b, ops.d, ops.n);
-        logf_(log, FK_INFO, "%s%s%d: %zu bytes, %u ops, %zu new bytes (%.1f%%), the rest copied from the user's disc", r->path,
-              r->record >= 0 ? " record " : "", r->record, r->size, n_ops, added, r->size ? 100.0 * (double)added / (double)r->size : 0.0);
+        {
+            char tgt[300];
+            if (r->record >= 0) {
+                snprintf(tgt, sizeof(tgt), "%s record %d", r->path, r->record);
+            } else {
+                snprintf(tgt, sizeof(tgt), "%s", r->path);
+            }
+            logf_(log, FK_INFO, "%s: %zu bytes, %u ops, %zu new bytes (%.1f%%), the rest copied from the user's disc", tgt, r->size, n_ops, added,
+                  r->size ? 100.0 * (double)added / (double)r->size : 0.0);
+        }
         free(ops.d);
         free(orig);
     }
@@ -1070,7 +1078,11 @@ int fk_load_patch(FkDisc* d, FkJob* j, const char* path, const FkLog* log)
         free(orig);
         snprintf(src, sizeof(src), "patch %s", base);
         fk_job_add(&tmpj, df->path, rec, outb, out_size, src);
-        logf_(log, FK_INFO, "patch %s: %s%s%d (%u bytes) rebuilt from the disc", path, df->path, rec >= 0 ? " record " : "", rec, out_size);
+        if (rec >= 0) {
+            logf_(log, FK_INFO, "patch %s: %s record %d (%u bytes) rebuilt from the disc", path, df->path, rec, out_size);
+        } else {
+            logf_(log, FK_INFO, "patch %s: %s (%u bytes) rebuilt from the disc", path, df->path, out_size);
+        }
         continue;
     bad_ops:
         free(outb);

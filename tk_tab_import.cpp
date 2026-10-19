@@ -84,6 +84,17 @@ public:
     void render(Context& ctx, int x, int y, int w, int h) override;
     void frame(Context& ctx) override;
     bool test_action(Context& ctx, const std::string& verb, const std::string& arg) override;
+    /* patch freshness (tk_tab.h): the version is the import run; "Update" adds the latest result for the same donor */
+    bool patch_version(Context&, const std::string& disc_path, int record, uint64_t& version) override
+    {
+        if (record < 0 || record != result_donor || disc_path.find("MONSTER.MRG") == std::string::npos || !result) {
+            return false;
+        }
+        version = (uint64_t)(uintptr_t)result.get();
+        return true;
+    }
+    bool patch_rebuild(Context& ctx, const std::string&, int record) override { return record == result_donor && add_to_patch(ctx); }
+    std::string patch_stale_note(Context&, const std::string&, int) override { return "Import has a newer result"; }
 
 private:
     std::string gltf;
@@ -106,7 +117,7 @@ private:
     void pick_gltf(Context& ctx);
     void run_import(Context& ctx);
     void save_dat(Context& ctx);
-    void add_to_patch(Context& ctx);
+    bool add_to_patch(Context& ctx);
     void show_in_viewer(Context& ctx);
     void remove_override(Context& ctx);
     void refresh_preview(Context& ctx);
@@ -327,19 +338,20 @@ void ImportTab::save_dat(Context& ctx)
                          });
 }
 
-void ImportTab::add_to_patch(Context& ctx)
+bool ImportTab::add_to_patch(Context& ctx)
 {
     if (!have_result()) {
         set_status(ctx, Level::Error, "Nothing imported yet.");
-        return;
+        return false;
     }
     std::string src = "import of " + file_name_of(result_gltf) + " onto " + std::to_string(result_donor);
 
     if (ctx.add_pending("Model/MONSTER.MRG", result_donor, result->bytes.data(), result->bytes.size(), src)) {
         set_status(ctx, Level::Info, "Added Model/MONSTER.MRG record " + std::to_string(result_donor) + " to the Patch tab's pending list.");
-    } else {
-        set_status(ctx, Level::Error, "Not added to the pending list (see the log).");
+        return true;
     }
+    set_status(ctx, Level::Error, "Not added to the pending list (see the log).");
+    return false;
 }
 
 void ImportTab::show_in_viewer(Context& ctx)

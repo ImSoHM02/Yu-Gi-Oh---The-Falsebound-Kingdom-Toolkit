@@ -197,6 +197,17 @@ public:
     bool test_action(Context& ctx, const std::string& verb, const std::string& arg) override;
     bool navigate(Context& ctx, const std::string& target) override;
     void link_values(Context& ctx, const std::string& what, std::vector<std::pair<std::string, std::string>>& out) override;
+    /* patch freshness (tk_tab.h): main.dol's cut-scene block follows every edit */
+    bool patch_version(Context&, const std::string& disc_path, int record, uint64_t& version) override
+    {
+        if (record >= 0 || disc_display_name(disc_path, -1).rfind("Game code", 0) != 0) {
+            return false;
+        }
+        version = (uint64_t)edit_version + 1;
+        return true;
+    }
+    bool patch_rebuild(Context& ctx, const std::string&, int) override { return add_to_patch(ctx); }
+    std::string patch_stale_note(Context&, const std::string&, int) override { return "Cut-scenes has newer changes"; }
 
     /* code editor host */
     void ed_before_edit(sted::EditKind kind) override;

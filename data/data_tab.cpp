@@ -155,6 +155,17 @@ public:
     void draw_panel(Context& ctx) override;
     void tools_menu(Context& ctx) override;
     bool test_action(Context& ctx, const std::string& verb, const std::string& arg) override;
+    /* patch freshness (tk_tab.h): main.dol follows every change of the tables and the text */
+    bool patch_version(Context&, const std::string& disc_path, int record, uint64_t& version) override
+    {
+        if (record >= 0 || db == nullptr || disc_display_name(disc_path, -1).rfind("Game code", 0) != 0) {
+            return false;
+        }
+        version = gen;
+        return true;
+    }
+    bool patch_rebuild(Context& ctx, const std::string&, int) override { return add_to_patch(ctx); }
+    std::string patch_stale_note(Context&, const std::string&, int) override { return "Text & Data has newer edits"; }
 
 private:
     FkdDb* db = nullptr;

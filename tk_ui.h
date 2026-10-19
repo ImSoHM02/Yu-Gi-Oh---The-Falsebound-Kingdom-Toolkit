@@ -58,6 +58,9 @@
 #include <functional>
 #include <string>
 
+/* The ellipsis of labels that open a dialog or a menu ("Open disc image…"), as UTF-8. */
+#define TK_ELLIPSIS "\xE2\x80\xA6"
+
 namespace tk::ui {
 
 /* ---- tokens ---------------------------------------------------------------------------------------------------------------- */
@@ -141,6 +144,10 @@ using ButtonFlags = int;
 /* `shortcut` is shown dim inside the button ("Ctrl+F"); `tooltip` on hover (also when disabled). */
 bool button(const char* label, ButtonFlags flags = 0, const char* shortcut = nullptr, const char* tooltip = nullptr, bool enabled = true);
 float button_width(const char* label, ButtonFlags flags = 0, const char* shortcut = nullptr);
+/* The next ui::button is at least this wide, its label left-aligned (rows of button and consequence). */
+void set_next_button_width(float w);
+/* A drop-down (ImGui::BeginCombo) with the system's chevron; end with ImGui::EndCombo when it returns true. */
+bool begin_combo(const char* id, const char* preview, float width);
 /* Icon-only button; the tooltip is required (it is the button's name). */
 bool icon_button(const char* id, Icon ic, const char* tooltip, bool enabled = true, ButtonFlags flags = 0);
 /* "Apply a .fkp patch..." plus a chevron that opens a menu of `n` items. Returns -1 (nothing), 0 (the main part) or 1..n (an item).

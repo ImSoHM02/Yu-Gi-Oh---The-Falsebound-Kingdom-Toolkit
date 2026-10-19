@@ -263,6 +263,10 @@ public:
     void frame(Context& ctx) override;
     bool idle() const override { return inject.empty(); }
     void view_menu(Context& ctx) override;
+    /* patch freshness (tk_tab.h): a script's version is a hash of its text; the Patch tab's "Update" rebuilds it here */
+    bool patch_version(Context& ctx, const std::string& disc_path, int record, uint64_t& version) override;
+    bool patch_rebuild(Context& ctx, const std::string& disc_path, int record) override;
+    std::string patch_stale_note(Context& ctx, const std::string& disc_path, int record) override;
 
     /* the code editor's host (code_edit.h) */
     void ed_before_edit(sted::EditKind kind) override;
@@ -290,6 +294,9 @@ private:
     double last_edit_t = -100;
     bool undo_merge_ok = false;       /* the last undo step may take the next typed characters */
     bool autocomplete = true, autocomplete_loaded = false;
+    std::map<std::string, std::pair<int, uint64_t>> pv_cache;      /* file -> (edit_version, hash of its text) */
+    std::map<std::string, std::vector<std::string>> built_lines;  /* file -> its lines when it was last added to the patch */
+    int script_index(const std::string& disc_path) const;
     std::string pending_jump;         /* a label Ctrl+clicked in the editor */
     bool want_editor_focus = false;
     std::string test_clip;            /* the clipboard of test runs */
@@ -2245,8 +2252,100 @@ bool ScriptsTab::add_to_patch(Context& ctx)
     if (!ctx.add_pending(s->file, -1, img, FKS_LSC_SIZE, "Scripts tab: " + s->file)) {
         return false;
     }
+    {
+        std::vector<std::string>& b = built_lines[s->file];
+        b.clear();
+        for (const Line& l : s->lines) {
+            b.push_back(l.body);
+        }
+    }
     ctx.log(Level::Info, "Scripts: %s added to the patch (Patch tab: write the patched image or an .fkp file)", s->file.c_str());
     return true;
+}
+
+int ScriptsTab::script_index(const std::string& disc_path) const
+{
+    size_t sl = disc_path.find_last_of("/\\");
+    std::string f = sl == std::string::npos ? disc_path : disc_path.substr(sl + 1);
+
+    for (size_t i = 0; i < scripts.size(); i++) {
+        const std::string& n = scripts[i].file;
+        if (n.size() == f.size() && std::equal(n.begin(), n.end(), f.begin(), [](char a, char b) { return std::tolower((unsigned char)a) == std::tolower((unsigned char)b); })) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+bool ScriptsTab::patch_version(Context&, const std::string& disc_path, int record, uint64_t& version)
+{
+    int i = record < 0 ? script_index(disc_path) : -1;
+    if (i < 0) {
+        return false;
+    }
+    const Script& s = scripts[(size_t)i];
+    if (!s.loaded) {
+        version = 1;
+        return true;
+    }
+    auto& c = pv_cache[s.file];
+    if (c.first != edit_version || c.second == 0) {
+        std::string t = text_of(s);
+        uint64_t h = 1469598103934665603ull;
+        for (unsigned char ch : t) {
+            h = (h ^ ch) * 1099511628211ull;
+        }
+        c = { edit_version, h | 2u };
+    }
+    version = c.second;
+    return true;
+}
+
+bool ScriptsTab::patch_rebuild(Context& ctx, const std::string& disc_path, int record)
+{
+    int i = record < 0 ? script_index(disc_path) : -1;
+    if (i < 0) {
+        return false;
+    }
+    int prev = cur;
+    if (i != cur) {
+        select_script(ctx, i);
+    }
+    bool ok = add_to_patch(ctx);
+    if (prev >= 0 && prev != i) {
+        select_script(ctx, prev);
+    }
+    return ok;
+}
+
+std::string ScriptsTab::patch_stale_note(Context&, const std::string& disc_path, int record)
+{
+    int i = record < 0 ? script_index(disc_path) : -1;
+    if (i < 0) {
+        return std::string();
+    }
+    const Script& s = scripts[(size_t)i];
+    auto b = built_lines.find(s.file);
+    if (b == built_lines.end()) {
+        return std::string();
+    }
+    std::multiset<std::string> was(b->second.begin(), b->second.end()), now;
+    int added = 0, gone = 0;
+    for (const Line& l : s.lines) {
+        auto it = was.find(l.body);
+        if (it != was.end()) {
+            was.erase(it);
+        } else {
+            added++;
+        }
+        now.insert(l.body);
+    }
+    gone = (int)was.size();
+    int n = std::max(added, gone);
+    if (n <= 0) {
+        return "Scripts has newer changes";
+    }
+    return "Scripts has " + std::to_string(n) + " newer changed line" + (n == 1 ? "" : "s");
 }
 
 void ScriptsTab::save_text(Context& ctx, const std::string& path)

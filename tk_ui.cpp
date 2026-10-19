@@ -888,6 +888,28 @@ void add_rect_px(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 col, float rounding, 
 
 } // namespace
 
+namespace {
+float g_next_button_w = 0;
+}
+
+void set_next_button_width(float w)
+{
+    g_next_button_w = w;
+}
+
+bool begin_combo(const char* id, const char* preview, float width)
+{
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float h = ImGui::GetFrameHeight();
+    ImDrawList* dl = ImGui::GetWindowDrawList(); /* this window's, also when the popup opens */
+    float is = px(12);
+
+    ImGui::SetNextItemWidth(width);
+    bool open = ImGui::BeginCombo(id, preview, ImGuiComboFlags_NoArrowButton);
+    draw_icon(dl, Icon::ChevronDown, ImVec2(std::round(p.x + width - is - px(9)), std::round(p.y + (h - is) * 0.5f)), is, g_pal.dim);
+    return open;
+}
+
 float button_width(const char* label, ButtonFlags flags, const char* shortcut)
 {
     ImFont* f = font((flags & Button_Primary) ? Font::BodyBold : Font::Body);
@@ -917,7 +939,8 @@ bool button(const char* label, ButtonFlags flags, const char* shortcut, const ch
     float lw = f->CalcTextSizeA(f->FontSize, FLT_MAX, 0, label, end).x;
     float h = std::round(font(Font::Body)->FontSize + pad.y * 2.0f);
     ImVec2 p = ImGui::GetCursorScreenPos();
-    float bw = button_width(label, flags, shortcut);
+    float bw = std::max(button_width(label, flags, shortcut), std::round(g_next_button_w));
+    g_next_button_w = 0;
     ImRect bb(p, ImVec2(p.x + bw, p.y + h));
 
     ImGui::ItemSize(bb.GetSize(), pad.y);

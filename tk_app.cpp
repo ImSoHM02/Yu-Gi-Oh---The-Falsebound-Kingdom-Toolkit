@@ -371,7 +371,7 @@ struct App::Impl : public Context {
     std::vector<PendingInfo> info_cache;       /* pending_info results, per index */
     unsigned info_gen = ~0u;
 
-    /* the start screen's "Apply someone's .fkp patch...": the .fkp waits for the disc */
+    /* the start screen's "Apply someone's .fkp patch" TK_ELLIPSIS: the .fkp waits for the disc */
     std::string fkp_after_open;
 
     /* the body of a full_body() tab: the viewport it placed this frame */
@@ -1458,10 +1458,10 @@ void App::Impl::draw_menu(float& height)
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ui::px(8), ui::px(4)));
     ImGui::SetCursorPosX(ui::px(7));
     if (ImGui::BeginMenu("File")) {
-        if (ImGui::MenuItem("Open disc image...", "Ctrl+O", false, !loading && !dlg_open)) {
+        if (ImGui::MenuItem("Open disc image" TK_ELLIPSIS, "Ctrl+O", false, !loading && !dlg_open)) {
             open_iso_dialog();
         }
-        if (ImGui::MenuItem("Apply someone's .fkp patch...", nullptr, false, !loading && !dlg_open)) {
+        if (ImGui::MenuItem("Apply someone's .fkp patch" TK_ELLIPSIS, nullptr, false, !loading && !dlg_open)) {
             start_apply_fkp();
         }
         if (ImGui::BeginMenu("Recent", !recent().empty() && !loading)) {
@@ -1659,7 +1659,7 @@ void App::Impl::draw_tab_strip(float y0, float& height)
                 float bx = bb.Min.x + ui::px(16) + tw + ui::px(7), bh = std::round(fbadge->FontSize + ui::px(2));
                 float by = std::round(bb.Min.y + (tab_h - bh) * 0.5f);
                 dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), p.well, ui::px(3));
-                dl->AddRect(ImVec2(bx + 0.5f, by + 0.5f), ImVec2(bx + bw - 0.5f, by + bh - 0.5f), out_of_date_n > 0 ? p.warn : p.line, ui::px(3), 0, 1.0f);
+                dl->AddRect(ImVec2(bx + 0.5f, by + 0.5f), ImVec2(bx + bw - 0.5f, by + bh - 0.5f), p.line, ui::px(3), 0, 1.0f);
                 dl->AddText(fbadge, fbadge->FontSize, ImVec2(bx + ui::px(5), by + std::round((bh - fbadge->FontSize) * 0.5f)), p.text, bs.c_str());
             }
             ImGui::RenderNavCursor(bb, id);
@@ -1674,7 +1674,7 @@ void App::Impl::draw_tab_strip(float y0, float& height)
         x += w + ui::px(2);
     }
     if (!disc_open) {
-        const char* why = loading ? "Opening the disc image..." : "Open a disc image to use the tabs.";
+        const char* why = loading ? "Opening the disc image" TK_ELLIPSIS : "Open a disc image to use the tabs.";
         ImFont* c = ui::font(ui::Font::Caption);
         float w = c->CalcTextSizeA(c->FontSize, FLT_MAX, 0, why).x;
         dl->AddText(c, c->FontSize, ImVec2(io.DisplaySize.x - w - ui::px(10), std::round(y0 + (height - c->FontSize) * 0.5f)), p.dim, why);
@@ -1740,7 +1740,7 @@ void App::Impl::draw_status(float& height)
     std::vector<std::string> parts;
     Tab* cur = tabs.empty() ? nullptr : tabs[(size_t)current].get();
     if (!disc_open) {
-        parts.push_back(loading ? "Opening " + file_name_of(loading_path) + "..." : std::string("No disc open"));
+        parts.push_back(loading ? "Opening " + file_name_of(loading_path) + TK_ELLIPSIS : std::string("No disc open"));
     } else {
         if (cur != nullptr) {
             as_tab(cur, [&] { cur->status(*this, parts); });
@@ -1805,9 +1805,14 @@ void App::Impl::draw_status(float& height)
         float is = ui::px(12);
         float avail = right - ui::px(400);
         float maxw = std::min(ui::px(620), right - avail);
-        while (t.size() > 8 && c->CalcTextSizeA(c->FontSize, FLT_MAX, 0, t.c_str()).x > maxw - is - ui::px(6)) {
-            t = t.substr(0, t.size() - 4) + "...";
-            t.erase(t.size() - 4, 1);
+        if (c->CalcTextSizeA(c->FontSize, FLT_MAX, 0, t.c_str()).x > maxw - is - ui::px(6)) {
+            while (t.size() > 8 && c->CalcTextSizeA(c->FontSize, FLT_MAX, 0, (t + TK_ELLIPSIS).c_str()).x > maxw - is - ui::px(6)) {
+                t.pop_back();
+                while (!t.empty() && ((unsigned char)t.back() & 0xC0) == 0x80) {
+                    t.pop_back(); /* never half a UTF-8 character */
+                }
+            }
+            t += TK_ELLIPSIS;
         }
         float tw = c->CalcTextSizeA(c->FontSize, FLT_MAX, 0, t.c_str()).x;
         float x = right - tw - is - ui::px(6);
@@ -1980,7 +1985,7 @@ void App::Impl::draw_start_screen(float x, float y, float w, float h)
                  col_w, ui::Font::Body, p.dim);
         ImGui::Dummy(ImVec2(1, ui::px(10)));
         if (loading) {
-            ui::rich("Opening **" + file_name_of(loading_path) + "**...", col_w);
+            ui::rich("Opening **" + file_name_of(loading_path) + "**" TK_ELLIPSIS, col_w);
             for (auto& j : jobs) {
                 if (j->spec.title.rfind("Opening", 0) == 0) {
                     std::string t;
@@ -1995,11 +2000,11 @@ void App::Impl::draw_start_screen(float x, float y, float w, float h)
                 }
             }
         } else {
-            if (ui::button("Open disc image...", ui::Button_Primary | ui::Button_Large, nullptr, "Choose your .iso or .gcm image (Ctrl+O)", !dlg_open)) {
+            if (ui::button("Open disc image" TK_ELLIPSIS, ui::Button_Primary | ui::Button_Large, nullptr, "Choose your .iso or .gcm image (Ctrl+O)", !dlg_open)) {
                 open_iso_dialog();
             }
             ImGui::SameLine(0, ui::px(8));
-            if (ui::button("Apply someone's .fkp patch...", ui::Button_Large, nullptr,
+            if (ui::button("Apply someone's .fkp patch" TK_ELLIPSIS, ui::Button_Large, nullptr,
                            "Choose the .fkp file, then your disc image: its changes open in the Patch tab, ready to write a patched copy", !dlg_open)) {
                 start_apply_fkp();
             }
@@ -2383,7 +2388,7 @@ bool App::Impl::run_test_action(const std::string& action)
         set_text_size(pct);
         return true;
     }
-    if (verb == "start.applyfkp") { /* the start screen's "Apply someone's .fkp patch...": dialogs start_fkp, then open_iso */
+    if (verb == "start.applyfkp") { /* the start screen's "Apply someone's .fkp patch" TK_ELLIPSIS: dialogs start_fkp, then open_iso */
         start_apply_fkp();
         return true;
     }
