@@ -142,6 +142,8 @@ public:
     ImVec2 gutter_pos(int line) const { return ImVec2(view_min.x - 24.0f, text_origin.y + ((float)line + 0.5f) * last_lh); }
     bool line_visible(int line) const;
     void scroll_into_view() { want_visible = true; }
+    /* Scrolls so that a text position is visible (both ways) without moving the caret: the test hooks' clicks and drags. */
+    void reveal(Pos p) { reveal_pos = p; want_reveal = true; }
     int first_visible_line() const { return top_line; }
 
     /* ---- editing (each one is an undo step through the host) ---- */
@@ -183,8 +185,11 @@ public:
     bool bound() const { return lines != nullptr && st != nullptr; }
     bool auto_close_quotes = true;
     bool slot_hex = false; /* the gutter shows Line::slot as four hex digits (a byte offset) instead of a decimal slot */
+    ImU32 ghost_col = 0;   /* colour of Line::ghost (0 = the comment colour) */
 
 private:
+    Pos reveal_pos;
+    bool want_reveal = false;
     CodeEditHost* host = nullptr;
     std::vector<Line>* lines = nullptr;
     EdState* st = nullptr;
