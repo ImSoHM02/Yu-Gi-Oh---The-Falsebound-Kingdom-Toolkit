@@ -156,6 +156,8 @@ public:
     void tools_menu(Context& ctx) override;
     void status(Context& ctx, std::vector<std::string>& parts) override;
     bool test_action(Context& ctx, const std::string& verb, const std::string& arg) override;
+    /* "monster:N", "marshal:N", "skill:N" (that table's row), "message:<id>" (the message): selected and scrolled to */
+    bool navigate(Context& ctx, const std::string& target) override;
     /* patch freshness (tk_tab.h): main.dol follows every change of the tables and the text */
     bool patch_version(Context&, const std::string& disc_path, int record, uint64_t& version) override
     {
@@ -2919,6 +2921,43 @@ void DataTab::draw_panel(Context& ctx)
     draw_changes_popup(ctx);
 }
 
+/* ---- links from other tabs --------------------------------------------------------------------------------------------------------- */
+
+bool DataTab::navigate(Context& ctx, const std::string& target)
+{
+    size_t c = target.find(':');
+    if (db == nullptr || c == std::string::npos || c + 1 >= target.size()) {
+        return false;
+    }
+    std::string kind = target.substr(0, c), num = target.substr(c + 1);
+    char* end = nullptr;
+    long id = std::strtol(num.c_str(), &end, 0);
+    if (end == nullptr || *end != '\0' || id < 0) {
+        return false;
+    }
+    ctx_ = &ctx;
+    if (kind == "message") {
+        if (id >= FKD_TEXT_MESSAGES) {
+            return false;
+        }
+        apply_text_editor(ctx);
+        pick_view(ntables());
+        text_filter[0] = '\0';
+        text_edited_only = false;
+        select_text((int)id, true);
+        return true;
+    }
+    if (kind != "monster" && kind != "marshal" && kind != "skill") {
+        return false;
+    }
+    const FkdTable* t = fkd_table_find(kind.c_str());
+    if (t == nullptr || id >= t->rows || !fkd_row_exists(t, (int)id)) {
+        return false;
+    }
+    go_to_cell(t, (int)id, -1);
+    return true;
+}
+
 /* ---- test hooks ------------------------------------------------------------------------------------------------------------------- */
 
 bool DataTab::test_action(Context& ctx, const std::string& verb, const std::string& arg)
@@ -2947,6 +2986,12 @@ bool DataTab::test_action(Context& ctx, const std::string& verb, const std::stri
             }
         }
         ctx.test_fail("data.view: no view " + arg);
+        return true;
+    }
+    if (verb == "navigate") { /* navigate:monster:6 | marshal:N | skill:N | message:<id>, as another tab's link */
+        if (!navigate(ctx, arg)) {
+            ctx.test_fail("data.navigate: not handled: " + arg);
+        }
         return true;
     }
     if (verb == "set" || verb == "expectvalue" || verb == "expectorig" || verb == "revert") {

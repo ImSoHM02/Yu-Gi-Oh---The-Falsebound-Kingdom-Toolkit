@@ -661,7 +661,8 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `canceledit`, `revert:<section>:<key>`, `text:<id>=<notation>`, `textwide:<id>=<notation>`, `selecttext:<id>`, `edittext:<text>`
     (the editor of the selected message, `\n` for a line break, then as if the box was left), `edittextwide:<text>`, `reverttext:<id>`,
     `revertall`, `undo`, `redo`, `addpatch`, `export[:<path>]`, `import[:<path>]`, `dump[:<path>]`, `filter:<text>`, `editedonly:1|0`,
-    `columns:<group>=1|0`, `opendiff`, `closepopups`, `gotochange:<n>`, the find actions `findopen[:<query>]`, `findquery:<text>`,
+    `columns:<group>=1|0`, `opendiff`, `closepopups`, `gotochange:<n>`, `navigate:monster:<n>|marshal:<n>|skill:<n>|message:<id>` (as
+    another tab's link: `Tab::navigate` with that target selects the row or message and scrolls to it), the find actions `findopen[:<query>]`, `findquery:<text>`,
     `findcase:1|0`, `findnext`, `findprev`, `findclose`, and the checks `expectvalue:<section>:<key>=<value>`,
     `expectorig:<section>:<key>=<value>`, `expecttext:<id>=<text>` (line breaks as `[100]`), `expectchanges:<n>`, `expectfits:0|1|2`,
     `expectrefused:<text>` (the last refusal contains the text), `expectaddrefused`, `expectstale:1|0`, `expectrows:<n>`,
