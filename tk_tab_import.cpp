@@ -266,7 +266,9 @@ void ImportTab::run_import(Context& ctx)
                 std::string line = q ? std::string(p, (size_t)(q - p)) : std::string(p);
 
                 if (!line.empty()) {
-                    j.log(Level::Warn, "import: " + line);
+                    /* "image N: WxH encoded as CMPR, ..." reports a texture written as asked: a note, not a warning */
+                    bool note = line.rfind("image ", 0) == 0 && line.find(" encoded as ") != std::string::npos;
+                    j.log(note ? Level::Info : Level::Warn, "import: " + line);
                 }
                 if (q == nullptr) {
                     break;

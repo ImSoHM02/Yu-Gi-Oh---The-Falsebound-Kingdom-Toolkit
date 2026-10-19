@@ -2688,9 +2688,17 @@ void ScriptsTab::draw_list(Context& ctx)
                 static const char* const tips[] = { "The script's file on the disc (an edited one is marked)", "Whose story it belongs to",
                                                     "The map stage the mission plays on", "The first win condition of the mission's briefing" };
 
-                ImGui::TableSetupColumn("File", ImGuiTableColumnFlags_WidthFixed, std::round(ui::px(76)));
-                ImGui::TableSetupColumn("Story", ImGuiTableColumnFlags_WidthFixed, std::round(ui::px(44)));
-                ImGui::TableSetupColumn("Map", ImGuiTableColumnFlags_WidthFixed, std::round(ui::px(40)));
+                /* the first three as wide as their contents, so the win condition gets the rest */
+                ImFont* mf = ui::font(ui::Font::Mono);
+                ImFont* bf = ui::font(ui::Font::Body);
+                ImFont* hf = ui::font(ui::Font::CaptionBold);
+                auto tw = [](ImFont* fo, const char* s) { return fo->CalcTextSizeA(fo->FontSize, FLT_MAX, 0, s).x; };
+                const float file_w = std::ceil(std::max(tw(mf, "y01.lsc"), tw(hf, "File")) + 2.0f);
+                const float story_w = std::ceil(std::max({ tw(bf, "Yugi"), tw(bf, "Seto"), tw(bf, "Joey"), tw(hf, "Story") }) + 2.0f);
+                const float map_w = std::ceil(std::max(tw(bf, "00"), tw(hf, "Map")) + 2.0f);
+                ImGui::TableSetupColumn("File", ImGuiTableColumnFlags_WidthFixed, file_w);
+                ImGui::TableSetupColumn("Story", ImGuiTableColumnFlags_WidthFixed, story_w);
+                ImGui::TableSetupColumn("Map", ImGuiTableColumnFlags_WidthFixed, map_w);
                 ImGui::TableSetupColumn("Win condition", ImGuiTableColumnFlags_WidthStretch);
                 ui::table_headers(heads, 4, nullptr, tips);
                 const float mono_dy = std::round(ui::font(ui::Font::Body)->Ascent - ui::font(ui::Font::Mono)->Ascent);

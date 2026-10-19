@@ -362,9 +362,29 @@ struct App::Impl : public Context {
     bool show_gallery = false; /* uigallery: test action: every component of tk_ui.h */
     /* the status bar's message (at its right, for 12 s): the last warning or error of any tab, or the current tab's last note that
      * has a plain sentence (plain_message); notice_plain is what it shows, "<Tab>: <sentence>" */
-    LogLine notice{ Level::Info, "" };
+    LogLine notice{ Level::Info, "" }; /* the last warning or error */
     std::string notice_plain;
     std::chrono::steady_clock::time_point notice_t{};
+    LogLine note{ Level::Info, "" };   /* the last note of a tab that has a plain sentence */
+    std::string note_plain;
+    std::chrono::steady_clock::time_point note_t{};
+    /* what the status bar shows now: a fresh warning or error first, else this tab's fresh note (null: nothing) */
+    const LogLine* shown_message(std::string& plain)
+    {
+        auto now = std::chrono::steady_clock::now();
+        Tab* cur = tabs.empty() ? nullptr : tabs[(size_t)current].get();
+        bool w = !notice.text.empty() && now - notice_t < std::chrono::seconds(12);
+        bool n = !note.text.empty() && now - note_t < std::chrono::seconds(12) && disc_open && note.source != nullptr && note.source == cur;
+        if (w) {
+            plain = notice_plain;
+            return &notice;
+        }
+        if (n) {
+            plain = note_plain;
+            return &note;
+        }
+        return nullptr;
+    }
     /* View > Log opened from the status bar's message: that line, highlighted and scrolled to */
     size_t log_focus = (size_t)-1;
     bool log_focus_scroll = false;
@@ -392,6 +412,9 @@ struct App::Impl : public Context {
     };
     std::deque<NavKey> navkeys;
     int navkey_phase = 0;
+    /* a tab just selected: its body takes the keyboard focus, so Tab / Shift+Tab walk its controls (else they stay on the tab strip,
+     * which has none, and the focus ring never shows) */
+    bool focus_body = false;
     bool test_mouse = false; /* mouse: test action */
     float test_mouse_x = 0, test_mouse_y = 0;
     void step_navkeys()
@@ -502,11 +525,15 @@ struct App::Impl : public Context {
         }
         bool curated = false;
         std::string plain = plain_message(text, source, curated);
-        /* a warning or an error always; a note only when it has a plain sentence and comes from a tab (it shows on that tab) */
-        if (level != Level::Info || (curated && source != nullptr)) {
+        /* a warning or an error (every tab shows it); a note only when it has a plain sentence and comes from a tab (that tab shows it) */
+        if (level != Level::Info) {
             notice = log_lines.back();
             notice_plain = plain;
             notice_t = std::chrono::steady_clock::now();
+        } else if (curated && source != nullptr) {
+            note = log_lines.back();
+            note_plain = plain;
+            note_t = std::chrono::steady_clock::now();
         }
     }
     std::string plain_message(const std::string& raw, Tab* source, bool& curated);
@@ -584,6 +611,7 @@ struct App::Impl : public Context {
             if (std::strcmp(tabs[i]->id(), id) == 0) {
                 select_req = (int)i;
                 current = (int)i;
+                focus_body = true;
             }
         }
     }
@@ -1953,32 +1981,32 @@ void App::Impl::draw_status(float& height)
     }
     /* the message: a warning or an error of any tab, or a note of this tab (12 s); cut at a word with the whole sentence in a tooltip;
      * a click opens View > Log at its line */
-    const bool fresh = !notice.text.empty() && std::chrono::steady_clock::now() - notice_t < std::chrono::seconds(12);
-    const bool here = notice.level != Level::Info || (disc_open && notice.source != nullptr && notice.source == cur);
-    if (fresh && here) {
+    std::string msg_plain;
+    const LogLine* msg = shown_message(msg_plain);
+    if (msg != nullptr) {
         ImFont* c = ui::font(ui::Font::Caption);
         float is = ui::px(12);
         float left_end = ImGui::GetCursorScreenPos().x;
         float maxw = std::min(ui::px(640), right - std::max(left_end + ui::px(40), right - ui::px(640)));
-        std::string t = ui::fit(notice_plain, std::max(ui::px(60), maxw - is - ui::px(6)), ui::Font::Caption, true);
+        std::string t = ui::fit(msg_plain, std::max(ui::px(60), maxw - is - ui::px(6)), ui::Font::Caption, true);
         float tw = c->CalcTextSizeA(c->FontSize, FLT_MAX, 0, t.c_str()).x;
         float x = right - tw - is - ui::px(6);
         if (x > left_end + ui::px(20)) {
-            ImU32 col = notice.level == Level::Error ? p.err : notice.level == Level::Warn ? p.warn : p.dim;
+            ImU32 col = msg->level == Level::Error ? p.err : msg->level == Level::Warn ? p.warn : p.dim;
             ImRect bb(ImVec2(x, top), ImVec2(right, top + height));
             ImGui::SetCursorScreenPos(bb.Min);
             ImGui::InvisibleButton("##notice", bb.GetSize());
             if (ImGui::IsItemClicked()) {
                 show_log = true;
-                log_focus = notice.serial;
+                log_focus = msg->serial;
                 log_focus_scroll = true;
                 log_focus_t = std::chrono::steady_clock::now();
             }
             if (ImGui::IsItemHovered()) {
                 ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
             }
-            ui::tooltip((notice_plain + "\n\nClick to see it in the log (View > Log).").c_str());
-            ui::Icon ic = notice.level == Level::Error ? ui::Icon::Error : notice.level == Level::Warn ? ui::Icon::Warning : ui::Icon::Info;
+            ui::tooltip((msg_plain + "\n\nClick to see it in the log (View > Log).").c_str());
+            ui::Icon ic = msg->level == Level::Error ? ui::Icon::Error : msg->level == Level::Warn ? ui::Icon::Warning : ui::Icon::Info;
             ui::draw_icon(dl, ic, ImVec2(x, std::round(top + (height - is) * 0.5f)), is, col);
             dl->AddText(c, c->FontSize, ImVec2(x + is + ui::px(6), top + ty), col, t.c_str());
         }
@@ -2518,22 +2546,26 @@ bool App::Impl::run_test_action(const std::string& action)
         return true;
     }
     if (verb == "noticeclick") { /* a click on the status bar's message: View > Log at its line */
-        if (notice.text.empty()) {
-            test_fail("noticeclick: the status bar has no message");
+        std::string plain;
+        const LogLine* m = shown_message(plain);
+        if (m == nullptr) {
+            test_fail("noticeclick: the status bar shows no message");
             return true;
         }
         show_log = true;
-        log_focus = notice.serial;
+        log_focus = m->serial;
         log_focus_scroll = true;
         log_focus_t = std::chrono::steady_clock::now();
-        notice_t = std::chrono::steady_clock::now(); /* keep it shown for the capture */
+        (m == &notice ? notice_t : note_t) = std::chrono::steady_clock::now(); /* keep it shown for the capture */
         return true;
     }
     if (verb == "expectnotice") { /* the status bar's message (its plain sentence) contains `arg` */
-        if (notice_plain.find(arg) == std::string::npos) {
-            test_fail("status bar message \"" + notice_plain + "\" has no \"" + arg + "\"");
+        std::string plain;
+        shown_message(plain);
+        if (plain.find(arg) == std::string::npos) {
+            test_fail("status bar message \"" + plain + "\" has no \"" + arg + "\"");
         } else {
-            log(Level::Info, "[test-ui] ok: notice %s", notice_plain.c_str());
+            log(Level::Info, "[test-ui] ok: notice %s", plain.c_str());
         }
         return true;
     }
@@ -2553,7 +2585,6 @@ bool App::Impl::run_test_action(const std::string& action)
         float mx = 0, my = 0;
         if (arg == "off") {
             test_mouse = false;
-            ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);
             return true;
         }
         if (std::sscanf(arg.c_str(), "%f,%f", &mx, &my) != 2) {
@@ -2747,8 +2778,11 @@ int App::Impl::run_loop()
         poll_jobs();
         update_freshness();
         step_navkeys();
-        if (test_mouse) { /* mouse: test action: the pointer held at a point (hover states in captures) */
-            io.AddMousePosEvent(test_mouse_x, test_mouse_y);
+        if (test_mouse) {
+            /* mouse: test action: the pointer held at a point (hover states in captures). Set after NewFrame, because the SDL backend
+             * feeds the real pointer's position every frame while the window has the focus; the hovered window follows it. */
+            io.MousePos = ImVec2(test_mouse_x, test_mouse_y);
+            ImGui::UpdateHoveredWindowAndCaptureFlags();
         }
         test_step();
         for (auto& t : tabs) {
@@ -2800,6 +2834,10 @@ int App::Impl::run_loop()
                     ImGui::SetNextWindowSize(ImVec2(W, body_h));
                     ImGui::Begin("##body", nullptr, panel_flags | ImGuiWindowFlags_NoBackground);
                     ImGui::PopStyleVar(3);
+                    if (focus_body) {
+                        ImGui::SetWindowFocus();
+                        focus_body = false;
+                    }
                     ImGui::PushID(cur->id());
                     as_tab(cur, [&] { cur->draw_panel(*this); });
                     ImGui::PopID();
@@ -2824,6 +2862,10 @@ int App::Impl::run_loop()
                     ImGui::SetNextWindowSize(ImVec2(pw, body_h));
                     ImGui::Begin("##panel", nullptr, panel_flags);
                     ImGui::PopStyleVar(3);
+                    if (focus_body) {
+                        ImGui::SetWindowFocus();
+                        focus_body = false;
+                    }
                     ImGui::PushID(cur->id());
                     as_tab(cur, [&] { cur->draw_panel(*this); });
                     ImGui::PopID();

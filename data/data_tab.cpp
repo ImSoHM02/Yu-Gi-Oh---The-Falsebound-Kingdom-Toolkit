@@ -270,6 +270,7 @@ private:
     bool open_more_cols = false;                                /* test hook data.columnsmenu: open the Columns... popup */
     std::string used_all;                                       /* Used by's "and N more": the group listed in full (popup) */
     std::string open_used_all;                                  /* test hook data.usedall: open that group's full list */
+    ImVec2 used_all_at = ImVec2(0, 0);                          /* where that list opens (under its link) */
     int close_small = 0;                                        /* test hook data.closepopups: frames left to close those two */
     bool cat_open[5] = { true, true, false, false, true };
     bool cat_seen[5] = {};
@@ -1984,6 +1985,12 @@ void DataTab::draw_table(Context& ctx, const FkdTable* t)
                     const float clip_x1 = tbl->InnerClipRect.Max.x;
                     ImRect row = ImGui::TableGetCellBgRect(tbl, 0);
                     ImDrawList* dl = ImGui::GetWindowDrawList();
+                    /* the table's column dividers (it is resizable) run through every row: this band covers them, then draws only the
+                     * lines between groups (and the frozen columns' edge) */
+                    dl->PushClipRect(ImVec2(tbl->WorkRect.Min.x, row.Min.y), ImVec2(clip_x1, row.Max.y), false);
+                    dl->AddRectFilled(ImVec2(tbl->WorkRect.Min.x, row.Min.y), ImVec2(clip_x1, row.Max.y), p.panel);
+                    dl->AddLine(ImVec2(std::floor(frozen_x) - 0.5f, row.Min.y), ImVec2(std::floor(frozen_x) - 0.5f, row.Max.y), p.line, 1.0f);
+                    dl->PopClipRect();
                     dl->PushClipRect(ImVec2(frozen_x, row.Min.y), ImVec2(clip_x1, row.Max.y), false);
                     for (int c = 2; c < ncols; c++) {
                         if (!group_start(c)) {
@@ -2682,7 +2689,8 @@ void DataTab::draw_inspector(Context& ctx, float height)
                     std::snprintf(b, sizeof(b), "0x%08X", a0);
                     ui::prop_label("Address");
                     ui::text_mono("%s", b);
-                    size_t len = std::min<size_t>(a1 - a0, 64);
+                    /* four rows of 8 at most: the record's values above keep their room; the rest in the last line's tooltip */
+                    size_t len = std::min<size_t>(a1 - a0, 32);
                     const uint8_t* cur = fkd_db_cur_at(db, a0, len);
                     const uint8_t* org = fkd_db_at(db, a0, len);
                     if (cur != nullptr && org != nullptr) {
@@ -2701,6 +2709,19 @@ void DataTab::draw_inspector(Context& ctx, float height)
                         if ((size_t)(a1 - a0) > len) {
                             ui::prop_label("");
                             ui::text_dim("and %u more bytes", (unsigned)(a1 - a0 - len));
+                            size_t all = std::min<size_t>(a1 - a0, 512);
+                            const uint8_t* rest = fkd_db_cur_at(db, a0, all);
+                            if (rest != nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                                std::string t;
+                                for (size_t k = len; k < all; k++) {
+                                    char h[8];
+                                    std::snprintf(h, sizeof(h), (k - len) % 8 == 0 ? (k > len ? "\n%02X" : "%02X") : " %02X", rest[k]);
+                                    t += h;
+                                }
+                                ImGui::PushFont(mc);
+                                ImGui::SetTooltip("%s", t.c_str());
+                                ImGui::PopFont();
+                            }
                         }
                     }
                 }
@@ -2808,6 +2829,7 @@ void DataTab::draw_used_by(Context& ctx, float cap)
                     if (ui::link(more, "List every one") || open_used_all == g) {
                         used_all = g;
                         open_used_all.clear();
+                        used_all_at = ImVec2(ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y + ui::px(2));
                         ImGui::OpenPopup("##usedall");
                     }
                     draw_used_all(ctx);
@@ -2850,6 +2872,7 @@ void DataTab::used_go(Context& ctx, const Ref& r)
 void DataTab::draw_used_all(Context& ctx)
 {
     ImGui::SetNextWindowSizeConstraints(ImVec2(ui::px(260), 0), ImVec2(ui::px(520), ui::px(420)));
+    ImGui::SetNextWindowPos(used_all_at, ImGuiCond_Appearing, ImVec2(1.0f, 0.0f)); /* under the link, right-aligned with it */
     if (!ImGui::BeginPopup("##usedall")) {
         return;
     }
