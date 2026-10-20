@@ -267,7 +267,20 @@ private:
     float tree_w = 0;                          /* the tables column (a splitter; setting data_tree_w) */
     float bank_h = 0, used_h = 0, changes_h = 0, used_nat = 0; /* heights of the last frame (the frames above fill what they leave) */
     float insp_foot_h = 0;                                      /* the record's foot (raw bytes, row buttons), last frame */
-    bool insp_raw_compact = false;                              /* a short inspector: the raw bytes on hover only */
+    bool insp_raw_compact = false;                              /* a short inspector: the raw bytes on one row, the rows on hover */
+    /* The right column's budget (draw_panel): the record's values come first (at least about 12 rows when it has them); Used by
+     * shows two lines per kind and the raw bytes their rows only while that room is left. Heights measured in each mode. */
+    bool used_compact = false;                                  /* Used by: one link per kind with its count */
+    bool insp_tight = false;     /* a very short column (a large text size): Used by folds to its title (a chevron opens it), Changes is one
+                                    row with its count in the title, and the raw bytes' row scrolls with the values */
+    bool used_tight_open = false; /* Used by opened by its chevron while the column is short */
+    float changes_full_h = 0;     /* Changes at its usual two rows (the budget decides on it) */
+    int used_mode_kinds = -1;                                   /* the kinds of reference used_mode_h was measured for */
+    float foot_mode_h[2] = { 0, 0 };                            /* the record's foot: [0] raw bytes on one row, [1] with the rows */
+    float used_mode_h[2] = { 0, 0 };                            /* Used by: [0] one line per kind, [1] two */
+    float insp_extra = 0;                                       /* the inspector frame's own height (title, padding) */
+    float vals_nat = 0;                                         /* the record's values at their natural height */
+    ImVec2 used_all_top = ImVec2(0, 0);                         /* the top of the "and N more" link (the list opens above it when low) */
     bool open_more_cols = false;                                /* test hook data.columnsmenu: open the Columns... popup */
     std::string used_all;                                       /* Used by's "and N more": the group listed in full (popup) */
     std::string open_used_all;                                  /* test hook data.usedall: open that group's full list */
@@ -2630,9 +2643,85 @@ void DataTab::draw_inspector(Context& ctx, float height)
         } else {
             char name[200];
             fkd_row_name(db, t, r, name, sizeof(name));
-            /* a short inspector (a small window) shows the record's bytes on hover only, so its values keep room */
-            insp_raw_compact = ImGui::GetContentRegionAvail().y < ui::px(380);
-            const float foot = insp_foot_h > 0 ? insp_foot_h : ui::px(220);
+            /* the record's bytes: one row (address and size, the rows on hover), or a heading, the address and rows of 8 */
+            auto draw_raw = [&]() {
+                uint32_t a0 = 0, a1 = 0;
+                if (record_span(t, r, a0, a1) && ui::begin_props("##raw", 96)) {
+                    ImFont* mc = ui::font(ui::Font::MonoCaption);
+                    const size_t total = (size_t)(a1 - a0);
+                    /* every byte of the record as rows of 8, for a tooltip (from byte `from`) */
+                    auto rows_text = [&](size_t from) {
+                        size_t all = std::min<size_t>(total, 512);
+                        const uint8_t* b = fkd_db_cur_at(db, a0, all);
+                        std::string s;
+                        for (size_t k = from; b != nullptr && k < all; k++) {
+                            char h[8];
+                            std::snprintf(h, sizeof(h), (k - from) % 8 == 0 ? (k > from ? "\n%02X" : "%02X") : " %02X", b[k]);
+                            s += h;
+                        }
+                        return s;
+                    };
+                    char b[32];
+                    std::snprintf(b, sizeof(b), "0x%08X", a0);
+                    if (insp_raw_compact) {
+                        /* one row: the address and the size; the bytes in rows of 8 on hover */
+                        ui::prop_label("Raw bytes");
+                        ImGui::BeginGroup();
+                        ui::text_mono("%s", b);
+                        ImGui::SameLine(0, ui::px(8));
+                        ui::text_dim("%u bytes", (unsigned)total);
+                        ImGui::EndGroup();
+                        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                            ImGui::PushFont(mc);
+                            ImGui::SetTooltip("%s", rows_text(0).c_str());
+                            ImGui::PopFont();
+                        }
+                    } else {
+                        ui::prop_heading("Raw bytes");
+                        ui::prop_label("Address");
+                        ui::text_mono("%s", b);
+                    }
+                    ui::end_props();
+                    /* four rows of 8 at most, across the frame's width (never cut at its edge); the rest in the last line's tooltip */
+                    size_t len = insp_raw_compact ? 0 : std::min<size_t>(total, 32);
+                    const uint8_t* cur = len > 0 ? fkd_db_cur_at(db, a0, len) : nullptr;
+                    const uint8_t* org = len > 0 ? fkd_db_at(db, a0, len) : nullptr;
+                    if (cur != nullptr && org != nullptr) {
+                        const float sp = mc->CalcTextSizeA(mc->FontSize, FLT_MAX, 0, " ").x;
+                        const float row_w = mc->CalcTextSizeA(mc->FontSize, FLT_MAX, 0, "00 00 00 00 00 00 00 00").x;
+                        const float indent = std::max(0.0f, std::min(ui::px(106), ImGui::GetContentRegionAvail().x - row_w));
+                        ImGui::PushFont(mc);
+                        for (size_t o = 0; o < len; o += 8) {
+                            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
+                            for (size_t k = o; k < std::min(len, o + 8); k++) {
+                                if (k > o) {
+                                    ImGui::SameLine(0, sp);
+                                }
+                                ImGui::TextColored(ui::v4(cur[k] != org[k] ? p.change : p.dim), "%02X", cur[k]);
+                            }
+                        }
+                        ImGui::PopFont();
+                        if (total > len) {
+                            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
+                            ui::text_dim("and %u more bytes", (unsigned)(total - len));
+                            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                                ImGui::PushFont(mc);
+                                ImGui::SetTooltip("%s", rows_text(len).c_str());
+                                ImGui::PopFont();
+                            }
+                        }
+                    }
+                }
+            };
+            /* insp_raw_compact comes from draw_panel's budget: without room, the record's bytes are on one row (their rows on hover) so
+             * its values keep the room */
+            if (height > 0) {
+                insp_extra = std::max(0.0f, height - ImGui::GetContentRegionAvail().y);
+            }
+            const float foot = insp_tight ? (insp_foot_h > 0 ? std::min(insp_foot_h, ImGui::GetFrameHeightWithSpacing()) : ImGui::GetFrameHeightWithSpacing())
+                               : foot_mode_h[insp_raw_compact ? 0 : 1] > 0 ? foot_mode_h[insp_raw_compact ? 0 : 1]
+                               : insp_foot_h > 0                            ? insp_foot_h
+                                                                            : ui::px(220);
             const float vals_h = std::max(ui::px(60), std::floor(ImGui::GetContentRegionAvail().y - foot - ImGui::GetStyle().ItemSpacing.y));
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
             ImGui::BeginChild("##recvals", ImVec2(0, vals_h), ImGuiChildFlags_NavFlattened);
@@ -2685,69 +2774,15 @@ void DataTab::draw_inspector(Context& ctx, float height)
                 }
                 ui::end_props();
             }
+            if (insp_tight) { /* a short column: the bytes' row scrolls with the values */
+                draw_raw();
+            }
+            vals_nat = std::ceil(ImGui::GetCursorPosY());
             ImGui::EndChild();
             /* the foot: the record's bytes, then Open model and Revert row (always in view) */
             ImGui::BeginGroup();
-            uint32_t a0 = 0, a1 = 0;
-            if (record_span(t, r, a0, a1) && ui::begin_props("##raw", 96)) {
-                ImFont* mc = ui::font(ui::Font::MonoCaption);
-                const size_t total = (size_t)(a1 - a0);
-                /* every byte of the record as rows of 8, for a tooltip (from byte `from`) */
-                auto rows_text = [&](size_t from) {
-                    size_t all = std::min<size_t>(total, 512);
-                    const uint8_t* b = fkd_db_cur_at(db, a0, all);
-                    std::string s;
-                    for (size_t k = from; b != nullptr && k < all; k++) {
-                        char h[8];
-                        std::snprintf(h, sizeof(h), (k - from) % 8 == 0 ? (k > from ? "\n%02X" : "%02X") : " %02X", b[k]);
-                        s += h;
-                    }
-                    return s;
-                };
-                ui::prop_heading("Raw bytes");
-                char b[32];
-                std::snprintf(b, sizeof(b), "0x%08X", a0);
-                ui::prop_label("Address");
-                ui::text_mono("%s", b);
-                if (insp_raw_compact) {
-                    ui::prop_label("Record");
-                    ui::text_dim("%u bytes", (unsigned)total);
-                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
-                        ImGui::PushFont(mc);
-                        ImGui::SetTooltip("%s", rows_text(0).c_str());
-                        ImGui::PopFont();
-                    }
-                }
-                ui::end_props();
-                /* four rows of 8 at most, across the frame's width (never cut at its edge); the rest in the last line's tooltip */
-                size_t len = insp_raw_compact ? 0 : std::min<size_t>(total, 32);
-                const uint8_t* cur = len > 0 ? fkd_db_cur_at(db, a0, len) : nullptr;
-                const uint8_t* org = len > 0 ? fkd_db_at(db, a0, len) : nullptr;
-                if (cur != nullptr && org != nullptr) {
-                    const float sp = mc->CalcTextSizeA(mc->FontSize, FLT_MAX, 0, " ").x;
-                    const float row_w = mc->CalcTextSizeA(mc->FontSize, FLT_MAX, 0, "00 00 00 00 00 00 00 00").x;
-                    const float indent = std::max(0.0f, std::min(ui::px(106), ImGui::GetContentRegionAvail().x - row_w));
-                    ImGui::PushFont(mc);
-                    for (size_t o = 0; o < len; o += 8) {
-                        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
-                        for (size_t k = o; k < std::min(len, o + 8); k++) {
-                            if (k > o) {
-                                ImGui::SameLine(0, sp);
-                            }
-                            ImGui::TextColored(ui::v4(cur[k] != org[k] ? p.change : p.dim), "%02X", cur[k]);
-                        }
-                    }
-                    ImGui::PopFont();
-                    if (total > len) {
-                        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
-                        ui::text_dim("and %u more bytes", (unsigned)(total - len));
-                        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
-                            ImGui::PushFont(mc);
-                            ImGui::SetTooltip("%s", rows_text(len).c_str());
-                            ImGui::PopFont();
-                        }
-                    }
-                }
+            if (!insp_tight) {
+                draw_raw();
             }
             bool any = false;
             for (int fi = 0; fi < t->nf && !any; fi++) {
@@ -2774,6 +2809,9 @@ void DataTab::draw_inspector(Context& ctx, float height)
             }
             ImGui::EndGroup();
             insp_foot_h = std::ceil(ImGui::GetItemRectSize().y);
+            if (!insp_tight) {
+                foot_mode_h[insp_raw_compact ? 0 : 1] = insp_foot_h;
+            }
         }
     }
     ui::end_frame();
@@ -2792,7 +2830,28 @@ void DataTab::draw_used_by(Context& ctx, float cap)
     if (used_nat > 0) {
         fo.height = std::min(cap, std::round(ui::font(ui::Font::FrameTitle)->FontSize + used_nat + ui::px(6)));
     }
-    if (ui::begin_frame("Used by", fo)) {
+    char sub[48] = "";
+    bool folded = false;
+    if (insp_tight) {
+        /* a very short column: folded to its title (the count of rows that refer), a chevron on the border opens it */
+        if (!open_used_all.empty()) {
+            used_tight_open = true;
+        }
+        folded = !used_tight_open;
+        std::snprintf(sub, sizeof(sub), "%zu", refs.size());
+        fo.sub = sub;
+        fo.header = [this]() {
+            if (ui::icon_button("##usedfold", used_tight_open ? ui::Icon::ChevronDown : ui::Icon::ChevronRight,
+                                used_tight_open ? "Fold Used by (the record keeps the room)" : "Open Used by")) {
+                used_tight_open = !used_tight_open;
+            }
+        };
+        if (folded) {
+            fo.height = 0;
+            fo.scroll = false;
+        }
+    }
+    if (ui::begin_frame("Used by", fo) && !folded) {
         /* grouped by table: the count and the first rows as links */
         std::vector<std::string> groups;
         for (const Ref& r : refs) {
@@ -2800,14 +2859,42 @@ void DataTab::draw_used_by(Context& ctx, float cap)
                 groups.push_back(r.group);
             }
         }
-        if (ui::begin_props("##used", 84)) {
+        if (used_compact) {
+            /* a short column: one link per kind with its count ("Enemy armies 113"), wrapped; each lists every one */
+            const float right_edge = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+            bool first = true;
+            for (const std::string& g : groups) {
+                int n = 0;
+                for (const Ref& r : refs) {
+                    n += r.group == g;
+                }
+                std::string label = g + " " + std::to_string(n);
+                if (!first && ImGui::GetItemRectMax().x + ui::px(14) + ImGui::CalcTextSize(label.c_str()).x <= right_edge) {
+                    ImGui::SameLine(0, ui::px(14));
+                }
+                first = false;
+                ImGui::PushID(g.c_str());
+                std::string tip = "List every one (" + std::to_string(n) + ")";
+                if (ui::link(label.c_str(), tip.c_str()) || open_used_all == g) {
+                    used_all = g;
+                    open_used_all.clear();
+                    used_all_at = ImVec2(ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y + ui::px(2));
+                    used_all_top = ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y - ui::px(2));
+                    ImGui::OpenPopup("##usedall");
+                }
+                draw_used_all(ctx);
+                ImGui::PopID();
+            }
+        } else if (ui::begin_props("##used", 84)) {
             for (const std::string& g : groups) {
                 ui::prop_label(g.c_str());
                 int n = 0, shown = 0, line = 1;
                 for (const Ref& r : refs) {
                     n += r.group == g;
                 }
-                /* at most two lines per kind: the links that fit, then "and N more" (a link that lists every one) */
+                /* at most two lines per kind (one when the column is short): the links that fit, then "and N more" (a link that lists
+                 * every one) */
+                const int max_lines = used_compact ? 1 : 2;
                 const float right_edge = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
                 const float line_x = ImGui::GetCursorScreenPos().x;
                 for (size_t i = 0; i < refs.size(); i++) {
@@ -2819,10 +2906,10 @@ void DataTab::draw_used_by(Context& ctx, float cap)
                     float lw = ImGui::CalcTextSize(label.c_str()).x;
                     bool same = shown > 0 && ImGui::GetItemRectMax().x + ui::px(8) + lw <= right_edge;
                     int at_line = shown > 0 && !same ? line + 1 : line;
-                    if (at_line > 2) {
+                    if (at_line > max_lines) {
                         break;
                     }
-                    if (at_line == 2 && n - shown > 1) { /* the last line keeps room for "and N more" */
+                    if (at_line == max_lines && n - shown > 1) { /* the last line keeps room for "and N more" */
                         char more[32];
                         std::snprintf(more, sizeof(more), "and %d more", n - shown - 1);
                         float x_end = (same ? ImGui::GetItemRectMax().x + ui::px(8) : line_x) + lw;
@@ -2843,7 +2930,7 @@ void DataTab::draw_used_by(Context& ctx, float cap)
                 }
                 if (shown < n) {
                     char more[32];
-                    std::snprintf(more, sizeof(more), "and %d more", n - shown);
+                    std::snprintf(more, sizeof(more), shown == 0 ? "all %d" : "and %d more", n - shown);
                     if (shown > 0 && ImGui::GetItemRectMax().x + ui::px(8) + ImGui::CalcTextSize(more).x <= right_edge) {
                         ImGui::SameLine(0, ui::px(8));
                     }
@@ -2852,6 +2939,7 @@ void DataTab::draw_used_by(Context& ctx, float cap)
                         used_all = g;
                         open_used_all.clear();
                         used_all_at = ImVec2(ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y + ui::px(2));
+                        used_all_top = ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y - ui::px(2));
                         ImGui::OpenPopup("##usedall");
                     }
                     draw_used_all(ctx);
@@ -2893,8 +2981,22 @@ void DataTab::used_go(Context& ctx, const Ref& r)
 /* Used by's "and N more": every reference of one kind, as links (a click goes there and closes the list). */
 void DataTab::draw_used_all(Context& ctx)
 {
-    ImGui::SetNextWindowSizeConstraints(ImVec2(ui::px(260), 0), ImVec2(ui::px(520), ui::px(420)));
-    ImGui::SetNextWindowPos(used_all_at, ImGuiCond_Appearing, ImVec2(1.0f, 0.0f)); /* under the link, right-aligned with it */
+    /* under the link, right-aligned with it; above it when there is more room there; never past the window's edges, and it scrolls
+     * when the list is longer than the room */
+    {
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        const float margin = ui::px(8);
+        const float below = vp->WorkPos.y + vp->WorkSize.y - used_all_at.y - margin;
+        const float above = used_all_top.y - vp->WorkPos.y - margin;
+        const bool up = below < ui::px(240) && above > below;
+        const float max_w = std::min(ui::px(520), vp->WorkSize.x - 2 * margin);
+        const float max_h = std::max(ui::px(80), std::min(ui::px(420), up ? above : below));
+        /* right-aligned with the link, unless that runs past the left edge */
+        const bool left = used_all_at.x - max_w < vp->WorkPos.x + margin;
+        const float x = left ? std::max(vp->WorkPos.x + margin, used_all_top.x) : used_all_at.x;
+        ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(ui::px(260), max_w), 0), ImVec2(max_w, max_h));
+        ImGui::SetNextWindowPos(ImVec2(x, up ? used_all_top.y : used_all_at.y), ImGuiCond_Always, ImVec2(left ? 0.0f : 1.0f, up ? 1.0f : 0.0f));
+    }
     if (!ImGui::BeginPopup("##usedall")) {
         return;
     }
@@ -2910,7 +3012,7 @@ void DataTab::draw_used_all(Context& ctx)
     ImGui::PopFont();
     ImGui::SameLine(0, ui::px(8));
     ui::text_dim("%d", n);
-    float right_edge = ImGui::GetWindowPos().x + ui::px(500);
+    float right_edge = ImGui::GetWindowPos().x + std::min(ui::px(500), ImGui::GetMainViewport()->WorkSize.x - ui::px(40));
     int k = 0;
     for (size_t i = 0; i < refs.size(); i++) {
         const Ref& r = refs[i];
@@ -2934,14 +3036,42 @@ void DataTab::draw_used_all(Context& ctx)
 
 void DataTab::draw_changes_frame(Context& ctx)
 {
-    if (!ui::begin_frame("Changes")) {
+    char count[64];
+    std::snprintf(count, sizeof(count), "%d %s in %d %s", changes_n, changes_n == 1 ? "edit" : "edits", tables_edited, tables_edited == 1 ? "table" : "tables");
+    ui::FrameOpts fo;
+    if (insp_tight) {
+        /* a very short column: the count in the title, Revert all (left) and List changes... on one row */
+        fo.sub = changes_n == 0 ? "no edits" : count;
+    }
+    if (!ui::begin_frame("Changes", fo)) {
+        ui::end_frame();
+        return;
+    }
+    const float lw = ui::button_width("List changes" TK_ELLIPSIS);
+    if (insp_tight) {
+        if (ui::button("Revert all", ui::Button_Danger, nullptr, "Every edit back to the disc's values (Undo brings them back)", changes_n > 0)) {
+            revert_all(ctx);
+        }
+        ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - lw));
+        if (ui::button("List changes" TK_ELLIPSIS, 0, nullptr, "Every change, old and new; a click goes there")) {
+            end_edit(ctx, true);
+            apply_text_editor(ctx);
+            open_changes = true;
+        }
         ui::end_frame();
         return;
     }
     if (changes_n == 0) {
         ui::rich("No edits yet: click a value in a table, or a message, to change it.", 0, ui::Font::Caption, ui::pal().dim);
     } else {
-        ImGui::Text("%d %s in %d %s", changes_n, changes_n == 1 ? "edit" : "edits", tables_edited, tables_edited == 1 ? "table" : "tables");
+        /* the count, then List changes... on the same row when it fits (the record above keeps the room) */
+        const char* t = count;
+        const bool one_row = ImGui::CalcTextSize(t).x + ui::px(10) + lw <= ImGui::GetContentRegionAvail().x;
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(t);
+        if (one_row) {
+            ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - lw));
+        }
     }
     if (ui::button("List changes" TK_ELLIPSIS, 0, nullptr, "Every change, old and new; a click goes there")) {
         end_edit(ctx, true);
@@ -3125,20 +3255,72 @@ void DataTab::draw_panel(Context& ctx)
     {
         float sp = ui::px(12);
         refresh_refs();
-        float lower_h = changes_h + (refs.empty() ? 0.0f : used_h + sp);
+        /* the budget: the record's values first (about 12 rows, or all of them when fewer), then Used by's second lines, then the
+         * raw bytes' rows; what is left goes to the values again */
+        float used_est = used_h;
+        if (!text_view()) {
+            const float row = ImGui::GetTextLineHeightWithSpacing();
+            int kinds = 0;
+            {
+                std::vector<std::string> g;
+                for (const Ref& r : refs) {
+                    if (std::find(g.begin(), g.end(), r.group) == g.end()) {
+                        g.push_back(r.group);
+                    }
+                }
+                kinds = (int)g.size();
+            }
+            const float frame_extra = insp_extra > 0 ? insp_extra : ui::px(40);
+            if (kinds != used_mode_kinds) { /* another record: Used by's heights are measured again */
+                used_mode_h[0] = used_mode_h[1] = 0;
+                used_mode_kinds = kinds;
+            }
+            const float u0 = used_mode_h[0] > 0 ? used_mode_h[0] : frame_extra + std::ceil(kinds / 2.0f) * row;
+            const float u1 = std::max(u0, used_mode_h[1] > 0 ? used_mode_h[1] : frame_extra + 2 * kinds * row);
+            const float f0 = foot_mode_h[0] > 0 ? foot_mode_h[0] : ui::px(64);
+            const float f1 = std::max(f0, foot_mode_h[1] > 0 ? foot_mode_h[1] : ui::px(170));
+            const float ch = changes_full_h > 0 ? changes_full_h : ui::px(110);
+            const float want = std::min(vals_nat > 0 ? vals_nat : ui::px(400), std::round(row * 13.0f));
+            float spare = avail.y - (frame_extra + want + f0 + sp + ch + (refs.empty() ? 0.0f : u0 + sp));
+            used_compact = true;
+            if (!refs.empty() && spare >= u1 - u0) {
+                used_compact = false;
+                spare -= u1 - u0;
+            }
+            insp_raw_compact = spare < f1 - f0;
+            /* even all of that leaves fewer than about 8 rows of values: fold Used by and shorten Changes (insp_tight) */
+            insp_tight = want + spare < std::min(want, row * 8.0f);
+            if (insp_tight) {
+                insp_raw_compact = true;
+            }
+            used_est = used_compact ? u0 : std::min(u1, std::max(ui::px(90), std::round(avail.y * 0.24f)));
+            if (insp_tight) {
+                used_est = used_h; /* folded or open: as measured */
+            }
+        } else {
+            used_compact = false;
+            insp_tight = false;
+        }
+        float lower_h = changes_h + (refs.empty() ? 0.0f : used_est + sp);
         float insp_h = std::max(ui::px(160), avail.y - lower_h - sp);
         float y0 = ImGui::GetCursorPosY();
         draw_inspector(ctx, insp_h);
         float y = y0 + insp_h + sp;
         if (!refs.empty()) {
             ImGui::SetCursorPosY(y);
-            draw_used_by(ctx, std::max(ui::px(90), std::round(avail.y * 0.24f)));
+            draw_used_by(ctx, used_compact ? avail.y : std::max(ui::px(90), std::round(avail.y * 0.24f)));
             used_h = ImGui::GetItemRectMax().y - ImGui::GetWindowPos().y - y + ImGui::GetScrollY();
+            if (!insp_tight) {
+                used_mode_h[used_compact ? 0 : 1] = used_h;
+            }
             y += used_h + sp;
         }
         ImGui::SetCursorPosY(y);
         draw_changes_frame(ctx);
         changes_h = ImGui::GetItemRectMax().y - ImGui::GetWindowPos().y - y + ImGui::GetScrollY();
+        if (!insp_tight) {
+            changes_full_h = changes_h;
+        }
     }
     ImGui::EndChild();
     draw_changes_popup(ctx);
