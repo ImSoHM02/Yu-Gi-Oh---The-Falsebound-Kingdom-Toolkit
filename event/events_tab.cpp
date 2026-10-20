@@ -1804,8 +1804,8 @@ void EventsTab::load_autocomplete(Context& ctx)
     autocomplete = ctx.setting("scripts_autocomplete", "1") != "0";
 }
 
-/* The list's "Started by" cell: the mission scripts that play it, or only who starts it ("the map, by number"); the whole sentence
- * ("...: a facility of kind 1 attacks a unit") is in the row's tooltip. */
+/* The list's "Started by" cell: the mission scripts that play it, or only who starts it ("the map"); the whole sentence
+ * ("the map, by number: a facility of kind 1 attacks a unit") is in the row's tooltip. */
 static std::string list_who(const std::string& who, bool files, int number)
 {
     if (files) {
@@ -1814,7 +1814,9 @@ static std::string list_who(const std::string& who, bool files, int number)
     if (number >= FKE_SCRIPTS) {
         return "mission scripts (new)";
     }
-    return who.substr(0, who.find(':'));
+    std::string s = who.substr(0, who.find(':'));
+    const size_t bn = s.find(", by number");
+    return bn == std::string::npos ? s : s.substr(0, bn); /* all three such rows start by number: the tooltip says so */
 }
 
 void EventsTab::draw_list(Context& ctx)
@@ -1851,7 +1853,7 @@ void EventsTab::draw_list(Context& ctx)
             const float list_w = ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ScrollbarSize;
             const float pad = std::round(ui::px(8)) * 2.0f; /* begin_table's cell padding */
             by_w = std::round(std::min(by_w + pad + 2.0f, list_w * 0.55f));
-            const bool show_id = list_w - std::round(ui::px(36)) - std::round(ui::px(62)) - 2.0f * pad - by_w >= ui::px(170);
+            const bool show_id = list_w - std::round(ui::px(36)) - std::round(ui::px(62)) - 2.0f * pad - by_w >= ui::px(140);
             /* very narrow (a large text size): First line goes too, Started by takes the rest */
             const bool show_first = show_id || list_w - std::round(ui::px(36)) - 2.0f * pad - by_w >= ui::px(90);
             const int ncol = show_id ? 4 : show_first ? 3 : 2;
