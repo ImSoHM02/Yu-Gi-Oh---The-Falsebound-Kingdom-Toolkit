@@ -371,7 +371,10 @@ private:
     void save_text_dialog(Context& ctx);
     void save_block_dialog(Context& ctx);
     /* layout */
-    float list_css = 470.0f; /* the list's width (CSS px, setting events_list_w) */
+    float list_css = 400.0f; /* the list's width (CSS px, setting events_list_w) */
+    bool block_compact = false; /* the right column does not fit: the Block frame shows its numbers on one line */
+    float right_full_h = 0;     /* the right column's height with the full Block frame (last measured) */
+    float block_h[2] = { 0, 0 }; /* the Block frame's height: [0] whole, [1] one line of numbers */
     bool list_loaded = false, list_dragging = false;
     float check_h = 0, check_rows_h = 0;
     int theme_seen = -1;
@@ -1800,6 +1803,19 @@ void EventsTab::load_autocomplete(Context& ctx)
     autocomplete = ctx.setting("scripts_autocomplete", "1") != "0";
 }
 
+/* The list's "Started by" cell: the mission scripts that play it, or only who starts it ("the map, by number"); the whole sentence
+ * ("...: a facility of kind 1 attacks a unit") is in the row's tooltip. */
+static std::string list_who(const std::string& who, bool files, int number)
+{
+    if (files) {
+        return who;
+    }
+    if (number >= FKE_SCRIPTS) {
+        return "mission scripts (new)";
+    }
+    return who.substr(0, who.find(':'));
+}
+
 void EventsTab::draw_list(Context& ctx)
 {
     ui::FrameOpts fo;
@@ -1815,8 +1831,26 @@ void EventsTab::draw_list(Context& ctx)
         int shown = 0;
 
         if (ui::begin_well("##evlistwell", ImVec2(0, 0))) {
-            /* Started by and First line get the width; when the list is narrow the Id column goes first (the row's tooltip names it) */
-            const bool show_id = ImGui::GetContentRegionAvail().x >= ui::px(430);
+            /* Started by as wide as its longest entry (at most 55 % of the list), First line the rest; when that leaves First line too
+             * little the Id column goes first (the row's tooltip names it) */
+            float by_w = 0;
+            {
+                ImFont* mf = ui::font(ui::Font::Mono);
+                ImFont* bf = ui::font(ui::Font::Body);
+                ImFont* hf = ui::font(ui::Font::CaptionBold);
+                by_w = hf->CalcTextSizeA(hf->FontSize, FLT_MAX, 0, "Started by").x;
+                for (const Sect& s : sects) {
+                    const bool files = s.number >= 0 && s.number < FKE_MAX_SCRIPTS && !refs[s.number].empty();
+                    const std::string who = files ? refs[s.number] : s.number >= FKE_SCRIPTS ? std::string("new: mission scripts (event command)") : std::string(fke_started_by(s.number));
+                    const std::string shown_who = list_who(who, files, s.number);
+                    ImFont* f = files ? mf : bf;
+                    by_w = std::max(by_w, f->CalcTextSizeA(f->FontSize, FLT_MAX, 0, shown_who.c_str()).x);
+                }
+            }
+            const float list_w = ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ScrollbarSize;
+            const float pad = std::round(ui::px(8)) * 2.0f; /* begin_table's cell padding */
+            by_w = std::round(std::min(by_w + pad + 2.0f, list_w * 0.55f));
+            const bool show_id = list_w - std::round(ui::px(36)) - std::round(ui::px(62)) - 2.0f * pad - by_w >= ui::px(170);
             const int ncol = show_id ? 4 : 3;
             if (ui::begin_table(show_id ? "##evtbl" : "##evtbl3", ncol, ImGuiTableFlags_SizingStretchProp, ImVec2(0, -1))) {
                 static const char* const heads4[] = { "No.", "Id", "Started by", "First line" };
@@ -1833,8 +1867,8 @@ void EventsTab::draw_list(Context& ctx)
                 if (show_id) {
                     ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, std::round(ui::px(62)));
                 }
-                ImGui::TableSetupColumn("Started by", ImGuiTableColumnFlags_WidthStretch, 0.8f);
-                ImGui::TableSetupColumn("First line", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+                ImGui::TableSetupColumn("Started by", ImGuiTableColumnFlags_WidthFixed, by_w - pad);
+                ImGui::TableSetupColumn("First line", ImGuiTableColumnFlags_WidthStretch);
                 ui::table_headers(show_id ? heads4 : heads3, ncol, show_id ? right4 : right3, show_id ? tips4 : tips3);
                 for (size_t k = 0; k < sects.size(); k++) {
                     const Sect& s = sects[k];
@@ -1887,7 +1921,7 @@ void EventsTab::draw_list(Context& ctx)
                         ui::text_fit(who, 0, 0, false);
                         ImGui::PopFont();
                     } else {
-                        ui::text_fit(who, 0, ui::pal().dim, false);
+                        ui::text_fit(list_who(who, by_files, s.number), 0, ui::pal().dim, false);
                     }
                     ImGui::TableNextColumn();
                     ui::text_fit(m.first_text, 0, 0, false);
@@ -2653,6 +2687,21 @@ void EventsTab::draw_block(Context& ctx)
                           ui::thousands(room).c_str(), ui::thousands(marks).c_str(), ui::thousands(room > used ? room - used : 0).c_str());
             ui::tooltip(b);
         }
+        if (block_compact) {
+            /* a short column: the numbers on one line (the legend and the counts in the meter's tooltip) */
+            ImGui::Dummy(ImVec2(1, ui::px(2)));
+            if (used <= room) {
+                ui::text_dim("%s of %s bytes, %s free", ui::thousands(used).c_str(), ui::thousands(room).c_str(), ui::thousands(room - used).c_str());
+            } else {
+                ui::text_colored(P.err, "%s of %s bytes", ui::thousands(used).c_str(), ui::thousands(room).c_str());
+            }
+            char b[200];
+            std::snprintf(b, sizeof(b), "%d scripts; %s bytes are mark commands (removable): %s free without them", built.n + 1, ui::thousands(marks).c_str(),
+                          ui::thousands(room > used ? room - used + marks : marks).c_str());
+            ui::tooltip(b);
+        }
+    }
+    if (!block_compact) {
         /* the legend */
         ui::FontScope cap(ui::Font::Caption);
         auto chip = [&](ImU32 c, const char* name) {
@@ -2668,7 +2717,7 @@ void EventsTab::draw_block(Context& ctx)
         ImGui::SameLine(0, ui::px(12));
         chip(mark_col, "Mark commands");
     }
-    if (ui::begin_props("##blockprops", 64)) {
+    if (!block_compact && ui::begin_props("##blockprops", 64)) {
         ui::prop("Used", "%s of %s bytes", ui::thousands(used).c_str(), ui::thousands(room).c_str());
         if (room >= used) {
             ui::prop("Free", "%s, or %s without the marks", plural((int)(room - used), "byte", "bytes").c_str(), ui::thousands(room - used + marks).c_str());
@@ -3293,10 +3342,10 @@ void EventsTab::draw_panel(Context& ctx)
     }
     keys(ctx);
     if (!list_loaded) {
-        /* wider than the Scripts list: Started by and First line need the room */
-        float w = (float)std::atof(ctx.setting("events_list_w", "470").c_str());
+        /* a little wider than the Scripts list: Started by and First line need the room */
+        float w = (float)std::atof(ctx.setting("events_list_w", "400").c_str());
 
-        list_css = w >= 200.0f && w <= 1200.0f ? w : 470.0f;
+        list_css = w >= 200.0f && w <= 1200.0f ? w : 400.0f;
         list_loaded = true;
     }
     const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -3344,7 +3393,12 @@ void EventsTab::draw_panel(Context& ctx)
     ImGui::EndChild();
     ImGui::SameLine(0, gap);
     ImGui::BeginChild("##evr", ImVec2(right_w, avail.y), ImGuiChildFlags_NavFlattened);
+    /* the Block frame shortens to one line of numbers while the column would not fit with it whole (a small window or a large
+     * text size); it comes back when the whole column fits again */
+    block_compact = right_full_h > 0 && right_full_h > avail.y - 1.0f;
+    const float block_y0 = ImGui::GetCursorPosY();
     draw_block(ctx);
+    block_h[block_compact ? 1 : 0] = ImGui::GetCursorPosY() - block_y0;
     if (s != nullptr) {
         ImGui::Dummy(ImVec2(1, ui::px(6)));
         draw_selected(ctx);
@@ -3352,6 +3406,11 @@ void EventsTab::draw_panel(Context& ctx)
         draw_changes_frame(ctx);
         ImGui::Dummy(ImVec2(1, ui::px(6)));
         draw_names(ctx);
+    }
+    {
+        /* the column's height as it would be with the whole Block frame */
+        const float h = std::ceil(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y);
+        right_full_h = !block_compact ? h : h - block_h[1] + (block_h[0] > 0 ? block_h[0] : block_h[1] + ui::px(100));
     }
     ImGui::EndChild();
     draw_lookup(ctx);

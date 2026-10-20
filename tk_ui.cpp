@@ -992,9 +992,12 @@ void tb_more_button()
     float bw = tb_more_width();
     set_next_button_width(bw);
     ImVec2 p = ImGui::GetCursorScreenPos();
+    /* drawn from inside the first item that did not fit, which may be a disabled one: the More button itself never is */
+    ImGui::PushItemFlag(ImGuiItemFlags_Disabled, false);
     if (button("More##tbmore", 0, nullptr, "The tools that do not fit in this row")) {
         ImGui::OpenPopupEx(g_tb.more_id);
     }
+    ImGui::PopItemFlag();
     g_tb_more_rect = ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
     float is = px(12), h = ImGui::GetItemRectSize().y;
     draw_icon(ImGui::GetWindowDrawList(), Icon::ChevronDown, ImVec2(std::round(p.x + bw - is - px(8)), std::round(p.y + (h - is) * 0.5f)), is,
@@ -1013,9 +1016,14 @@ void tb_more_menu()
     if (!ImGui::BeginPopupEx(g_tb.more_id, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings)) {
         return;
     }
+    /* the clusters' captions as headings only when the menu holds more than one cluster */
+    bool several = false;
+    for (const ToolbarOverflow& o : g_tb.more) {
+        several = several || o.caption != g_tb.more.front().caption;
+    }
     std::string cap = "\x01";
     for (const ToolbarOverflow& o : g_tb.more) {
-        if (o.caption != cap) {
+        if (several && o.caption != cap) {
             if (cap != "\x01") {
                 ImGui::Separator();
             }
