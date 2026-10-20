@@ -903,6 +903,21 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
 
 ## Verification
 
+### The redesign, follow-up: small windows and large text (2026-10-21)
+
+Driven by the test hooks (no clicks; in-app captures only), window on the second monitor, a scratch user folder:
+
+* Captures of every tab at 1280x720 and 1600x900, dark and light, text size 100 % and 125 % (dark also 150 %): the toolbars keep their
+  primary whole (captions and shortcuts go first, then the More menu, opened in a capture), Cut-scenes keeps Revert script and Revert
+  all in view at 1280x720, Text & Data shows about 10 rows of the record at 1280x720 and 8 at 125 %, the Used by list opens inside the
+  window; the Scripts, Cut-scenes and Files lists drop columns before the main one gets too short.
+* Hover, pressed and keyboard focus states of buttons, the primary, Delete line, list rows, tabs and checkboxes in both themes
+  (`mouse:`, `mousedown:`, `navkey:`).
+* Every earlier flow on the new build and on the build before it, with the same inputs: the same results. `fk_script roundtrip` 56/56,
+  `fk_event roundtrip` byte-identical, `fk_data roundtrip` byte-identical.
+
+Not verified: real clicks, drags and hover by a person, high-DPI.
+
 ### The redesign, phase 2: Model Viewer, Scene, Import, Text & Data (2026-10-19)
 
 Driven by the test hooks (no clicks; in-app captures only), window on the second monitor, a scratch user folder:
