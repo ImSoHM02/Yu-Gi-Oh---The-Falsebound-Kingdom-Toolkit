@@ -1090,9 +1090,14 @@ bool begin_combo(const char* id, const char* preview, float width)
     float h = ImGui::GetFrameHeight();
     ImDrawList* dl = ImGui::GetWindowDrawList(); /* this window's, also when the popup opens */
     float is = px(12);
+    /* the preview cut with an ellipsis before the chevron (a narrow column or a large text size), never under it */
+    const std::string shown = fit(preview != nullptr ? preview : "", width - ImGui::GetStyle().FramePadding.x * 2.0f - is - px(9) - px(2));
 
     ImGui::SetNextItemWidth(width);
-    bool open = ImGui::BeginCombo(id, preview, ImGuiComboFlags_NoArrowButton);
+    bool open = ImGui::BeginCombo(id, shown.c_str(), ImGuiComboFlags_NoArrowButton);
+    if (!open && shown != (preview != nullptr ? preview : "")) {
+        tooltip(preview);
+    }
     draw_icon(dl, Icon::ChevronDown, ImVec2(std::round(p.x + width - is - px(9)), std::round(p.y + (h - is) * 0.5f)), is, g_pal.dim);
     return open;
 }

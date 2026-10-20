@@ -372,6 +372,7 @@ private:
     void save_block_dialog(Context& ctx);
     /* layout */
     float list_css = 400.0f; /* the list's width (CSS px, setting events_list_w) */
+    bool list_auto = true;   /* no width dragged yet (the setting is unset): the width follows the window */
     bool block_compact = false; /* the right column does not fit: the Block frame shows its numbers on one line */
     float right_full_h = 0;     /* the right column's height with the full Block frame (last measured) */
     float block_h[2] = { 0, 0 }; /* the Block frame's height: [0] whole, [1] one line of numbers */
@@ -1851,8 +1852,10 @@ void EventsTab::draw_list(Context& ctx)
             const float pad = std::round(ui::px(8)) * 2.0f; /* begin_table's cell padding */
             by_w = std::round(std::min(by_w + pad + 2.0f, list_w * 0.55f));
             const bool show_id = list_w - std::round(ui::px(36)) - std::round(ui::px(62)) - 2.0f * pad - by_w >= ui::px(170);
-            const int ncol = show_id ? 4 : 3;
-            if (ui::begin_table(show_id ? "##evtbl" : "##evtbl3", ncol, ImGuiTableFlags_SizingStretchProp, ImVec2(0, -1))) {
+            /* very narrow (a large text size): First line goes too, Started by takes the rest */
+            const bool show_first = show_id || list_w - std::round(ui::px(36)) - 2.0f * pad - by_w >= ui::px(90);
+            const int ncol = show_id ? 4 : show_first ? 3 : 2;
+            if (ui::begin_table(show_id ? "##evtbl" : show_first ? "##evtbl3" : "##evtbl2", ncol, ImGuiTableFlags_SizingStretchProp, ImVec2(0, -1))) {
                 static const char* const heads4[] = { "No.", "Id", "Started by", "First line" };
                 static const bool right4[] = { true, false, false, false };
                 static const char* const tips4[] = { "The script's number (the game's own: -1 to 50; more with More cut-scene numbers)",
@@ -1867,8 +1870,12 @@ void EventsTab::draw_list(Context& ctx)
                 if (show_id) {
                     ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, std::round(ui::px(62)));
                 }
-                ImGui::TableSetupColumn("Started by", ImGuiTableColumnFlags_WidthFixed, by_w - pad);
-                ImGui::TableSetupColumn("First line", ImGuiTableColumnFlags_WidthStretch);
+                if (show_first) {
+                    ImGui::TableSetupColumn("Started by", ImGuiTableColumnFlags_WidthFixed, by_w - pad);
+                    ImGui::TableSetupColumn("First line", ImGuiTableColumnFlags_WidthStretch);
+                } else {
+                    ImGui::TableSetupColumn("Started by", ImGuiTableColumnFlags_WidthStretch);
+                }
                 ui::table_headers(show_id ? heads4 : heads3, ncol, show_id ? right4 : right3, show_id ? tips4 : tips3);
                 for (size_t k = 0; k < sects.size(); k++) {
                     const Sect& s = sects[k];
@@ -1923,8 +1930,10 @@ void EventsTab::draw_list(Context& ctx)
                     } else {
                         ui::text_fit(list_who(who, by_files, s.number), 0, ui::pal().dim, false);
                     }
-                    ImGui::TableNextColumn();
-                    ui::text_fit(m.first_text, 0, 0, false);
+                    if (show_first) {
+                        ImGui::TableNextColumn();
+                        ui::text_fit(m.first_text, 0, 0, false);
+                    }
                     ImGui::PopID();
                 }
                 ui::end_table();
@@ -2545,9 +2554,14 @@ void EventsTab::draw_diag(Context& ctx, float column_h)
             float tw = ImGui::CalcTextSize(used.c_str()).x;
 
             ImGui::SameLine();
-            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + ui::px(10), ImGui::GetWindowContentRegionMax().x - tw));
-            ImGui::AlignTextToFramePadding();
-            ui::text_dim("%s", used.c_str());
+            /* a narrow frame: nothing (the Block frame and the status bar have the count) */
+            if (tw <= ImGui::GetWindowContentRegionMax().x - ImGui::GetCursorPosX() - ui::px(10)) {
+                ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + ui::px(10), ImGui::GetWindowContentRegionMax().x - tw));
+                ImGui::AlignTextToFramePadding();
+                ui::text_dim("%s", used.c_str());
+            } else {
+                ImGui::NewLine();
+            }
         }
         struct Row {
             int k, sect, local;
@@ -3341,18 +3355,23 @@ void EventsTab::draw_panel(Context& ctx)
         return;
     }
     keys(ctx);
-    if (!list_loaded) {
-        /* a little wider than the Scripts list: Started by and First line need the room */
-        float w = (float)std::atof(ctx.setting("events_list_w", "400").c_str());
-
-        list_css = w >= 200.0f && w <= 1200.0f ? w : 400.0f;
-        list_loaded = true;
-    }
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const float gap = std::round(ui::px(12));
     const float split_w = std::round(ui::px(8));
     const float right_w = std::round(std::max(ui::px(232), std::min(ui::px(300), avail.x * 0.17f)));
     const float k = ui::px(100.0f) / 100.0f;
+    if (!list_loaded) {
+        /* a little wider than the Scripts list (Started by and First line need the room), until the divider is dragged: 30 % of the
+         * window between 380 and 470 px, so a 1280 px window keeps the right column whole and a wide one shows the Id column */
+        float w = (float)std::atof(ctx.setting("events_list_w", "0").c_str());
+
+        list_auto = !(w >= 200.0f && w <= 1200.0f);
+        list_css = list_auto ? 400.0f : w;
+        list_loaded = true;
+    }
+    if (list_auto) {
+        list_css = std::round(std::clamp(avail.x / k * 0.30f, 380.0f, 470.0f));
+    }
     const float max_list = std::max(ui::px(220), avail.x - right_w - gap - split_w - ui::px(480));
     float lw = std::round(std::max(ui::px(220), std::min(max_list, list_css * k)));
 
@@ -3365,6 +3384,7 @@ void EventsTab::draw_panel(Context& ctx)
 
         if (ui::splitter("##evsplit", &w, ui::px(220), max_list, avail.y)) {
             list_css = w / k;
+            list_auto = false;
         }
         if (ImGui::IsItemActive()) {
             list_dragging = true;

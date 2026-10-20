@@ -3370,10 +3370,20 @@ void ScriptsTab::draw_check(Context& ctx, float column_h)
             float tw = ImGui::CalcTextSize(used.c_str()).x;
 
             ImGui::SameLine();
-            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + ui::px(10), ImGui::GetWindowContentRegionMax().x - tw));
-            ImGui::AlignTextToFramePadding();
-            ui::text_dim("%s", used.c_str());
-            ui::tooltip("Command slots: a mission script is always 16,688 bytes, room for 1,024 commands");
+            /* a narrow frame: the short form, or nothing (the status bar has the count too) */
+            const float room = ImGui::GetWindowContentRegionMax().x - ImGui::GetCursorPosX() - ui::px(10);
+            if (tw > room) {
+                used = std::to_string(slots_used) + " of " + ui::thousands(FKS_CMD_COUNT) + " slots";
+                tw = ImGui::CalcTextSize(used.c_str()).x;
+            }
+            if (tw <= room) {
+                ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + ui::px(10), ImGui::GetWindowContentRegionMax().x - tw));
+                ImGui::AlignTextToFramePadding();
+                ui::text_dim("%s", used.c_str());
+                ui::tooltip("Command slots: a mission script is always 16,688 bytes, room for 1,024 commands");
+            } else {
+                ImGui::NewLine();
+            }
         }
         std::vector<int> order;
 
