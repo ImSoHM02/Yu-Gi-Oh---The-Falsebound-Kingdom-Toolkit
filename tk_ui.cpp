@@ -411,13 +411,33 @@ struct FrameState {
 };
 std::vector<FrameState> g_frames;
 
+/* An item of the toolbar's left part that did not fit: it is listed in the "More" menu instead (the item's id answers a pick there on
+ * the next frame). */
+struct ToolbarOverflow {
+    ImGuiID id = 0;
+    std::string label, shortcut, tip, caption;
+    bool enabled = true, check = false, checked = false;
+};
+
+/* The toolbar row degrades in steps when its left part and the right end (secondary actions and the primary) do not fit in one row:
+ * level 0 everything, level 1 without the cluster captions and the shortcuts inside buttons, level 2 also the trailing items in a
+ * "More" menu. The widths it decides on are natural widths (as at level 0), summed every frame whatever the level, so it never sticks. */
 struct ToolbarState {
+    bool active = false; /* between toolbar_begin and toolbar_end */
     bool first = true;
     bool right = false;
     ImGuiID right_id = 0;
     float right_x = 0;
+    int level = 0;
+    float limit = FLT_MAX;      /* level 2: screen x the left part's items must end before */
+    float acc = 0, acc_cap = 0; /* this frame's natural width of the left part, and of its captions */
+    bool overflowing = false;
+    std::string caption;        /* the current cluster's caption (the More menu's headings) */
+    std::vector<ToolbarOverflow> more;
+    ImGuiID more_id = 0;
 };
 ToolbarState g_tb;
+ImGuiID g_tb_pick = 0; /* an item picked in the More menu: its button returns true on the next frame */
 
 struct PropsState {
     PropsLook look = PropsLook::Dim;
@@ -857,8 +877,11 @@ BtnLook button_look(ButtonFlags flags, bool hovered, bool held, bool disabled)
     BtnLook l{ p.well, p.line, p.text, p.dim };
 
     if (disabled) {
+        /* as the boards' .dis: no fill, the outline and the dim text at 60 % (so a ghost button never reads as a disabled one) */
         l.bg = 0;
-        l.text = p.dim;
+        l.border = with_alpha(p.line, 0.6f);
+        l.text = with_alpha(p.dim, 0.6f);
+        l.kb = l.text;
         return l;
     }
     if (flags & Button_Primary) {
@@ -871,7 +894,9 @@ BtnLook button_look(ButtonFlags flags, bool hovered, bool held, bool disabled)
         l.border = p.err;
         l.text = p.err;
     } else if (flags & Button_Ghost) {
+        /* an outline button: no fill until hovered, a firmer outline than a plain button's so it never reads as a grey block */
         l.bg = held ? p.press : hovered ? p.hover : 0;
+        l.border = mixc(p.line, p.dim, hovered ? 0.6f : 0.35f);
     } else {
         l.bg = held ? p.press : hovered ? p.hover : p.well;
         if (hovered) {
@@ -902,6 +927,148 @@ void add_rect_px(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 col, float rounding, 
 
 namespace {
 float g_next_button_w = 0;
+
+/* ---- the toolbar's overflow (see ToolbarState) ---- */
+
+/* A pick in the More menu on the last frame for this item: true once. */
+bool tb_take_pick(ImGuiID id)
+{
+    if (g_tb_pick != 0 && g_tb_pick == id) {
+        g_tb_pick = 0;
+        return true;
+    }
+    return false;
+}
+
+void tb_more_button();
+
+/* In the toolbar's left part: counts the item's natural width `w`; at level 2 decides whether it still fits. True: the item goes to
+ * the More menu and the caller does not draw it. */
+bool tb_overflow(float w)
+{
+    if (!g_tb.active || g_tb.right) {
+        return false;
+    }
+    g_tb.acc += w + px(4);
+    if (g_tb.level < 2) {
+        return false;
+    }
+    if (!g_tb.overflowing && ImGui::GetCursorScreenPos().x + w > g_tb.limit) {
+        g_tb.overflowing = true;
+        tb_more_button();
+    }
+    return g_tb.overflowing;
+}
+
+void tb_more_add(ImGuiID id, const char* label, const char* shortcut, const char* tip, bool enabled, bool check = false, bool checked = false)
+{
+    ToolbarOverflow o;
+    o.id = id;
+    o.label.assign(label, ImGui::FindRenderedTextEnd(label));
+    if (shortcut != nullptr) {
+        o.shortcut = shortcut;
+    }
+    if (tip != nullptr) {
+        o.tip = tip;
+    }
+    o.caption = g_tb.caption;
+    o.enabled = enabled && (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) == 0;
+    o.check = check;
+    o.checked = checked;
+    g_tb.more.push_back(std::move(o));
+}
+
+float tb_more_width()
+{
+    return button_width("More") + std::round(px(16));
+}
+
+ImRect g_tb_more_rect;
+
+void tb_more_button()
+{
+    const bool was = g_tb.active;
+    g_tb.active = false; /* the More button itself is not an item that can overflow */
+    float bw = tb_more_width();
+    set_next_button_width(bw);
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    if (button("More##tbmore", 0, nullptr, "The tools that do not fit in this row")) {
+        ImGui::OpenPopupEx(g_tb.more_id);
+    }
+    g_tb_more_rect = ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+    float is = px(12), h = ImGui::GetItemRectSize().y;
+    draw_icon(ImGui::GetWindowDrawList(), Icon::ChevronDown, ImVec2(std::round(p.x + bw - is - px(8)), std::round(p.y + (h - is) * 0.5f)), is,
+              ImGui::IsItemHovered() ? g_pal.text : g_pal.dim);
+    ImGui::SameLine();
+    g_tb.active = was;
+}
+
+/* The More menu: every item that did not fit, under its cluster's caption; a pick reaches the item on the next frame. */
+void tb_more_menu()
+{
+    if (g_tb.more.empty()) {
+        return;
+    }
+    ImGui::SetNextWindowPos(ImVec2(g_tb_more_rect.Min.x, g_tb_more_rect.Max.y + px(2)), ImGuiCond_Appearing);
+    if (!ImGui::BeginPopupEx(g_tb.more_id, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings)) {
+        return;
+    }
+    std::string cap = "\x01";
+    for (const ToolbarOverflow& o : g_tb.more) {
+        if (o.caption != cap) {
+            if (cap != "\x01") {
+                ImGui::Separator();
+            }
+            cap = o.caption;
+            if (!cap.empty()) {
+                ImGui::PushFont(font(Font::Caption));
+                ImGui::TextColored(v4(g_pal.dim), "%s", cap.c_str());
+                ImGui::PopFont();
+            }
+        }
+        ImGui::PushID((int)o.id);
+        if (ImGui::MenuItem(o.label.c_str(), o.shortcut.empty() ? nullptr : o.shortcut.c_str(), o.check && o.checked, o.enabled)) {
+            g_tb_pick = o.id;
+        }
+        if (!o.tip.empty()) {
+            tooltip(o.tip.c_str());
+        }
+        ImGui::PopID();
+    }
+    ImGui::EndPopup();
+}
+
+/* "Undo (Ctrl+Z)" -> "Undo" and "Ctrl+Z" (an icon button's name in the More menu). */
+void split_tip(const char* tip, std::string& label, std::string& shortcut)
+{
+    label = tip != nullptr ? tip : "";
+    shortcut.clear();
+    size_t o = label.rfind(" (");
+    if (o != std::string::npos && label.back() == ')' && label.find("Ctrl", o) != std::string::npos) {
+        shortcut = label.substr(o + 2, label.size() - o - 3);
+        label.erase(o);
+    }
+}
+} // namespace
+
+float toolbar_room()
+{
+    if (!g_tb.active || g_tb.right || g_tb.level < 2) {
+        return FLT_MAX;
+    }
+    return g_tb.overflowing ? 0.0f : g_tb.limit - ImGui::GetCursorScreenPos().x;
+}
+
+void toolbar_natural(float w)
+{
+    if (g_tb.active && !g_tb.right) {
+        g_tb.acc += w + px(4);
+    }
+}
+
+int toolbar_level()
+{
+    return g_tb.active ? g_tb.level : 0;
 }
 
 void set_next_button_width(float w)
@@ -945,6 +1112,20 @@ bool button(const char* label, ButtonFlags flags, const char* shortcut, const ch
         ImGui::BeginDisabled();
     }
     ImGuiID id = w->GetID(label);
+    if (g_tb.active && !g_tb.right) {
+        if (tb_overflow(std::max(button_width(label, flags, shortcut), std::round(g_next_button_w)))) {
+            g_next_button_w = 0;
+            tb_more_add(id, label, shortcut, tip, enabled);
+            if (!enabled) {
+                ImGui::EndDisabled();
+            }
+            return tb_take_pick(id);
+        }
+        if (g_tb.level >= 1) {
+            shortcut = nullptr; /* a narrow row: the shortcut stays in the tooltip */
+        }
+    }
+    const bool picked = tb_take_pick(id);
     ImFont* f = font((flags & Button_Primary) ? Font::BodyBold : Font::Body);
     const char* end = ImGui::FindRenderedTextEnd(label);
     ImVec2 pad = button_padding(flags);
@@ -986,7 +1167,7 @@ bool button(const char* label, ButtonFlags flags, const char* shortcut, const ch
     if (!enabled) {
         ImGui::EndDisabled();
     }
-    return pressed;
+    return pressed || (picked && enabled);
 }
 
 bool icon_button(const char* id_str, Icon ic, const char* tip, bool enabled, ButtonFlags flags)
@@ -1000,6 +1181,16 @@ bool icon_button(const char* id_str, Icon ic, const char* tip, bool enabled, But
     }
     ImGuiID id = w->GetID(id_str);
     float h = ImGui::GetFrameHeight();
+    if (g_tb.active && !g_tb.right && tb_overflow(std::round(h))) {
+        std::string l, sc;
+        split_tip(tip, l, sc);
+        tb_more_add(id, l.c_str(), sc.empty() ? nullptr : sc.c_str(), nullptr, enabled);
+        if (!enabled) {
+            ImGui::EndDisabled();
+        }
+        return tb_take_pick(id);
+    }
+    const bool picked = tb_take_pick(id);
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImRect bb(p, ImVec2(p.x + std::round(h), p.y + h));
 
@@ -1026,7 +1217,7 @@ bool icon_button(const char* id_str, Icon ic, const char* tip, bool enabled, But
     if (!enabled) {
         ImGui::EndDisabled();
     }
-    return pressed;
+    return pressed || (picked && enabled);
 }
 
 int split_button(const char* label, const char* const* items, int n, const char* chevron_tip, bool enabled, const bool* dis_items,
@@ -1046,6 +1237,33 @@ int split_button(const char* label, const char* const* items, int n, const char*
     ImVec2 pad = button_padding(0);
     float h = std::round(f->FontSize + pad.y * 2.0f);
     float mw = button_width(label, 0, nullptr), cw = std::round(px(26));
+    if (g_tb.active && !g_tb.right) {
+        ImGuiID mid = w->GetID("##main");
+        auto item_id = [&](int i) { return w->GetID(i); };
+        if (tb_overflow(mw + cw)) {
+            tb_more_add(mid, label, nullptr, nullptr, enabled);
+            for (int i = 0; i < n; i++) {
+                tb_more_add(item_id(i), items[i], nullptr, item_hints != nullptr ? item_hints[i] : nullptr, enabled && (dis_items == nullptr || !dis_items[i]));
+            }
+        } else {
+            mid = 0;
+        }
+        if (tb_take_pick(w->GetID("##main"))) {
+            result = 0;
+        }
+        for (int i = 0; i < n; i++) {
+            if (tb_take_pick(item_id(i))) {
+                result = i + 1;
+            }
+        }
+        if (mid != 0) {
+            ImGui::PopID();
+            if (!enabled) {
+                ImGui::EndDisabled();
+            }
+            return result;
+        }
+    }
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImRect a(p, ImVec2(p.x + mw, p.y + h)), b(ImVec2(p.x + mw, p.y), ImVec2(p.x + mw + cw, p.y + h));
     ImRect all(a.Min, b.Max);
@@ -1126,9 +1344,24 @@ bool checkbox(const char* label, bool* v, const char* tip, bool enabled)
     float h = ImGui::GetFrameHeight();
     float box = std::round(px(14));
     float gap = ts.x > 0 ? px(6) : 0.0f;
+    bool changed = false;
+    if (g_tb.active && !g_tb.right && tb_overflow(box + gap + ts.x)) {
+        tb_more_add(id, label, nullptr, tip, enabled, true, *v);
+        if (tb_take_pick(id) && enabled) {
+            *v = !*v;
+            changed = true;
+        }
+        if (!enabled) {
+            ImGui::EndDisabled();
+        }
+        return changed;
+    }
+    if (tb_take_pick(id) && enabled) {
+        *v = !*v;
+        changed = true;
+    }
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImRect bb(p, ImVec2(p.x + box + gap + ts.x, p.y + h));
-    bool changed = false;
 
     ImGui::ItemSize(bb.GetSize(), ImGui::GetStyle().FramePadding.y);
     if (ImGui::ItemAdd(bb, id)) {
@@ -1244,10 +1477,38 @@ void toolbar_begin()
     g_tb = ToolbarState();
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(px(4), px(4)));
     ImGui::PushID("##toolbar");
+    g_tb.active = true;
+    g_tb.more_id = ImGui::GetID("##tbmore");
+    /* the level from the last frame's natural widths (ToolbarState) */
+    ImGuiStorage* st = ImGui::GetStateStorage();
+    float nat = st->GetFloat(ImGui::GetID("##natw"), 0.0f), cap = st->GetFloat(ImGui::GetID("##natcap"), 0.0f);
+    float wd = st->GetFloat(ImGui::GetID("##rightw"), 0.0f);
+    float avail = ImGui::GetContentRegionAvail().x;
+    float need = nat + px(12) + wd;
+    g_tb.level = need <= avail ? 0 : need - cap <= avail ? 1 : 2;
+    if (g_tb.level == 2) {
+        float right_edge = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x;
+        g_tb.limit = right_edge - wd - px(12) - tb_more_width() - px(4);
+    }
 }
 
 void toolbar_cluster(const char* caption)
 {
+    const bool skip_caption = g_tb.level >= 1;
+    if (caption != nullptr && caption[0] != '\0') {
+        ImFont* c = font(Font::Caption);
+        float cw = c->CalcTextSizeA(c->FontSize, FLT_MAX, 0, caption).x + px(6);
+        g_tb.acc += cw;
+        g_tb.acc_cap += cw;
+    }
+    g_tb.caption = caption != nullptr ? caption : "";
+    if (!g_tb.first) {
+        g_tb.acc += px(19) + 1;
+    }
+    if (g_tb.overflowing) { /* the rest of the row is in the More menu */
+        g_tb.first = false;
+        return;
+    }
     if (!g_tb.first) {
         ImGui::SameLine(0, px(9));
         ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1260,7 +1521,7 @@ void toolbar_cluster(const char* caption)
         ImGui::SameLine();
     }
     g_tb.first = false;
-    if (caption != nullptr && caption[0] != '\0') {
+    if (caption != nullptr && caption[0] != '\0' && !skip_caption) {
         ImGui::AlignTextToFramePadding();
         ImGui::PushFont(font(Font::Caption));
         ImGui::PushStyleColor(ImGuiCol_Text, g_pal.dim);
@@ -1273,7 +1534,10 @@ void toolbar_cluster(const char* caption)
 
 void toolbar_gap()
 {
-    ImGui::SameLine(0, px(10));
+    g_tb.acc += px(6);
+    if (!g_tb.overflowing) {
+        ImGui::SameLine(0, px(10));
+    }
 }
 
 void toolbar_right()
@@ -1302,6 +1566,12 @@ void toolbar_end()
         ImGui::EndGroup();
         ImGui::GetStateStorage()->SetFloat(g_tb.right_id, ImGui::GetItemRectSize().x);
     }
+    g_tb.active = false;
+    ImGuiStorage* st = ImGui::GetStateStorage();
+    st->SetFloat(ImGui::GetID("##natw"), g_tb.acc);
+    st->SetFloat(ImGui::GetID("##natcap"), g_tb.acc_cap);
+    g_tb_pick = 0; /* a pick reaches its item on the frame after it; an item that is gone by then drops it */
+    tb_more_menu();
     ImGui::PopID();
     ImGui::PopStyleVar();
     g_tb = ToolbarState();

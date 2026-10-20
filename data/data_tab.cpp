@@ -1113,13 +1113,17 @@ void DataTab::draw_find_field(Context& ctx)
     const char* hint = text_view() ? "Find in the messages" : "Find in this table";
     ImVec2 at = ImGui::GetCursorScreenPos();
     float fw = ui::px(240);
+    ui::toolbar_natural(fw);
+    if (ui::toolbar_room() < fw) { /* a narrow row: a shorter field; Next and Match case go to the More menu */
+        fw = std::max(ui::px(120), std::floor(ui::toolbar_room()));
+    }
     if (ui::input_filter("##findq", hint, find_q, sizeof(find_q), fw)) {
         find_open = find_q[0] != '\0';
         hit_cur = -1;
     }
     find_input_id = ImGui::GetItemID();
     find_input_active = ImGui::IsItemActive();
-    if (find_q[0] == '\0' && !find_input_active) { /* the shortcut inside the empty field, dim */
+    if (find_q[0] == '\0' && !find_input_active && fw >= ui::px(220)) { /* the shortcut inside the empty field, dim */
         ImFont* cf = ui::font(ui::Font::Caption);
         const char* sc = "Ctrl+F";
         float tw = cf->CalcTextSizeA(cf->FontSize, FLT_MAX, 0, sc).x;

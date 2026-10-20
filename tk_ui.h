@@ -176,6 +176,14 @@ void toolbar_cluster(const char* caption);
 void toolbar_gap();
 /* Everything after this goes to the right end of the row (secondary actions, then the primary). */
 void toolbar_right();
+/* A narrow window (or a large text size) degrades the row in steps so the right end, and the primary, always stay whole: level 1
+ * drops the cluster captions and the shortcuts inside buttons (they stay in the tooltips), level 2 also moves the trailing items of
+ * the left part into a "More" menu. ui::button, icon_button, split_button and checkbox take part on their own (a pick in the menu
+ * reaches the item on the next frame, as a click would). Other widgets in the left part: toolbar_natural(w) counts their natural
+ * width, toolbar_room() is the width left before the More button at level 2 (FLT_MAX otherwise; 0 once the row overflowed). */
+int toolbar_level();
+float toolbar_room();
+void toolbar_natural(float w);
 
 /* The primary slot's three states (tk_tab.h Context::patch_state gives them for a disc file). */
 enum class PatchSlot { Add, Update, InPatch };
