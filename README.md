@@ -79,6 +79,11 @@ or Enter presses. Text too long for its list or table cell ends in "…" with th
 field beside a thin track, never under the grab: drag the track, or click the value (or Ctrl+click anywhere) to type one; with the
 keyboard, Space then the arrow keys move it.
 
+A small window or a large text size never pushes a tab's primary action off the row: the toolbar first drops its cluster captions and
+the shortcuts inside buttons (they stay in the tooltips), then moves its last tools into a **More** menu at the end of the row. Lists drop
+their least needed columns before the main column gets too short (the row's tooltip has what is left out), and the side columns put
+their main content first: in Text & Data the record's values keep the room and Used by, the raw bytes and Changes shorten.
+
 ### Settings
 
 `fk_toolkit.ini` in the toolkit's user folder (`%APPDATA%\fk_toolkit\`, or `--user-dir <dir>`), next to Aurora's `imgui.ini`. It keeps
@@ -469,10 +474,12 @@ The layout is the Scripts tab's: the list on the left behind a divider, the edit
   list, the cut-scenes go into that one (the Text & Data tab does the same the other way round). The Edit menu has Undo, Redo, Find,
   Replace, Go to line, Back, Duplicate, Delete line, Line below, Toggle comment, Insert command, Revert line, Revert script and Revert
   all; the Tools menu has New cut-scene…, Cut-scene room… and Remove every mark command.
-* **Cut-scene scripts** (left; 470 px by default, remembered): every script with its number, its id (`group/number`, what a mission's
-  `event` command names), the mission scripts or the part of the game that start it, and its first line of dialogue; Started by and
-  First line share the rest of the width, cut with "…" (the row's tooltip has both whole), and a list dragged narrow drops the Id column
-  first. An edited one's number cell is tinted with the change colour. The filter takes a number, an id, a file name or words of the
+* **Cut-scene scripts** (left; 30 % of the window, 380 to 470 px, until the divider is dragged, then remembered): every script with its
+  number, its id (`group/number`, what a mission's `event` command names), the mission scripts or the part of the game that start it
+  ("the map", "a battle"; the whole sentence is in the row's tooltip), and its first line of dialogue; Started by is as wide as its
+  entries and First line takes the rest, cut with "…" (the row's tooltip has both whole). A narrow list drops the Id column first, a
+  very narrow one First line too. When the right column would not fit, the Block frame shows its numbers on one line (the legend and
+  the counts in its tooltip). An edited one's number cell is tinted with the change colour. The filter takes a number, an id, a file name or words of the
   dialogue; hovering a row shows size, offset and command counts.
 * **The editor** (titled "Script N" with the id, the mission scripts, the size and offset and "N lines changed"; Autocomplete on its
   border, the same setting as the Scripts tab's): the code editor of the Scripts tab (same keys, Undo per script, label links with
@@ -544,13 +551,18 @@ image.
   for a text, Go to the message. A click on a row's id or name selects the row.
 * **The record** (on the right): the selected row as a property sheet, its members by group in the table's order (they scroll), an
   edited value in teal with "was …" beside it, and at the frame's foot, always in view, **Raw bytes**: the record's address and its bytes
-  in main.dol in rows of eight (changed bytes in teal; the first 32, the rest in the tooltip of "and N more bytes"; in a short window
-  only the size, every byte in its tooltip), then **Open model** (monsters, shows the monster in the Model Viewer) and **Revert row**.
+  in main.dol in rows of eight (changed bytes in teal; the first 32, the rest in the tooltip of "and N more bytes"), then **Open model**
+  (monsters, shows the monster in the Model Viewer) and **Revert row**. The values come first in the right column (about 13 rows, or all
+  of them): when the window is short, Raw bytes is one row (the address and the size, every byte in its tooltip) and Used by one link
+  per kind; when it is very short (a large text size), Used by folds to its title (the chevron on its border opens it), Changes is one
+  row and the Raw bytes row scrolls with the values.
 * **Used by**: what the tables say refers to the selection: a monster's, marshal's or skill card's rows in the enemy armies, start units
   and debug duels, and the messages it owns; for a message, the rows that show it. Each is a link there. Each kind takes two lines at
-  most: the links that fit, then **and N more**, a link that lists every one (a click there goes to it).
-* **Changes**: "N edits in M tables", **List changes…** (every change, old and new; a click goes there, Revert per change) and **Revert
-  all** (Undo brings them back).
+  most: the links that fit, then **and N more**, a link that lists every one (a click there goes to it); in a short window each kind is
+  one link with its count ("Enemy armies 113") that lists every one. The list opens under its link, or above it when that has more room,
+  stays inside the window and scrolls when it is long.
+* **Changes**: "N edits in M tables" with **List changes…** (every change, old and new; a click goes there, Revert per change) beside it,
+  and **Revert all** (Undo brings them back) on its own row.
 * **Messages** (the Text group): every message with its id, what it is ("monster 42 name") and its text in the notation (`[100]` is the
   line break, `[n]` a glyph code, `[[` a bracket; `DATA.md`, "The text"); a filter (text, id or what it is) and **Edited rows only**.
   Under the list the selected message's text (Enter makes a line break; the edit is kept when you leave the box or press Ctrl+Enter) and,
@@ -629,7 +641,8 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `expectpatchsummary:<text>` (the status bar's patch text contains it), `uigallery:1|0` (every component of `tk_ui.h` in one window, in the
     current theme), `expectnotice:<text>` (the status bar's message, as shown, contains it), `noticeclick` (a click on that message: View >
     Log at its line), `expectdropped:<text>` (the start screen's "Edits were not kept" banner contains it), `mouse:<x>,<y>` (the pointer
-    held there, window pixels, for hover states) and `mouse:off`, `navinfo` (logs where the keyboard focus is); the start screen: `start.applyfkp` (dialogs `start_fkp`, then
+    held there, window pixels, for hover states) and `mouse:off`, `mousedown:1|0` (the left button held down at that point, for pressed
+    states, and let go; move the pointer off the item first, or the release is a click), `navinfo` (logs where the keyboard focus is); the start screen: `start.applyfkp` (dialogs `start_fkp`, then
     `open_iso`), `start.guide:<0..4>` (README, SCRIPTS, EVENTS, DATA, IMPORT; a test run only logs the path), `start.reopen:1|0`;
   * Model Viewer (`viewer.`): `select:<sel>`, `set:<n>`, `frame:<f>`, `expectmodel:<text>`, and `model`, `modeltex`, `tpl`,
     `allmonsters`, `alltextures`, `browse` (also without the `viewer.` prefix, as in the former viewer); the view with the real mouse
@@ -777,8 +790,9 @@ What a tab gets through `tk::Context`:
   test-hook name);
 * the Patch tab's pending list (`pending()`, `add_pending(...)`, `pending_changed()`);
 * the viewport (`wants_viewport()`, `draw_viewport_ui`, `render` for GX/HSD drawing; with `full_body()` the tab lays out the whole body
-  and places the view with `place_viewport`), the toolbar row (`toolbar`: `ui::toolbar_cluster`, `ui::toolbar_right`, `ui::primary_slot`),
-  the status bar (`status`: selection, location, size) and the Edit, View and Tools menus (`edit_menu`, `view_menu`, `tools_menu`);
+  and places the view with `place_viewport`), the toolbar row (`toolbar`: `ui::toolbar_cluster`, `ui::toolbar_right`, `ui::primary_slot`;
+  buttons, icon buttons, split buttons and checkboxes move into the More menu on their own when the row is short, another widget in the
+  left part counts its width with `ui::toolbar_natural` and asks `ui::toolbar_room`), the status bar (`status`: selection, location, size) and the Edit, View and Tools menus (`edit_menu`, `view_menu`, `tools_menu`);
 * the design system (`tk_ui.h`: tokens, fonts, icons, frames, wells, tables, property sheets, buttons, checkboxes, segmented controls,
   split buttons, banners, empty states, edited markers, the divider, sliders and drag fields, and `text_fit` for every list or table
   cell whose text can be longer than the cell);
@@ -888,6 +902,21 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### The redesign, follow-up: small windows and large text (2026-10-21)
+
+Driven by the test hooks (no clicks; in-app captures only), window on the second monitor, a scratch user folder:
+
+* Captures of every tab at 1280x720 and 1600x900, dark and light, text size 100 % and 125 % (dark also 150 %): the toolbars keep their
+  primary whole (captions and shortcuts go first, then the More menu, opened in a capture), Cut-scenes keeps Revert script and Revert
+  all in view at 1280x720, Text & Data shows about 10 rows of the record at 1280x720 and 8 at 125 %, the Used by list opens inside the
+  window; the Scripts, Cut-scenes and Files lists drop columns before the main one gets too short.
+* Hover, pressed and keyboard focus states of buttons, the primary, Delete line, list rows, tabs and checkboxes in both themes
+  (`mouse:`, `mousedown:`, `navkey:`).
+* Every earlier flow on the new build and on the build before it, with the same inputs: the same results. `fk_script roundtrip` 56/56,
+  `fk_event roundtrip` byte-identical, `fk_data roundtrip` byte-identical.
+
+Not verified: real clicks, drags and hover by a person, high-DPI.
 
 ### The redesign, phase 2: Model Viewer, Scene, Import, Text & Data (2026-10-19)
 

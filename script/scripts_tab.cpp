@@ -2683,24 +2683,44 @@ void ScriptsTab::draw_list(Context& ctx)
         int shown = 0;
 
         if (ui::begin_well("##slistwell", ImVec2(0, 0))) {
-            if (ui::begin_table("##tbl", 4, ImGuiTableFlags_SizingStretchProp, ImVec2(0, -1))) {
+            /* the first three as wide as their contents, so the win condition gets the rest; a narrow list (a large text size) drops
+             * Story, then Map, before the win condition gets too short (the row's tooltip names them) */
+            ImFont* mf = ui::font(ui::Font::Mono);
+            ImFont* bf = ui::font(ui::Font::Body);
+            ImFont* hf = ui::font(ui::Font::CaptionBold);
+            auto tw = [](ImFont* fo, const char* s) { return fo->CalcTextSizeA(fo->FontSize, FLT_MAX, 0, s).x; };
+            const float file_w = std::ceil(std::max(tw(mf, "y01.lsc"), tw(hf, "File")) + 2.0f);
+            const float story_w = std::ceil(std::max({ tw(bf, "Yugi"), tw(bf, "Seto"), tw(bf, "Joey"), tw(hf, "Story") }) + 2.0f);
+            const float map_w = std::ceil(std::max(tw(bf, "00"), tw(hf, "Map")) + 2.0f);
+            const float pad = std::round(ui::px(8)) * 2.0f; /* begin_table's cell padding */
+            const float list_w = ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ScrollbarSize - pad;
+            const float win_min = ui::px(150);
+            const bool show_story = list_w - (file_w + story_w + map_w + 3.0f * pad) >= win_min;
+            const bool show_map = show_story || list_w - (file_w + map_w + 2.0f * pad) >= win_min;
+            const int ncol = 2 + (show_story ? 1 : 0) + (show_map ? 1 : 0);
+            if (ui::begin_table(ncol == 4 ? "##tbl" : ncol == 3 ? "##tbl3" : "##tbl2", ncol, ImGuiTableFlags_SizingStretchProp, ImVec2(0, -1))) {
                 static const char* const heads[] = { "File", "Story", "Map", "Win condition" };
                 static const char* const tips[] = { "The script's file on the disc (an edited one is marked)", "Whose story it belongs to",
                                                     "The map stage the mission plays on", "The first win condition of the mission's briefing" };
-
-                /* the first three as wide as their contents, so the win condition gets the rest */
-                ImFont* mf = ui::font(ui::Font::Mono);
-                ImFont* bf = ui::font(ui::Font::Body);
-                ImFont* hf = ui::font(ui::Font::CaptionBold);
-                auto tw = [](ImFont* fo, const char* s) { return fo->CalcTextSizeA(fo->FontSize, FLT_MAX, 0, s).x; };
-                const float file_w = std::ceil(std::max(tw(mf, "y01.lsc"), tw(hf, "File")) + 2.0f);
-                const float story_w = std::ceil(std::max({ tw(bf, "Yugi"), tw(bf, "Seto"), tw(bf, "Joey"), tw(hf, "Story") }) + 2.0f);
-                const float map_w = std::ceil(std::max(tw(bf, "00"), tw(hf, "Map")) + 2.0f);
+                const char* hs[4];
+                const char* ts[4];
+                int nh = 0;
+                for (int c = 0; c < 4; c++) {
+                    if ((c == 1 && !show_story) || (c == 2 && !show_map)) {
+                        continue;
+                    }
+                    hs[nh] = heads[c];
+                    ts[nh++] = tips[c];
+                }
                 ImGui::TableSetupColumn("File", ImGuiTableColumnFlags_WidthFixed, file_w);
-                ImGui::TableSetupColumn("Story", ImGuiTableColumnFlags_WidthFixed, story_w);
-                ImGui::TableSetupColumn("Map", ImGuiTableColumnFlags_WidthFixed, map_w);
+                if (show_story) {
+                    ImGui::TableSetupColumn("Story", ImGuiTableColumnFlags_WidthFixed, story_w);
+                }
+                if (show_map) {
+                    ImGui::TableSetupColumn("Map", ImGuiTableColumnFlags_WidthFixed, map_w);
+                }
                 ImGui::TableSetupColumn("Win condition", ImGuiTableColumnFlags_WidthStretch);
-                ui::table_headers(heads, 4, nullptr, tips);
+                ui::table_headers(hs, nh, nullptr, ts);
                 const float mono_dy = std::round(ui::font(ui::Font::Body)->Ascent - ui::font(ui::Font::Mono)->Ascent);
 
                 for (size_t i = 0; i < scripts.size(); i++) {
@@ -2723,20 +2743,31 @@ void ScriptsTab::draw_list(Context& ctx)
                     if (ui::selectable_row("##row", (int)i == cur)) {
                         select_script(ctx, (int)i);
                     }
-                    if (s.modified) {
+                    if (!show_map || !show_story) {
+                        /* the columns the narrow list leaves out */
+                        std::string t = std::string(story_name(s.story)) + (s.stage >= 0 ? ", map " + std::to_string(s.stage) : std::string());
+                        if (s.modified) {
+                            t += "\nEdited (not the disc's version)";
+                        }
+                        ui::tooltip(t.c_str());
+                    } else if (s.modified) {
                         ui::tooltip("Edited (not the disc's version)");
                     }
                     ImGui::PushFont(ui::font(ui::Font::Mono));
                     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + mono_dy);
                     ImGui::TextUnformatted(s.file.c_str());
                     ImGui::PopFont();
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(story_name(s.story));
-                    ImGui::TableNextColumn();
-                    if (s.stage >= 0) {
-                        ImGui::Text("%d", s.stage);
-                    } else {
-                        ui::text_dim("\xE2\x80\x93");
+                    if (show_story) {
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(story_name(s.story));
+                    }
+                    if (show_map) {
+                        ImGui::TableNextColumn();
+                        if (s.stage >= 0) {
+                            ImGui::Text("%d", s.stage);
+                        } else {
+                            ui::text_dim("\xE2\x80\x93");
+                        }
                     }
                     ImGui::TableNextColumn();
                     if (s.desc.empty()) {
@@ -3339,10 +3370,20 @@ void ScriptsTab::draw_check(Context& ctx, float column_h)
             float tw = ImGui::CalcTextSize(used.c_str()).x;
 
             ImGui::SameLine();
-            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + ui::px(10), ImGui::GetWindowContentRegionMax().x - tw));
-            ImGui::AlignTextToFramePadding();
-            ui::text_dim("%s", used.c_str());
-            ui::tooltip("Command slots: a mission script is always 16,688 bytes, room for 1,024 commands");
+            /* a narrow frame: the short form, or nothing (the status bar has the count too) */
+            const float room = ImGui::GetWindowContentRegionMax().x - ImGui::GetCursorPosX() - ui::px(10);
+            if (tw > room) {
+                used = std::to_string(slots_used) + " of " + ui::thousands(FKS_CMD_COUNT) + " slots";
+                tw = ImGui::CalcTextSize(used.c_str()).x;
+            }
+            if (tw <= room) {
+                ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + ui::px(10), ImGui::GetWindowContentRegionMax().x - tw));
+                ImGui::AlignTextToFramePadding();
+                ui::text_dim("%s", used.c_str());
+                ui::tooltip("Command slots: a mission script is always 16,688 bytes, room for 1,024 commands");
+            } else {
+                ImGui::NewLine();
+            }
         }
         std::vector<int> order;
 

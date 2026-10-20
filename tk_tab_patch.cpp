@@ -766,9 +766,15 @@ void PatchTab::draw_disc(Context& ctx)
             ui::prop_label("Game code");
             ui::status(disc.retail ? ui::Status::Ok : ui::Status::Warn, disc.retail ? "Retail" : "Not the retail game code");
             if (!disc.dol_sha1.empty()) {
-                ImGui::SameLine(0, ui::px(6));
                 std::string h = disc.dol_sha1;
                 std::string s = h.size() == 40 ? h.substr(0, 8) + "\xE2\x80\xA6" + h.substr(30) : h;
+                /* beside the status, or under it when the column is narrow (a large text size) */
+                ImFont* mf = ui::font(ui::Font::Mono);
+                const float hw = mf->CalcTextSizeA(mf->FontSize, FLT_MAX, 0, ("main.dol " + s).c_str()).x;
+                ImGui::SameLine(0, ui::px(6));
+                if (ImGui::GetContentRegionAvail().x < hw) {
+                    ImGui::NewLine();
+                }
                 ui::rich("~~`main.dol " + s + "`~~", -1.0f);
                 ui::tooltip(("main.dol SHA-1 " + h).c_str());
             }
@@ -846,14 +852,37 @@ void PatchTab::draw_files(Context& ctx)
     float bar_h = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y;
     float well_h = std::max(ui::px(80), ImGui::GetContentRegionAvail().y - bar_h - ui::px(2));
     if (ui::begin_well("##fileswell", ImVec2(0, well_h))) {
-        if (ui::begin_table("##files", 4, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_Resizable, ImVec2(0, -1))) {
+        /* a narrow column (a large text size) drops Size, then Offset, before the path gets too short (the row's tooltip has them) */
+        const float pad = std::round(ui::px(8)) * 2.0f;
+        const float tw = ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ScrollbarSize - pad;
+        const float w_size = ui::px(76), w_off = ui::px(96), w_in = ui::px(88), path_min = ui::px(120);
+        const bool show_size = tw - (w_size + w_off + w_in + 3.0f * pad) >= path_min;
+        const bool show_off = show_size || tw - (w_off + w_in + 2.0f * pad) >= path_min;
+        const int ncol = 2 + (show_size ? 1 : 0) + (show_off ? 1 : 0);
+        const int c_size = show_size ? 1 : -1, c_off = show_off ? (show_size ? 2 : 1) : -1, c_in = ncol - 1;
+        if (ui::begin_table(ncol == 4 ? "##files" : ncol == 3 ? "##files3" : "##files2", ncol, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_Resizable,
+                            ImVec2(0, -1))) {
             ImGui::TableSetupColumn("Path", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, ui::px(76));
-            ImGui::TableSetupColumn("Offset", ImGuiTableColumnFlags_WidthFixed, ui::px(96));
-            ImGui::TableSetupColumn("In the patch", ImGuiTableColumnFlags_WidthFixed, ui::px(88));
-            static const char* const names[] = { "Path", "Size", "Offset", "In the patch" };
-            static const bool right[] = { false, true, true, false };
-            ui::table_headers(names, 4, right);
+            if (show_size) {
+                ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, w_size);
+            }
+            if (show_off) {
+                ImGui::TableSetupColumn("Offset", ImGuiTableColumnFlags_WidthFixed, w_off);
+            }
+            ImGui::TableSetupColumn("In the patch", ImGuiTableColumnFlags_WidthFixed, w_in);
+            static const char* const all_names[] = { "Path", "Size", "Offset", "In the patch" };
+            static const bool all_right[] = { false, true, true, false };
+            const char* names[4];
+            bool right[4];
+            int nn = 0;
+            for (int c = 0; c < 4; c++) {
+                if ((c == 1 && !show_size) || (c == 2 && !show_off)) {
+                    continue;
+                }
+                names[nn] = all_names[c];
+                right[nn++] = all_right[c];
+            }
+            ui::table_headers(names, nn, right);
             std::string f = file_filter;
             std::transform(f.begin(), f.end(), f.begin(), ::tolower);
             std::vector<int> rows;
@@ -890,6 +919,12 @@ void PatchTab::draw_files(Context& ctx)
                         sel_file = i;
                         sel_record = 0;
                     }
+                    if (!show_size || !show_off) {
+                        /* the columns the narrow table leaves out */
+                        char t[64];
+                        std::snprintf(t, sizeof(t), "%s at 0x%08X", human_size(dol ? iso->dol_size : df.size).c_str(), dol ? iso->dol_off : df.off);
+                        ui::tooltip(t);
+                    }
                     if (dol) {
                         if (!ui::text_fit("Game code (main.dol)")) {
                             ui::tooltip(FK_DOL_PATH);
@@ -900,14 +935,18 @@ void PatchTab::draw_files(Context& ctx)
                         ui::text_fit(df.path);
                         ImGui::PopFont();
                     }
-                    ImGui::TableSetColumnIndex(1);
-                    ui::cell_right(human_size(dol ? iso->dol_size : df.size).c_str());
-                    ImGui::TableSetColumnIndex(2);
-                    char off[24];
-                    std::snprintf(off, sizeof(off), "0x%08X", dol ? iso->dol_off : df.off);
-                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + mono_dy);
-                    ui::cell_right(off, ui::Font::Mono);
-                    ImGui::TableSetColumnIndex(3);
+                    if (c_size >= 0) {
+                        ImGui::TableSetColumnIndex(c_size);
+                        ui::cell_right(human_size(dol ? iso->dol_size : df.size).c_str());
+                    }
+                    if (c_off >= 0) {
+                        ImGui::TableSetColumnIndex(c_off);
+                        char off[24];
+                        std::snprintf(off, sizeof(off), "0x%08X", dol ? iso->dol_off : df.off);
+                        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + mono_dy);
+                        ui::cell_right(off, ui::Font::Mono);
+                    }
+                    ImGui::TableSetColumnIndex(c_in);
                     if (whole[(size_t)i] > 0) {
                         ImGui::TextUnformatted("Replaced");
                     } else if (recs[(size_t)i] > 0) {
@@ -1045,6 +1084,11 @@ void PatchTab::draw_pending(Context& ctx, float height)
         if (rw < ui::px(640)) {
             c_fit = ui::px(170);
         }
+        /* a narrow list (a large text size): the size and fit text goes into the status's tooltip, the name and source keep the room */
+        const bool show_fit = rw - c_ord - c_fit - c_st - ui::px(30) >= ui::px(200);
+        if (!show_fit) {
+            c_fit = 0;
+        }
         int total = pj.n + (int)sup.size();
         for (int k = 0; k < total; k++) {
             bool old = k >= pj.n;
@@ -1133,7 +1177,7 @@ void PatchTab::draw_pending(Context& ctx, float height)
             std::string st_text;
             std::string fit = fit_text(ctx, pi, size, old, &st, &st_text);
             float fitx = rp.x + rw - c_st - c_fit;
-            {
+            if (show_fit) {
                 std::string fit_shown = ui::fit(fit, c_fit - ui::px(8), ui::Font::Caption);
                 float fy = std::round(rp.y + (row_h - cap->FontSize) * 0.5f);
                 dl->AddText(cap, cap->FontSize, ImVec2(fitx, fy), p.dim, fit_shown.c_str());
@@ -1145,6 +1189,9 @@ void PatchTab::draw_pending(Context& ctx, float height)
             }
             ImGui::SetCursorScreenPos(ImVec2(rp.x + rw - c_st, std::round(rp.y + (row_h - body->FontSize) * 0.5f)));
             ui::status(st, st_text.c_str());
+            if (!show_fit && !fit.empty()) {
+                ui::tooltip(fit.c_str());
+            }
             ImGui::SetCursorScreenPos(ImVec2(rp.x, rp.y + row_h + 1.0f));
             ImGui::PopID();
         }
