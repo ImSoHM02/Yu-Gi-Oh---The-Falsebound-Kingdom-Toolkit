@@ -2052,7 +2052,7 @@ void gallery(bool* open)
     ImGui::SameLine();
     button("Duplicate");
     toolbar_gap();
-    button("Delete line", Button_Ghost);
+    button("Delete line");
     toolbar_cluster("Find");
     button("Find", 0, "Ctrl+F");
     ImGui::SameLine();

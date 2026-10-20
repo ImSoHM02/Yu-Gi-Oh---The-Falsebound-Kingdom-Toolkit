@@ -139,7 +139,7 @@ enum ButtonFlags_ {
     Button_None = 0,
     Button_Primary = 1 << 0, /* accent fill: the one primary action of a tab */
     Button_Danger = 1 << 1,  /* red outline: scope-wide destructive actions only */
-    Button_Ghost = 1 << 2,   /* no fill until hovered (Delete line) */
+    Button_Ghost = 1 << 2,   /* no fill until hovered (small icon buttons: close, fold) */
     Button_Large = 1 << 3,   /* the start screen's buttons */
     Button_Small = 1 << 4,   /* inside rows and lists */
 };

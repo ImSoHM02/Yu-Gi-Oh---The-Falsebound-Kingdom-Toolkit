@@ -2934,7 +2934,7 @@ void ScriptsTab::toolbar(Context& ctx)
     }
     draw_insert_menu(ctx);
     ui::toolbar_gap();
-    if (ui::button("Delete line", ui::Button_Ghost, nullptr, "Delete the caret's line or the selected lines (Ctrl+Shift+K)", on)) {
+    if (ui::button("Delete line", ui::Button_None, nullptr, "Delete the caret's line or the selected lines (Ctrl+Shift+K)", on)) {
         editor.delete_lines();
         want_editor_focus = true;
     }
