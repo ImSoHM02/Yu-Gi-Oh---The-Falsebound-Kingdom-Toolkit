@@ -2621,6 +2621,8 @@ bool App::Impl::run_test_action(const std::string& action)
         test_mouse = true;
         test_mouse_x = mx;
         test_mouse_y = my;
+        /* also as a move event: ImGui then sees the pointer move (after keyboard navigation it shows hover again only after a move) */
+        ImGui::GetIO().AddMousePosEvent(mx, my);
         return true;
     }
     if (verb == "mousedown") { /* mousedown:1 holds the left button down at the mouse: point (pressed states in captures); mousedown:0
