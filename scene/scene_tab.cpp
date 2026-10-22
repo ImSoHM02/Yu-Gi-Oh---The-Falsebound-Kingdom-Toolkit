@@ -166,6 +166,7 @@ struct Capture {
     int req_w = 0, req_h = 0;
     std::vector<uint8_t> a, b;   /* W * H * 3: the background (or black) pass, the white pass */
     int frames = 0;
+    int waited = 0;              /* steps the read in flight has taken (the time-out is per read, not per capture) */
     int warmup = 0;
     bool cli = false;            /* --scene-capture: exit when done */
     std::string last_msg;
@@ -400,6 +401,7 @@ private:
     /* capture */
     bool start_capture(Context& ctx, const std::string& path, int w, int h, bool transparent, bool cli);
     void capture_step(Context& ctx);
+    void capture_failed(Context& ctx, const std::string& why);
     void finish_capture(Context& ctx);
     void capture_dialog(Context& ctx);
     int anim_plan(std::string& why) const;
@@ -1278,6 +1280,25 @@ bool SceneTab::start_capture(Context& ctx, const std::string& path, int w, int h
     return true;
 }
 
+/* A capture that cannot go on: an animation's partial file is deleted and the poses go back, like a cancel. */
+void SceneTab::capture_failed(Context& ctx, const std::string& why)
+{
+    ctx.log(Level::Error, "[scene] capture failed: %s", why.c_str());
+    if (cap.writer) {
+        cap.writer->abort();
+        cap.writer.reset();
+    }
+    if (cap.anim) {
+        anim_restore();
+    }
+    cap.running = false;
+    cap.last_ok = false;
+    cap.last_msg = "Capture failed: " + why;
+    if (cap.cli) {
+        ctx.request_exit(1);
+    }
+}
+
 void SceneTab::capture_step(Context& ctx)
 {
     std::string why;
@@ -1286,7 +1307,7 @@ void SceneTab::capture_step(Context& ctx)
     if (cap.anim && (cap.cancel || (cap.cancel_at >= 0 && cap.frame >= cap.cancel_at))) {
         if (cap.requested) { /* let the read in flight finish first: the next capture needs the read-back free */
             std::vector<uint8_t> px;
-            if (readback_poll(px, why) == 0 && cap.frames < 100000) {
+            if (readback_poll(px, why) == 0 && ++cap.waited < 2000) {
                 return;
             }
             cap.requested = false;
@@ -1309,7 +1330,7 @@ void SceneTab::capture_step(Context& ctx)
         int r = readback_poll(px, why);
 
         if (r == 0) {
-            if (cap.frames > 2000) {
+            if (++cap.waited > 2000) {
                 why = "the read-back did not finish";
             } else {
                 /* keep the tile on screen while the read is in flight */
@@ -1319,13 +1340,7 @@ void SceneTab::capture_step(Context& ctx)
             }
         }
         if (r < 0 || (r == 0 && !why.empty())) {
-            ctx.log(Level::Error, "[scene] capture failed: %s", why.c_str());
-            cap.running = false;
-            cap.last_ok = false;
-            cap.last_msg = "Capture failed: " + why;
-            if (cap.cli) {
-                ctx.request_exit(1);
-            }
+            capture_failed(ctx, why);
             return;
         }
         int tx = (cap.tile % cap.nx) * cap.T, ty = (cap.tile / cap.nx) * cap.T;
@@ -1397,16 +1412,11 @@ void SceneTab::capture_step(Context& ctx)
         return;
     }
     if (!readback_request(0, 0, tw, th, why)) {
-        ctx.log(Level::Error, "[scene] capture failed: %s", why.c_str());
-        cap.running = false;
-        cap.last_ok = false;
-        cap.last_msg = "Capture failed: " + why;
-        if (cap.cli) {
-            ctx.request_exit(1);
-        }
+        capture_failed(ctx, why);
         return;
     }
     cap.requested = true;
+    cap.waited = 0;
     ctrace("[cap] requested tile %d phase %d (%dx%d)", cap.tile, cap.phase, tw, th);
 }
 
