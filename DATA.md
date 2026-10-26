@@ -269,21 +269,21 @@ The 187 monsters (ids 0 to 0xBA): 0..0xB0 playable, 0xB4..0xB6 the Gods' second 
 | Member | Column | Bytes | Range | What it is |
 |---|---|---|---|---|
 | `name` | Name | message | text | The monster's name (message 0xB7 + id). |
-| `unk0_hi` | Icon class | +0x00 bits 7-4 | 0 to 15 | High nibble of byte 0: the monster's icon class (icon index - 0xB, drawn in the status window); passive abilities 1-7 give a bonus against a class. |
+| `class_id` | Class | +0x00 bits 7-4 | 0 to 15 | High nibble of byte 0: the monster's class (icon index - 0xB, drawn in the status window); passive abilities 1-7 and class-bound cards give a bonus against a class. |
 | `growth_class` | Growth class | +0x00 bits 3-0 | 0 to 11 | Row of the growth table (12 classes x 20 level groups). |
 | `slot_mask` | Slot mask | +0x01 bits 7-4 | 0 to 15 | Bit n set: usable in unit slot n. Bit 2: the monster is given at the start of challenge mode. |
 | `energy` | Energy | +0x01 bits 3-0 | 0 to 12 | Starting energy (action points), 0 to 12. |
 | `move_kind` | Move kind | +0x02 bits 7-4 | 0 to 15 | Movement kind on the map. |
 | `speed` | Speed | +0x02 bits 3-0 | 0 to 4 | Map speed class, 0 to 4. |
 | `size_class` | Size class | +0x03 | 0 to 255 | High nibble x unit scale = the unit's radius on the map. |
-| `unk4` | Byte 04 | +0x04 | 0 to 255 | Copied to a battle stat (clamped 0 to 99); meaning not known. |
-| `unk5` | Byte 05 | +0x05 | 0 to 255 | Copied to the roster entry; meaning not known. |
+| `luck` | Luck | +0x04 | 0 to 255 | Critical-hit and dodge chance; copied to the battle stats, clamped 0 to 99. |
+| `initiative` | Initiative | +0x05 | 0 to 255 | Base of the turn order, copied to the roster entry; lower acts first. |
 | `aff.0` | Affinity 0 | +0x06 | 0 to 255 | First of the three affinity values compared with the marshal's. |
 | `aff.1` | Affinity 1 | +0x07 | 0 to 255 | Second affinity value. |
 | `aff.2` | Affinity 2 | +0x08 | 0 to 255 | Third affinity value. |
 | `unk9` | Byte 09 | +0x09 | 0 to 255 | Not known. |
-| `unkA` | Byte 0A | +0x0A | 0 to 255 | Used by the card screens. |
-| `unkB` | Byte 0B | +0x0B | 0 to 255 | Used by the card screens (list number). |
+| `book_order` | Book order | +0x0A | 0 to 255 | Position in the card menu's book order (sort key 0). |
+| `alpha_order` | Alphabetical order | +0x0B | 0 to 255 | Position in the card menu's alphabetical order (sort key 1). |
 | `fx_module` | Special module | +0x0C (u16) bits 15-4 | 0 to 310, or 4095 (none) | Effect module of the special attack: slot n of effect/Z_MODULE.MRG (z000..z310); 4095 = none. |
 | `fx_arg` | Module argument | +0x0C (u16) bits 3-0 | 0 to 15 | 4-bit argument passed to the effect module. |
 | `base_hp` | HP | +0x0E (u16) | 0 to 9999 | Life points at level 1. |

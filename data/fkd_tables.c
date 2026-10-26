@@ -39,9 +39,9 @@ static const char* const k_monster_groups[] = { "Text", "General", "Stats", "Siz
 
 static const FkdField k_monster[] = {
     TEXT("name", "Name", MG_TEXT, 0xB7, 1, 0, 0, "The monster's name (message 0xB7 + id)."),
-    BITS("unk0_hi", "Icon class", 0x00, 1, 4, 4, MG_GENERAL, 0, 15,
-         "High nibble of byte 0: the monster's icon class (icon index - 0xB, drawn in the status window); passive abilities 1-7 give a "
-         "bonus against a class."),
+    BITS("class_id", "Class", 0x00, 1, 4, 4, MG_GENERAL, 0, 15,
+         "High nibble of byte 0: the monster's class (icon index - 0xB, drawn in the status window); passive abilities 1-7 and "
+         "class-bound cards give a bonus against a class."),
     BITS("growth_class", "Growth class", 0x00, 1, 0, 4, MG_GENERAL, 0, 11, "Row of the growth table (12 classes x 20 level groups)."),
     BITS("slot_mask", "Slot mask", 0x01, 1, 4, 4, MG_GENERAL, 0, 15,
          "Bit n set: usable in unit slot n. Bit 2: the monster is given at the start of challenge mode."),
@@ -49,14 +49,14 @@ static const FkdField k_monster[] = {
     BITS("move_kind", "Move kind", 0x02, 1, 4, 4, MG_GENERAL, 0, 15, "Movement kind on the map."),
     BITS("speed", "Speed", 0x02, 1, 0, 4, MG_GENERAL, 0, 4, "Map speed class, 0 to 4."),
     U8("size_class", "Size class", 0x03, MG_SIZE, 0, 255, "High nibble x unit scale = the unit's radius on the map."),
-    U8("unk4", "Byte 04", 0x04, MG_GENERAL, 0, 255, "Copied to a battle stat (clamped 0 to 99); meaning not known."),
-    U8("unk5", "Byte 05", 0x05, MG_GENERAL, 0, 255, "Copied to the roster entry; meaning not known."),
+    U8("luck", "Luck", 0x04, MG_GENERAL, 0, 255, "Critical-hit and dodge chance; copied to the battle stats, clamped 0 to 99."),
+    U8("initiative", "Initiative", 0x05, MG_GENERAL, 0, 255, "Base of the turn order, copied to the roster entry; lower acts first."),
     U8("aff.0", "Affinity 0", 0x06, MG_STATS, 0, 255, "First of the three affinity values compared with the marshal's."),
     U8("aff.1", "Affinity 1", 0x07, MG_STATS, 0, 255, "Second affinity value."),
     U8("aff.2", "Affinity 2", 0x08, MG_STATS, 0, 255, "Third affinity value."),
     U8("unk9", "Byte 09", 0x09, MG_GENERAL, 0, 255, "Not known."),
-    U8("unkA", "Byte 0A", 0x0A, MG_GENERAL, 0, 255, "Used by the card screens."),
-    U8("unkB", "Byte 0B", 0x0B, MG_GENERAL, 0, 255, "Used by the card screens (list number)."),
+    U8("book_order", "Book order", 0x0A, MG_GENERAL, 0, 255, "Position in the card menu's book order (sort key 0)."),
+    U8("alpha_order", "Alphabetical order", 0x0B, MG_GENERAL, 0, 255, "Position in the card menu's alphabetical order (sort key 1)."),
     { "fx_module", "Special module", 0x0C, 2, 4, 12, 0, FKD_EN_FX_MODULE, MG_SPECIAL, 0, 310, 0xFFF, 0, 0, 0, 0, 0, 0,
       "Effect module of the special attack: slot n of effect/Z_MODULE.MRG (z000..z310); 4095 = none." },
     BITS("fx_arg", "Module argument", 0x0C, 2, 0, 4, MG_SPECIAL, 0, 15, "4-bit argument passed to the effect module."),

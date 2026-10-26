@@ -11,8 +11,8 @@ typedef struct Site {
     const char* role;
 } Site;
 
-/* The player's reads of the three tables and of the count 51 (fn_800D2070 mark, fn_800D20E4 call, fn_800D2134 jump, fn_800D34AC
- * start by number, fn_800D378C start by id). Every word is D-form: opcode and registers in the high half, the immediate in the low. */
+/* The player's reads of the three tables and of the count 51 (evt_cmd_mark mark, evt_cmd_call call, evt_cmd_jump jump, evt_start
+ * start by number, evt_start_id start by id). Every word is D-form: opcode and registers in the high half, the immediate in the low. */
 static const Site k_sites[FKE_PATCH_SITES] = {
     { 0x800D2074u, 0x3CC08018u, "mark: command base, high half" },
     { 0x800D2084u, 0x38C6AFE8u, "mark: command base, low half" },

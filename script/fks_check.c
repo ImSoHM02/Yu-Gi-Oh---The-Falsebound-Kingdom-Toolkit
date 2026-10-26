@@ -1,6 +1,6 @@
 /*
  * fk_script: the validator. It reads a built file the way the interpreters do: argument widths and ranges as the opcodes index their
- * arrays, branch targets as fn_8002B7C8 turns them into slots, and the control flow of the two interpreters (the map's and the
+ * arrays, branch targets as map_script_offset_to_index turns them into slots, and the control flow of the two interpreters (the map's and the
  * hub's) to find places where a script would hang or run into empty slots.
  */
 #define _CRT_SECURE_NO_WARNINGS
