@@ -485,14 +485,14 @@ static void make_env_lights(const MvEnv* env)
         o->interest.pos.y = l->interest[1];
         o->interest.pos.z = l->interest[2];
         switch (l->type) {
-        case 1: /* fn_800A4A68 */
+        case 1: /* light_set_ambient */
             o->desc.flags = (u16)(l->flags & ~LOBJ_SPECULAR);
             break;
-        case 2: /* fn_800A48BC */
+        case 2: /* light_set_infinite */
             o->desc.flags = (u16)(l->flags | LOBJ_INFINITE);
             o->desc.position = &o->pos;
             break;
-        case 3: /* fn_800A46E4 */
+        case 3: /* light_set_point */
             o->u.point.ref_br = wf(l->desc[0]);
             o->u.point.ref_dist = wf(l->desc[1]);
             o->u.point.dist_func = l->desc[2];
@@ -500,8 +500,8 @@ static void make_env_lights(const MvEnv* env)
             o->desc.position = &o->pos;
             o->desc.u.point = &o->u.point;
             break;
-        case 4: /* fn_800A44F4 */
-        case 6: /* fn_800A402C */
+        case 4: /* light_set_point_attn */
+        case 6: /* light_set_spot_attn */
             o->u.attn.a0 = wf(l->desc[0]);
             o->u.attn.a1 = wf(l->desc[1]);
             o->u.attn.a2 = wf(l->desc[2]);
@@ -516,7 +516,7 @@ static void make_env_lights(const MvEnv* env)
             }
             o->desc.u.attn = &o->u.attn;
             break;
-        case 5: /* fn_800A4294 */
+        case 5: /* light_set_spot */
             o->u.spot.cutoff = wf(l->desc[0]);
             o->u.spot.spot_func = l->desc[1];
             o->u.spot.ref_br = wf(l->desc[2]);
@@ -655,7 +655,7 @@ int mv_env_read(MvDisc* disc, int stage, int i, MvEnvDef* out)
             /* the parts hidden at that time of day (the map uses the first mask only) */
             pl->pobj_mask[t] = rd32(q + 0x10 + 4 * (stage ? 0 : t));
         }
-        if (!stage && k == 19) { /* the battle hides slot 0x27 (fn_80096FB8(0x27, 0) in the arena set-up) */
+        if (!stage && k == 19) { /* the battle hides slot 0x27 (model_set_visible(0x27, 0) in the arena set-up) */
             pl->shown[0] = pl->shown[1] = pl->shown[2] = 0;
         }
     }
@@ -682,7 +682,7 @@ int mv_env_read(MvDisc* disc, int stage, int i, MvEnvDef* out)
             for (w = 0; w < 6; w++) {
                 li->desc[w] = rd32(q + 0x20 + 4 * w);
             }
-            if (stage) { /* the map: lights 0, 1, 2 as ambient, infinite and point (fn_800A4A68 / fn_800A48BC / fn_800A46E4), the others removed */
+            if (stage) { /* the map: lights 0, 1, 2 as ambient, infinite and point (light_set_ambient / light_set_infinite / light_set_point), the others removed */
                 li->type = l == 0 ? 1 : l == 1 ? 2 : l == 2 ? 3 : 0;
             }
         }

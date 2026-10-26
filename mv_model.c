@@ -421,7 +421,7 @@ int mv_model_build(MvModel* m)
     return 1;
 }
 
-/* HSD_ForeachAnim callback: args = { rewind, end, frame, rate } like src/game/model.c fn_800981DC (a negative value leaves it alone). */
+/* HSD_ForeachAnim callback: args = { rewind, end, frame, rate } like src/game/model.c model_aobj_set_frames_cb (a negative value leaves it alone). */
 static void anim_args(HSD_AObj* aobj, f32* args)
 {
     f32 value;
