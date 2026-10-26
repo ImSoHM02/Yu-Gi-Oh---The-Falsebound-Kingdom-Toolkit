@@ -2,8 +2,8 @@
  * The Scene tab's drawing (mv_stage.h): several models in one picture, a background, the viewer's lights or a game environment's
  * lights and fog, and pictures larger than the window drawn tile by tile (an off-centre frustum per tile, so the tiles join without a
  * seam). The game's own environments (arenas and map stages) are read from the disc's main.dol with the layouts of
- * include/game/scene_def.h; the lights are made the way the battle and the map make them (src/game/effect.c's arena set-up,
- * src/game/unit_800060C8.c's map lights, src/game/light.c, src/game/fog.c).
+ * include/game/scene_def.h; the lights are made the way the battle and the map make them (src/game/battle.c's arena set-up,
+ * src/game/map.c's map lights, src/game/light.c, src/game/fog.c).
  */
 #include "mv_model_priv.h"
 #include "mv_stage.h"
@@ -692,7 +692,7 @@ int mv_env_read(MvDisc* disc, int stage, int i, MvEnvDef* out)
 
 /* ---- a placement's hidden parts (the arena table's mask per time of day) -------------------------------------------------- */
 
-/* The battle hides the PObjs whose bit is set in the placement's mask for the time of day (effect.c's arena set-up ->
+/* The battle hides the PObjs whose bit is set in the placement's mask for the time of day (battle.c's arena set-up ->
  * model_set_pobj_mask; model_draw sets both cull flags, 0xC000, on those PObjs for the draw and puts the file's flags back after).
  * The PObjs are counted as model_for_each_pobj counts them: from the first model set's root joint, DObjs and their PObjs in order,
  * children depth first, no descent below an instance joint. */
