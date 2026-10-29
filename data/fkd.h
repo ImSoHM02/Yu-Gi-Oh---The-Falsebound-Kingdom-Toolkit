@@ -94,6 +94,11 @@ typedef enum FkdEnum {
     FKD_EN_PLACE_FLAGS, /* ModelPlacement byte 0x0E: visible / sometimes visible per time of day */
     FKD_EN_PLACE_FLAGS_F, /* ModelPlacement byte 0x0F: fog and shadow per time of day */
     FKD_EN_STORY,       /* 0 Yugi, 1 Seto, 2 Joey */
+    FKD_EN_CLASS,       /* monster class: 0 Dragon .. 6 Machine */
+    FKD_EN_MOVE_KIND,   /* 0 flying, 1 walking, 2 swimming */
+    FKD_EN_FX_KIND,     /* the special attack's effect kind 0..8 */
+    FKD_EN_ABILITY,     /* marshal ability: its name (message 0x29 + ability) */
+    FKD_EN_SUB_EFFECT,  /* a skill card's sub effect: what it means depends on the card's category and effect (fkd_value_name) */
     FKD_EN_COUNT
 } FkdEnum;
 
@@ -202,6 +207,9 @@ void fkd_revert(FkdDb* db, const FkdTable* t, int row, const FkdField* f);
 int fkd_field_message(const FkdTable* t, int row, const FkdField* f);
 /* The name of an enum value ("z112", "none", the game's description of a trait kind); "" when there is none. */
 void fkd_enum_name(const FkdDb* db, int en, int32_t value, char* out, size_t n);
+/* The same for a value of a row: members whose meaning depends on another member of the row (a skill card's target mode and sub
+ * effect, by its category and effect) are named for that row; any other member as fkd_enum_name. */
+void fkd_value_name(const FkdDb* db, const FkdTable* t, int row, const FkdField* f, int32_t value, char* out, size_t n);
 /* A value as the editor shows it and takes it back: "1500", "0x00F0", "-12.5", "#FF8020FF"; for a light description word, as the
  * row's light type reads it. `orig` = 1 reads the original light type. */
 void fkd_format(const FkdDb* db, const FkdTable* t, int row, const FkdField* f, int32_t raw, char* out, size_t n);

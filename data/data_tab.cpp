@@ -471,7 +471,7 @@ std::string DataTab::cell_text(const FkdTable* t, int row, const FkdField* f, bo
     if (for_list) {
         char en[200];
 
-        fkd_enum_name(db, f->en, v, en, sizeof(en));
+        fkd_value_name(db, t, row, f, v, en, sizeof(en));
         if (en[0] != '\0') {
             std::string e = en;
 
@@ -2290,7 +2290,7 @@ void DataTab::draw_table(Context& ctx, const FkdTable* t)
                                     char key[96];
                                     std::string extra;
                                     fkd_field_key(t, r, f, key, sizeof(key));
-                                    fkd_enum_name(db, f->en, f->width ? fkd_get(db, t, r, f, 0) : 0, en, sizeof(en));
+                                    fkd_value_name(db, t, r, f, f->width ? fkd_get(db, t, r, f, 0) : 0, en, sizeof(en));
                                     if (f->type == FKD_T_LDESC) {
                                         int is_float = 0;
                                         const char* nm = fkd_ldesc_name(db, t, r, f, &is_float);
