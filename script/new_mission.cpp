@@ -2,6 +2,7 @@
 #include "new_mission.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -320,6 +321,21 @@ bool nm_line_ok(const std::string& text, std::string& why)
     return true;
 }
 
+bool nm_key_ok(const std::string& key, std::string& why)
+{
+    if (key.empty() || key.size() > 47) {
+        why = "a key has 1 to 47 characters";
+        return false;
+    }
+    for (char c : key) {
+        if (!std::isalnum((unsigned char)c) && c != '_' && c != '-') {
+            why = std::string("a key takes letters, digits, '_' and '-' only (not '") + c + "')";
+            return false;
+        }
+    }
+    return true;
+}
+
 int nm_next_id(const NewMission& m)
 {
     for (int id = FKS_MOD_MSG_FIRST; id <= FKS_MOD_MSG_LAST; id++) {
@@ -337,6 +353,14 @@ std::string nm_members_toml(const NewMission& m)
 
     if (!m.title.empty()) {
         t += "title = " + toml_str(m.title) + "\n";
+    }
+    if (!m.key.empty()) {
+        t += "key = " + toml_str(m.key) + "\n";
+    }
+    for (const auto& ic : m.icons) {
+        std::snprintf(b, sizeof b, "icon.%d.x = %d\nicon.%d.y = %d\nicon.%d.image = %d\n", ic.first, ic.second.x, ic.first, ic.second.y, ic.first,
+                      ic.second.image);
+        t += b;
     }
     std::snprintf(b, sizeof b, "stage = %d\ndeploy_max = %d\nallowed = 0x%04X\nrequired = 0x%04X\n", m.def[0], m.def[1], be16(m.def + 2), be16(m.def + 4));
     t += b;
@@ -385,6 +409,11 @@ uint64_t nm_hash(const NewMission& m)
         }
     };
     mix(m.title.data(), m.title.size());
+    mix(m.key.data(), m.key.size() + 1);
+    for (const auto& ic : m.icons) {
+        int v4[4] = { ic.first, ic.second.x, ic.second.y, ic.second.image };
+        mix(v4, sizeof v4);
+    }
     mix(m.def, sizeof m.def);
     for (const auto& kv : m.lines) {
         mix(&kv.first, sizeof kv.first);
@@ -400,6 +429,45 @@ bool nm_set_member(NewMission& m, const std::string& key, const std::string& val
     bool num = e != nullptr && *e == '\0' && !value.empty();
     int u = -1, k = -1, s = -1;
 
+    if (key == "key") {
+        if (!value.empty() && !nm_key_ok(value, why)) {
+            return false;
+        }
+        m.key = value;
+        return true;
+    }
+    {
+        int n = -1;
+        char part[8] = "";
+
+        if (std::sscanf(key.c_str(), "icon.%d.%7s", &n, part) == 2) {
+            if (n < NM_ICON_FIRST || n > NM_ICON_LAST) {
+                why = "a new mission's own icons are 20 to 31";
+                return false;
+            }
+            if (!num) {
+                why = "a number is expected";
+                return false;
+            }
+            std::string pt = part;
+            long lo = 0, hi = pt == "x" ? 639 : pt == "y" ? 479 : 19;
+
+            if (pt == "image") {
+                lo = 1;
+            } else if (pt != "x" && pt != "y") {
+                why = "unknown member " + key;
+                return false;
+            }
+            if (v < lo || v > hi) {
+                why = "out of range (" + std::to_string(lo) + " to " + std::to_string(hi) + ")";
+                return false;
+            }
+            NewMission::Icon& ic = m.icons[n];
+
+            (pt == "x" ? ic.x : pt == "y" ? ic.y : ic.image) = (int)v;
+            return true;
+        }
+    }
     if (key == "title") {
         if (!value.empty() && !nm_line_ok(value, why)) {
             return false;
@@ -509,6 +577,21 @@ bool nm_draw_entry(NewMission& m, const FksNames* names, float width, float heig
                     ui::status(ui::Status::Info, "No title: the story's map shows a blank one");
                 }
 
+                ui::prop_label("Key");
+                static char keybuf[64];
+                std::snprintf(keybuf, sizeof keybuf, "%s", m.key.c_str());
+                ImGui::SetNextItemWidth(-1);
+                if (ImGui::InputTextWithHint("##nmkey", "Your mod's name and the mission: MyMod-tower", keybuf, sizeof keybuf)) {
+                    m.key = keybuf;
+                    changed = true;
+                }
+                ui::tooltip("What a save remembers the mission by: keep it when you update the mod. 1 to 47 letters, digits, _ and -.");
+                if (!m.key.empty() && !nm_key_ok(m.key, why)) {
+                    ui::status(ui::Status::Error, why.c_str());
+                } else if (m.key.empty()) {
+                    ui::status(ui::Status::Info, "No key: saves know the mission by its mod folder and script path");
+                }
+
                 ui::prop_label("Stage");
                 {
                     int st = m.def[0];
@@ -576,6 +659,67 @@ bool nm_draw_entry(NewMission& m, const FksNames* names, float width, float heig
                 }
                 if ((required & ~allowed & 0x3FF) != 0) {
                     ui::status(ui::Status::Warn, "A unit that must go is not allowed");
+                }
+            }
+            /* the mission's own hub icons */
+            sub_heading("Hub icons");
+            {
+                ImGui::PushStyleColor(ImGuiCol_Text, ui::v4(P.dim));
+                ImGui::TextWrapped("Location icons of this mission on the story's map (640 x 480), shown and hidden by icon_show and icon_hide "
+                                   "with their number (20 to 31). The picture is one of the game's icons (1 to 19).");
+                ImGui::PopStyleColor();
+                int next = -1, remove = -1;
+
+                for (int n = NM_ICON_FIRST; n <= NM_ICON_LAST && next < 0; n++) {
+                    if (m.icons.find(n) == m.icons.end()) {
+                        next = n;
+                    }
+                }
+                if (ui::button("Add an icon", ui::Button_Small, nullptr, "An own location icon (number 20 to 31)", next >= 0)) {
+                    m.icons[next] = NewMission::Icon();
+                    changed = true;
+                }
+                if (!m.icons.empty() && ui::begin_table("##nmicons", 5, ImGuiTableFlags_SizingStretchProp)) {
+                    ImGui::TableSetupColumn("Icon", ImGuiTableColumnFlags_WidthFixed, ui::px(40));
+                    ImGui::TableSetupColumn("x");
+                    ImGui::TableSetupColumn("y");
+                    ImGui::TableSetupColumn("Picture");
+                    ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, ui::px(24));
+                    static const char* const hd[] = { "Icon", "x", "y", "Picture", "" };
+                    ui::table_headers(hd, 5);
+                    for (auto& ic : m.icons) {
+                        std::string sfx = "##ic" + std::to_string(ic.first);
+
+                        ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        {
+                            ui::FontScope f(ui::Font::MonoCaption);
+                            ImGui::AlignTextToFramePadding();
+                            ImGui::Text("%d", ic.first);
+                        }
+                        int* vals[3] = { &ic.second.x, &ic.second.y, &ic.second.image };
+                        const int lo[3] = { 0, 0, 1 }, hi[3] = { 639, 479, 19 };
+
+                        for (int k = 0; k < 3; k++) {
+                            ImGui::TableNextColumn();
+                            int v = *vals[k];
+
+                            ImGui::SetNextItemWidth(-1);
+                            if (ImGui::InputInt((sfx + std::to_string(k)).c_str(), &v, 0) && v >= lo[k] && v <= hi[k]) {
+                                *vals[k] = v;
+                                changed = true;
+                            }
+                        }
+                        ImGui::TableNextColumn();
+                        if (ui::icon_button(("##icrm" + std::to_string(ic.first)).c_str(), ui::Icon::Close, "Remove this icon", true, ui::Button_Ghost)) {
+                            remove = ic.first;
+                        }
+                    }
+                    ui::end_table();
+                }
+                if (remove >= 0) {
+                    m.icons.erase(remove);
+                    changed = true;
                 }
             }
         }
@@ -779,6 +923,200 @@ bool nm_draw_entry(NewMission& m, const FksNames* names, float width, float heig
     }
     ImGui::EndChild();
     return changed;
+}
+
+
+/* ---- reading a mod folder back ------------------------------------------------------------------------------------------------ */
+
+namespace {
+
+std::string read_all(const std::string& path, bool* ok)
+{
+    FILE* f = std::fopen(path.c_str(), "rb");
+    std::string s;
+    char buf[4096];
+    size_t n;
+
+    *ok = f != nullptr;
+    if (f == nullptr) {
+        return s;
+    }
+    while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) {
+        s.append(buf, n);
+    }
+    std::fclose(f);
+    return s;
+}
+
+std::string trim_ws(const std::string& s)
+{
+    size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r");
+
+    return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+}
+
+/* a TOML basic string ("..." with \n \t \" \\ escapes), or the raw value */
+bool toml_value(const std::string& v, std::string& out, bool* is_str)
+{
+    *is_str = false;
+    if (v.empty() || v[0] != '"') {
+        size_t h = v.find('#');
+
+        out = trim_ws(h == std::string::npos ? v : v.substr(0, h));
+        return !out.empty();
+    }
+    out.clear();
+    for (size_t i = 1; i < v.size(); i++) {
+        char c = v[i];
+
+        if (c == '"') {
+            *is_str = true;
+            return true;
+        }
+        if (c == '\\' && i + 1 < v.size()) {
+            char e = v[++i];
+
+            out += e == 'n' ? '\n' : e == 't' ? '\t' : e;
+        } else {
+            out += c;
+        }
+    }
+    return false;
+}
+
+int story_of_key(const std::string& k)
+{
+    if (k == "yugi" || k == "0") {
+        return 0;
+    }
+    if (k == "seto" || k == "kaiba" || k == "1") {
+        return 1;
+    }
+    if (k == "joey" || k == "2") {
+        return 2;
+    }
+    return -1;
+}
+
+} // namespace
+
+bool nm_read_mod(const std::string& dir, std::vector<NmLoaded>& out, std::string& why)
+{
+    bool ok = false;
+    std::string toml = read_all(dir + "/data/mission.toml", &ok);
+    NmLoaded* cur = nullptr;
+    size_t pos = 0;
+    int line_no = 0;
+
+    out.clear();
+    if (!ok) {
+        why = "the folder has no data/mission.toml";
+        return false;
+    }
+    while (pos < toml.size()) {
+        size_t e = toml.find('\n', pos);
+        std::string l = trim_ws(toml.substr(pos, e == std::string::npos ? std::string::npos : e - pos));
+
+        pos = e == std::string::npos ? toml.size() : e + 1;
+        line_no++;
+        if (l.empty() || l[0] == '#') {
+            continue;
+        }
+        if (l[0] == '[') {
+            char story[16] = "";
+            int n = -1;
+
+            cur = nullptr;
+            if (std::sscanf(l.c_str(), "[mission.%15[a-z0-9].%d]", story, &n) == 2 && story_of_key(story) >= 0 && n >= 0 && n < 256) {
+                NmLoaded nl;
+
+                nl.m.story = story_of_key(story);
+                nl.m.index = n;
+                nm_blank_def(nl.m.def);
+                out.push_back(nl);
+                cur = &out.back();
+            }
+            continue;
+        }
+        size_t eq = l.find('=');
+
+        if (cur == nullptr || eq == std::string::npos) {
+            continue;
+        }
+        std::string key = trim_ws(l.substr(0, eq)), val, w;
+        bool is_str = false;
+
+        if (!toml_value(trim_ws(l.substr(eq + 1)), val, &is_str)) {
+            why = "data/mission.toml line " + std::to_string(line_no) + ": a value that cannot be read";
+            return false;
+        }
+        if (key == "script") {
+            cur->script_path = val;
+        } else if (!nm_set_member(cur->m, key, val, w)) {
+            why = "data/mission.toml line " + std::to_string(line_no) + ": " + key + ": " + w;
+            return false;
+        }
+    }
+    /* only the sections with a script are new missions (the others edit a retail mission's entry) */
+    out.erase(std::remove_if(out.begin(), out.end(), [](const NmLoaded& n) { return n.script_path.empty(); }), out.end());
+    if (out.empty()) {
+        why = "data/mission.toml has no new mission (a [mission.<story>.<n>] section with a script)";
+        return false;
+    }
+    for (NmLoaded& n : out) {
+        bool rd = false;
+        std::string b = read_all(dir + "/" + n.script_path, &rd);
+
+        if (!rd || b.size() != FKS_LSC_SIZE) {
+            why = n.script_path + (rd ? ": not a mission script (16,688 bytes)" : ": cannot be read");
+            return false;
+        }
+        n.lsc.assign(b.begin(), b.end());
+    }
+    /* the lines */
+    std::string text = read_all(dir + "/data/text.toml", &ok);
+    bool in_text = false;
+
+    pos = 0;
+    while (ok && pos < text.size()) {
+        size_t e = text.find('\n', pos);
+        std::string l = trim_ws(text.substr(pos, e == std::string::npos ? std::string::npos : e - pos));
+
+        pos = e == std::string::npos ? text.size() : e + 1;
+        if (l.empty() || l[0] == '#') {
+            continue;
+        }
+        if (l[0] == '[') {
+            in_text = l.rfind("[text]", 0) == 0;
+            continue;
+        }
+        size_t eq = l.find('=');
+
+        if (!in_text || eq == std::string::npos) {
+            continue;
+        }
+        char* end = nullptr;
+        std::string k = trim_ws(l.substr(0, eq)), val;
+        long id = std::strtol(k.c_str(), &end, 0);
+        bool is_str = false;
+
+        if (end == nullptr || *end != '\0' || id < FKS_MOD_MSG_FIRST || id > FKS_MOD_MSG_LAST || !toml_value(trim_ws(l.substr(eq + 1)), val, &is_str) ||
+            !is_str) {
+            continue;
+        }
+        /* the mission whose script names the id (a message field holds it big-endian) */
+        NmLoaded* owner = &out[0];
+        for (NmLoaded& n : out) {
+            for (size_t o = 0x9C; o + 1 < n.lsc.size(); o++) {
+                if (n.lsc[o] == (uint8_t)(id >> 8) && n.lsc[o + 1] == (uint8_t)id) {
+                    owner = &n;
+                    break;
+                }
+            }
+        }
+        owner->m.lines[(int)id] = val;
+    }
+    return true;
 }
 
 } // namespace tk

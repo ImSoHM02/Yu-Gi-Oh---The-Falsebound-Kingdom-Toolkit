@@ -448,7 +448,8 @@ private:
     bool new_mission_open = false;
     int new_mission_story = 0;
     std::string nm_scratch;             /* message_text's answer for a new mission's own line */
-    Script* create_new_mission(Context& ctx, int story);
+    Script* create_new_mission(Context& ctx, int story, std::shared_ptr<NewMission> loaded = nullptr);
+    void open_mission_folder(Context& ctx, const std::string& dir);
     void draw_new_mission_popup(Context& ctx);
     void draw_entry(Context& ctx, float width, float height);
     std::string file_label(const Script& s) const { return s.nm ? nm_name(s.nm->story, s.nm->index) + ".lsc" : s.file; }
@@ -856,7 +857,7 @@ void ScriptsTab::load_script(Context& ctx, Script& s)
     size_t n = 0;
     if (s.nm) {
         /* a new mission: the toolkit's blank skeleton is its "original" (Revert file and the change list go back to it) */
-        std::string t = nm_skeleton(*s.nm, names);
+        std::string t = s.nm->start_text.empty() ? nm_skeleton(*s.nm, names) : s.nm->start_text;
         std::vector<int> sl(FKS_CMD_COUNT, 0);
         FksDiag d0 = {};
 
@@ -1132,6 +1133,7 @@ void ScriptsTab::refresh(Context& ctx, bool strict_check)
             co.new_mission = 1;
             co.has_text = [](void* c, int id) { return ((const NewMission*)c)->lines.count(id) != 0 ? 1 : 0; };
             co.text_ctx = s->nm.get();
+            co.has_icon = [](void* c, int n) { return ((const NewMission*)c)->icons.count(n) != 0 ? 1 : 0; };
         }
         fks_check_ex(img, FKS_LSC_SIZE, names, &co, slot_line, &diag);
     }
@@ -3575,7 +3577,7 @@ void ScriptsTab::draw_map(Context& ctx, float width, float height)
 
 /* ---- new missions ------------------------------------------------------------------------------------------------------------ */
 
-Script* ScriptsTab::create_new_mission(Context& ctx, int story)
+Script* ScriptsTab::create_new_mission(Context& ctx, int story, std::shared_ptr<NewMission> loaded)
 {
     int have = 0;
 
@@ -3589,11 +3591,20 @@ Script* ScriptsTab::create_new_mission(Context& ctx, int story)
     Script s;
     char path[64];
 
-    s.nm = std::make_shared<NewMission>();
-    s.nm->story = story;
-    s.nm->index = nm_retail_count(story) + have;
-    nm_blank_def(s.nm->def);
-    nm_skeleton_lines(*s.nm);
+    if (loaded) {
+        if (loaded->index != nm_retail_count(story) + have) {
+            ctx.log(Level::Error, "Scripts: the folder's [mission.%s.%d] does not follow the story's last mission here (the next one is %d): not opened",
+                    story == 0 ? "yugi" : story == 1 ? "seto" : "joey", loaded->index, nm_retail_count(story) + have);
+            return nullptr;
+        }
+        s.nm = loaded;
+    } else {
+        s.nm = std::make_shared<NewMission>();
+        s.nm->story = story;
+        s.nm->index = nm_retail_count(story) + have;
+        nm_blank_def(s.nm->def);
+        nm_skeleton_lines(*s.nm);
+    }
     fk_newmission_path(story, s.nm->index, path, sizeof path);
     s.file = path;
     s.story = "ysj"[story];
@@ -3616,9 +3627,36 @@ Script* ScriptsTab::create_new_mission(Context& ctx, int story)
         ns->modified = true;
         refresh(ctx, false);
     }
-    ctx.log(Level::Info, "Scripts: new mission %s (mission %d of %s's story) from the blank skeleton; the Mission view holds its table entry and lines",
-            nm_name(story, nm_retail_count(story) + have).c_str(), nm_retail_count(story) + have + 1, story == 0 ? "Yugi" : story == 1 ? "Kaiba" : "Joey");
+    ctx.log(Level::Info, "Scripts: new mission %s (mission %d of %s's story) %s; the Mission view holds its table entry and lines",
+            nm_name(story, nm_retail_count(story) + have).c_str(), nm_retail_count(story) + have + 1, story == 0 ? "Yugi" : story == 1 ? "Kaiba" : "Joey",
+            loaded ? "opened from a mod folder" : "from the blank skeleton");
     return ns;
+}
+
+/* New missions read back from a mod folder that the mod-folder output wrote (data/mission.toml, data/text.toml, the scripts). */
+void ScriptsTab::open_mission_folder(Context& ctx, const std::string& dir)
+{
+    std::vector<NmLoaded> v;
+    std::string why;
+
+    if (!nm_read_mod(dir, v, why)) {
+        ctx.log(Level::Error, "Scripts: %s: %s", dir.c_str(), why.c_str());
+        return;
+    }
+    std::sort(v.begin(), v.end(), [](const NmLoaded& a, const NmLoaded& b) { return a.m.story != b.m.story ? a.m.story < b.m.story : a.m.index < b.m.index; });
+    for (NmLoaded& n : v) {
+        FksBuf out = {};
+        FksDiag d = {};
+        auto m = std::make_shared<NewMission>(n.m);
+
+        fks_disassemble(n.lsc.data(), n.lsc.size(), n.script_path.c_str(), names, 0, &out, &d);
+        m->start_text = out.p != nullptr ? std::string(out.p, out.n) : std::string();
+        fks_buf_free(&out);
+        fks_diag_free(&d);
+        if (create_new_mission(ctx, m->story, m) == nullptr) {
+            return;
+        }
+    }
 }
 
 void ScriptsTab::draw_new_mission_popup(Context& ctx)
@@ -3644,6 +3682,14 @@ void ScriptsTab::draw_new_mission_popup(Context& ctx)
     if (ui::button("Create", ui::Button_None, nullptr, "Write the blank skeleton: a base each, eight units each, the win and loss conditions", have < NM_MAX_PER_STORY)) {
         create_new_mission(ctx, new_mission_story);
         ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    ImGui::SameLine();
+    if (ui::button("Open from a mod folder" TK_ELLIPSIS, ui::Button_None, nullptr,
+                   "Read back the new missions of a mod folder this toolkit wrote (data/mission.toml, data/text.toml and the scripts)")) {
+        ImGui::CloseCurrentPopup();
+        ctx.folder_dialog("scripts_open_mission", "Open new missions from a mod folder", ctx.setting("patch_mod_dir"),
+                          [this](Context& c, const std::string& dir) { open_mission_folder(c, dir); });
     }
     ImGui::SameLine();
     if (ui::button("Cancel")) {
@@ -4493,7 +4539,33 @@ void ScriptsTab::draw_names(Context& ctx)
                 std::snprintf(id, sizeof(id), r.kind == 0 ? "0x%04X" : "0x%02X", r.id);
                 ui::prop_label(id, ui::Font::MonoCaption);
                 ImGui::PushID((int)i);
-                if (r.kind == 0) {
+                if (r.kind == 0 && s->nm && r.id >= FKS_MOD_MSG_FIRST && r.id <= FKS_MOD_MSG_LAST) {
+                    /* a new mission's own line: edited here, next to the script */
+                    auto it = s->nm->lines.find(r.id);
+
+                    if (it == s->nm->lines.end()) {
+                        ui::status(ui::Status::Warn, "No line yet");
+                        if (ui::button("Add the line", ui::Button_Small, nullptr, "A line of this mission's own text for this id")) {
+                            s->nm->lines[r.id] = "New line.";
+                            nm_changed(*s);
+                        }
+                    } else {
+                        static char buf[512];
+                        std::snprintf(buf, sizeof buf, "%s", it->second.c_str());
+                        int nl = 1 + (int)std::count(it->second.begin(), it->second.end(), '\n');
+
+                        if (ImGui::InputTextMultiline("##nmline", buf, sizeof buf,
+                                                      ImVec2(-1, ImGui::GetTextLineHeight() * (float)nl + ImGui::GetStyle().FramePadding.y * 2))) {
+                            it->second = buf;
+                            nm_changed(*s);
+                        }
+                        ui::tooltip("This mission's own line (the Mission view lists them all). Enter makes a new line in the window.");
+                        std::string why;
+                        if (!nm_line_ok(it->second, why)) {
+                            ui::status(ui::Status::Error, why.c_str());
+                        }
+                    }
+                } else if (r.kind == 0) {
                     const std::string& t = message_text(r.id);
                     std::string q = t.empty() ? std::string("(no text)") : "\"" + t + "\"";
 
@@ -6907,6 +6979,10 @@ bool ScriptsTab::test_action(Context& ctx, const std::string& verb, const std::s
 {
     Script* s = current();
 
+    if (verb == "openmission") { /* <mod folder>: its new missions */
+        open_mission_folder(ctx, arg);
+        return true;
+    }
     if (verb == "newmission") { /* yugi | seto | joey (or 0, 1, 2) */
         int st = arg == "seto" || arg == "kaiba" || arg == "1" ? 1 : arg == "joey" || arg == "2" ? 2 : 0;
 

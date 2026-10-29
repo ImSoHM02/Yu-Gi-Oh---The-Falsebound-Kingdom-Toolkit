@@ -220,6 +220,18 @@ static void check_op(Chk* c, int slot, const FksOp* op, const int* v)
             }
         }
         break;
+    case 37:
+    case 38:
+        /* the hub picture's location icons: 0..19 the game's, 20..31 a new mission's own (a mod folder), above 31 none */
+        if (v[0] > 31) {
+            slot_msg(c, 1, slot, "%s: icon %d does not exist (0..19; a new mission's own icons are 20..31)", op->name, v[0]);
+        } else if (v[0] >= 20 && (c->o == NULL || !c->o->new_mission)) {
+            slot_msg(c, 1, slot, "%s: icon %d is not one of the game's (0..19): only a new mission has icons 20..31, and nothing draws it here",
+                     op->name, v[0]);
+        } else if (v[0] >= 20 && c->o->has_icon != NULL && !c->o->has_icon(c->o->text_ctx, v[0])) {
+            slot_msg(c, 1, slot, "%s: icon %d is not one of this mission's own icons (add it in the Mission view): nothing is drawn", op->name, v[0]);
+        }
+        break;
     case 42:
         if (v[2] >= 10) {
             slot_msg(c, 2, slot, "unit_from_formation: formation %d does not exist (0..9)", v[2]);

@@ -214,6 +214,8 @@ typedef struct FksCheckOpts {
     /* new_mission: whether the mission's text has a line for a message id (NULL: not checked) */
     int (*has_text)(void* ctx, int id);
     void* text_ctx;
+    /* new_mission: whether the mission has its own hub icon n (20..31) (NULL: not checked); called with text_ctx */
+    int (*has_icon)(void* ctx, int n);
 } FksCheckOpts;
 
 /* fks_check with options. The structure checks run for every script (warnings): the story hub's part fades in from black, every

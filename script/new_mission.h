@@ -26,8 +26,24 @@ struct NewMission {
     std::string title;
     uint8_t def[NM_DEF_SIZE] = {}; /* the table entry as the game stores it (big-endian) */
     std::map<int, std::string> lines; /* the mission's own text: message id -> text (printable ASCII, \n line breaks) */
+    std::string key;        /* what a save remembers the mission by (empty: the game uses "<mod folder>/<script path>") */
+    struct Icon {
+        int x = 320, y = 240, image = 1; /* on the 640 x 480 hub picture; image 1..19: a retail icon's picture */
+    };
+    std::map<int, Icon> icons; /* own hub location icons 20..31 (opcodes 37 and 38 with that number) */
     int enemy_sel = 0;      /* the Mission view's selected enemy unit */
+    std::string start_text; /* opened from a mod folder: the script's text (else the skeleton is the start) */
 };
+
+/* A new mission read back from a mod folder (what the mod-folder output writes): data/mission.toml's [mission.<story>.<n>] sections
+ * that name a `script`, the script, and data/text.toml's lines 0x4000-0x7FFF (each mission gets the ids its script names; the
+ * others go to the first one). `lsc` is the script file's bytes. Returns false and the reason when the folder has none. */
+struct NmLoaded {
+    NewMission m;
+    std::vector<uint8_t> lsc;
+    std::string script_path;
+};
+bool nm_read_mod(const std::string& dir, std::vector<NmLoaded>& out, std::string& why);
 
 /* The retail mission count of a story (22, 21, 10). */
 int nm_retail_count(int story);
@@ -49,7 +65,13 @@ bool nm_line_ok(const std::string& text, std::string& why);
 /* The next free message id of the mission (0x4000 up), or -1. */
 int nm_next_id(const NewMission& m);
 
-/* The table entry as TOML member lines (title, stage, deploy_max, allowed, required, enemy.N.* of the units that have a marshal). */
+#define NM_ICON_FIRST 20
+#define NM_ICON_LAST 31
+/* Whether a key is one the game takes: 1 to 47 letters, digits, '_' and '-'. */
+bool nm_key_ok(const std::string& key, std::string& why);
+
+/* The table entry as TOML member lines (title, key, the own icons, stage, deploy_max, allowed, required, enemy.N.* of the units that
+ * have a marshal). */
 std::string nm_members_toml(const NewMission& m);
 /* The lines as TOML [text] member lines ("0x4000 = \"...\""). */
 std::string nm_lines_toml(const NewMission& m);
