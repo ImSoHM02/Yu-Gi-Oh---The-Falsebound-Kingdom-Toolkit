@@ -1381,6 +1381,13 @@ void PatchTab::draw_report(Context& ctx)
                         continue;
                     }
                     unsigned long long total = 0, fresh = 0, ops = 0, wrote = 0;
+                    if (l.first == Level::Info && s.rfind("wrote the mod folder ", 0) == 0 && report_ok && !report_running) {
+                        /* fk_mod: "wrote the mod folder <dir> (N entries)" */
+                        size_t op = s.rfind(" (");
+                        std::string f = s.substr(21, op != std::string::npos ? op - 21 : std::string::npos);
+                        title = "Wrote the mod folder `" + file_name_of(f) + "`" + (op != std::string::npos ? ": " + s.substr(op + 2, s.size() - op - 3) : "");
+                        continue;
+                    }
                     if (l.first == Level::Info && s.rfind("wrote ", 0) == 0 && s.size() > 7 && s.back() == ')') {
                         size_t op = s.rfind(" (");
                         if (op != std::string::npos && std::sscanf(s.c_str() + op, " (%llu bytes)", &wrote) == 1 && report_ok && !report_running) {
