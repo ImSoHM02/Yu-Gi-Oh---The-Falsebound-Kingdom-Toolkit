@@ -574,17 +574,18 @@ const char* fke_started_by(int number)
 {
     switch (number) {
     case -1:
-        return "the map and the story hub, by number: closes the portrait window after a button press";
+        return "the map and the story hub, by number: the dialogue host of a script scene (map_windows close starts it, open stops it); "
+               "closes the portrait window after a button press";
     case 0:
         return "the map, by number: a facility of kind 1 attacks a unit";
     case 1:
         return "the map, by number: a facility of kind 2 attacks a unit";
     case 35:
-        return "the story hub: the ending of story 1";
+        return "the story hub, by its id after the story's last card save: the ending of story 1";
     case 36:
-        return "the story hub: the ending of story 2";
+        return "the story hub, by its id after the story's last card save: the ending of story 2";
     case 37:
-        return "the story hub: the ending of story 3";
+        return "the story hub, by its id after the story's last card save: the ending of story 3";
     case 45:
         return "a battle: the player's god card 0xA1 (Obelisk)";
     case 46:
