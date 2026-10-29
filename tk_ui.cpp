@@ -2190,34 +2190,8 @@ void gallery(bool* open)
             end_well();
         }
         end_frame();
-        if (begin_frame("Property sheet")) {
-            if (begin_props("##p", 96)) {
-                prop_heading("Stats");
-                prop_label("Speed");
-                ImGui::TextUnformatted("2");
-                was("1");
-                prop_rich("File offset", "`0x0590`");
-                prop_label("Fits");
-                status(Status::Ok, "In place");
-                prop_heading("Raw bytes");
-                prop_rich("Record", "`00 02 04 02 00 02 70 05`");
-                end_props();
-            }
-            button("Revert row");
-            ImGui::SameLine();
-            button("Revert all", Button_Danger);
-            ImGui::SameLine();
-            if (link("Go to line")) {
-            }
-        }
-        end_frame();
-        if (begin_frame("Banners")) {
-            banner(Status::Warn, "1 entry is out of date", "`y01.lsc` has 2 newer changed lines in Scripts. Writing now uses the older build.");
-            banner(Status::Error, "Cannot open the disc", "this is disc GALE01, not Yu-Gi-Oh! The Falsebound Kingdom.");
-        }
-        end_frame();
         FrameOpts cf;
-        cf.sub = "one class, one colour";
+        cf.sub = "9 classes";
         if (begin_frame("Code colours", cf)) {
             /* the editors' syntax classes (script/code_edit.h sted::Cls), with the gutter's change bar */
             enum { T, C, F, D, K, N, M, S, L, X };
@@ -2244,10 +2218,14 @@ void gallery(bool* open)
             const float fs = mono->FontSize, lh = fs + 4;
             ImVec2 p = ImGui::GetCursorScreenPos();
             ImDrawList* dl = ImGui::GetWindowDrawList();
+            const float pad = px(4);
             float maxx = 0;
 
+            /* on a well, as in the editors (each colour is checked against the well) */
+            dl->AddRectFilled(p, ImVec2(p.x + ImGui::GetContentRegionAvail().x, p.y + lh * 6 + pad * 2), g_pal.well, px(4));
+            dl->AddRect(p, ImVec2(p.x + ImGui::GetContentRegionAvail().x, p.y + lh * 6 + pad * 2), g_pal.line, px(4));
             for (int i = 0; i < 6; i++) {
-                const float y = p.y + lh * (float)i;
+                const float y = p.y + pad + lh * (float)i;
                 float x = p.x + px(44);
                 char nb[8];
 
@@ -2262,7 +2240,7 @@ void gallery(bool* open)
                 }
                 maxx = std::max(maxx, x - p.x);
             }
-            ImGui::Dummy(ImVec2(maxx, lh * 6));
+            ImGui::Dummy(ImVec2(maxx, lh * 6 + pad * 2));
             /* the key: a swatch per class */
             static const char* const names[] = { "plain", "command", "flow control", "directive", "key", "number", "named value", "string", "label", "comment" };
             for (int k = 1; k < 10; k++) {
@@ -2273,13 +2251,39 @@ void gallery(bool* open)
                 ImGui::Dummy(ImVec2(sw, sw));
                 ImGui::SameLine(0, px(5));
                 {
-                    FontScope fsc(bold[k] ? Font::MonoBold : Font::MonoCaption);
-                    ImGui::TextColored(v4(col[k]), "%s", names[k]);
+                    FontScope fsc(bold[k] ? Font::CaptionBold : Font::Caption);
+                    ImGui::TextUnformatted(names[k]); /* the swatch carries the colour (the labels sit on the panel, not on a well) */
                 }
                 if (k < 9) {
                     ImGui::SameLine(0, px(14));
                 }
             }
+        }
+        end_frame();
+        if (begin_frame("Property sheet")) {
+            if (begin_props("##p", 96)) {
+                prop_heading("Stats");
+                prop_label("Speed");
+                ImGui::TextUnformatted("2");
+                was("1");
+                prop_rich("File offset", "`0x0590`");
+                prop_label("Fits");
+                status(Status::Ok, "In place");
+                prop_heading("Raw bytes");
+                prop_rich("Record", "`00 02 04 02 00 02 70 05`");
+                end_props();
+            }
+            button("Revert row");
+            ImGui::SameLine();
+            button("Revert all", Button_Danger);
+            ImGui::SameLine();
+            if (link("Go to line")) {
+            }
+        }
+        end_frame();
+        if (begin_frame("Banners")) {
+            banner(Status::Warn, "1 entry is out of date", "`y01.lsc` has 2 newer changed lines in Scripts. Writing now uses the older build.");
+            banner(Status::Error, "Cannot open the disc", "this is disc GALE01, not Yu-Gi-Oh! The Falsebound Kingdom.");
         }
         end_frame();
     }

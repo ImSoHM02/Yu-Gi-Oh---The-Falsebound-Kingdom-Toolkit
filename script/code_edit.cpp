@@ -1840,7 +1840,8 @@ void CodeEdit::draw_completion()
                 const CompItem& it = comp_items[(size_t)i];
                 const tk::ui::Palette& pl = tk::ui::pal();
                 /* command, argument, value, label, name, directive: the editor's own colours */
-                const ImU32 kind_col[] = { pl.cmd, pl.key, pl.named, pl.link, pl.named, pl.directive };
+                /* (an argument is what is picked here, so it stays in the text colour rather than the quiet key colour) */
+                const ImU32 kind_col[] = { pl.cmd, pl.text, pl.named, pl.link, pl.named, pl.directive };
 
                 ImGui::PushID(i);
                 ImVec2 c = ImGui::GetCursorScreenPos();

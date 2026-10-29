@@ -1,0 +1,91 @@
+# Test hooks: the syntax classes of both code editors (README "Colour key"). Each class gets its colour and weight on sample lines of
+# y01 and cut-scene 2, in the dark and the light theme. Run with your own disc, the window on the second monitor, a scratch user folder:
+#   fk_toolkit --disc <iso> --no-reopen --user-dir <scratch> --window-pos 2080,100 --test-ui-file tools/syntax_colours_test.txt
+# It ends with "[test-ui] done: 87 actions, 0 failures". The inserted lines are reverted at the end; nothing is written.
+tab:scripts
+scripts.select:y01
+theme:dark
+scripts.expectclass:7:.header:directive
+scripts.expectclass:7:day_sounds=:key
+scripts.expectclass:7:1:number
+scripts.expectclass:9:owner=:key
+scripts.expectclass:9:enemy:name
+scripts.expectclass:9:none:name
+scripts.expectclass:9:0x11:number
+scripts.expectclass:9:,:key
+scripts.expectclass:42:L0071:label
+scripts.expectclass:42:5a:number
+scripts.expectclass:44:.code:directive
+scripts.expectclass:46:skip:flow
+scripts.expectclass:65:wait:flow
+scripts.expectclass:65:0:number
+scripts.expectclass:146:L0100::label
+scripts.expectclass:147:marker:command
+scripts.expectclass:148:if_unit_down:flow
+scripts.expectclass:148:player:name
+scripts.expectclass:148:L0285:label
+scripts.expectclass:148:next:name
+scripts.insert:146:    give mode=monster id="Silver Fang" level=5 popup=1 ; a gift
+scripts.expectclass:147:give:command
+scripts.expectclass:147:mode=:key
+scripts.expectclass:147:monster:name
+scripts.expectclass:147:"Silver Fang":name
+scripts.expectclass:147:5:number
+scripts.expectclass:147:; a gift:comment
+scripts.insert:147:    goto target=@120
+scripts.expectclass:148:goto:flow
+scripts.expectclass:148:@120:number
+scripts.insert:148:    frobnicate x=1
+scripts.expectclass:149:frobnicate:plain
+scripts.insert:149:    call target=L0100
+scripts.expectclass:150:call:flow
+scripts.expectclass:150:L0100:label
+theme:light
+scripts.expectclass:147:give:command
+scripts.expectclass:148:goto:flow
+scripts.expectclass:147:mode=:key
+scripts.expectclass:147:5:number
+scripts.expectclass:147:monster:name
+scripts.expectclass:7:.header:directive
+scripts.expectclass:147:; a gift:comment
+scripts.revert
+tab:events
+events.select:2
+theme:dark
+events.expectclass:1:.script:directive
+events.expectclass:1:2:number
+events.expectclass:1:group=:key
+events.expectclass:1:1000:number
+events.expectclass:1:; mission scripts (event command):comment
+events.expectclass:2:curtain:command
+events.expectclass:2:0x00:number
+events.expectclass:3:wait:flow
+events.expectclass:3:mode=:key
+events.expectclass:3:curtain:name
+events.expectclass:3:all:name
+events.expectclass:19:mark:command
+events.expectclass:19:L09B2:label
+events.expectclass:20:talk:command
+events.expectclass:20:none:name
+events.insert:20:    jump target=L09B2
+events.expectclass:21:jump:flow
+events.insert:21:    call L09B2
+events.expectclass:22:call:flow
+events.expectclass:22:L09B2:label
+events.insert:22:    return
+events.expectclass:23:return:flow
+events.insert:23:    end
+events.expectclass:24:end:flow
+events.insert:24:    wait button 1
+events.expectclass:25:button:name
+events.expectclass:25:1:number
+theme:light
+events.expectclass:1:.script:directive
+events.expectclass:3:wait:flow
+events.expectclass:2:curtain:command
+events.expectclass:3:mode=:key
+events.expectclass:1:1000:number
+events.expectclass:3:curtain:name
+events.expectclass:19:L09B2:label
+events.revert
+theme:dark
