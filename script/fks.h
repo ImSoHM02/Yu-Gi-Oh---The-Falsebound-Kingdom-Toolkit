@@ -204,6 +204,23 @@ int fks_assemble(const char* text, size_t len, const FksNames* names, uint8_t ou
 /* Validates a built file the way the game reads it. `strict` also reports unreachable commands. Returns the number of errors. */
 int fks_check(const uint8_t* lsc, size_t size, const FksNames* names, int strict, const int* slot_line, FksDiag* d);
 
+/* Message ids a new mission may use for its own lines (a mod folder's data/text.toml): none of them is in the game's text bank. */
+#define FKS_MOD_MSG_FIRST 0x4000
+#define FKS_MOD_MSG_LAST 0x7FFF
+
+typedef struct FksCheckOpts {
+    int strict;       /* also report unreachable commands */
+    int new_mission;  /* the script is a new mission (a mod folder only): message ids FKS_MOD_MSG_FIRST..LAST are its own lines */
+    /* new_mission: whether the mission's text has a line for a message id (NULL: not checked) */
+    int (*has_text)(void* ctx, int id);
+    void* text_ctx;
+} FksCheckOpts;
+
+/* fks_check with options. The structure checks run for every script (warnings): the story hub's part fades in from black, every
+ * block ends in a return, a jump or a skip, every loop has a command that waits, and a dialogue's portrait is loaded (and waited for)
+ * before it. */
+int fks_check_ex(const uint8_t* lsc, size_t size, const FksNames* names, const FksCheckOpts* o, const int* slot_line, FksDiag* d);
+
 /* ---- the bytes: what every byte of a script is (fks_bytes.c; the Bytes view, `fk_script hexdump` and `bytediff`) ---------- */
 
 typedef enum FksByteRole {
