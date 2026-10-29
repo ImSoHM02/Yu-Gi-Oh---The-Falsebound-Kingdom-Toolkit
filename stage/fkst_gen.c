@@ -602,7 +602,7 @@ static void gen_ground(const FkstStage* s, FkstBuf* out)
 
             fkst_cell_colour(s, cx, cz, c);
             ci = mesh_col(&m[0], c[0], c[1], c[2]);
-            /* (gx, gz) first and (gx+1, gz+1) third: the quad's diagonal is the one map_terrain_at interpolates over */
+            /* (gx, gz) first and (gx+1, gz+1) third: the quad's diagonal is the one the game interpolates its heights over */
             for (k = 0; k < 4; k++) {
                 int v = (cz + q[k][1]) * FKST_VERTS + cx + q[k][0];
 

@@ -56,7 +56,7 @@ const char* const k_job_tip[FKST_PIECES] = {
 };
 const char* const k_gen_label[FKST_GEN_COUNT] = { "Generated ground", "Generated sky", "Generated fort", "Generated fort, large", "Generated fort, small" };
 
-/* node types: defence tier and base arena (handbook-level facts the property sheet shows) */
+/* node types: defence tier and base arena (what the property sheet shows) */
 const char* const k_type_note[10] = {
     "arena 13, defenders -20 initiative +500 ATK/DEF", "arena 7, -10 initiative +400", "arena 6, -5 initiative +200", "arena 11, +100 ATK/DEF",
     "arena 8, -5 initiative +200", "arena 9, no defence bonus", "arena 12, no defence bonus", "arena 14, no defence bonus",

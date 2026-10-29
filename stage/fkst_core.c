@@ -413,21 +413,24 @@ void fkst_check(const FkstStage* s, FkstCheck* c)
     }
     free(q);
     {
-        int first = -1;
+        int size[FKST_BASES] = { 0 }, big = -1;
 
+        for (i = 0; i < FKST_BASES; i++) {
+            if (s->base[i].used && comp[i] >= 0) {
+                size[comp[i]]++;
+            }
+        }
+        for (i = 0; i < FKST_BASES; i++) { /* the largest group of bases that reach each other (the first one on a tie) */
+            if (size[i] > 0 && (big < 0 || size[i] > size[big])) {
+                big = i;
+            }
+        }
         for (i = 0; i < FKST_BASES; i++) {
             int cx, cz;
 
-            if (!s->base[i].used || comp[i] < 0) {
-                continue;
-            }
-            if (first < 0) {
-                first = comp[i];
-                continue;
-            }
-            if (comp[i] != first) {
+            if (s->base[i].used && comp[i] >= 0 && comp[i] != big) {
                 fkst_cell_of(s->base[i].x, s->base[i].z, &cx, &cz);
-                issue(c, FKST_ISSUE_WARN, i, cx, cz, "Walls cut base %d off from base %d: no unit can walk from one to the other.", i, first);
+                issue(c, FKST_ISSUE_WARN, i, cx, cz, "Walls cut base %d off from base %d: no unit can walk from one to the other.", i, big);
             }
         }
     }

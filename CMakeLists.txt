@@ -110,7 +110,8 @@ if (AURORA_LIBS)
       "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/OFL-CascadiaMono.txt" "$<TARGET_FILE_DIR:fk_toolkit>/fonts"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       "${CMAKE_CURRENT_SOURCE_DIR}/README.md" "${CMAKE_CURRENT_SOURCE_DIR}/SCRIPTS.md" "${CMAKE_CURRENT_SOURCE_DIR}/EVENTS.md"
-      "${CMAKE_CURRENT_SOURCE_DIR}/DATA.md" "${CMAKE_CURRENT_SOURCE_DIR}/IMPORT.md" "$<TARGET_FILE_DIR:fk_toolkit>/guides"
+      "${CMAKE_CURRENT_SOURCE_DIR}/DATA.md" "${CMAKE_CURRENT_SOURCE_DIR}/IMPORT.md" "${CMAKE_CURRENT_SOURCE_DIR}/STAGES.md"
+      "$<TARGET_FILE_DIR:fk_toolkit>/guides"
     VERBATIM)
   aurora_copy_runtime_dlls(fk_toolkit)
 endif ()

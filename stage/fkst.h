@@ -115,7 +115,7 @@ void fkst_init_sample(FkstStage* s, int id, int seed);
 /* Pieces that follow the stage: ground 0, sky 9, a fort for every used base (10..17), the pointer (19, local:0:19). */
 void fkst_default_pieces(FkstStage* s);
 
-/* Height under a world point, interpolated over the triangle the game uses (map_terrain_at). */
+/* Height under a world point, interpolated over the triangle the game uses for its own height lookup. */
 float fkst_height_at(const FkstStage* s, float x, float z);
 /* The cell under a world point (clamped), and its world middle. */
 void fkst_cell_of(float x, float z, int* cx, int* cz);

@@ -1,7 +1,7 @@
 # Falsebound Kingdom Toolkit
 
 An all-in-one tool for Yu-Gi-Oh! The Falsebound Kingdom (GameCube, USA, `GYFEA4`): a model viewer and extractor, a model importer, a
-disc patcher, a mission script editor, a cut-scene editor and an editor of the game's tables and text in one window, with more tools to come as tabs. The models are drawn by the game's own model library (HSD) through
+disc patcher, a mission script editor, a cut-scene editor, an editor of the game's tables and text and a map stage painter in one window, with more tools to come as tabs. The models are drawn by the game's own model library (HSD) through
 Aurora.
 
 * `fk_toolkit.exe`: the GUI (formerly `fk_modelview.exe`; every command-line option of the viewer still works, see below).
@@ -10,6 +10,7 @@ Aurora.
 * `fk_script.exe`: the Scripts tab's command-line twin (`SCRIPTS.md`).
 * `fk_data.exe`: the Text & Data tab's command-line twin (`DATA.md`).
 * `fk_event.exe`: the Cut-scenes tab's command-line twin (`EVENTS.md`).
+* `fk_stage.exe`: the Stages tab's command-line twin (`STAGES.md`).
 
 The toolkit reads your own disc image and never writes to it. Exports, imported archives and patched images contain the game's data:
 keep them private. `.fkp` patch files carry only your own changes and are the way to share a change (`IMPORT.md`, "Sharing a
@@ -51,7 +52,7 @@ restart: running jobs are cancelled first, the tabs free what they hold, and the
   edit commands), View (Theme: dark or light; Text size: 90 to 150 %; Log; the current tab's view options), Tools (switch tabs, the
   current tab's tools, open the settings folder), Help (Guides, where the documentation is, About). The open disc is named at the right
   of the menu bar (file name, game id, retail or not; the full path as a tooltip).
-* **Tabs.** Model Viewer, Scene, Import, Scripts, Cut-scenes, Text & Data, Patch (and every tab that registers itself, see "Writing a
+* **Tabs.** Model Viewer, Scene, Import, Scripts, Cut-scenes, Stages, Text & Data, Patch (and every tab that registers itself, see "Writing a
   tab"). The Patch tab carries the number of pending entries. `Ctrl+Tab` and `Ctrl+Shift+Tab` go to the next and previous tab.
 * **Toolbar row.** A full-width row under the tabs with the current tab's actions in named clusters, and the tab's one primary action at
   the right end (on the Patch tab: Update all while entries are out of date, else Write .fkp patch…).
@@ -269,7 +270,8 @@ at the right is **Update all (N)** while entries are out of date, else **Write .
 * **Pending replacements**: what the outputs will contain, in order: scripts from the Scripts tab, the game code from Text & Data or
   Cut-scenes, records from the Import tab, files or records replaced here by hand and entries of applied `.fkp` files. Each row says
   where it came from and when it was built, how it fits ("16,688 to 16,864 bytes, fits in place", "401 KB of its 512 KB slot", "moves to
-  free space") and its state: **Fits in place**, **Fits its slot**, **Moves to free space**, or **Out of date** when the tab it was built
+  free space") and its state: **Fits in place**, **Fits its slot**, **Moves to free space**, **Mod folder only** (a new map stage from the Stages tab: only
+  **Mod folder…** writes it; the patched image and the `.fkp` refuse the whole list with the reason), or **Out of date** when the tab it was built
   from has changed since ("Scripts has 2 newer changed lines"); **Update** on the row, or Update all, builds it again from the tab. A later
   replacement of the same target replaces the earlier one, which stays listed struck through as **Superseded** until the list is cleared.
   Each addition is checked against the disc (the file exists, the record exists and the data fits it). Clear list, Move up, Move down,
@@ -292,6 +294,7 @@ at the right is **Update all (N)** while entries are out of date, else **Write .
           files/Model/MONSTER.MRG/042.dat  one record of a fixed-stride archive, named <index>.<ext> (the Import tab's models, pictures)
           data/toolkit_edits.toml        main.dol's table and text edits (Text & Data): [monster.42] base_atk = 1500, [text] 183 = [...]
           data/events.bin                the cut-scene block (Cut-scenes), when a cut-scene changed
+          data/stage27.toml, files/map027_map_027.dat, stage27/...  a new map stage (Stages; STAGES.md "The mod folder")
 
     `main.dol` itself never goes into the folder: the folder takes its changes as edits. Every table member is written by its key
     (`DATA.md`, "The edits file"); every changed message as its glyph codes, with the text in a comment, so it reads back exactly;
@@ -560,6 +563,18 @@ The layout is the Scripts tab's: the list on the left behind a divider, the edit
 
 Edits live until the disc is closed (save the text to keep them).
 
+## Stages tab
+
+A painter for new map stages (`STAGES.md` is the guide; `fk_stage` is the command-line twin). The map view (left) shows the stage's
+terrain by kind and height; **Terrain** paints kinds with a brush, a line or a fill, **Height** raises, lowers, smooths and flattens the
+vertex heights, **Bases** drags the eight bases. On the right: **Checks** (live: a base on a wall or outside the walkable area, bases walls
+cut off, ground no unit reaches, wall corners units can slip through), the tool, the bases, the twenty scenery placements (generated,
+your own model file, or a reference to a piece on your disc) and the stage (id 27 or 28, or 23-26; the donor stage of the lights and fog;
+an optional mission to try it with; the minimap). **3D preview** draws the generated scenery with the donor's lights. **Reference** shows a
+retail stage on the map, read only. **New** (blank or a generated landscape), **Open…**, **Save**, **Save as…** (`.fkstage`, text),
+Undo and Redo. The primary slot adds the stage as one entry, "New stage 27 (mod folder only)": the Patch tab's **Mod folder…** writes
+its files; the patched image and the `.fkp` refuse it (the console game has no room for a new stage).
+
 ## Text & Data tab
 
 The editor of the game's tables and text (`DATA.md` is the reference: every table and member, the text notation, the edits file and the
@@ -675,7 +690,8 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
   several answers for repeated dialogs are separated by `|` (the last one repeats); `cancel` answers like a cancelled dialog. During a test
   run a dialog without an answer is cancelled and logged, never opened. `MV_TEST_PICK` still answers the export folder dialog.
   Dialog ids: `start_fkp`, `data_export`, `data_import`, `data_dump`, `scripts_save_txt`, `scripts_save_lsc`, `scripts_open_txt`, `scripts_export_dir`, `events_save_txt`, `events_open_txt`, `events_save_block`, `open_iso`, `export_dir`, `import_gltf`, `import_save_dat`, `patch_repl_file`, `patch_extract`, `patch_out_iso`,
-  `patch_mod_dir`, `patch_fkp_save`, `patch_fkp_open`, `patch_verify_iso`, `scene_open`, `scene_save`, `scene_capture`, `scene_bg_image`.
+  `patch_mod_dir`, `patch_fkp_save`, `patch_fkp_open`, `patch_verify_iso`, `scene_open`, `scene_save`, `scene_capture`, `scene_bg_image`,
+  `stage_open`, `stage_save`, `stage_piece`.
 * **Actions** (`verb:arg`):
   * app: `open` (the Open disc image dialog) or `open:<path>`, `recent:<n>`, `close`, `tab:<id>`, `wait:<frames>`, `shot:<png>` (the
     toolkit's own window capture), `expect:<text>` (a log line since the last expect contains the text; consecutive expects match in
@@ -687,7 +703,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     Log at its line), `expectdropped:<text>` (the start screen's "Edits were not kept" banner contains it), `mouse:<x>,<y>` (the pointer
     held there, window pixels, for hover states) and `mouse:off`, `mousedown:1|0` (the left button held down at that point, for pressed
     states, and let go; move the pointer off the item first, or the release is a click), `navinfo` (logs where the keyboard focus is); the start screen: `start.applyfkp` (dialogs `start_fkp`, then
-    `open_iso`), `start.guide:<0..4>` (README, SCRIPTS, EVENTS, DATA, IMPORT; a test run only logs the path), `start.reopen:1|0`;
+    `open_iso`), `start.guide:<0..5>` (README, SCRIPTS, EVENTS, DATA, IMPORT, STAGES; a test run only logs the path), `start.reopen:1|0`;
   * Model Viewer (`viewer.`): `select:<sel>`, `set:<n>`, `frame:<f>`, `expectmodel:<text>`, and `model`, `modeltex`, `tpl`,
     `allmonsters`, `alltextures`, `browse` (also without the `viewer.` prefix, as in the former viewer); the view with the real mouse
     (events through ImGui's input queue, one per frame): `viewdrag:<dx>,<dy>[,<button>]` (a drag from the view's middle; 0 left, 1 right,
@@ -776,6 +792,8 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `expectnewrefused:<group>/<number>`, `removescript` (the selected new one, the last), `undopatch`, `expectscripts:<n>` (scripts with an
     id), `expectextended:1|0` (the build needs the code patch), `expectdiscpatched:1|0`. Scripts tab: `openevent` (the caret's `event`
     line opens its cut-scene).
+  * Stages (`stages.`): painting, bases, pieces, the 3D preview, real mouse drags on the map and their checks; the list is in
+    `STAGES.md`, "Test hooks";
   * Text & Data (`data.`): `view:<table>|text` (`arena_light`, `stage_fog`, `enemy`...), `set:<section>:<key>=<value>`
     (`set:monster.0:base_atk=3500`, `set:exp:level.2=60`, `set:monster.0:name=...`, `set:arena.4:env.2.light.6.color=#FF000080`,
     `set:mission.0.0:enemy.0.monster.1.id=Seiyaryu`; as typed into a cell), `edit:<row>:<key>=<value>` (through the cell editor of the
@@ -816,7 +834,7 @@ The tab framework is `tk_tab.h` (read its comments first). A tab is one file and
         }
     };
     }
-    TK_REGISTER_TAB(ScriptsTab, 40);   // order: Model Viewer 10, Scene 15, Import 20, Scripts 40, Cut-scenes 45, Text & Data 50, Patch 90
+    TK_REGISTER_TAB(ScriptsTab, 40);   // order: Model Viewer 10, Scene 15, Import 20, Scripts 40, Cut-scenes 45, Stages 47, Text & Data 50, Patch 90
 
 A folder may add sources or libraries with a `tk_tab.cmake` file next to the tab (included by `CMakeLists.txt` after the `fk_toolkit`
 target exists, e.g. `target_sources(fk_toolkit PRIVATE ${CMAKE_CURRENT_LIST_DIR}/script_asm.c)`). Re-run CMake's configure (any build
@@ -867,6 +885,8 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `event/fke_patch.c/.h` | the "More cut-scene numbers" code patch: its 15 instructions, the area at the end of the text region, reading and writing them (`fke_patch`, no dependencies; the data engine uses it to keep its text below the area) |
 | `data/fkd*.c/.h` | the data engine: table descriptors (`fkd_tables.c`), values, text bank, layouts and output (`fkd_core.c`), the edits file (`fkd_toml.c`) (`fkd_core`); `data/fk_data.c` is the command-line tool; `DATA.md` |
 | `script/fks_*.c/.h` | the script engine: opcode table, disassembler, assembler, validator, disc and text-bank reader, byte map, hex listing and byte changes (`fks_bytes.c`) (`fks_core`); `script/fk_script.c` is the command-line tool; `SCRIPTS.md` |
+| `stage/stage_tab.cpp`, `stage/tk_tab.cmake` | Stages tab (painter on the map view, bases, pieces, checks, 3D preview; links `fkst_core`) |
+| `stage/fkst*.c/.h` | the stage engine: terrain, painting, checks, generated scenery and minimap, the stage entry, the mod folder's files, the `.fkstage` project file (`fkst_core`, plain C, no disc); `stage/fk_stage.c` is the command-line tool; `STAGES.md` |
 | `scene/scene_tab.cpp`, `scene/tk_tab.cmake` | Scene tab (models, posing, backgrounds, captures, scene files, presets) |
 | `scene/sc_doc.cpp/.h` | scene files (`.fkscene`) and pose presets (`.fkpose`) |
 | `scene/sc_ik.cpp/.h`, `scene/scene_ik_anim.inc` | IK solvers (two bones, joint by joint); the tab's IK and animated-capture parts |

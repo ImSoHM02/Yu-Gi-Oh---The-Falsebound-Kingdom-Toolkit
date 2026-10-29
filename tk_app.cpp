@@ -1461,6 +1461,7 @@ const char* const k_guides[][3] = {
     { "Editing cut-scenes", "Cut-scene commands and new scenes.", "EVENTS.md" },
     { "Editing text and data", "Tables, the text bank and its space.", "DATA.md" },
     { "Importing models", "glTF onto a monster's skeleton.", "IMPORT.md" },
+    { "Making map stages", "Terrain, bases and scenery of a new stage.", "STAGES.md" },
 };
 
 /* What each tab does (the start screen), by tab id. */
@@ -1473,6 +1474,7 @@ const char* tab_blurb(const char* id)
         { "scripts", "Edit mission scripts, checked the way the game reads them." },
         { "events", "Edit the story cut-scenes and add new ones." },
         { "data", "Edit names, messages, stats, missions and armies." },
+        { "stages", "Paint a new map stage: terrain, heights, bases and scenery, for a mod folder." },
         { "patch", "Collect your changes and write a .fkp patch to share, or a patched copy to play." },
     };
     for (const auto& e : t) {
@@ -2440,6 +2442,7 @@ void App::Impl::draw_about()
                 ui::prop_rich("EVENTS.md", "Cut-scenes and new cut-scene numbers (`fk_event`).");
                 ui::prop_rich("DATA.md", "The game's tables and the text bank (`fk_data`).");
                 ui::prop_rich("IMPORT.md", "Importing a model from Blender (glTF), disc patches and .fkp files (`fk_isotool`).");
+                ui::prop_rich("STAGES.md", "New map stages: painting the terrain, the bases, the scenery, the mod folder (`fk_stage`).");
                 ui::end_props();
             }
             ImGui::Spacing();
@@ -2724,7 +2727,7 @@ bool App::Impl::run_test_action(const std::string& action)
         start_apply_fkp();
         return true;
     }
-    if (verb == "start.guide") { /* start.guide:<0..4>: README, SCRIPTS, EVENTS, DATA, IMPORT (a test run only logs the path) */
+    if (verb == "start.guide") { /* start.guide:<0..5>: README, SCRIPTS, EVENTS, DATA, IMPORT, STAGES (a test run only logs the path) */
         int i = std::atoi(arg.c_str());
         if (i < 0 || i > 4) {
             return false;
