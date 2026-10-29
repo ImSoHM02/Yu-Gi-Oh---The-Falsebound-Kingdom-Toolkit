@@ -100,6 +100,7 @@ typedef struct Dis {
     FksScan scan;
     const FksNames* names;
     unsigned flags;
+    int story; /* from the file name (fks_story_of_name), -1 unknown: names a marshal slot by its start unit */
     uint8_t labelled[FKS_CMD_COUNT];
 } Dis;
 
@@ -203,7 +204,17 @@ static void comment_name(FksBuf* c, const char* who, const char* name)
     }
 }
 
-static void build_comment(FksBuf* c, const FksOp* op, const int* v, const FksNames* n)
+/* a marshal slot of the story, by the marshal of its start unit */
+static void comment_slot(FksBuf* c, const FksNames* n, int story, int slot)
+{
+    int m = fks_start_marshal(n, story, slot);
+
+    if (m >= 0) {
+        comment_name(c, "slot:", fks_marshal_name(n, m));
+    }
+}
+
+static void build_comment(FksBuf* c, const FksOp* op, const int* v, const FksNames* n, int story)
 {
     int k;
 
@@ -222,9 +233,23 @@ static void build_comment(FksBuf* c, const FksOp* op, const int* v, const FksNam
             comment_name(c, "monster:", fks_monster_name(n, v[1]));
         } else if (v[0] == 1) {
             comment_name(c, "skill:", fks_skill_name(n, v[1]));
+        } else {
+            comment_slot(c, n, story, v[1]);
         }
         return;
     case 36:
+        if (v[0] == 0) {
+            comment_slot(c, n, story, v[1]);
+        } else {
+            comment_name(c, "monster:", fks_monster_name(n, v[1]));
+        }
+        return;
+    case 42:
+        comment_slot(c, n, story, v[2]);
+        return;
+    case 58:
+        comment_slot(c, n, story, v[0]);
+        return;
     case 43:
         if (v[0] == 0) {
             comment_name(c, "marshal:", fks_marshal_name(n, v[1]));
@@ -330,7 +355,7 @@ static void emit_cmd(FksBuf* out, Dis* d, int slot, const FksOp* op)
     while (line.n > 0 && line.p[line.n - 1] == ' ') {
         line.p[--line.n] = '\0';
     }
-    build_comment(&cm, op, v, d->names);
+    build_comment(&cm, op, v, d->names, d->story);
     fks_default_cmd(op, v, dflt);
     end_line(out, d, &line, slot, &cm, dflt, (int)op->records * 16);
     fks_buf_free(&line);
@@ -401,6 +426,7 @@ int fks_disassemble(const uint8_t* lsc, size_t size, const char* name, const Fks
     d.lsc = lsc;
     d.names = names;
     d.flags = flags;
+    d.story = fks_story_of_name(name);
     fks_scan(lsc, &d.scan);
 
     /* labels: every branch target and the two entry points that land on a line */
@@ -458,16 +484,20 @@ int fks_disassemble(const uint8_t* lsc, size_t size, const char* name, const Fks
         const uint8_t* n = lsc + FKS_OFF_NODES + (unsigned)i * 0x11;
         FksBuf b = { 0 };
 
-        char own[8], fa[8], fb[8];
+        char own[8], fa[8], fb[8], card[8];
 
-        if (names != NULL && n[0] != 0xFF && (n[8] != 0xFF || n[9] != 0xFF || n[10] != 0xFF)) {
-            int q;
+        if (names != NULL && n[0] != 0xFF && (n[8] != 0xFF || n[9] != 0xFF || n[10] != 0xFF || (n[6] != 0xFF && fks_skill_name(names, n[6]) != NULL))) {
+            int q, any = 0;
 
-            fks_buf_printf(out, "; base %d shop:", i);
+            fks_buf_printf(out, "; base %d", i);
             for (q = 0; q < 3; q++) {
                 if (n[8 + q] != 0xFF && fks_skill_name(names, n[8 + q]) != NULL) {
-                    fks_buf_printf(out, "%s %s", q ? "," : "", fks_skill_name(names, n[8 + q]));
+                    fks_buf_printf(out, "%s %s", any ? "," : " shop:", fks_skill_name(names, n[8 + q]));
+                    any = 1;
                 }
+            }
+            if (n[6] != 0xFF && fks_skill_name(names, n[6]) != NULL) {
+                fks_buf_printf(out, "%s card when taken: %s", any ? ";" : "", fks_skill_name(names, n[6]));
             }
             fks_buf_putc(out, '\n');
         }
@@ -479,8 +509,9 @@ int fks_disassemble(const uint8_t* lsc, size_t size, const char* name, const Fks
         }
         if (n[3] == 0xFF) snprintf(fa, sizeof(fa), "none"); else snprintf(fa, sizeof(fa), "%d", n[3]);
         if (n[4] == 0xFF) snprintf(fb, sizeof(fb), "none"); else snprintf(fb, sizeof(fb), "%d", n[4]);
-        fks_buf_printf(&b, ".node %d owner=%s unk1=%d kind=%d facility_a=%s facility_b=%s value=%d unk6=%d chance=%d shop=", i, own, n[1], n[2], fa, fb,
-                       n[5] * 10, n[6], n[7]);
+        if (n[6] == 0xFF) snprintf(card, sizeof(card), "none"); else snprintf(card, sizeof(card), "0x%02X", n[6]);
+        fks_buf_printf(&b, ".node %d owner=%s attitude=%d kind=%d facility_a=%s facility_b=%s value=%d card=%s chance=%d shop=", i, own, n[1], n[2], fa, fb,
+                       n[5] * 10, card, n[7]);
         for (int k = 0; k < 3; k++) {
             if (n[8 + k] == 0xFF) {
                 fks_buf_printf(&b, k ? ",none" : "none");

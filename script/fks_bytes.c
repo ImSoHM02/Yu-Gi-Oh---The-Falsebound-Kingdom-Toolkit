@@ -66,8 +66,8 @@ static void header_table(void)
     if (n_hf > 0) {
         return;
     }
-    hadd(0x00, 1, HK_BOOL, 0, ".header day_sounds=", "1 = play the dawn and dusk cues at 06:15 and 18:45", "day sounds");
-    hadd(0x01, 1, HK_NUM, 0, ".header mission=", "the mission's number in its story (not read by the game)", "mission number");
+    hadd(0x00, 1, HK_BOOL, 0, ".header day_sounds=", "nonzero = play the dawn and dusk cues at 06:15 and 18:45 (the originals have 1 or 12)", "day sounds");
+    hadd(0x01, 1, HK_NUM, 0, ".header mission=", "not read by the game (the mission's number in its story in y01-Y17 only; other scripts hold 17, 1 or 0)", "mission number");
     hadd(0x02, 1, HK_NUM, 0, ".header start=day,hour,minute", "the clock at the start of the mission (day)", "start day");
     hadd(0x03, 1, HK_NUM, 0, ".header start=day,hour,minute", "the clock at the start of the mission (hour)", "start hour");
     hadd(0x04, 1, HK_NUM, 0, ".header start=day,hour,minute", "the clock at the start of the mission (minute)", "start minute");
@@ -83,21 +83,26 @@ static void header_table(void)
         unsigned b = FKS_OFF_NODES + (unsigned)i * 0x11;
 
         hadd(b + 0, 1, HK_OWNER, 1 + i, ".node N owner=", "who holds the base at the start: 0 player, 1 enemy, 2 the third party, FF none", "base %d owner", i);
-        hadd(b + 1, 1, HK_NUM, 1 + i, ".node N unk1=", "not understood", "base %d unk1", i);
+        hadd(b + 1, 1, HK_NUM, 1 + i, ".node N attitude=",
+             "the base's attitude 0..5 (SUBJUGATED .. REBELLIOUS in the base window); a player garrison heals twice a minute at attitude 0 and every "
+             "second minute at 5, an enemy garrison the other way round",
+             "base %d attitude", i);
         hadd(b + 2, 1, HK_NUM, 1 + i, ".node N kind=", "1 = headquarters", "base %d kind", i);
         hadd(b + 3, 1, HK_FAC, 1 + i, ".node N facility_a=", "first facility (kinds 1..7, FF none)", "base %d facility a", i);
         hadd(b + 4, 1, HK_FAC, 1 + i, ".node N facility_b=", "second facility (kinds 1..7, FF none)", "base %d facility b", i);
-        hadd(b + 5, 1, HK_X10, 1 + i, ".node N value=", "the base's value in gold / 10", "base %d value", i);
-        hadd(b + 6, 1, HK_NUM, 1 + i, ".node N unk6=", "not understood", "base %d unk6", i);
+        hadd(b + 5, 1, HK_X10, 1 + i, ".node N value=", "gold / 10 the player gets the first time a player unit takes the base", "base %d value", i);
+        hadd(b + 6, 1, HK_SKILL, 1 + i, ".node N card=", "a skill card the player gets, with the value in gold, the first time a player unit takes the base (FF none)",
+             "base %d card", i);
         hadd(b + 7, 1, HK_NUM, 1 + i, ".node N chance=", "percent chance of the base's random event", "base %d chance", i);
         for (k = 0; k < 3; k++) {
             hadd(b + 8 + (unsigned)k, 1, HK_SKILL, 1 + i, ".node N shop=a,b,c", "a skill card on sale in the base's shop (FF none)", "base %d shop card %d", i, k + 1);
         }
-        hadd(b + 11, 5, HK_RAW, 1 + i, ".node N pad=", "bytes nothing reads", "base %d pad", i);
+        hadd(b + 11, 5, HK_RAW, 1 + i, ".node N pad=", "bytes nothing reads (zero in every original)", "base %d pad", i);
         if (i == 7) {
-            hadd(b + 16, 1, HK_X10, 1 + i, ".node 7 reward=", "the gold the mission pays on a win, / 10 (read by end_mission)", "win gold (base 7 reward)");
+            hadd(b + 16, 1, HK_X10, 1 + i, ".node 7 reward=",
+                 "the gold the mission pays on a win, / 10 (end_mission takes a tenth of the army's summed rating off it)", "win gold (base 7 reward)");
         } else {
-            hadd(b + 16, 1, HK_NUM, 1 + i, ".node N tag=", "a byte nothing reads", "base %d tag", i);
+            hadd(b + 16, 1, HK_NUM, 1 + i, ".node N tag=", "a byte nothing reads (the base number + 1 in the originals)", "base %d tag", i);
         }
     }
     for (k = 0; k < 3; k++) {
@@ -120,9 +125,10 @@ static void header_table(void)
         hadd(b + 4, 2, HK_S16, 11 + i, ".place N x=", "map x (mode 1; signed 16-bit)", "unit %d placement x", i);
         hadd(b + 6, 2, HK_S16, 11 + i, ".place N z=", "map z (mode 1; signed 16-bit)", "unit %d placement z", i);
     }
-    hadd(FKS_OFF_ENTRY_A, 2, HK_ENTRY, 27, ".entry hub=", "where the story hub resumes the script (file offset of a slot)", "hub entry point");
-    hadd(FKS_OFF_ENTRY_B, 2, HK_ENTRY, 27, ".entry map=", "where the map part loops back to (file offset of a slot)", "map entry point");
-    hadd(FKS_OFF_TAIL, 4, HK_RAW, 27, ".entry tail=", "bytes nothing reads", "tail");
+    hadd(FKS_OFF_ENTRY_A, 2, HK_ENTRY, 27, ".entry hub=", "where the story hub resumes the script: the skip that ends the intro (file offset of a slot; FFF0 or 0 = none)", "hub entry point");
+    hadd(FKS_OFF_ENTRY_B, 2, HK_ENTRY, 27, ".entry map=", "where the map part loops back to: the main loop's marker (file offset of a slot; the debug and challenge start begins three slots earlier)",
+         "map entry point");
+    hadd(FKS_OFF_TAIL, 4, HK_RAW, 27, ".entry tail=", "bytes nothing reads (00 00 00 5A in every original)", "tail");
 }
 
 /* ---- small helpers ------------------------------------------------------------------------------------------------------- */
@@ -224,8 +230,16 @@ static void cmd_value(const uint8_t* rec, const FksOp* op, int k, const FksNames
         }
         return;
     }
+    if (op->op == 36 && strcmp(f->name, "id") == 0 && (sel = field_index(op, "kind")) >= 0 && fks_field_get(&op->f[sel], rec) == 0) {
+        fks_buf_printf(b, "%d (marshal slot)", v);
+        return;
+    }
     if ((op->op == 36 || op->op == 43) && strcmp(f->name, "id") == 0 && (sel = field_index(op, "kind")) >= 0) {
         put_name(b, v, fks_field_get(&op->f[sel], rec) == 0 ? fks_marshal_name(n, v) : fks_monster_name(n, v));
+        return;
+    }
+    if ((op->op == 58 || op->op == 42) && f->off == (op->op == 58 ? 2 : 4)) {
+        fks_buf_printf(b, "%d (marshal slot)", v);
         return;
     }
     if (op->op == 22 && strcmp(f->name, "face") == 0 && (sel = field_index(op, "kind")) >= 0) {

@@ -579,7 +579,8 @@ static void dir_header(Asm* a, const Line* L, int line)
 
 static void dir_node(Asm* a, const Line* L, int line)
 {
-    static const char* const keys[] = { "owner", "unk1", "kind", "facility_a", "facility_b", "value", "unk6", "chance", "shop", "pad", "tag", "reward", NULL };
+    static const char* const keys[] = { "owner", "attitude", "unk1", "kind", "facility_a", "facility_b", "value", "card", "unk6", "chance", "shop", "pad", "tag",
+                                        "reward", NULL };
     long idx, v[8];
     unsigned o;
     const Tok* t;
@@ -599,12 +600,17 @@ static void dir_node(Asm* a, const Line* L, int line)
         o = FKS_OFF_NODES + (unsigned)idx * 0x11;
         a->seen_nodes |= 1 << idx;
         if ((t = find_tok(L, "owner")) && get_byte(a, line, t, 1, SYM_OWNER, SEM_NUM, v)) set_byte(a, o, v[0]);
-        if ((t = find_tok(L, "unk1")) && get_byte(a, line, t, 1, NULL, SEM_NUM, v)) set_byte(a, o + 1, v[0]);
+        /* attitude and card were `unk1` and `unk6` in the first dumps; both spellings are read */
+        if ((t = find_tok(L, "attitude")) != NULL || (t = find_tok(L, "unk1")) != NULL) {
+            if (get_byte(a, line, t, 1, NULL, SEM_NUM, v)) set_byte(a, o + 1, v[0]);
+        }
         if ((t = find_tok(L, "kind")) && get_byte(a, line, t, 1, NULL, SEM_NUM, v)) set_byte(a, o + 2, v[0]);
         if ((t = find_tok(L, "facility_a")) && get_byte(a, line, t, 1, SYM_NONE, SEM_NUM, v)) set_byte(a, o + 3, v[0]);
         if ((t = find_tok(L, "facility_b")) && get_byte(a, line, t, 1, SYM_NONE, SEM_NUM, v)) set_byte(a, o + 4, v[0]);
         if ((t = find_tok(L, "value")) && get_list(a, line, t, 1, 1, NULL, SEM_NUM, v, 10)) set_byte(a, o + 5, v[0]);
-        if ((t = find_tok(L, "unk6")) && get_byte(a, line, t, 1, NULL, SEM_NUM, v)) set_byte(a, o + 6, v[0]);
+        if ((t = find_tok(L, "card")) != NULL || (t = find_tok(L, "unk6")) != NULL) {
+            if (get_byte(a, line, t, 1, SYM_NONE, SEM_SKILL, v)) set_byte(a, o + 6, v[0]);
+        }
         if ((t = find_tok(L, "chance")) && get_byte(a, line, t, 1, NULL, SEM_NUM, v)) set_byte(a, o + 7, v[0]);
         if ((t = find_tok(L, "shop")) && get_list(a, line, t, 3, 1, SYM_NONE, SEM_SKILL, v, 1)) for (i = 0; i < 3; i++) set_byte(a, o + 8 + (unsigned)i, v[i]);
         if ((t = find_tok(L, "pad")) && get_list(a, line, t, 5, 1, NULL, SEM_NUM, v, 1)) for (i = 0; i < 5; i++) set_byte(a, o + 11 + (unsigned)i, v[i]);
@@ -813,7 +819,9 @@ static void resolve_names(Asm* a, int line, Item* it)
         case 35:
             sem = sel == 0 ? SEM_MONSTER : sel == 1 ? SEM_SKILL : -1;
             break;
-        case 36:
+        case 36: /* kind 0 names a marshal slot of the story, not a marshal: a number only */
+            sem = sel > 0 ? SEM_MONSTER : -1;
+            break;
         case 43:
             sem = sel == 0 ? SEM_MARSHAL : sel > 0 ? SEM_MONSTER : -1;
             break;
@@ -953,7 +961,7 @@ static void cmd_line(Asm* a, const Line* L, int line)
             continue;
         }
         for (k = 0; k < op->nf; k++) {
-            if (ieq(op->f[k].name, t->key)) {
+            if (ieq(op->f[k].name, t->key) || (op->f[k].alias != NULL && ieq(op->f[k].alias, t->key))) {
                 break;
             }
         }
