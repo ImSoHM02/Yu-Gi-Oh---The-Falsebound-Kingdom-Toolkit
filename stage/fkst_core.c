@@ -678,12 +678,12 @@ void fkst_toml(const FkstStage* s, const char* const piece_path[FKST_PIECES], Fk
         }
         buf_printf(b, "base.%d.x = %.2f\nbase.%d.z = %.2f\nbase.%d.y = %.2f\nbase.%d.radius = %d\nbase.%d.type = %d\nbase.%d.heading = %d\n", i,
                    bs->x / 2.0f, i, bs->z / 2.0f, i, fkst_height_at(s, bs->x, bs->z), i, bs->radius, i, bs->type, i, bs->heading);
-        if (bs->name[0]) {
+        if (FKST_BASE_TEXTS && bs->name[0]) {
             buf_printf(b, "base.%d.name = ", i);
             toml_str(b, bs->name);
             buf_put(b, "\n", 1);
         }
-        if (bs->desc[0]) {
+        if (FKST_BASE_TEXTS && bs->desc[0]) {
             buf_printf(b, "base.%d.desc = ", i);
             toml_str(b, bs->desc);
             buf_put(b, "\n", 1);
