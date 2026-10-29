@@ -1012,6 +1012,20 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
 
 ## Verification
 
+### The Stages tab and fk_stage (2026-10-30)
+
+* A stage painted from blank through the test hooks (103 actions, 0 failures): hills with the height tools (real mouse drags on the map
+  and vertex edits), a river and a road with a bridge (lines), a forest (mouse drags), a walled compound with a gate, four bases with
+  names; the checks (a base on a wall is an error; closing the gate cuts base 0 off; undo takes both back), save, both themes, the 3D
+  preview with the donor's lights, Add to patch, the `.fkp` refused with the reason (no file written), the mod folder written.
+* The mod folder played: Yugi's first mission on the stage. The map, minimap and generated scenery draw; a team walked over the hills
+  stays on the terrain's own heights (174 samples within 0.1 of the terrain file's height, 0 to 174.6 units); ordered across the
+  compound's west wall it stops at the wall cell's edge; through the gate it goes in; a battle on a river cell was fought in arena 2;
+  the base names and descriptions show in the base list and the status window.
+* `fk_stage new --sample` / `mod` against the sample generator it was written from: the same files (the minimap byte for byte, the
+  archives of the same sizes and layout; heights differ in the last float bits). `mod_folder_test.py` 0 failed,
+  `new_mission_test.py` 0 failed, `fk_script roundtrip` 56/56, `fk_data roundtrip` and `fk_event roundtrip` byte-identical.
+
 ### New missions, the Map view and the map view component (2026-10-30)
 
 Driven by the test hooks (no clicks; in-app captures only), window on the second monitor, a scratch user folder:
