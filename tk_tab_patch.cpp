@@ -1,8 +1,9 @@
 /*
  * The Falsebound Kingdom Toolkit: the Patch tab (the disc patcher, fk_iso.h; fk_isotool is its command-line twin). Shows the open
  * disc (game id, SHA-1s, the file table), keeps the pending list of replacements (built by the other tabs' "Add to patch", or any disc
- * file or archive record replaced by hand), and writes it as a patched copy of the image or an .fkp patch file (the mod-folder output is
- * behind FK_MOD_FOLDER_ENABLED, fk_iso.h: shown disabled for now); applies .fkp files to the pending list or straight to an output;
+ * file or archive record replaced by hand), and writes it as a patched copy of the image, an .fkp patch file or a mod folder (fk_mod.h:
+ * files and records under files/, main.dol's table, text and cut-scene edits under data/); applies .fkp files to the pending list or
+ * straight to an output;
  * verifies a patched image against the open disc. Entries built from a tab whose content changed since are out of date ("Update all"
  * rebuilds them through the tabs, tk_tab.h "patch freshness"); entries a later one replaced stay listed, struck through. Every write and
  * check runs as a background job with progress and cancel; the source image is only read. Layout: the Patch board of the design
@@ -11,6 +12,8 @@
 #include "tk_tab.h"
 #include "tk_options.h"
 #include "tk_ui.h"
+
+#include "isotool/fk_mod.h"
 
 #include <imgui.h>
 
@@ -424,11 +427,7 @@ void PatchTab::write_iso(Context& ctx, const std::string& fkp)
 
 void PatchTab::write_mod(Context& ctx, const std::string& fkp)
 {
-    if (!FK_MOD_FOLDER_ENABLED) {
-        ctx.log(Level::Warn, "Mod folder: not available yet");
-        return;
-    }
-    if (!usable(ctx, fkp.empty())) {
+    if (!FK_MOD_FOLDER_ENABLED || !usable(ctx, fkp.empty())) {
         return;
     }
     ctx.set_setting("patch_mod_name", mod_name);
@@ -444,7 +443,7 @@ void PatchTab::write_mod(Context& ctx, const std::string& fkp)
             if (!fkp.empty() && !fk_load_patch(&d, job.get(), fkp.c_str(), j.fk_log())) {
                 return false;
             }
-            bool ok = fk_write_mod(job.get(), dir.c_str(), name.c_str(), j.fk_log()) != 0;
+            bool ok = fk_mod_write(&d, job.get(), dir.c_str(), name.c_str(), j.fk_log()) != 0;
             fk_job_clear(job.get());
             return ok;
         });
@@ -537,7 +536,6 @@ void PatchTab::apply_fkp_file(Context& ctx, const std::string& fkp, int target)
 void PatchTab::apply_fkp(Context& ctx, int target)
 {
     if (target == 2 && !FK_MOD_FOLDER_ENABLED) {
-        ctx.log(Level::Warn, "Mod folder: not available yet");
         return;
     }
     if (!usable(ctx, false)) {
@@ -638,7 +636,7 @@ void PatchTab::toolbar(Context& ctx)
     static const char* const items[] = { "Apply to the list", "Apply to a new patched ISO" TK_ELLIPSIS, "Apply to a mod folder" TK_ELLIPSIS };
     static const bool dis[] = { false, false, !FK_MOD_FOLDER_ENABLED };
     static const char* const hints[] = { "The patch's entries join the pending list (default)", "Straight to a new image, the list stays as it is",
-                                         FK_MOD_FOLDER_ENABLED ? nullptr : "Not available yet." };
+                                         "Straight to a mod folder, the list stays as it is" };
 
     ui::toolbar_cluster("Patch");
     int r = ui::split_button("Apply a .fkp patch" TK_ELLIPSIS, items, 3, "Apply to the list (default) or straight to a new ISO", plain && !dlg, dis, hints);
@@ -680,11 +678,8 @@ void PatchTab::tools_menu(Context& ctx)
     if (ImGui::MenuItem("Apply .fkp to a new patched image" TK_ELLIPSIS, nullptr, false, plain)) {
         apply_fkp(ctx, 1);
     }
-    if (ImGui::MenuItem("Apply .fkp to a mod folder" TK_ELLIPSIS, nullptr, false, plain && FK_MOD_FOLDER_ENABLED)) {
+    if (FK_MOD_FOLDER_ENABLED && ImGui::MenuItem("Apply .fkp to a mod folder" TK_ELLIPSIS, nullptr, false, plain)) {
         apply_fkp(ctx, 2);
-    }
-    if (!FK_MOD_FOLDER_ENABLED) {
-        ui::tooltip("Not available yet");
     }
     if (ImGui::MenuItem("Clear the pending list", nullptr, false, any)) {
         fk_job_clear(&ctx.pending());
@@ -1307,7 +1302,7 @@ void PatchTab::draw_outputs(Context& ctx)
             if (ImGui::InputText("##modname", mod_name, sizeof(mod_name))) {
                 ctx.set_setting("patch_mod_name", mod_name);
             }
-            ui::tooltip("Stored in the .fkp file and shown to whoever applies it");
+            ui::tooltip("Stored in the .fkp file and shown to whoever applies it; a new mod folder's mod.ini gets it too");
             ui::end_props();
         }
         update_estimate(ctx);
@@ -1338,8 +1333,11 @@ void PatchTab::draw_outputs(Context& ctx)
                 false, false)) {
             write_iso(ctx);
         }
-        if (row("Mod folder" TK_ELLIPSIS, FK_MOD_FOLDER_ENABLED && plain && any && !dlg, FK_MOD_FOLDER_ENABLED ? "The same changes as loose files." : "Not available yet.",
-                !FK_MOD_FOLDER_ENABLED, true)) {
+        if (FK_MOD_FOLDER_ENABLED &&
+            row("Mod folder" TK_ELLIPSIS, plain && any && !dlg,
+                "The same changes as a mod folder: mod.ini, files/ for files and archive records, data/ for the tables, text and cut-scenes "
+                "of the game code. It holds whole files (an edited script, for one): keep it for yourself and share the .fkp.",
+                false, true)) {
             write_mod(ctx);
         }
     }

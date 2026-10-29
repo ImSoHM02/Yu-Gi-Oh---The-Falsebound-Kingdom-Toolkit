@@ -31,7 +31,8 @@ Double-click `fk_toolkit.exe` and open your disc image (File > Open ISO...).
    * **Patched ISO...** for Dolphin and the console (a new file; never the open image), then "Verify the image just written";
    * **.fkp patch file...** to share; whoever has the game applies it in their Patch tab ("Apply .fkp to the list...", "Apply .fkp
      to a new ISO...") or with `fk_isotool patch --patch`.
-   * (**Mod folder...** is shown disabled: not available yet.)
+   * **Mod folder...** for a game that loads mods from a folder: the archive goes to `files/Model/MONSTER.MRG/<id>.dat` (README,
+     "Patch tab", has the whole layout).
 
    Any other disc file or record can be replaced by hand in the Patch tab (select it, "Replace file..." / "Replace record...").
 
@@ -159,6 +160,7 @@ importer (10 were); models whose glTF has several skins; a real edited mesh with
     fk_isotool patch  --disc <iso> --out <new.iso> [--file <disc path>=<file>]... [--record <disc path>:<index>=<file>]...
                       [--patch <mod.fkp>]... [--name <text>]
     fk_isotool make-patch --disc <iso> --out <mod.fkp> [--file ...] [--record ...]
+    fk_isotool mod    --disc <iso> --mod-dir <folder> [--file ...] [--record ...] [--patch <mod.fkp>]... [--name <text>]
     fk_isotool verify --disc <iso> --patched <new.iso>
 
 * Input: a plain GameCube image of GYFEA4 (`.iso`/`.gcm`, 1,459,978,240 bytes); the game id and the SHA-1 of `main.dol` are checked
@@ -173,7 +175,11 @@ importer (10 were); models whose glTF has several skins; a real edited mesh with
 * The output image is refused when it is the disc image itself under any spelling or link (same volume and file id), and when its drive
   has less free space than the image needs; it is written as `<out>.partial` and renamed at the end, so a failed or cancelled write
   leaves nothing (since the toolkit, 2026-10-15). An `.fkp` whose entries do not all rebuild adds nothing.
-* `--mod-dir` is not available yet (it says so and exits with status 2).
+* `mod` (or `patch ... --mod-dir <folder>`, also with `--no-iso`) writes the replacements as a mod folder: `mod.ini`, `files/<disc
+  path>` for whole files, `files/<archive>/<index>.<ext>` for records, and for `main.dol` its table and text edits in
+  `data/toolkit_edits.toml` and its cut-scene block in `data/events.bin` (README, "Patch tab", has the layout and what is refused).
+  When an entry cannot go into a mod folder nothing is written and the reason is printed (status 1); with `patch` the image is
+  written all the same.
 * `verify` compares the file tables and every file's SHA-1 and `main.dol`, lists changed files and records, and checks placement and
   overlaps. The patched image may carry a `main.dol` that is not the retail one (it says so).
 

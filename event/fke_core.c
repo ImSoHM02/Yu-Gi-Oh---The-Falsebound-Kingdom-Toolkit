@@ -269,9 +269,14 @@ int fke_block_to_dol(const FkeBlock* b, uint8_t* dol, size_t size, char* err, si
 
 size_t fke_block_file(const FkeBlock* b, uint8_t* out, size_t out_size)
 {
+    return fke_block_file_as(b, fke_needs_patch(b), out, out_size);
+}
+
+size_t fke_block_file_as(const FkeBlock* b, int area, uint8_t* out, size_t out_size)
+{
     int i;
 
-    if (fke_needs_patch(b)) {
+    if (area) {
         /* the area of the code patch, byte for byte: header, ids, offsets, commands (EVENTS.md "More cut-scene numbers") */
         FkePatch plan;
         uint32_t base;

@@ -4,7 +4,7 @@
  *
  * It reads a plain GameCube image of Yu-Gi-Oh! The Falsebound Kingdom (GYFEA4, .iso/.gcm) and never writes to it. It builds:
  *   - a patched COPY of the image (records of the fixed-stride archives in place, whole files in place or moved to the free area),
- *   - the same replacements as a PC-port mod folder (port/docs/mods.md),
+ *   - (with fk_mod.h) the same replacements as a mod folder,
  *   - .fkp patch files that carry only what is new (COPY ranges point into the receiver's own disc),
  * and verifies a patched image against the original.
  *
@@ -28,10 +28,10 @@ extern "C" {
 /* main.dol is not a file of the disc's file system table; replacements name it by this path (or plain "main.dol"). It is written in
  * place and cannot grow: the Text & Data tab and fk_data change values inside it and never move a section. */
 #define FK_DOL_PATH "&&systemdata/main.dol"
-/* The mod-folder output (fk_write_mod; the Patch tab's "Mod folder..." and fk_isotool --mod-dir) is switched off for now: 0 shows it
- * disabled ("Not available yet"), 1 switches it back on. The code behind it is kept and tested. */
+/* The mod-folder output (fk_mod.h; the Patch tab's "Mod folder..." and fk_isotool --mod-dir): 1 = on. A build with 0 leaves the
+ * output out of the Patch tab and fk_isotool. */
 #ifndef FK_MOD_FOLDER_ENABLED
-#define FK_MOD_FOLDER_ENABLED 0
+#define FK_MOD_FOLDER_ENABLED 1
 #endif
 
 enum { FK_INFO = 0, FK_WARN = 1, FK_ERROR = 2 };
@@ -131,11 +131,13 @@ int fk_load_patch(FkDisc* d, FkJob* j, const char* path, const FkLog* log);
  * enough free space, or when the replacements overlap. Writes `<out>.partial` and renames it at the end, so a cancelled or
  * failed run leaves no image behind. An existing `out_path` (not the disc) is replaced. */
 int fk_write_patched(FkDisc* d, const FkJob* j, const char* disc_path, const char* out_path, FkProgress* pr, const FkLog* log);
-/* The same replacements as a mod folder: <mod_dir>/files/..., mod.ini (kept when present). Behind FK_MOD_FOLDER_ENABLED. */
-int fk_write_mod(const FkJob* j, const char* mod_dir, const char* name, const FkLog* log);
 /* Compares the file tables and every file's SHA-1, lists changed files and records, checks placement and overlaps.
  * Returns 1 when nothing is wrong; `*changed` (may be NULL) gets the number of changed files. */
 int fk_verify(FkDisc* orig, FkDisc* patched, int* changed, FkProgress* pr, const FkLog* log);
+
+/* A file by a UTF-8 path (fopen modes), and a folder with every missing parent (for the mod-folder output). */
+FILE* fk_file_open(const char* path, const char* mode);
+void fk_make_dirs(const char* path);
 
 /* 1 when the two paths name the same existing file (same volume and file id on Windows, same device and inode elsewhere). */
 int fk_same_file(const char* a, const char* b);

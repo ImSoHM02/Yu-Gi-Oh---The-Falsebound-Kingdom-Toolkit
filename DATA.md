@@ -246,6 +246,11 @@ replacement; `fk_isotool verify` (and the Patch tab's Verify) compare `main.dol`
 differ in M places)") and accept a patched copy whose `main.dol` is not the retail one. An `.fkp` built from the edits carries only the
 changed bytes; it is checked against the receiver's retail `main.dol` (SHA-1) before it is applied.
 
+The Patch tab's **Mod folder...** (and `fk_isotool mod`) does not copy `main.dol`: it reads the edits back out of it and writes them to
+`data/toolkit_edits.toml` in the edits-file format (the members by key, as an export), every changed message as its glyph codes with the text
+in a comment (`2848 = [8237, 8271, ...]  # Mod folder test`), so the folder gives the same values and the same codes. A `main.dol` that
+differs anywhere else is refused for the folder (README, "Patch tab").
+
 ## Notes on what is certain
 
 Certain: every offset, width and bit position (they are the game's own types, and every value read through them was compared with an

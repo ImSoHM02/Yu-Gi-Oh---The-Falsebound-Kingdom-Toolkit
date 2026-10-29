@@ -2,7 +2,8 @@
 
 Story dialogue scenes, the endings, the god cards' appearances and every scene a mission script starts with its `event` command are
 **cut-scene scripts** (event scripts): byte code in `main.dol`. The **Cut-scenes** tab and its command-line twin `fk_event` turn them into
-text, check the text the way the game reads it, and build it back into `main.dol`, which the Patch tab writes into a patched image or an
+text, check the text the way the game reads it, and build it back into `main.dol`, which the Patch tab writes into a patched image, a mod
+folder (as `data/events.bin`: README, "Patch tab") or an
 `.fkp` file. A block rebuilt from unchanged text is byte for byte the original.
 
 ## Quick start
