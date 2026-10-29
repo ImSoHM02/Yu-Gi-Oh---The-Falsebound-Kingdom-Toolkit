@@ -271,7 +271,7 @@ at the right is **Update all (N)** while entries are out of date, else **Write .
   Cut-scenes, records from the Import tab, files or records replaced here by hand and entries of applied `.fkp` files. Each row says
   where it came from and when it was built, how it fits ("16,688 to 16,864 bytes, fits in place", "401 KB of its 512 KB slot", "moves to
   free space") and its state: **Fits in place**, **Fits its slot**, **Moves to free space**, **Mod folder only** (a new map stage from the Stages tab: only
-  **Mod folder…** writes it; the patched image and the `.fkp` refuse the whole list with the reason), or **Out of date** when the tab it was built
+  **Mod folder…** writes it, and it is then the primary action; the patched image and the `.fkp` refuse the whole list with the reason), or **Out of date** when the tab it was built
   from has changed since ("Scripts has 2 newer changed lines"); **Update** on the row, or Update all, builds it again from the tab. A later
   replacement of the same target replaces the earlier one, which stays listed struck through as **Superseded** until the list is cleared.
   Each addition is checked against the disc (the file exists, the record exists and the data fits it). Clear list, Move up, Move down,

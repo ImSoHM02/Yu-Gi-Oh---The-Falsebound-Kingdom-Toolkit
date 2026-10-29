@@ -34,6 +34,18 @@
 namespace tk {
 namespace {
 
+/* The list holds an entry only a mod folder can carry (a new map stage): the .fkp and the patched image refuse the whole list. */
+bool has_modonly(const FkJob& j)
+{
+    for (int i = 0; i < j.n; i++) {
+        if (fk_is_modonly(j.r[i].path)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+
 using Report = std::vector<std::pair<Level, std::string>>;
 
 std::string file_name_of(const std::string& p)
@@ -665,6 +677,10 @@ void PatchTab::toolbar(Context& ctx)
         std::snprintf(l, sizeof(l), "Update all (%d)", stale);
         if (ui::button(l, ui::Button_Primary, nullptr, "Rebuild every out-of-date entry from its tab", !dlg)) {
             ctx.rebuild_out_of_date();
+        }
+    } else if (FK_MOD_FOLDER_ENABLED && has_modonly(ctx.pending())) {
+        if (ui::button("Mod folder" TK_ELLIPSIS, ui::Button_Primary, nullptr, "The list holds a new map stage, which only a mod folder can carry", plain && !dlg)) {
+            write_mod(ctx);
         }
     } else if (ui::button("Write .fkp patch" TK_ELLIPSIS, ui::Button_Primary, nullptr, any ? "Only your changes, to share" : "Nothing pending yet", plain && any && !dlg)) {
         write_fkp(ctx);
@@ -1330,12 +1346,16 @@ void PatchTab::draw_outputs(Context& ctx)
             }
             return clicked;
         };
-        std::string fkp_text = any ? "Only your changes, " + std::string(est_exact ? "about " : "at most ") + human_size(est_bytes) + ". Share this file."
+        bool modonly = has_modonly(ctx.pending());
+        std::string fkp_text = modonly ? std::string("~~Not with a new map stage in the list: only a mod folder can carry one.~~")
+                             : any     ? "Only your changes, " + std::string(est_exact ? "about " : "at most ") + human_size(est_bytes) + ". Share this file."
                                    : std::string("Only your changes. Share this file.");
-        if (row("Write .fkp patch" TK_ELLIPSIS, plain && any && !dlg, fkp_text, false, false)) {
+        if (row("Write .fkp patch" TK_ELLIPSIS, plain && any && !modonly && !dlg, fkp_text, false, false)) {
             write_fkp(ctx);
         }
-        if (row("Write patched ISO" TK_ELLIPSIS, plain && any && !dlg, "A new " + human_size(ctx.disc().size) + " image to play. Keep it private: it contains the game.",
+        if (row("Write patched ISO" TK_ELLIPSIS, plain && any && !modonly && !dlg,
+                modonly ? std::string("~~Not with a new map stage in the list: the console game has no room for one.~~")
+                        : "A new " + human_size(ctx.disc().size) + " image to play. Keep it private: it contains the game.",
                 false, false)) {
             write_iso(ctx);
         }
