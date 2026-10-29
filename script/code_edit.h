@@ -22,11 +22,36 @@
 namespace tk {
 namespace sted {
 
+/* The classes of the syntax colours, shared by both editors so that one class has one colour (tk_ui.h: the cmd, flow, directive,
+ * key, num, named, link, str and comment tokens). Each tab decides the classes from its own language's tables. */
+enum class Cls : uint8_t {
+    Plain,     /* spaces, and words the language does not know (the check marks them) */
+    Command,   /* a command */
+    Flow,      /* a command that changes where the script goes or lets time pass: conditions, jumps, calls, returns, ends, waits */
+    Directive, /* .header, .script, ... */
+    Key,       /* an argument's `key=`, and the commas between list items */
+    Number,    /* decimal or hex */
+    Name,      /* a named value: a name from the argument's table, next / return, a quoted monster, marshal or card name */
+    String,    /* text in quotes that is not a name (the message beside a talk line) */
+    Label,     /* a label, where it is defined and where it is used */
+    Comment,
+    Count
+};
+struct ClsStyle {
+    ImU32 col;
+    bool bold;
+};
+ClsStyle cls_style(Cls c);           /* the colour and weight in the current theme */
+const char* cls_name(Cls c);         /* "command", "flow", ... (test hooks, README) */
+bool cls_by_name(const std::string& name, Cls& out);
+
 /* A coloured run of a line (the segments of a line joined are exactly its text). */
 struct Seg {
     std::string text;
     ImU32 col = 0;
     std::string label; /* a reference to this label (Ctrl+click jumps) */
+    Cls cls = Cls::Plain;
+    bool bold = false; /* drawn in the bold code face, at the regular face's advances (the columns stay where they are) */
 };
 
 struct Line {
@@ -242,6 +267,10 @@ private:
     void edit_end();
     void caret_moved();
 };
+
+/* Test hooks (`expectclass`): checks that the run of `l` whose text is `text` has class `cls` (a cls_name) and that class's colour and
+ * weight in the current theme. Returns "" when it does, else what it found. `found` gets a short description either way. */
+std::string check_class(const Line& l, const std::string& text, const std::string& cls, std::string* found = nullptr);
 
 /* Helpers the tab shares. */
 size_t comment_start(const std::string& s); /* the first ';' outside quotes, or npos */

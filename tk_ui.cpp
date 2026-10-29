@@ -72,6 +72,12 @@ Palette make_dark()
     p.str = hex(0xC9C28F);
     p.comment = hex(0x8E8A83);
     p.cur_line = hex(0x2E2C29);
+    p.cmd = hex(0xB4A7E8);
+    p.flow = hex(0xE39CC8);
+    p.directive = p.text;
+    p.key = hex(0x8E9BB3);
+    p.num = hex(0xDBAC98);
+    p.named = hex(0x86C3E6);
     p.hover = mixc(p.well, p.text, 0.09f);
     p.press = mixc(p.well, p.text, 0.16f);
     p.accent_hover = mixc(p.accent, hex(0xFFFFFF), 0.10f);
@@ -106,6 +112,12 @@ Palette make_light()
     p.str = hex(0x6B6420);
     p.comment = hex(0x6E7480);
     p.cur_line = hex(0xEEF0F3);
+    p.cmd = hex(0x5B4BA8);
+    p.flow = hex(0x9C2F78);
+    p.directive = p.text;
+    p.key = hex(0x5F5A55);
+    p.num = hex(0x8C5A50);
+    p.named = hex(0x0E6A8C);
     p.hover = mixc(p.well, p.text, 0.06f);
     p.press = mixc(p.well, p.text, 0.11f);
     p.accent_hover = mixc(p.accent, hex(0x000000), 0.08f);
@@ -2178,6 +2190,76 @@ void gallery(bool* open)
             end_well();
         }
         end_frame();
+        FrameOpts cf;
+        cf.sub = "9 classes";
+        if (begin_frame("Code colours", cf)) {
+            /* the editors' syntax classes (script/code_edit.h sted::Cls), with the gutter's change bar */
+            enum { T, C, F, D, K, N, M, S, L, X };
+            struct Run {
+                int k;
+                const char* t;
+            };
+            const ImU32 col[] = { g_pal.text, g_pal.cmd, g_pal.flow, g_pal.directive, g_pal.key, g_pal.num, g_pal.named, g_pal.str, g_pal.link, g_pal.comment };
+            const bool bold[] = { false, false, true, true, false, false, false, false, false, false };
+            static const Run l0[] = { { D, ".node" }, { T, " " }, { N, "0" }, { T, " " }, { K, "owner=" }, { M, "enemy" }, { T, " " }, { K, "shop=" },
+                                      { N, "0x11" }, { K, "," }, { N, "0x13" }, { -1, nullptr } };
+            static const Run l1[] = { { L, "MOD_WELCOME:" }, { -1, nullptr } };
+            static const Run l2[] = { { T, "    " }, { C, "dialogue" }, { T, "  " }, { K, "msg=" }, { N, "0x0A78" }, { T, " " }, { K, "kind=" },
+                                      { M, "marshal" }, { T, " " }, { K, "face=" }, { N, "8" }, { -1, nullptr } };
+            static const Run l3[] = { { T, "    " }, { C, "give" }, { T, "      " }, { K, "mode=" }, { M, "monster" }, { T, " " }, { K, "id=" },
+                                      { M, "\"Silver Fang\"" }, { T, " " }, { X, "; a gift" }, { -1, nullptr } };
+            static const Run l4[] = { { T, "    " }, { F, "if_flag" }, { T, "   " }, { K, "flag=" }, { N, "3" }, { T, " " }, { K, "taken=" },
+                                      { L, "MOD_WELCOME" }, { T, " " }, { K, "not_taken=" }, { M, "next" }, { -1, nullptr } };
+            static const Run l5[] = { { T, "    " }, { C, "talk" }, { T, "      " }, { K, "win=" }, { N, "1" }, { T, " " }, { K, "msg=" },
+                                      { N, "0x09CD" }, { S, "   \"Those who claim to control the gods...\"" }, { -1, nullptr } };
+            static const Run* const lines[] = { l0, l1, l2, l3, l4, l5 };
+            ImFont* mono = font(Font::Mono);
+            ImFont* monob = font(Font::MonoBold);
+            const float fs = mono->FontSize, lh = fs + 4;
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const float pad = px(4);
+            float maxx = 0;
+
+            /* on a well, as in the editors (each colour is checked against the well) */
+            dl->AddRectFilled(p, ImVec2(p.x + ImGui::GetContentRegionAvail().x, p.y + lh * 6 + pad * 2), g_pal.well, px(4));
+            dl->AddRect(p, ImVec2(p.x + ImGui::GetContentRegionAvail().x, p.y + lh * 6 + pad * 2), g_pal.line, px(4));
+            for (int i = 0; i < 6; i++) {
+                const float y = p.y + pad + lh * (float)i;
+                float x = p.x + px(44);
+                char nb[8];
+
+                if (i == 3) {
+                    edited_bar(dl, p.x + px(4), y, y + lh);
+                }
+                std::snprintf(nb, sizeof(nb), "%2d", 12 + i);
+                dl->AddText(mono, fs, ImVec2(p.x + px(14), y + 2), g_pal.comment, nb);
+                for (const Run* r = lines[i]; r->t != nullptr; r++) {
+                    dl->AddText(bold[r->k] ? monob : mono, fs, ImVec2(x, y + 2), col[r->k], r->t);
+                    x += mono->CalcTextSizeA(fs, FLT_MAX, 0.0f, r->t).x;
+                }
+                maxx = std::max(maxx, x - p.x);
+            }
+            ImGui::Dummy(ImVec2(maxx, lh * 6 + pad * 2));
+            /* the key: a swatch per class */
+            static const char* const names[] = { "plain", "command", "flow control", "directive", "key", "number", "named value", "string", "label", "comment" };
+            for (int k = 1; k < 10; k++) {
+                ImVec2 c = ImGui::GetCursorScreenPos();
+                const float sw = px(10);
+
+                ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(c.x, c.y + px(3)), ImVec2(c.x + sw, c.y + px(3) + sw), col[k], px(2));
+                ImGui::Dummy(ImVec2(sw, sw));
+                ImGui::SameLine(0, px(5));
+                {
+                    FontScope fsc(bold[k] ? Font::CaptionBold : Font::Caption);
+                    ImGui::TextUnformatted(names[k]); /* the swatch carries the colour (the labels sit on the panel, not on a well) */
+                }
+                if (k < 9) {
+                    ImGui::SameLine(0, px(14));
+                }
+            }
+        }
+        end_frame();
         if (begin_frame("Property sheet")) {
             if (begin_props("##p", 96)) {
                 prop_heading("Stats");
@@ -2202,23 +2284,6 @@ void gallery(bool* open)
         if (begin_frame("Banners")) {
             banner(Status::Warn, "1 entry is out of date", "`y01.lsc` has 2 newer changed lines in Scripts. Writing now uses the older build.");
             banner(Status::Error, "Cannot open the disc", "this is disc GALE01, not Yu-Gi-Oh! The Falsebound Kingdom.");
-        }
-        end_frame();
-        if (begin_frame("Editor gutter")) {
-            ImVec2 p = ImGui::GetCursorScreenPos();
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            float lh = font(Font::Mono)->FontSize + 4;
-            for (int i = 0; i < 3; i++) {
-                if (i > 0) {
-                    edited_bar(dl, p.x + px(4), p.y + lh * (float)i, p.y + lh * (float)(i + 1));
-                }
-                char b[64];
-                std::snprintf(b, sizeof(b), "%2d", 12 + i);
-                dl->AddText(font(Font::Mono), font(Font::Mono)->FontSize, ImVec2(p.x + px(14), p.y + lh * (float)i + 2), g_pal.comment, b);
-                dl->AddText(font(Font::Mono), font(Font::Mono)->FontSize, ImVec2(p.x + px(44), p.y + lh * (float)i + 2), i == 0 ? g_pal.link : g_pal.text,
-                            i == 0 ? "MOD_WELCOME:" : i == 1 ? "    message 0x0B20 speaker=\"Mako\"" : "    give mode=monster id=0x00 level=5");
-            }
-            ImGui::Dummy(ImVec2(px(400), lh * 3));
         }
         end_frame();
     }

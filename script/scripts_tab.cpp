@@ -295,6 +295,56 @@ bool is_number(const std::string& v)
     return true;
 }
 
+/* ---- the text format's own tables (SCRIPTS.md "The text format"): completion and the editor's colours ------------------------- */
+
+struct DirKeys {
+    const char* dir;
+    const char* keys;
+};
+const DirKeys dir_keys[] = {
+    { ".header", "day_sounds mission start end h08 prices h10" },
+    { ".node", "owner attitude kind facility_a facility_b value card chance shop pad tag reward" },
+    { ".reward", "skills" },
+    { ".messages", "win lose" },
+    { ".place", "tag mode base x z" },
+    { ".entry", "hub map tail" },
+    { "marker", "mode" },
+    { "call", "target" },
+};
+const char* const directives[] = { ".header", ".node", ".reward", ".messages", ".place", ".entry", ".code", ".org", ".space" };
+/* The records that are not opcodes; `flow`: they decide where the script goes (a call; a section end, which returns to an entry point
+ * or waits for START), so the editor shows them with flow control. */
+struct PseudoOp {
+    const char* name;
+    bool flow;
+};
+const PseudoOp pseudo_ops[] = { { "marker", false }, { "skip", true }, { "raw", false }, { "call", true } };
+
+/* The names a directive's argument takes instead of a number (as the assembler reads them), or NULL. */
+const FksSym* dir_syms(const std::string& dir, const std::string& key)
+{
+    static const FksSym owner_syms[] = { { 0, "player" }, { 1, "enemy" }, { 2, "other" }, { 0xFF, "none" }, { 0, nullptr } };
+    static const FksSym place_syms[] = { { 0, "base" }, { 1, "map" }, { 0, nullptr } };
+    static const FksSym none_syms[] = { { 0xFF, "none" }, { 0, nullptr } };
+
+    if (dir == ".node" && key == "owner") {
+        return owner_syms;
+    }
+    if (dir == ".place" && key == "mode") {
+        return place_syms;
+    }
+    if ((dir == ".node" && (key == "facility_a" || key == "facility_b" || key == "card")) || dir == ".messages") {
+        return none_syms;
+    }
+    return nullptr;
+}
+
+/* Arguments written as bare hex bytes (`pad=00,00,5a`, `tail=`, the record of `raw`): the assembler reads them in hex. */
+bool hex_bytes_arg(const std::string& head, const std::string& key)
+{
+    return (head == ".node" && key == "pad") || (head == ".entry" && key == "tail") || head == "raw";
+}
+
 class ScriptsTab : public Tab, public sted::CodeEditHost {
 public:
     ScriptsTab() { editor.set_host(this); }
@@ -852,28 +902,73 @@ void ScriptsTab::select_script(Context& ctx, int index)
 
 /* ---- live check ----------------------------------------------------------------------------------------------------------- */
 
-/* The segments of a line: exactly its text, cut into coloured runs (spaces kept as typed), then the ';~' bytes when shown. */
+/* The segments of a line: exactly its text, cut into runs of one syntax class each (sted::Cls; spaces kept as typed), then the ';~'
+ * bytes when shown. The classes come from the language's own tables: the opcode table (a command, or flow control by its flow and
+ * pause columns; each argument's names), the directives and records above, and the script's labels. */
 void ScriptsTab::recolor(Line& l)
 {
+    using sted::Cls;
     l.segs.clear();
     l.seg_version = label_version;
     l.width = -1;
     const std::string& s = l.body;
-    const ui::Palette& P = ui::pal();
     size_t cpos = comment_start(s);
     const size_t n = cpos == std::string::npos ? s.size() : cpos;
     bool head_done = false, label_done = false;
+    std::string head; /* the command, directive or record, lower case */
+    const FksOp* op = nullptr;
 
-    auto add = [&](size_t a, size_t b, ImU32 c, const std::string& lab = std::string()) {
+    auto add = [&](size_t a, size_t b, Cls c, const std::string& lab = std::string()) {
         if (b <= a) {
             return;
         }
+        const sted::ClsStyle st = sted::cls_style(c);
         Seg g;
 
         g.text = s.substr(a, b - a);
-        g.col = c;
+        g.col = st.col;
+        g.bold = st.bold;
+        g.cls = c;
         g.label = lab;
         l.segs.push_back(std::move(g));
+    };
+    auto field_of = [&](const std::string& key) -> const FksField* {
+        for (int k = 0; op != nullptr && k < op->nf; k++) {
+            if (lower(op->f[k].name) == key || (op->f[k].alias != nullptr && lower(op->f[k].alias) == key)) {
+                return &op->f[k];
+            }
+        }
+        return nullptr;
+    };
+    /* the class of one value (an item of a comma separated list) */
+    auto value_cls = [&](const std::string& key, const std::string& item) -> Cls {
+        if (item[0] == '"') {
+            return Cls::Name; /* the assembler looks every quoted value up as a monster, marshal or skill card name */
+        }
+        if (is_number(item) || (item.size() > 1 && item[0] == '@' && is_number(item.substr(1)))) {
+            return Cls::Number;
+        }
+        if (hex_bytes_arg(head, key) && std::all_of(item.begin(), item.end(), [](char c) { return std::isxdigit((unsigned char)c) != 0; })) {
+            return Cls::Number;
+        }
+        if (labels.count(item) != 0) {
+            return Cls::Label;
+        }
+        const FksField* f = field_of(key);
+        const FksSym* syms = f != nullptr ? f->syms : dir_syms(head, key);
+        const std::string li = lower(item);
+        int v = 0;
+
+        if (fks_sym_find(syms, item.c_str(), &v)) {
+            return Cls::Name;
+        }
+        if (f != nullptr && f->sem == SEM_MSG && (li == "none" || li == "keep")) {
+            return Cls::Name;
+        }
+        if ((f != nullptr && f->sem == SEM_TARGET && f->role != ROLE_JUMP) && (li == "next" || li == "return")) {
+            return Cls::Name;
+        }
+        return Cls::Plain; /* not a value of this argument: the check says why */
     };
     size_t i = 0;
 
@@ -884,7 +979,7 @@ void ScriptsTab::recolor(Line& l)
             while (j < n && (s[j] == ' ' || s[j] == '\t')) {
                 j++;
             }
-            add(i, j, P.text);
+            add(i, j, Cls::Plain);
             i = j;
             continue;
         }
@@ -900,18 +995,33 @@ void ScriptsTab::recolor(Line& l)
         std::string tok = s.substr(i, j - i);
 
         if (!head_done && !label_done && tok.size() > 1 && tok.back() == ':' && (std::isalpha((unsigned char)tok[0]) || tok[0] == '_')) {
-            add(i, j, P.link);
+            add(i, j, Cls::Label);
             label_done = true;
             i = j;
             continue;
         }
         if (!head_done) {
-            add(i, j, P.text); /* commands and directives are plain text */
+            Cls c = Cls::Plain; /* an unknown command: the check's squiggle */
+
+            head = lower(tok);
+            op = fks_op_by_name(tok.c_str());
+            if (op != nullptr) {
+                c = fks_op_is_flow(op) ? Cls::Flow : Cls::Command;
+            } else if (std::find(std::begin(directives), std::end(directives), head) != std::end(directives)) {
+                c = Cls::Directive;
+            } else {
+                for (const PseudoOp& po : pseudo_ops) {
+                    if (head == po.name) {
+                        c = po.flow ? Cls::Flow : Cls::Command;
+                    }
+                }
+            }
+            add(i, j, c);
             head_done = true;
             i = j;
             continue;
         }
-        /* an argument: key=value, the value a list of comma separated items */
+        /* an argument: key=value (or a bare value: `.node 0`, `.org 256`), the value a list of comma separated items */
         size_t eq = std::string::npos;
 
         q = false;
@@ -924,10 +1034,11 @@ void ScriptsTab::recolor(Line& l)
             }
         }
         size_t a = i;
+        std::string key;
 
         if (eq != std::string::npos) {
-            add(i, eq, P.text);
-            add(eq, eq + 1, P.text);
+            key = lower(s.substr(i, eq - i));
+            add(i, eq + 1, Cls::Key);
             a = eq + 1;
         }
         while (a <= j) {
@@ -943,25 +1054,19 @@ void ScriptsTab::recolor(Line& l)
             std::string item = s.substr(a, b - a);
 
             if (!item.empty()) {
-                if (item[0] == '"') {
-                    add(a, b, P.str);
-                } else if (is_number(item)) {
-                    add(a, b, item.find_first_of("xX") != std::string::npos ? P.ref : P.text); /* hex values and ids */
-                } else if (labels.count(item) != 0) {
-                    add(a, b, P.link, item);
-                } else {
-                    add(a, b, P.text);
-                }
+                Cls c = value_cls(key, item);
+
+                add(a, b, c, c == Cls::Label ? item : std::string());
             }
             if (b < j) {
-                add(b, b + 1, P.text);
+                add(b, b + 1, Cls::Key);
             }
             a = b + 1;
         }
         i = j;
     }
     if (cpos != std::string::npos) {
-        add(cpos, s.size(), P.comment);
+        add(cpos, s.size(), Cls::Comment);
     }
     l.ghost = show_raw && !l.raw.empty() ? "  ;~ " + l.raw : std::string();
     l.disp = l.body + l.ghost;
@@ -1930,23 +2035,6 @@ std::string first_sentence(const char* doc, size_t max = 80)
     return d;
 }
 
-struct DirKeys {
-    const char* dir;
-    const char* keys;
-};
-const DirKeys dir_keys[] = {
-    { ".header", "day_sounds mission start end h08 prices h10" },
-    { ".node", "owner attitude kind facility_a facility_b value card chance shop pad tag reward" },
-    { ".reward", "skills" },
-    { ".messages", "win lose" },
-    { ".place", "tag mode base x z" },
-    { ".entry", "hub map tail" },
-    { "marker", "mode" },
-    { "call", "target" },
-};
-const char* const directives[] = { ".header", ".node", ".reward", ".messages", ".place", ".entry", ".code", ".org", ".space" };
-const char* const pseudo_ops[] = { "marker", "skip", "raw", "call" };
-
 } // namespace
 
 bool ScriptsTab::op_of_line(const std::string& body, std::string& head, size_t& head_end) const
@@ -2159,16 +2247,8 @@ bool ScriptsTab::ed_complete(const std::vector<Line>& lines, Pos caret, bool exp
                 } else if ((h == ".reward" && key == "skills") || (h == ".node" && (key == "shop" || key == "card"))) {
                     sem = SEM_SKILL;
                 }
-                static const FksSym owner_syms[] = { { 0, "player" }, { 1, "enemy" }, { 2, "other" }, { 0xFF, "none" }, { 0, nullptr } };
-                static const FksSym place_syms[] = { { 0, "base" }, { 1, "map" }, { 0, nullptr } };
-                static const FksSym none_syms[] = { { 0xFF, "none" }, { 0, nullptr } };
-
-                if (h == ".node" && key == "owner") {
-                    syms = owner_syms;
-                } else if (h == ".place" && key == "mode") {
-                    syms = place_syms;
-                } else if ((h == ".node" && (key == "facility_a" || key == "facility_b" || key == "card")) || (h == ".messages")) {
-                    syms = none_syms;
+                if (const FksSym* ds = dir_syms(h, key)) {
+                    syms = ds;
                 }
             }
             const bool quoted = !prefix.empty() && prefix[0] == '"';
@@ -6268,6 +6348,27 @@ bool ScriptsTab::editor_test(Context& ctx, Script& s, const std::string& verb, c
             ctx.test_fail("scripts.expectline:" + arg + " but line " + std::to_string(n) + " is \"" + escape(have) + "\"");
         } else {
             ctx.log(Level::Info, "Scripts test: line %d is \"%s\"", n, escape(have).c_str());
+        }
+        return true;
+    }
+    if (verb == "expectclass") { /* <n>:<text of a run>:<class>: the run's syntax class, colour and weight (sted::Cls) */
+        size_t c1 = arg.find(':'), c2 = arg.rfind(':');
+        int n = std::atoi(arg.c_str());
+
+        if (c1 == std::string::npos || c2 == c1 || n < 1 || n > (int)s.lines.size()) {
+            ctx.test_fail("scripts.expectclass: bad argument " + arg);
+            return true;
+        }
+        Line& l = s.lines[(size_t)n - 1];
+        std::string found;
+
+        recolor(l);
+        std::string err = sted::check_class(l, unescape(arg.substr(c1 + 1, c2 - c1 - 1)), arg.substr(c2 + 1), &found);
+
+        if (!err.empty()) {
+            ctx.test_fail("scripts.expectclass:" + arg + " but " + err);
+        } else {
+            ctx.log(Level::Info, "Scripts test: line %d \"%s\" is %s", n, arg.substr(c1 + 1, c2 - c1 - 1).c_str(), found.c_str());
         }
         return true;
     }

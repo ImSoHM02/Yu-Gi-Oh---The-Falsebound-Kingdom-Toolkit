@@ -10,10 +10,83 @@
 #include <cctype>
 #include <cfloat>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace tk {
 namespace sted {
+
+/* ---- the syntax colours ---------------------------------------------------------------------------------------------------- */
+
+namespace {
+const char* const k_cls_names[(int)Cls::Count] = { "plain", "command", "flow", "directive", "key", "number", "name", "string", "label", "comment" };
+}
+
+ClsStyle cls_style(Cls c)
+{
+    const tk::ui::Palette& p = tk::ui::pal();
+
+    switch (c) {
+    case Cls::Command: return { p.cmd, false };
+    case Cls::Flow: return { p.flow, true };
+    case Cls::Directive: return { p.directive, true };
+    case Cls::Key: return { p.key, false };
+    case Cls::Number: return { p.num, false };
+    case Cls::Name: return { p.named, false };
+    case Cls::String: return { p.str, false };
+    case Cls::Label: return { p.link, false };
+    case Cls::Comment: return { p.comment, false };
+    default: return { p.text, false };
+    }
+}
+
+const char* cls_name(Cls c)
+{
+    return (int)c >= 0 && c < Cls::Count ? k_cls_names[(int)c] : "?";
+}
+
+bool cls_by_name(const std::string& name, Cls& out)
+{
+    for (int i = 0; i < (int)Cls::Count; i++) {
+        if (name == k_cls_names[i]) {
+            out = (Cls)i;
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string check_class(const Line& l, const std::string& text, const std::string& cls, std::string* found)
+{
+    Cls want = Cls::Plain;
+
+    if (!cls_by_name(cls, want)) {
+        return "no class named \"" + cls + "\"";
+    }
+    for (const Seg& g : l.segs) {
+        if (g.text != text) {
+            continue;
+        }
+        const ClsStyle st = cls_style(want);
+        char b[96];
+
+        std::snprintf(b, sizeof(b), "%s #%02X%02X%02X%s", cls_name(g.cls), (unsigned)(g.col >> IM_COL32_R_SHIFT) & 0xFF,
+                      (unsigned)(g.col >> IM_COL32_G_SHIFT) & 0xFF, (unsigned)(g.col >> IM_COL32_B_SHIFT) & 0xFF, g.bold ? " bold" : "");
+        if (found != nullptr) {
+            *found = b;
+        }
+        if (g.cls != want || g.col != st.col || g.bold != st.bold) {
+            return "\"" + text + "\" is " + b;
+        }
+        return std::string();
+    }
+    std::string runs;
+
+    for (const Seg& g : l.segs) {
+        runs += (runs.empty() ? "" : "|") + g.text;
+    }
+    return "no run \"" + text + "\" on the line (runs: " + runs + ")";
+}
 
 /* ---- helpers ------------------------------------------------------------------------------------------------------------- */
 
@@ -1521,6 +1594,10 @@ bool CodeEdit::body(const EdView& v)
     const Pos smin = sel_min(), smax = sel_max();
     const bool blink_on = is_active && (!io.ConfigInputTextCursorBlink || std::fmod((float)ImGui::GetTime() - blink_t0, 1.2f) < 0.8f);
     const float space_w = code_font()->CalcTextSizeA(code_font()->FontSize, FLT_MAX, 0.0f, " ").x;
+    /* the bold code face (Font::MonoBold) for commands of flow control and directives; the text keeps the regular face's columns */
+    ImFont* bold = tk::ui::font(tk::ui::Font::MonoBold);
+    const bool bold_same_advance =
+        bold != nullptr && std::fabs(bold->CalcTextSizeA(fs, FLT_MAX, 0.0f, "MW_0").x - font->CalcTextSizeA(fs, FLT_MAX, 0.0f, "MW_0").x) < 0.01f;
     std::vector<std::pair<int, int>> hits;
     const std::string* hot_label = nullptr;
     int hover_line = -1;
@@ -1563,7 +1640,29 @@ bool CodeEdit::body(const EdView& v)
         for (const Seg& sg : l.segs) {
             float w = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, sg.text.c_str()).x;
 
-            dl->AddText(ImVec2(x, ty), sg.col, sg.text.c_str());
+            if (sg.bold && bold != nullptr) {
+                if (bold_same_advance) {
+                    dl->AddText(bold, fs, ImVec2(x, ty), sg.col, sg.text.c_str());
+                } else {
+                    /* a bold face whose advances differ (a synthesised bold): each character at the regular face's place */
+                    const char* t = sg.text.c_str();
+                    const char* e = t + sg.text.size();
+                    float cx = x;
+
+                    while (t < e) {
+                        const char* n = t + 1;
+
+                        while (n < e && ((unsigned char)*n & 0xC0) == 0x80) {
+                            n++;
+                        }
+                        dl->AddText(bold, fs, ImVec2(cx, ty), sg.col, t, n);
+                        cx += font->CalcTextSizeA(fs, FLT_MAX, 0.0f, t, n).x;
+                        t = n;
+                    }
+                }
+            } else {
+                dl->AddText(ImVec2(x, ty), sg.col, sg.text.c_str());
+            }
             if (!sg.label.empty()) {
                 bool hot = text_hov && io.MousePos.y >= y && io.MousePos.y < y + lh && io.MousePos.x >= x && io.MousePos.x < x + w;
 
@@ -1741,7 +1840,8 @@ void CodeEdit::draw_completion()
                 const CompItem& it = comp_items[(size_t)i];
                 const tk::ui::Palette& pl = tk::ui::pal();
                 /* command, argument, value, label, name, directive: the editor's own colours */
-                const ImU32 kind_col[] = { pl.text, pl.text, pl.ref, pl.link, pl.str, pl.text };
+                /* (an argument is what is picked here, so it stays in the text colour rather than the quiet key colour) */
+                const ImU32 kind_col[] = { pl.cmd, pl.text, pl.named, pl.link, pl.named, pl.directive };
 
                 ImGui::PushID(i);
                 ImVec2 c = ImGui::GetCursorScreenPos();

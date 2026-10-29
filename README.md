@@ -332,8 +332,8 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
   frame's border carries the view switch **Text | Bytes | Both** and the tick boxes **Original bytes**, **Unreachable code** and
   **Autocomplete** (on a row inside the frame when the window is narrow). The text is the disassembly as one document you edit like code in
   a code editor (VS Code, Notepad++): a free caret, selections, the clipboard, undo, indenting, comments, line moves (keys below). One line
-  is one 16-byte command slot. Labels and jump targets are in the link colour, ids, references and hex values in a warm tan, strings and
-  comments in their own colours, the rest plain; the gutter shows the line number, the slot number the line will have in the file and a
+  is one 16-byte command slot. The text is coloured by what each word is (the colour key below); the gutter shows the line number, the
+  slot number the line will have in the file and a
   bar for problems (red errors, amber warnings) or for lines that differ from the disc's version (teal; View > "Change bars in the
   editor" hides them). A line with a problem is underlined with a squiggle; hovering the squiggle or the bar shows the messages. Every
   label in a jump or call is a link: **Ctrl+click** it to jump there (it is underlined under the pointer), **Back** (or Alt+Left)
@@ -421,6 +421,27 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
 Settings: the last script, the list's width, the Autocomplete switch and the last folder of the dialogs are remembered. The tab edits the
 scripts only; the text bank is the game's and is not changed.
 
+### Colour key
+
+Both code editors (this tab's and the Cut-scenes tab's) colour a word by what it is, decided from the language's own tables (the opcode
+table, the directives, each argument's names, the script's labels). One kind of word has one colour in both editors:
+
+| What | Example | Dark | Light |
+|---|---|---|---|
+| command | `give`, `dialogue`, `load`, `talk` | violet | violet |
+| flow control: conditions, battles, jumps, calls, returns, ends, waits | `if_flag`, `battle_point`, `goto`, `return`, `end_mission`, `wait`, `skip`; `jump`, `call`, `end` | rose, bold | rose, bold |
+| directive | `.header`, `.node`, `.code`, `.script` | the text colour, bold | the text colour, bold |
+| argument key | `mode=`, `taken=` (and the commas of a list) | slate | warm grey |
+| number | `5`, `0x0A78`, `@120`, `pad=00,5a` | clay | clay |
+| named value | `player`, `none`, `next`, `curtain`, `"Silver Fang"` | sky | deep cyan |
+| label | `L0100:` and every reference to it | the link colour | the link colour |
+| string | the message beside a `talk` line | the string colour | the string colour |
+| comment | `; ...` | the comment colour | the comment colour |
+
+A word in the plain text colour is one the language does not know there (an unknown command or a value the argument does not take); the
+check's squiggle says why. Problems stay squiggles and gutter bars, and changes stay teal gutter bars: no syntax colour is a warning, an
+error or a change. The colours follow View > Theme and change nothing in what the editor saves.
+
 ### Editor keys
 
 | Keys | What they do |
@@ -506,8 +527,8 @@ The layout is the Scripts tab's: the list on the left behind a divider, the edit
   dialogue; hovering a row shows size, offset and command counts.
 * **The editor** (titled "Script N" with the id, the mission scripts, the size and offset and "N lines changed"; Autocomplete on its
   border, the same setting as the Scripts tab's): the code editor of the Scripts tab (same keys, Undo per script, label links with
-  Ctrl+click and Back). The gutter shows each command's offset in the block (hex). Every `talk` line shows its message beside it, updated
-  as you type. **Find (Ctrl+F)** opens a bar at the top of the frame: Previous and Next, Match case, Replace (Ctrl+H; Replace and Replace
+  Ctrl+click and Back, the same colour key). The gutter shows each command's offset in the block (hex). Every `talk` line shows its
+  message beside it in the string colour, updated as you type. **Find (Ctrl+F)** opens a bar at the top of the frame: Previous and Next, Match case, Replace (Ctrl+H; Replace and Replace
   all), All scripts, and **Go to** a line of the script (`:12`, Ctrl+G).
 * **Check** (below): the check runs a moment after the typing stops, over the whole block: **Errors** and **Warnings** as filter tick boxes
   with counts, the bytes used on the right, and rows with the line (or "Script N, line M" in another script), the message, a "Fix: …" line
@@ -710,7 +731,8 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `expectselection:<l1>:<c1>:<l2>:<c2>|none`, `expectseltext:<text>`, `expectline:<n>:<exact text>`, `expectraw:<n>:<words>` (the
     line's `;~` bytes), `expectdoc:<file>` (the whole text), `expectclipboard:<text>`, `expectpopup:1|0`, `expectcompletion:<item>`
     (offered), `expectcompsel:<item>` (chosen), `expectautocomplete:1|0`, `expectundo:<steps>`, `expectproblems:<line>:<text>` (the
-    squiggle's hover text). The mouse position goes in with every button event, because the platform layer sets the real pointer
+    squiggle's hover text), `expectclass:<n>:<word>:<class>` (the run of line n whose text is the word has that syntax class and the
+    class's colour and weight in the current theme; classes `plain command flow directive key number name string label comment`). The mouse position goes in with every button event, because the platform layer sets the real pointer
     position each frame while the window has the focus.
   * Scene (`scene.`): models `add:<monster id>|<group>:<id>`, `select:<i>`, `duplicate`, `delete`, `new`, `pos:x,y,z`, `rot:x,y,z`,
     `scale:<s>`, `visible:1|0`, `set:<n>`, `frame:<f>`, `play:1|0`; posing `joint:<j>`, `jrot:<j>:x,y,z`, `jscale:<j>:x,y,z`,
@@ -748,7 +770,8 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `build`, `addpatch`, `popup:lookup|changes|room|close`, and the checks `expectselected:<number>`, `expectidentical` (the block, its
     offset table and the ids rebuild to the disc's bytes), `expectok:1|0`, `expecterrors:<n>`, `expectwarnings:<n>`, `expectdiag:<text>`,
     `expectused:<bytes>`, `expectchanged:<bytes that differ>`, `expecttext:<text>`, `expectnotext:<text>`, `expectline:<n>:<text>`,
-    `expectghost:<n>:<text>` (the message shown beside a line), `expectoffset:<n>:<hex>`, `expectcaretline:<n>`, `expecthits:<n>`,
+    `expectghost:<n>:<text>` (the message shown beside a line), `expectclass:<n>:<word>:<class>` (as the Scripts tab's),
+    `expectoffset:<n>:<hex>`, `expectcaretline:<n>`, `expecthits:<n>`,
     `expectmodified:1|0`, `expectaddrefused`; More cut-scene numbers: `extend:1|0`, `newscript:<group>/<number>`,
     `expectnewrefused:<group>/<number>`, `removescript` (the selected new one, the last), `undopatch`, `expectscripts:<n>` (scripts with an
     id), `expectextended:1|0` (the build needs the code patch), `expectdiscpatched:1|0`. Scripts tab: `openevent` (the caret's `event`

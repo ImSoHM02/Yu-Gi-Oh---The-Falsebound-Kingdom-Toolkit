@@ -94,7 +94,7 @@ static FksOp ops[] = {
       { SW("x", 2, COORD, NULL, ""), SW("y", 4, COORD, NULL, "height"), SW("z", 6, COORD, NULL, ""), B("frames", 14, FRAMES, NULL, "") } },
     { 25, FLOW_NEXT, YES, 1, 0, "wait",
       "wait: the command takes `frames` + 1 frames (30 per second); frames=0 waits until every picture that is loading (load_picture) is loaded",
-      { W("frames", 2, FRAMES, NULL, "") } },
+      { W("frames", 2, FRAMES, NULL, "") }, NULL, 1 },
     { 26, FLOW_NEXT, NO, 1, 0, "popup",
       "open the briefing window on a page and wait until the player closes it with A; A only reaches it inside a script scene "
       "(map_windows mode=close), so without one the script waits there forever",
@@ -283,6 +283,11 @@ static int ieq(const char* a, const char* b)
         }
     }
     return *a == *b;
+}
+
+int fks_op_is_flow(const FksOp* op)
+{
+    return op != NULL && (op->flow != FLOW_NEXT || op->pause);
 }
 
 const FksOp* fks_op_by_name(const char* name)
