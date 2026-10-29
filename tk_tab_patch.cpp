@@ -423,7 +423,7 @@ bool PatchTab::refuse_new_missions(Context& ctx, const char* what)
     if (fk_job_newmissions(&ctx.pending(), why, sizeof(why)) == 0) {
         return false;
     }
-    ctx.log(Level::Error, "Patch: %s refused: %s", what, why);
+    ctx.log(Level::Error, "%s refused: %s", what, why);
     set_report(std::string(what) + ": refused", false, { { Level::Error, std::string(why) + "." } });
     return true;
 }
@@ -685,6 +685,11 @@ void PatchTab::toolbar(Context& ctx)
         std::snprintf(l, sizeof(l), "Update all (%d)", stale);
         if (ui::button(l, ui::Button_Primary, nullptr, "Rebuild every out-of-date entry from its tab", !dlg)) {
             ctx.rebuild_out_of_date();
+        }
+    } else if (FK_MOD_FOLDER_ENABLED && fk_job_newmissions(&ctx.pending(), nullptr, 0) > 0) {
+        /* a new mission goes into a mod folder only, so that is the one thing to do next */
+        if (ui::button("Mod folder" TK_ELLIPSIS, ui::Button_Primary, nullptr, "The list has a new mission: only a mod folder carries it", plain && !dlg)) {
+            write_mod(ctx);
         }
     } else if (ui::button("Write .fkp patch" TK_ELLIPSIS, ui::Button_Primary, nullptr, any ? "Only your changes, to share" : "Nothing pending yet", plain && any && !dlg)) {
         write_fkp(ctx);
@@ -1031,7 +1036,7 @@ std::string PatchTab::fit_text(Context& ctx, const PendingInfo& pi, size_t size,
     if (df == nullptr && fk_is_newmission(pi.path.c_str())) {
         *st_text = "Mod folder only";
         *st = ui::Status::Info;
-        return "a new mission: only the mod folder output carries it";
+        return "script, table entry and lines";
     }
     if (df == nullptr) {
         *st_text = "Unknown file";

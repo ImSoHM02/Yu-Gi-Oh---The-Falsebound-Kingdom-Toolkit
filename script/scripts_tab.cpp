@@ -931,6 +931,7 @@ void ScriptsTab::select_script(Context& ctx, int index)
 
     load_script(ctx, s);
     ctx.set_setting("scripts_last", s.file);
+    place_view.reset();
     back_stack.clear();
     scroll_to = s.sel >= 0 ? s.sel : 0;
     undo_merge_ok = false;

@@ -992,6 +992,19 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
 
 ## Verification
 
+### New missions, the Map view and the map view component (2026-10-30)
+
+Driven by the test hooks (no clicks; in-app captures only), window on the second monitor, a scratch user folder:
+
+* `tools/new_mission_test.py <bin> <iso>`: 16 checks pass: a new mission of Yugi's story written, checked (0 errors, 0 warnings),
+  refused by the `.fkp` and patched-image outputs, written as a mod folder (`missions/y23.lsc`, `data/mission.toml` with the entry,
+  key, own icon and army, `data/text.toml`), read back and written again to the same files; six broken copies of the skeleton give
+  their warning each; the 56 scripts of the disc still give one warning (S07) and round-trip 56/56.
+* `tools/script_mode_test.py` and `tools/mod_folder_test.py`: 0 failed.
+* The game, with the written mod folder as its mods folder and `--start-mission y23`: the story's map shows the mission's title and
+  its hub line with the hero's portrait, Team Make Up opens, START starts the map on stage 0, the briefing shows the mission's own
+  win and loss conditions, and the map plays. The map view's orientation (x to the right, z down) matches the game's minimap.
+
 ### The redesign, follow-up: small windows and large text (2026-10-21)
 
 Driven by the test hooks (no clicks; in-app captures only), window on the second monitor, a scratch user folder:

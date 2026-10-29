@@ -762,6 +762,9 @@ static void check_block_ends(Chk* c, const Flow* mapf)
         if (!hit) {
             continue;
         }
+        if (c->sc.type[prev] == REC_CMD && fks_op_by_code(c->lsc[FKS_SLOT_OFF(prev) + 1])->flow == FLOW_GOTO) {
+            continue; /* a jump to the next block is an end of its own */
+        }
         n = slot_succ(c, prev, succ, NULL, NULL, NULL);
         for (k = 0; k < n; k++) {
             if (succ[k] == s) {

@@ -48,6 +48,8 @@ public:
     /* Test hooks: the placement or base selected, and a drag as the user makes it (world position). */
     void select_place(int i) { sel_place = i; sel_base = -1; }
     void select_base(int i) { sel_base = i; sel_place = -1; }
+    /* Another script: no selection, and the whole map fits again. */
+    void reset() { sel_place = sel_base = -1; dragging = false; drag_place = -1; mapview::fit(view); }
     /* Moves placement i to a world point the way a drop on the map does (into a base when the point is inside one). */
     void drop_place(const std::vector<sted::Line>& lines, const FkmStage* stage, int i, float x, float z, PlaceOut& out);
     /* Sets a base's owner (0 player, 1 enemy, 2 other, 0xFF none) or kind. */
