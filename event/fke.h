@@ -133,10 +133,14 @@ typedef struct FkeOp {
     const char* name;
     const char* doc;
     FkeField f[FKE_MAX_FIELDS];
+    uint8_t pause; /* 1: the command lets frames pass (`wait`, the only one) */
 } FkeOp;
 
 const FkeOp* fke_op_by_code(int op); /* NULL for 21 and up (the player has no handler for them: the game crashes) */
 const FkeOp* fke_op_by_name(const char* name);
+/* Flow control: a command that decides where the script goes or lets time pass (jump, call, return, end, wait): flow is FKE_JUMP,
+ * FKE_CALL, FKE_RETURN or FKE_END, or pause (mark only stores a target nothing reads). The editor shows these apart. */
+int fke_op_is_flow(const FkeOp* op);
 int fke_field_get(const FkeField* f, const uint8_t* operands);
 void fke_field_put(const FkeField* f, uint8_t* operands, int value);
 const FkeField* fke_field_by_name(const FkeOp* op, const char* name);

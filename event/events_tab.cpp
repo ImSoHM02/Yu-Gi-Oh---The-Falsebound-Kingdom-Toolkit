@@ -822,25 +822,36 @@ void EventsTab::diff_sect(Sect& s)
     s.modified = s.changed > 0 || !s.removed.empty();
 }
 
+/* The text format's directives (EVENTS.md "The text format"). */
+const char* const k_directives[] = { ".script", ".bytes", ".extend" };
+
 /* ---- colours and the message beside a talk line ------------------------------------------------------------------------------ */
 
+/* The segments of a line: runs of one syntax class each (sted::Cls, the same classes and colours as the Scripts tab), decided from the
+ * language's own tables: the command table (a command, or flow control by its flow and pause columns; each argument's names), the
+ * directives and the block's labels. */
 void EventsTab::recolor(Line& l)
 {
+    using sted::Cls;
     l.segs.clear();
     l.seg_version = label_version;
     l.width = -1;
     const std::string& s = l.body;
-    const ui::Palette& P = ui::pal();
     size_t cpos = comment_start(s);
     const size_t n = cpos == std::string::npos ? s.size() : cpos;
     bool head_done = false, label_done = false;
+    std::string head; /* the command or directive, lower case */
     const FkeOp* op = nullptr;
-    auto add = [&](size_t a, size_t b, ImU32 c, const std::string& lab = std::string()) {
+    int positional = 0; /* plain values so far: they take the command's arguments in the reference's order */
+    auto add = [&](size_t a, size_t b, Cls c, const std::string& lab = std::string()) {
         if (b > a) {
+            const sted::ClsStyle st = sted::cls_style(c);
             Seg g;
 
             g.text = s.substr(a, b - a);
-            g.col = c;
+            g.col = st.col;
+            g.bold = st.bold;
+            g.cls = c;
             g.label = lab;
             l.segs.push_back(std::move(g));
         }
@@ -854,7 +865,7 @@ void EventsTab::recolor(Line& l)
             while (j < n && (s[j] == ' ' || s[j] == '\t')) {
                 j++;
             }
-            add(i, j, P.text);
+            add(i, j, Cls::Plain);
             i = j;
             continue;
         }
@@ -866,39 +877,57 @@ void EventsTab::recolor(Line& l)
         std::string tok = s.substr(i, j - i);
 
         if (!head_done && !label_done && tok.size() > 1 && tok.back() == ':' && tok[0] != '.') {
-            add(i, j, P.link);
+            add(i, j, Cls::Label);
             label_done = true;
             i = j;
             continue;
         }
         if (!head_done) {
+            Cls c = Cls::Plain; /* an unknown command or directive: the check's squiggle */
+
+            head = lower(tok);
             op = fke_op_by_name(tok.c_str());
-            add(i, j, P.text); /* commands and directives are plain text (an unknown one gets the check's squiggle) */
+            if (op != nullptr) {
+                c = fke_op_is_flow(op) ? Cls::Flow : Cls::Command;
+            } else if (std::find(std::begin(k_directives), std::end(k_directives), head) != std::end(k_directives)) {
+                c = Cls::Directive;
+            }
+            add(i, j, c);
             head_done = true;
             i = j;
             continue;
         }
         size_t eq = tok.find('=');
         size_t a = i;
+        const FkeField* f = nullptr;
 
         if (eq != std::string::npos) {
-            add(i, i + eq, P.text);
-            add(i + eq, i + eq + 1, P.text);
+            add(i, i + eq + 1, Cls::Key);
             a = i + eq + 1;
+            f = op != nullptr ? fke_field_by_name(op, lower(tok.substr(0, eq)).c_str()) : nullptr;
+        } else if (op != nullptr && positional < op->nf) {
+            f = &op->f[positional++];
         }
         std::string v = s.substr(a, j - a);
+        int sym = 0;
 
-        if (is_number(v)) {
-            add(a, j, v.find_first_of("xX") != std::string::npos ? P.ref : P.text); /* hex values and ids */
+        if (v.empty()) {
+            i = j;
+            continue;
+        }
+        if (is_number(v) || (head == ".bytes" && v.size() == 2 && std::isxdigit((unsigned char)v[0]) && std::isxdigit((unsigned char)v[1]))) {
+            add(a, j, Cls::Number);
         } else if (labels.count(v) != 0) {
-            add(a, j, P.link, v);
+            add(a, j, Cls::Label, v);
+        } else if (f != nullptr && fks_sym_find(f->syms, v.c_str(), &sym)) {
+            add(a, j, Cls::Name);
         } else {
-            add(a, j, P.text);
+            add(a, j, Cls::Plain); /* not a value of this argument: the check says why */
         }
         i = j;
     }
     if (cpos != std::string::npos) {
-        add(cpos, s.size(), P.comment);
+        add(cpos, s.size(), Cls::Comment);
     }
     l.ghost.clear();
     if (op != nullptr && op->op == 8) {
@@ -3870,6 +3899,27 @@ bool EventsTab::test_action(Context& ctx, const std::string& verb, const std::st
 
         if (ln < 0 || ln >= (int)s->lines.size() || trim(s->lines[(size_t)ln].body) != trim(rest)) {
             ctx.test_fail("events.expectline:" + arg + " but the line is \"" + (ln >= 0 && ln < (int)s->lines.size() ? s->lines[(size_t)ln].body : std::string("?")) + "\"");
+        }
+        return true;
+    }
+    if (verb == "expectclass") { /* expectclass:<n>:<text of a run>:<class>: the run's syntax class, colour and weight (sted::Cls) */
+        int ln = line_arg(arg, rest);
+        size_t c2 = rest.rfind(':');
+
+        if (ln < 0 || ln >= (int)s->lines.size() || c2 == std::string::npos) {
+            ctx.test_fail("events.expectclass: bad argument " + arg);
+            return true;
+        }
+        Line& l = s->lines[(size_t)ln];
+        std::string found;
+
+        recolor(l);
+        std::string err = sted::check_class(l, rest.substr(0, c2), rest.substr(c2 + 1), &found);
+
+        if (!err.empty()) {
+            ctx.test_fail("events.expectclass:" + arg + " but " + err);
+        } else {
+            ctx.log(Level::Info, "Cut-scenes test: line %d \"%s\" is %s", ln + 1, rest.substr(0, c2).c_str(), found.c_str());
         }
         return true;
     }

@@ -19,7 +19,16 @@
  *   sel       selected rows, the "on" segment                         dark #2C3D5C   light #D3E2FA
  *   change    "changed / edited" only (teal)                          dark #5CC2BD   light #0F7A75
  *   warn_ground, err_ground   banner grounds; change_tint: an edited table cell
- *   ref, str, comment, cur_line   code editor colours (ids/refs, strings, comments, the caret's line)
+ *   ref, str, comment, cur_line   ids and references (the Bytes view), strings, comments, the caret's line in the code editors
+ *   cmd, flow, directive, key, num, named   the code editors' syntax colours (script/code_edit.h sted::Cls; one class, one colour):
+ *             commands                                                 dark #B4A7E8   light #5B4BA8   (violet)
+ *             flow control (conditions, jumps, calls, ends, waits)     dark #E39CC8   light #9C2F78   (rose, bold)
+ *             directives (.header, .script)                            the text colour, bold
+ *             argument keys (`key=`), quieter than their values        dark #8E9BB3   light #5F5A55   (slate / warm grey)
+ *             numbers (decimal and hex)                                dark #DBAC98   light #8C5A50   (clay)
+ *             named values (enum words, next/return, quoted names)     dark #86C3E6   light #0E6A8C   (sky)
+ *           labels take link, strings str, comments comment. Muted hues away from the meaning colours: a syntax colour never reads
+ *           as a warning, an error, a change, success or the accent; problems stay squiggles and changes gutter bars.
  *   hover, press, accent_hover, accent_press   interaction states derived from the above
  * Colour rules: amber = warnings only; teal = changed only; the accent only on the one primary action, selection and focus; a red
  * outline only on scope-wide destructive actions (Revert file, Revert all, Clear list); every status carries an icon as well as colour.
@@ -75,6 +84,7 @@ struct Palette {
     ImU32 bg, panel, well, line, line2, text, dim, link, accent, on_accent, on_accent_dim, warn, err, ok, sel, change;
     ImU32 warn_ground, err_ground, change_tint;
     ImU32 ref, str, comment, cur_line;
+    ImU32 cmd, flow, directive, key, num, named; /* code syntax colours */
     ImU32 hover, press, accent_hover, accent_press, row_hover;
 };
 

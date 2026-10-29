@@ -51,7 +51,7 @@ static const FkeOp ops[FKE_OP_COUNT] = {
       "confirm sound); anim: until model slot `arg` finished its animation; frames: `arg` frames (0 never ends); close: A closes the "
       "window that `button` named (portrait windows 0..2 only). Other modes do not wait.",
       { { "mode", 0, 1, 0, SEM_NUM, wait_modes, "what to wait for" },
-        { "arg", 1, 1, 0, SEM_NUM, all_255, "window, picture, curtain, queue, model slot or frame count" } } },
+        { "arg", 1, 1, 0, SEM_NUM, all_255, "window, picture, curtain, queue, model slot or frame count" } }, 1 },
     { 3, 4, FKE_NEXT, 4, "picture",
       "Shows picture `slot` (0..9): image `index` of image group `sub` of asset kind `kind`, full screen, fully visible. kind=model "
       "instead puts model slot `sub` in the scene's draw list at place `slot` (`index` is not read).",
@@ -146,6 +146,11 @@ static const FkeOp ops[FKE_OP_COUNT] = {
 const FkeOp* fke_op_by_code(int op)
 {
     return op >= 0 && op < FKE_OP_COUNT ? &ops[op] : NULL;
+}
+
+int fke_op_is_flow(const FkeOp* op)
+{
+    return op != NULL && (op->flow == FKE_JUMP || op->flow == FKE_CALL || op->flow == FKE_RETURN || op->flow == FKE_END || op->pause);
 }
 
 const FkeOp* fke_op_by_name(const char* name)

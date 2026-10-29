@@ -164,6 +164,7 @@ typedef struct FksOp {
     const char* doc;
     FksField f[FKS_MAX_FIELDS];
     const char* alias; /* an older name the assembler still takes (NULL: none) */
+    uint8_t pause;     /* 1: the command's only job is to let time pass (`wait`) */
 } FksOp;
 
 /* FksOp.hub: an opcode the map's interpreter knows and the hub's does not (the hub then waits there forever), both, or only the
@@ -174,6 +175,9 @@ typedef struct FksOp {
 
 const FksOp* fks_op_by_code(int op);       /* NULL for an unknown opcode */
 const FksOp* fks_op_by_name(const char* name);
+/* Flow control: a command that decides where the script goes or lets time pass (a jump, a condition or battle with its calls, a
+ * return, the end, a wait): flow != FLOW_NEXT, or pause. The editor shows these apart from the other commands. */
+int fks_op_is_flow(const FksOp* op);
 int fks_op_count(void);
 const FksOp* fks_op_at(int i);
 /* Reads/writes a field of a command (rec = pointer to the first of its records). */
