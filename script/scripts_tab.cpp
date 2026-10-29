@@ -1936,7 +1936,7 @@ struct DirKeys {
 };
 const DirKeys dir_keys[] = {
     { ".header", "day_sounds mission start end h08 prices h10" },
-    { ".node", "owner unk1 kind facility_a facility_b value unk6 chance shop pad tag reward" },
+    { ".node", "owner attitude kind facility_a facility_b value card chance shop pad tag reward" },
     { ".reward", "skills" },
     { ".messages", "win lose" },
     { ".place", "tag mode base x z" },
@@ -2147,7 +2147,8 @@ bool ScriptsTab::ed_complete(const std::vector<Line>& lines, Pos caret, bool exp
                     if (head == "give") {
                         sem = v == "monster" || v == "0" ? SEM_MONSTER : v == "skill" || v == "1" ? SEM_SKILL : sem;
                     } else {
-                        sem = v == "marshal" || v == "0" ? SEM_MARSHAL : !v.empty() ? SEM_MONSTER : sem;
+                        /* remove kind=marshal takes a marshal slot of the story (a number), not a marshal */
+                        sem = v == "marshal" || v == "0" ? SEM_NUM : !v.empty() ? SEM_MONSTER : sem;
                     }
                 }
             } else {
@@ -2155,7 +2156,7 @@ bool ScriptsTab::ed_complete(const std::vector<Line>& lines, Pos caret, bool exp
 
                 if ((h == "call" && key == "target") || (h == ".entry" && (key == "hub" || key == "map"))) {
                     target = true;
-                } else if ((h == ".reward" && key == "skills") || (h == ".node" && key == "shop")) {
+                } else if ((h == ".reward" && key == "skills") || (h == ".node" && (key == "shop" || key == "card"))) {
                     sem = SEM_SKILL;
                 }
                 static const FksSym owner_syms[] = { { 0, "player" }, { 1, "enemy" }, { 2, "other" }, { 0xFF, "none" }, { 0, nullptr } };
@@ -2166,7 +2167,7 @@ bool ScriptsTab::ed_complete(const std::vector<Line>& lines, Pos caret, bool exp
                     syms = owner_syms;
                 } else if (h == ".place" && key == "mode") {
                     syms = place_syms;
-                } else if ((h == ".node" && (key == "facility_a" || key == "facility_b")) || (h == ".messages")) {
+                } else if ((h == ".node" && (key == "facility_a" || key == "facility_b" || key == "card")) || (h == ".messages")) {
                     syms = none_syms;
                 }
             }

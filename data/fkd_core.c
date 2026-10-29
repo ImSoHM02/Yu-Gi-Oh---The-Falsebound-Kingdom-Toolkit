@@ -600,6 +600,8 @@ static void plain_text(const FkdDb* db, int id, char* out, size_t n)
 }
 
 static const char* const k_story_names[3] = { "Yugi", "Seto", "Joey" };
+/* the monster classes (MonsterDef.class_id; the class target modes and the -Killer arts use the same numbers) */
+static const char* const k_class_names[7] = { "Dragon", "Spirit", "Beast", "Warrior", "Fiend", "Spellcaster", "Machine" };
 static const char* const k_time_names[3] = { "time 0", "time 1", "time 2" };
 static const char* const k_light_types[16] = { "none", "ambient", "infinite", "point", "point, attenuation", "spot", "spot, attenuation" };
 
@@ -672,6 +674,61 @@ void fkd_row_name(const FkdDb* db, const FkdTable* t, int row, char* out, size_t
     }
 }
 
+void fkd_value_name(const FkdDb* db, const FkdTable* t, int row, const FkdField* f, int32_t v, char* out, size_t n)
+{
+    int is_skill = t != NULL && strcmp(t->key, "skill") == 0;
+    int cat = -1, eff = -1, k;
+
+    if (is_skill && (k = fkd_field_find(t, "category")) >= 0) {
+        cat = (int)fkd_get(db, t, row, &t->f[k], 0);
+    }
+    if (is_skill && (k = fkd_field_find(t, "effect")) >= 0) {
+        eff = (int)fkd_get(db, t, row, &t->f[k], 0);
+    }
+    out[0] = '\0';
+    if (is_skill && f->en == FKD_EN_TARGET_MODE && cat == 0) {
+        /* a permanent card: who may equip it */
+        if (v == 0) {
+            snprintf(out, n, "equip: any monster");
+        } else if (v >= 1 && v <= 7) {
+            snprintf(out, n, "equip: %s only", k_class_names[v - 1]);
+        } else if (v == 8) {
+            snprintf(out, n, "equip: Spirit or Warrior");
+        } else if (v == 9) {
+            snprintf(out, n, "equip: the Harpie Ladies");
+        } else if (v == 10) {
+            snprintf(out, n, "equip: Basic Insect");
+        } else if (v == 11) {
+            snprintf(out, n, "equip: Kuriboh");
+        }
+        return;
+    }
+    if (is_skill && f->en == FKD_EN_SUB_EFFECT) {
+        if (cat == 0) {
+            static const char* const s[5] = { "a status on hit", "certain critical hits against class value 2", "enables a special attack",
+                                               "attacks cannot be dodged", "+1 energy, +10 luck" };
+
+            if (v >= 0 && v <= 4) {
+                snprintf(out, n, "%s", s[v]);
+            }
+        } else if (eff == 0) {
+            snprintf(out, n, "%s", v ? "also cures every status" : "heal only");
+        } else if ((eff == 2 || eff == 4) && v == 0) {
+            snprintf(out, n, "adds a status (value 2)");
+        } else if (eff == 2 && v == 6) {
+            snprintf(out, n, "drains energy (value 2)");
+        } else if (eff == 4 && v == 5) {
+            snprintf(out, n, "takes the allies' HP into the boost");
+        } else if (eff == 4 && v == 6) {
+            snprintf(out, n, "adds energy (value 2)");
+        } else if (eff == 1 || eff == 3 || eff == 5 || eff == 6 || eff == 7) {
+            snprintf(out, n, "not read");
+        }
+        return;
+    }
+    fkd_enum_name(db, f->en, v, out, n);
+}
+
 void fkd_enum_name(const FkdDb* db, int en, int32_t v, char* out, size_t n)
 {
     out[0] = '\0';
@@ -701,44 +758,75 @@ void fkd_enum_name(const FkdDb* db, int en, int32_t v, char* out, size_t n)
         break;
     case FKD_EN_PAS_KIND:
         if (v == 0) {
-            snprintf(out, n, "status effect on hit");
+            snprintf(out, n, "a status on hit");
         } else if (v >= 1 && v <= 7) {
-            snprintf(out, n, "attack bonus against icon class %d", (int)v - 1);
+            snprintf(out, n, "+value attack against %s", k_class_names[v - 1]);
         } else if (v == 8) {
             snprintf(out, n, "raises the target's initiative value");
         } else if (v == 9) {
             snprintf(out, n, "may drain energy");
+        } else if (v == 10) {
+            snprintf(out, n, "attacks cannot be dodged");
         }
         break;
     case FKD_EN_TARGET_MODE:
-        if (v == 0) {
-            snprintf(out, n, "one monster");
-        } else if (v == 1) {
-            snprintf(out, n, "all three");
-        } else if (v == 2) {
-            snprintf(out, n, "one fallen monster (revive)");
-        } else if (v >= 9 && v <= 11) {
-            snprintf(out, n, "only certain monsters");
+        if (v >= 0 && v <= 5) {
+            static const char* const m[6] = { "one own monster", "all own monsters", "the user", "one enemy", "all enemies", "everyone" };
+
+            snprintf(out, n, "%s", m[v]);
+        } else if (v >= 6 && v <= 12) {
+            snprintf(out, n, "every %s (both sides)", k_class_names[v - 6]);
+        } else if (v == 13) {
+            snprintf(out, n, "every Night Adept (both sides)");
         }
         break;
     case FKD_EN_SKILL_CATEGORY:
         if (v == 0) {
-            snprintf(out, n, "permanent stat card");
+            snprintf(out, n, "permanent (equipped)");
+        } else if (v == 1) {
+            snprintf(out, n, "healing and revival");
+        } else if (v == 2) {
+            snprintf(out, n, "battle item");
+        } else if (v == 3) {
+            snprintf(out, n, "map use");
+        } else if (v == 4) {
+            snprintf(out, n, "transformation item");
         } else if (v >= 5 && v <= 9) {
-            snprintf(out, n, "attack card");
-        } else {
-            snprintf(out, n, "usable card");
+            snprintf(out, n, "magic level %d", (int)v - 4);
         }
         break;
     case FKD_EN_SKILL_EFFECT:
-        if (v == 0) {
-            snprintf(out, n, "heal %%");
-        } else if (v == 1) {
-            snprintf(out, n, "revive");
-        } else if (v == 3) {
-            snprintf(out, n, "status related");
-        } else if (v == 6) {
-            snprintf(out, n, "combination");
+        if (v >= 0 && v <= 7) {
+            static const char* const e[8] = { "heal", "revive", "damage", "status", "ATK up", "ATK and energy down", "combination", "God summon" };
+
+            snprintf(out, n, "%s", e[v]);
+        } else if (v >= 8 && v <= 10) {
+            snprintf(out, n, "map use (no effect)");
+        }
+        break;
+    case FKD_EN_CLASS:
+        if (v >= 0 && v <= 6) {
+            snprintf(out, n, "%s", k_class_names[v]);
+        }
+        break;
+    case FKD_EN_MOVE_KIND:
+        if (v >= 0 && v <= 2) {
+            static const char* const k[3] = { "flying", "walking", "swimming" };
+
+            snprintf(out, n, "%s", k[v]);
+        }
+        break;
+    case FKD_EN_FX_KIND:
+        if (v >= 0 && v <= 8) {
+            static const char* const k[9] = { "damage", "combination", "heal", "status", "revive", "ATK up or down", "initiative up or down",
+                                              "energy up or down", "damage, needs an equipped card" };
+
+            snprintf(out, n, "%s", k[v]);
+        }
+        break;
+    case FKD_EN_ABILITY:
+        if (v >= 0 && v <= 4) {
+            plain_text(db, 0x29 + v, out, n);
         }
         break;
     case FKD_EN_MONSTER:

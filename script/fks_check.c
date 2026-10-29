@@ -83,7 +83,7 @@ static void check_value(Chk* c, int slot, const FksOp* op, const FksField* f, in
         }
         break;
     case SEM_BASE:
-        if (v >= FKS_NODE_COUNT) {
+        if (!sentinel && v >= FKS_NODE_COUNT) {
             slot_msg(c, 2, slot, "%s: base %d does not exist (0..7)", f->name, v);
         }
         break;
@@ -137,6 +137,22 @@ static void check_value(Chk* c, int slot, const FksOp* op, const FksField* f, in
 static void check_op(Chk* c, int slot, const FksOp* op, const int* v)
 {
     switch (op->op) {
+    case 13:
+    case 14:
+        if (v[0] > 1) {
+            slot_msg(c, 2, slot, "%s dir %d: only 0 (out) and 1 (in) end; the game would wait on this fade forever", op->name, v[0]);
+        }
+        break;
+    case 36:
+        if (v[0] == 0 && v[1] >= 10) {
+            slot_msg(c, 1, slot, "remove: marshal slot %d does not exist (0..9; kind=marshal takes a slot of the story, not a marshal id)", v[1]);
+        }
+        break;
+    case 58:
+        if (v[0] >= 10) {
+            slot_msg(c, 1, slot, "if_marshal_owned: slot %d is outside 0..9 and always counts as no (the argument is a marshal slot, not a marshal id)", v[0]);
+        }
+        break;
     case 22:
         if (v[2] > 1) {
             slot_msg(c, 1, slot, "dialogue kind %d: the game reads an uninitialised portrait group (only 0 and 1 are defined)", v[2]);
@@ -146,8 +162,10 @@ static void check_op(Chk* c, int slot, const FksOp* op, const int* v)
         if (v[0] > 2) {
             slot_msg(c, 1, slot, "give mode %d behaves like 2 (start unit)", v[0]);
         } else if (v[0] == 0) {
-            if (v[1] > 0xB0) {
-                slot_msg(c, 1, slot, "give: monster 0x%02X is not a roster monster (0..0xB0)", v[1]);
+            if (v[1] >= 0xB4 && v[1] <= 0xB6) {
+                slot_msg(c, 1, slot, "give: monster 0x%02X shares the roster entry of 0x%02X: the player gets that monster", v[1], v[1] - 0x13);
+            } else if (v[1] > 0xB0) {
+                slot_msg(c, 1, slot, "give: monster 0x%02X has no roster entry (0..0xB0, and 0xB4..0xB6): the player gets nothing", v[1]);
             }
             if (v[2] < 1 || v[2] > 99) {
                 slot_msg(c, 1, slot, "give: level %d (1..99 expected)", v[2]);
@@ -295,10 +313,18 @@ static void flow_run(Chk* c, Flow* f, int map_slot, const char* what, uint8_t* h
                     const FksOp* op = fks_op_by_code(r[1]);
                     int k, nxt = s + op->records;
 
-                    if (f->hub && !op->hub) {
+                    if (f->hub && op->hub == FKS_HUB_NO) {
                         if (!hung[s]) {
                             slot_msg(c, 2, s, "%s is reached from the story hub's part of the script, whose interpreter does not know it: it would hang (%s)",
                                      op->name, what);
+                            hung[s] = 1;
+                        }
+                        continue;
+                    }
+                    if (!f->hub && op->hub == FKS_HUB_ONLY) {
+                        if (!hung[s]) {
+                            slot_msg(c, 2, s, "%s is reached from the map part of the script; only the story hub knows it, the map would hang (%s)", op->name,
+                                     what);
                             hung[s] = 1;
                         }
                         continue;

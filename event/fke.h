@@ -77,6 +77,8 @@ long fke_dol_offset(const uint8_t* dol, size_t size, uint32_t addr);
 /* The block as one file: the offset table (104 bytes, big-endian) followed by the 0x60D0 command bytes; a block that needs the code
  * patch is written as its area instead ("FKEV" header, ids, offsets, commands; EVENTS.md "More cut-scene numbers"). */
 size_t fke_block_file(const FkeBlock* b, uint8_t* out, size_t out_size);
+/* The same with the layout chosen: `area` 1 writes the FKEV area also for a block that fits the retail room (it carries its own ids). */
+size_t fke_block_file_as(const FkeBlock* b, int area, uint8_t* out, size_t out_size);
 int fke_block_from_file(const uint8_t* data, size_t size, FkeBlock* b, char* err, size_t err_size); /* ids stay as they are (FKEV: its own) */
 /* Sets b->used from the reachable commands (and any non-zero byte after them). */
 void fke_block_measure(FkeBlock* b);

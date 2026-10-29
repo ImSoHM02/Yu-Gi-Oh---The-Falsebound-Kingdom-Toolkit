@@ -56,6 +56,13 @@ set_target_properties(fke_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_executable(fk_event event/fk_event.c)
 target_link_libraries(fk_event PRIVATE fke_core)
 set_target_properties(fk_event PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+# The mod-folder output (isotool/fk_mod.h): main.dol read back as table, text and cut-scene edits.
+add_library(fk_mod STATIC isotool/fk_mod.c)
+target_include_directories(fk_mod PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/isotool")
+target_link_libraries(fk_mod PUBLIC fk_iso fkd_core fke_core)
+set_target_properties(fk_mod PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(fk_isotool PRIVATE fk_mod)
 # ---- end fk_event ----
 
 if (AURORA_LIBS)
@@ -77,7 +84,7 @@ if (AURORA_LIBS)
   set_target_properties(fk_toolkit PROPERTIES CXX_STANDARD 20 CXX_EXTENSIONS OFF
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
   target_include_directories(fk_toolkit PRIVATE "${MV_PORT_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}" ${AURORA_INCLUDE})
-  target_link_libraries(fk_toolkit PRIVATE mv_core fk_iso decomp_game ${AURORA_LIBS})
+  target_link_libraries(fk_toolkit PRIVATE mv_core fk_iso fk_mod decomp_game ${AURORA_LIBS})
   if (MSVC)
     target_link_options(fk_toolkit PRIVATE /errorlimit:0)
   endif ()

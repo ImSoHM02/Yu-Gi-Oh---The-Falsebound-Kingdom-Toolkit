@@ -141,7 +141,7 @@ static void export_value(const FkdDb* db, const FkdTable* t, int r, const FkdFie
     fkd_buf_printf(out, "%s = ", key);
     file_value(db, t, r, f, v, out);
     if (comments) {
-        fkd_enum_name(db, f->en, v, en, sizeof(en));
+        fkd_value_name(db, t, r, f, v, en, sizeof(en));
         if (f->en == FKD_EN_TRAIT_KIND) {
             en[0] = '\0'; /* the game's own sentence: not repeated in the file */
         }

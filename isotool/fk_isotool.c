@@ -1,13 +1,14 @@
 /*
  * fk_isotool: the command-line twin of the Falsebound Kingdom Toolkit's Patch tab. Writes a patched COPY of the user's own
- * Yu-Gi-Oh! The Falsebound Kingdom disc image (GYFEA4) with replaced files or archive records, the same replacement as a PC-port
- * mod folder, and small patch files (.fkp) that carry only what is new so a modder can share a change without sharing the game.
+ * Yu-Gi-Oh! The Falsebound Kingdom disc image (GYFEA4) with replaced files or archive records, the same replacements as a mod
+ * folder (fk_mod.h), and small patch files (.fkp) that carry only what is new so a modder can share a change without sharing the game.
  * The input image is only ever read. The work is done by the shared library fk_iso.c (fk_iso.h); see IMPORT.md.
  *
  *   fk_isotool info   --disc <iso>
  *   fk_isotool patch  --disc <iso> --out <new.iso> [--file <disc path>=<local file>]... [--record <disc path>:<index>=<local file>]...
  *                     [--patch <mod.fkp>]... [--mod-dir <mods/Name>] [--name <text>] [--no-iso]
  *   fk_isotool make-patch --disc <iso> --out <mod.fkp> [--file ...] [--record ...] [--patch ...] [--name <text>]
+ *   fk_isotool mod    --disc <iso> --mod-dir <folder> [--file ...] [--record ...] [--patch ...] [--name <text>]
  *   fk_isotool verify --disc <iso> --patched <new.iso>
  */
 #define _CRT_SECURE_NO_WARNINGS
@@ -16,13 +17,19 @@
 #include <string.h>
 
 #include "fk_iso.h"
+#include "fk_mod.h"
 
 static void usage(void)
 {
     printf("fk_isotool info --disc <iso>\n"
            "fk_isotool patch --disc <iso> --out <new.iso> [--file <disc path>=<file>]... [--record <disc path>:<index>=<file>]... [--patch <mod.fkp>]...\n"
-           "                 [--name <text>]\n"
+           "                 [--name <text>] [--mod-dir <folder>] [--no-iso]\n"
            "fk_isotool make-patch --disc <iso> --out <mod.fkp> [--file ...] [--record ...]\n"
+#if FK_MOD_FOLDER_ENABLED
+           "fk_isotool mod --disc <iso> --mod-dir <folder> [--file ...] [--record ...] [--patch <mod.fkp>]... [--name <text>]\n"
+           "                 a mod folder: mod.ini, files/<disc path> and files/<archive>/<n>.<ext> for files and records, and\n"
+           "                 data/toolkit_edits.toml and data/events.bin for changes of main.dol's tables, text and cut-scenes\n"
+#endif
            "fk_isotool verify --disc <iso> --patched <new.iso>\n"
            "main.dol is named " FK_DOL_PATH " (--file " FK_DOL_PATH "=main.dol replaces it in place; it cannot grow).\n"
            "The disc image is only read; the patched copy is a new file (never share it: it is the game).\n");
@@ -54,7 +61,7 @@ int main(int argc, char** argv)
         }
     }
     if (mod_dir != NULL && !FK_MOD_FOLDER_ENABLED) {
-        fprintf(stderr, "--mod-dir: not available yet\n");
+        fprintf(stderr, "--mod-dir: this build has no mod-folder output\n");
         return 2;
     }
     if (disc == NULL) {
@@ -109,7 +116,14 @@ int main(int argc, char** argv)
             }
         }
         if (ok && mod_dir != NULL) {
-            ok = fk_write_mod(&j, mod_dir, name, NULL);
+            ok = fk_mod_write(&d, &j, mod_dir, name, NULL);
+        }
+    } else if (ok && strcmp(cmd, "mod") == 0 && FK_MOD_FOLDER_ENABLED) {
+        if (mod_dir == NULL) {
+            fprintf(stderr, "--mod-dir <folder> is needed\n");
+            ok = 0;
+        } else {
+            ok = fk_mod_write(&d, &j, mod_dir, name, NULL);
         }
     } else if (ok) {
         usage();

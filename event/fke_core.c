@@ -269,9 +269,14 @@ int fke_block_to_dol(const FkeBlock* b, uint8_t* dol, size_t size, char* err, si
 
 size_t fke_block_file(const FkeBlock* b, uint8_t* out, size_t out_size)
 {
+    return fke_block_file_as(b, fke_needs_patch(b), out, out_size);
+}
+
+size_t fke_block_file_as(const FkeBlock* b, int area, uint8_t* out, size_t out_size)
+{
     int i;
 
-    if (fke_needs_patch(b)) {
+    if (area) {
         /* the area of the code patch, byte for byte: header, ids, offsets, commands (EVENTS.md "More cut-scene numbers") */
         FkePatch plan;
         uint32_t base;
@@ -574,17 +579,18 @@ const char* fke_started_by(int number)
 {
     switch (number) {
     case -1:
-        return "the map and the story hub, by number: closes the portrait window after a button press";
+        return "the map and the story hub, by number: the dialogue host of a script scene (map_windows close starts it, open stops it); "
+               "closes the portrait window after a button press";
     case 0:
         return "the map, by number: a facility of kind 1 attacks a unit";
     case 1:
         return "the map, by number: a facility of kind 2 attacks a unit";
     case 35:
-        return "the story hub: the ending of story 1";
+        return "the story hub, by its id after the story's last card save: the ending of story 1";
     case 36:
-        return "the story hub: the ending of story 2";
+        return "the story hub, by its id after the story's last card save: the ending of story 2";
     case 37:
-        return "the story hub: the ending of story 3";
+        return "the story hub, by its id after the story's last card save: the ending of story 3";
     case 45:
         return "a battle: the player's god card 0xA1 (Obelisk)";
     case 46:

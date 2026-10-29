@@ -2,7 +2,8 @@
 
 Story dialogue scenes, the endings, the god cards' appearances and every scene a mission script starts with its `event` command are
 **cut-scene scripts** (event scripts): byte code in `main.dol`. The **Cut-scenes** tab and its command-line twin `fk_event` turn them into
-text, check the text the way the game reads it, and build it back into `main.dol`, which the Patch tab writes into a patched image or an
+text, check the text the way the game reads it, and build it back into `main.dol`, which the Patch tab writes into a patched image, a mod
+folder (as `data/events.bin`: README, "Patch tab") or an
 `.fkp` file. A block rebuilt from unchanged text is byte for byte the original.
 
 ## Quick start
@@ -35,14 +36,17 @@ bytes are zero padding. The scripts lie one after the other in number order, and
 subroutine at offset 0x5947 that sets up the credits windows.
 
 **Ids.** A script's id is `group * 10000 + number`, the two values of the `event` command in a mission script (`event group=1000
-number=0` plays script 2). The game looks the id up in the id table, first match wins; an id that is not there plays nothing, and the
-mission script goes on at once. Some scripts are started by their number instead of an id:
+number=0` plays script 2). The game looks the id up in the id table, first match wins, and the mission script waits until the cut-scene
+has ended. An id that is not there plays nothing: the mission script goes on at once, except inside a script scene (between
+`map_windows mode=close` and `mode=open`), where script -1 is running and the `event` line waits for it instead; script -1 waits for
+the windows to close and may never end there, so the mission would stop (likely, not tested). On the disc the mission scripts use 43 different ids, all in the table. Some scripts are started by
+their number, or by the game itself, instead of a mission script:
 
 | Script | Started by |
 |---|---|
-| -1 | the map and the story hub: closes the portrait window after a button press (2 commands) |
+| -1 | the map and the story hub: the dialogue host of a script scene. A mission script's `map_windows mode=close` starts it and `mode=open` stops it; its `dialogue` lines show nothing without it. It closes the portrait window after a button press (2 commands) |
 | 0, 1 | the map: a base's facility of kind 1 or 2 attacks a passing unit (their ids are never asked for) |
-| 35, 36, 37 | the story hub: the ending of story 1, 2, 3 |
+| 35, 36, 37 | the story hub, by their ids 8010/0, 8010/10 and 8010/20: the ending of story 1, 2, 3, after the card save screen that follows the story's ending script (`y23`, `s22`, `j11`) |
 | 45, 46, 47 | a battle: the player plays the god card Obelisk, Slifer, Ra |
 | 48, 49, 50 | a battle: the enemy plays Obelisk, Slifer, Ra (the last missions also play them by id) |
 | all others | mission scripts (`event` command); the tab's list names the files |

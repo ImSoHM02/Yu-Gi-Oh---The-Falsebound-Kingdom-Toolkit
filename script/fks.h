@@ -92,6 +92,11 @@ const uint8_t* fks_names_dol_at(const FksNames* n, uint32_t addr, size_t len);
 const char* fks_monster_name(const FksNames* n, int id); /* NULL when out of range */
 const char* fks_marshal_name(const FksNames* n, int id);
 const char* fks_skill_name(const FksNames* n, int id);
+/* The marshal id of a story's start unit (story 0 Yugi, 1 Seto, 2 Joey; slot 0..9: the player's marshal slot of that story), or -1
+ * (no unit there, or the table is not in this main.dol). */
+int fks_start_marshal(const FksNames* n, int story, int slot);
+/* The story of a mission script by its file name ("y01.lsc" 0, "S07" 1, "j03.txt" 2), or -1. */
+int fks_story_of_name(const char* name);
 /* Looks a name up (case-insensitive, spaces and punctuation ignored); kind is a FksSem. Returns -1 when unknown, -2 when ambiguous. */
 int fks_name_lookup(const FksNames* n, int sem, const char* name);
 
@@ -135,6 +140,7 @@ typedef struct FksField {
     uint8_t role;   /* FksRole */
     const FksSym* syms; /* symbolic names for special values, or NULL */
     const char* doc;
+    const char* alias;  /* an older name the assembler still takes (NULL: none) */
 } FksField;
 
 typedef enum FksFlow {
@@ -151,13 +157,20 @@ typedef enum FksFlow {
 typedef struct FksOp {
     uint8_t op;
     uint8_t flow;   /* FksFlow */
-    uint8_t hub;    /* the story hub's interpreter knows this opcode */
+    uint8_t hub;    /* FKS_HUB_*: which interpreters know this opcode */
     uint8_t records; /* 1, or 2 for opcode 41 */
     uint8_t nf;
     const char* name;
     const char* doc;
     FksField f[FKS_MAX_FIELDS];
+    const char* alias; /* an older name the assembler still takes (NULL: none) */
 } FksOp;
+
+/* FksOp.hub: an opcode the map's interpreter knows and the hub's does not (the hub then waits there forever), both, or only the
+ * hub (the map then waits there forever). */
+#define FKS_HUB_NO 0
+#define FKS_HUB_YES 1
+#define FKS_HUB_ONLY 2
 
 const FksOp* fks_op_by_code(int op);       /* NULL for an unknown opcode */
 const FksOp* fks_op_by_name(const char* name);

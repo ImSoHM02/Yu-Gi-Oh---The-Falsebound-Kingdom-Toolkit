@@ -42,7 +42,7 @@ or an `.fkp` file. The toolkit's `README.md` ("Scripts tab") describes it.
 A dump looks like this (long lines shortened):
 
     .header day_sounds=1 mission=1 start=1,8,0 end=3,23,59 h08=3 prices=500,500,300,400,200,200,300 h10=0
-    .node 0 owner=enemy unk1=2 kind=1 facility_a=none facility_b=none value=700 unk6=255 chance=0 shop=0x11,0x13,0x1B pad=00,00,00,00,00 tag=1
+    .node 0 owner=enemy attitude=2 kind=1 facility_a=none facility_b=none value=700 card=none chance=0 shop=0x11,0x13,0x1B pad=00,00,00,00,00 tag=1
     ...
     .reward skills=0x1B,0x11,0x11
     ; win condition 1: "Yugi's forces free MAKHAD."
@@ -72,7 +72,7 @@ delete lines freely: every jump, call and entry point is a label and is resolved
 `.space N` leaves N empty slots; the dump writes `.space` only for empty slots inside the used area.
 
 **Values.** Numbers are decimal (`30`) or hex (`0x1E`); signed ones (coordinates) may be negative. Where a value has well-known names the name works
-instead of the number (`dir=in`, `owner=player`, `kind=marshal`, `slot=clear`, `mode=start_unit`, `marshal=any`, `msg=keep`, `base`/`map`, `none`;
+instead of the number (`dir=in`, `owner=player`, `kind=marshal`, `slot=clear`, `mode=start_unit`, `marshal=any`, `msg=none`, `base`/`map`, `none`;
 the reference below lists them). Monsters, marshals and skill cards can also be written as the game's own name in quotes (`id="Silver Fang"`,
 `mon0="Blue-Eyes Ultimate Dragon"`): the name is looked up in the disc's text bank (needs `--iso`; capitals, spaces and punctuation do not matter;
 an ambiguous name is refused). Branch targets are a label, `next` (0, carry on), `return` (0xFFFF), `@N` (slot N) or a raw file offset. A
@@ -84,13 +84,17 @@ left pieces of its own memory there (file names, float bit patterns). To rebuild
 the end of the line (the whole record in hex). The assembler takes only the bytes the opcode does not use from it. Leave them alone, or delete
 them: the bytes become zero and the script runs the same (`fk_script roundtrip` checks both ways). New lines you write have none.
 
-**Directives.** `.header`: `day_sounds` (1 = play the dawn and dusk cues at 06:15 and 18:45), `mission` (the number in its story; not read), `start`
-and `end` as day,hour,minute (the clock runs from start to end: the TIME LIMIT gauge), `prices` (seven facility prices in gold, multiples of 10),
-`h08`, `h10` (unknown). `.node N` (N = 0..7, the eight bases; the stage decides where they stand): `owner` (`player`, `enemy`, `other` = the
-third party, `none`), `kind` (1 = headquarters), `facility_a`/`facility_b` (kinds 1..7, `none`), `value` (gold, multiple of 10), `chance` (percent
-chance of the base's random event), `shop` (up to three skill cards on sale), `unk1`, `unk6`, `pad`, `tag` (bytes nothing reads), and for base 7
-`reward` instead of `tag`: the **gold the mission pays** on a win (the game reads that byte, x10, for opcode 39). `.reward skills=a,b,c` is the
-three skill cards a win gives. `.messages win=a,b,c lose=a,b,c` are the text bank ids of the briefing's win and lose conditions (`none` = unused).
+**Directives.** `.header`: `day_sounds` (nonzero = play the dawn and dusk cues at 06:15 and 18:45), `mission` (not read; the number in its story in
+y01-Y17 only), `start` and `end` as day,hour,minute (the clock runs from start to end: the TIME LIMIT gauge), `prices` (seven facility prices in gold,
+multiples of 10, in the order of the facility kinds 1..7), `h08`, `h10` (unknown). `.node N` (N = 0..7, the eight bases; the stage decides where they
+stand and of which type they are): `owner` (`player`, `enemy`, `other` = the third party, `none`), `attitude` (0..5, SUBJUGATED to REBELLIOUS in the base
+window; a player garrison heals twice a game minute at attitude 0 and every second minute at 5, an enemy garrison the other way round), `kind` (1 =
+headquarters), `facility_a`/`facility_b` (kinds 1..7: Anti-Air Cannon, Anti-Ground Cannon, Barricade, Healer, Watch Tower, Trade Union, Supply Unit;
+`none`), `value` and `card` (the gold, a multiple of 10, and the skill card, `none` or a card, that the player gets the first time a player unit takes
+the base), `chance` (percent chance of the base's random event), `shop` (up to three skill cards on sale), `pad`, `tag` (bytes nothing reads), and for
+base 7 `reward` instead of `tag`: the **gold the mission pays** on a win (the game reads that byte, x10, for opcode 39, and takes a tenth of the summed
+rating of the player's monsters off it). The first dumps called `attitude` and `card` `unk1` and `unk6`; the assembler reads both. `.reward
+skills=a,b,c` is the three skill cards a win gives. `.messages win=a,b,c lose=a,b,c` are the text bank ids of the briefing's win and lose conditions (`none` = unused).
 `.place N` (N = side * 8 + unit, 16 of them): where each unit starts: `mode=base base=B` (inside base B) or `mode=map x= z=` (on the map; other modes =
 unused). `.entry hub=L map=L tail=..`: see "How a script runs". `.code` starts the commands.
 
@@ -102,7 +106,7 @@ map of the campaign between missions, and the **map scene** carries on from the 
 * **Hub part.** The first time the hub is entered for a mission it starts at slot 0 with mode 0. A `marker` sets the script mode; a `skip`
   is a section end. At mode 2 a skip is where the hub stops: it opens the card menu once and waits for the player (START begins the mission).
   That position is the `hub=` entry point: when the hub is entered again it resumes there without replaying the intro. The hub only knows
-  opcodes 12, 13, 14, 22, 25, 27, 28, 30, 31, 35, 36, 37, 38, 40, 43 and 64 (marked "map and hub" below); any other opcode in the hub part makes
+  opcodes 12, 13, 14, 22, 25, 27, 28, 30, 31, 35, 36, 37, 38, 40, 43 and 64 (marked "map and hub" or "story hub only" below); any other opcode in the hub part makes
   the hub wait forever, and `fk_script check` says so.
 * **Map part.** The map scene continues after that skip. The section behind the marker of mode 3 sets the mission up (enemy AI, camera, fade, the
   briefing `popup`) and ends with a `goto` to the marker of **mode 4**. From there the script is a polling loop: one condition after the other, each
@@ -121,8 +125,13 @@ map of the campaign between missions, and the **map scene** carries on from the 
   the address after the condition is pushed and the block runs until `return` (opcode 30) pops it. `return_all` (31) drops the whole stack and
   returns to the first call site. `goto` jumps and pushes nothing. The stack holds **four** return addresses; a fifth open call overwrites script
   flags 0 and 1, and `check` reports it as an error.
-* **Flags.** 16 flag bytes (`set_flag`, `if_flag`), zero at the start. The original scripts use them as "this event has happened" switches. The
-  map starts with the flags at zero; a block that must happen once sets a flag at its top and tests it first. Flags 1 to 4 and 9 are used in y01.
+* **Flags.** 16 flag bytes (`set_flag`, `if_flag`), zero at the start. The original scripts use them as "this event has happened" switches. All
+  16 are cleared when the map scene starts and again when it ends, so a flag set in the hub part does not reach the map part; a block that must
+  happen once sets a flag at its top and tests it first. Flags 1 to 4 and 9 are used in y01.
+* **Story hub only.** `icon_show` and `icon_hide` are known only to the hub: the map scene waits forever on them, and `check` reports a map-part path
+  that reaches one.
+* **Script scenes.** `dialogue` only shows text while the dialogue host of a script scene runs, and the briefing `popup` only gets the A button
+  inside one: bracket them with `map_windows mode=close` and `map_windows mode=open`, as every original block does.
 * **Empty slots hang.** An empty record does nothing and the interpreter waits on it forever, so every block has to end in `return`, `return_all`,
   `goto` or `end_mission`, and the file must not run off the end of the code into the empty slots. `check` follows the control flow from the entry
   points (hub part, then map part) and reports a path that reaches an empty slot, an unknown record or the hub-only limit above.
@@ -159,11 +168,11 @@ copies that pattern.
            if_story_cleared   taken=next not_taken=return                     ; first playthrough: back to the loop
            set_flag           flag=14 value=1                                 ; from here on only once
            map_windows        mode=close                                      ; hide the map HUD for the dialogue
-           load_model         kind=marshal id=5                               ; Mako's model and portrait
+           load_picture       kind=marshal id=5                               ; Mako's portrait
            wait               frames=0                                        ; wait until the loader is done
            dialogue           msg=0x0B20 slot=2 kind=marshal face=5           ; "I heard you were fighting, ..."
            dialogue           msg=0x0B21 slot=0 kind=marshal face=55          ; Yugi: "Thanks!"
-           dialogue           msg=keep slot=clear kind=marshal face=255       ; close the windows
+           dialogue           msg=none slot=clear kind=marshal face=255       ; close the windows
            give               mode=monster id="Blue-Eyes White Dragon (Azrael)" level=5 popup=1
            map_windows        mode=open
            return
@@ -171,7 +180,7 @@ copies that pattern.
    `if_story_cleared` (opcode 63) is true when any of the three stories has been completed on the save (`GameData.story_clear`); its two targets
    are the usual `taken` (yes) and `not_taken` (no). A first playthrough therefore returns at the second line. The two messages are borrowed from
    mission 5 (Mako joins Yugi); `msg=` takes any id of the game's text bank (the tools read the text bank and do not change it, so a script reuses
-   the game's existing lines). The portrait of a speaker only shows when its model has been loaded with `load_model` (and the
+   the game's existing lines). The portrait of a speaker only shows when its picture has been loaded with `load_picture` (and the
    loader waited for with `wait frames=0`); the hub intro of y01 does that for Shimon and Yugi, the example does it for Mako.
 
 3. `fk_script build y01.txt -o y01.lsc --iso <iso> --strict` reports 0 errors and 0 warnings (the new block uses 13 slots).
@@ -209,11 +218,11 @@ push every later command back by one or eleven slots; every jump, call and entry
    one):
 
        MOD_WELCOME:
-           load_model kind=marshal id=5                                    ; Mako's model and portrait
+           load_picture kind=marshal id=5                                  ; Mako's portrait
            wait frames=0                                                   ; until the loader is done
            dialogue msg=0x0B20 slot=2 kind=marshal face=5                  ; Mako
            dialogue msg=0x0B21 slot=0 kind=marshal face=55                 ; Yugi
-           dialogue msg=keep slot=clear kind=marshal face=255              ; close the windows
+           dialogue msg=none slot=clear kind=marshal face=255              ; close the windows
            sound id=0x8700
            sound id=0x8701
            give mode=monster id="Blue-Eyes White Dragon (Azrael)" level=5 popup=1
@@ -256,7 +265,7 @@ A patched image can place an edited file elsewhere: ISO offsets are those of the
 | `0008` | 1 | `h08` |
 | `0009`-`000F` | 7 | facility prices / 10 (`prices`) |
 | `0010` | 1 | `h10` |
-| `0011` + N * `11` | 17 | base N (`.node N`): owner, unk1, kind, facility a, facility b, value / 10, unk6, chance, 3 shop cards, 5 pad bytes, tag |
+| `0011` + N * `11` | 17 | base N (`.node N`): owner, attitude, kind, facility a, facility b, value / 10, card, chance, 3 shop cards, 5 pad bytes, tag |
 | `0098` | 1 | the last byte of base 7: the gold a win pays / 10 (`.node 7 ... reward`) |
 | `0099`-`009B` | 3 | the three reward skill cards (`.reward skills`), FF = none |
 | `009C`-`00A1` | 2 each | win condition messages 1-3 (`.messages win`), 16-bit, FFFF = none |
@@ -305,10 +314,12 @@ Errors stop the build (the game would hang, crash or read outside its data); war
 | file size 0x4130; every argument fits its width; unknown arguments, missing arguments, unknown commands, duplicate or unknown labels; more commands than slots | error |
 | branch target not on a command boundary, before the first or past the last slot, or on an empty slot, an unknown record or the data half of `enemy_squad`; `goto` to 0; a jump or a call to its own slot (the game freezes) | error |
 | base number above 7, flag above 15, unit above 7, side above 2; message id past the text bank; skill card (give) out of range; start unit above 9; formation above 9 | error |
-| a path from the hub part reaches an opcode the hub does not know; a path reaches an empty slot, an unknown record or runs off the end of the file | error |
+| a path from the hub part reaches an opcode the hub does not know, or one from the map part reaches `icon_show`/`icon_hide`; a path reaches an empty slot, an unknown record or runs off the end of the file | error |
+| `fade_*` with a `dir` other than 0 and 1 (the fade never ends) | error |
 | a fifth nested call (the stack holds four) | error |
 | entry point not a command, or the map entry in the first three slots | error |
-| monster, marshal or skill id outside its table; percent above 100; hour or minute out of range; end time not after the start time; `give` with level 0 or above 99 | warning |
+| monster, marshal or skill id outside its table; percent above 100; hour or minute out of range; end time not after the start time; `give` with level 0 or above 99, or of a monster without a roster entry (0xB1-0xB3, 0xB7 and up give nothing; 0xB4-0xB6 give 0xA1-0xA3) | warning |
+| a marshal slot above 9 in `remove kind=marshal` or `if_marshal_owned` (the argument is a slot of the story, not a marshal id) | warning |
 | `fade_*` with 0 frames (a division by zero in the game) | warning |
 | `dialogue kind` above 1 (the game reads an uninitialised portrait group) | warning |
 | `return` or `return_all` with no call open | warning |
@@ -329,20 +340,29 @@ Most conditions are `if the test holds call taken, else call not_taken` (0 = car
 * `if_unit_near` (54) with `taken` = 0: the command steps once per matching unit and still runs `not_taken` afterwards. With `taken` set it behaves.
   `S07` command 43 has `taken` = 0 and `not_taken` = 0 (a test with no effect except stepping over commands when its marshal stands there).
 
+**Other commands with quirks.** `enemy_squad` writes 0xBB into the loaded script where a monster byte is 0xFF, so the same
+`enemy_squad` line with an empty monster place must not run twice in one mission: the second run would take the place for a monster
+and write its skill cards through a roster entry that does not exist (no original script runs one twice). `event` with an id the game
+does not have, inside a script scene, waits for the scene's dialogue host instead, likely for good (see `event` below). `fade_*` with a `dir` other than 0 and 1 never ends.
+
 ## Notes on what is certain
 
-Every opcode and argument below comes from the two interpreters; the argument names are mine. **Certain** (read from the code, several also
-seen working in the game): `event`, `fade_*`, `set_flag`, `goto`, `return`, `return_all`, `wait`, `dialogue` (window slot, portrait group and
-face), `give`/`remove` (all three modes), `load_model`, `map_windows`, `enemy_squad`, `end_mission`, `sound`, `popup`, `camera_*`, and all
-conditions (their tests and their targets). **Read but not understood in full**: `dialogue slot` (0 is the lower window, 1 and 2 the upper ones, seen
-on screen for 0 and 2), `enemy_ai kind`/`state`/`target` (kinds 0 and 1 in the originals; the game's unit AI state), `unit_place` (modes and the
-walk-to target), `set_facilities` (the 0..6 numbering), `copy_hp`, `damage_unit` (no script uses it), `clock_back`, the header's `h08`/`h10`, a node's
-`unk1`/`unk6`, and what the three marker/skip modes 0 and 1 sections are for (they are empty in every original). Message ids are indexes into the game's
-text bank (monster names are `id + 0xB7`, marshal names `0x172 + id`, skill cards `0x552 + id`).
+Every opcode and argument below comes from the two interpreters, every argument byte of every command was read from the code, and the argument
+names are this tool's. Several commands were also seen working in the game. **Still open**: the header's `h08`/`h10` (nothing is known to read
+them), what the marker/skip sections of modes 0 and 1 are for (they are empty in every original), and `dialogue slot` on screen (0 is the lower
+window, 1 and 2 the upper ones, seen for 0 and 2). A marshal slot (`remove kind=marshal`, `unit_from_formation formation`, `if_marshal_owned`,
+`give mode=start_unit`) is the number of a start unit of the script's story, not a marshal id; the dump names the start unit's marshal in a
+`slot:` comment. Bytes of a command that its opcode does not read are kept in the `;~` comment and do nothing. Message ids are indexes into the
+game's text bank (monster names are `id + 0xB7`, marshal names `0x172 + id`, skill cards `0x552 + id`).
+
+**Names that changed.** Some names of the first versions of this tool were guesses that the game's code has since answered; the assembler still
+reads the old ones, so older text files build to the same bytes: `load_model` is `load_picture` (it loads a portrait or card picture, no model),
+`if_map_bit` is `if_cannon_fired`, `msg=keep` is `msg=none`, `if_marshal_owned marshal=` is `slot=`, and the `.node` keys `unk1` and `unk6` are
+`attitude` and `card`.
 
 ## Opcode reference
 
-Generated by `fk_script ops --markdown` (the table in `script/fks_ops.c`). "map and hub" opcodes run in both interpreters. Argument "byte" is the
+Generated by `fk_script ops --markdown` (the table in `script/fks_ops.c`). "map and hub" opcodes run in both interpreters, "story hub only" ones only in the hub, the rest only in the map scene. Argument "byte" is the
 offset in the 16-byte command (the first two bytes are the kind and the opcode); `u16` and `s16` are big-endian halfwords. "names" are the
 words that stand for a value in the text.
 
@@ -356,95 +376,95 @@ words that stand for a value in the text.
 
 ### 12 `event` (map and hub)
 
-play event script (cut-scene) number group*10000 + number, wait until it ends.
+play the cut-scene (event script) with the id group * 10000 + number and wait until it ends; afterwards the map puts its base models back. An id the game does not have starts nothing: the command then ends at once, or, inside a script scene (map_windows mode=close), waits for the scene's dialogue host, which may never end there (likely a hang).
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `group` | 2 (u16) | event script category |
+| `group` | 2 (u16) | cut-scene category (the id's ten-thousands) |
 | `number` | 4 (u16) | number within the category |
 
 ### 13 `fade_black` (map and hub)
 
-fade the screen to black (dir out) or back (dir in) in `frames` frames; waits.
+fade the screen to black (dir out) or back from black (dir in) and wait until the fade is done.
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `dir` | 2 | 0 = fade out to black, 1 = fade back in; names: out=0, in=1 |
-| `frames` | 3 | duration; the step is 128 / frames, so 0 is a division by zero |
+| `dir` | 2 | 0 = fade out to black, 1 = fade back in; any other value never ends (the script waits there forever); names: out=0, in=1 |
+| `frames` | 3 | duration: the screen changes by 128 / frames (whole numbers) each frame, so 0 divides by zero |
 
 ### 14 `fade_white` (map and hub)
 
-the same fade to white.
+the same fade with white.
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `dir` | 2 | 0 = fade out to white, 1 = fade back in; names: out=0, in=1 |
-| `frames` | 3 | duration; 0 is a division by zero |
+| `dir` | 2 | 0 = fade out to white, 1 = fade back in; any other value never ends; names: out=0, in=1 |
+| `frames` | 3 | duration; 0 divides by zero |
 
 ### 15 `nop15`
 
-does nothing.
+does nothing (the map steps over it; the story hub does not know it and waits there forever).
 
 ### 16 `nop16`
 
-does nothing.
+does nothing (the map steps over it; the story hub does not know it and waits there forever).
 
 ### 17 `nop17`
 
-does nothing.
+does nothing (the map steps over it; the story hub does not know it and waits there forever).
 
 ### 18 `set_flag_random`
 
-flag = random number from 0 to max.
+flag = a random number from 0 to max (both included).
 
 | Argument | Byte | Meaning |
 |---|---|---|
 | `flag` | 2 | script flag 0..15 |
-| `max` | 3 | inclusive upper bound |
+| `max` | 3 | largest value (included) |
 
 ### 19 `clock_back`
 
-set the mission clock back by day/hour/minute; the end time stays where it is, so the time limit gauge gains that much.
+set the mission clock back by days, hours and minutes (the seconds become 0); the end time stays where it is, so the time limit gains that much. Nothing stops the clock going below day 0.
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `day` | 2 |  |
-| `hour` | 3 |  |
-| `minute` | 4 |  |
+| `day` | 2 | days |
+| `hour` | 3 | hours |
+| `minute` | 4 | minutes |
 
 ### 20 `damage_unit`
 
-reduce the HP of the three monsters of a unit by a percentage of their maximum (never below 1); no script on the disc uses it.
+each of the three monsters of an army slot loses `percent` of its maximum HP (rounded down), never below 1 HP (a monster at 0 HP is set to 1); no original script uses it.
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `side` | 2 | army slot's side; names: player=0, enemy=1, base=2 |
-| `unit` | 3 | army slot index |
-| `percent` | 4 |  |
+| `side` | 2 | 0 player, 1 enemy; names: player=0, enemy=1, base=2 |
+| `unit` | 3 | army slot 0..7 (another value does nothing) |
+| `percent` | 4 | of the maximum HP |
 
 ### 21 `damage_base`
 
-reduce the HP of every unit garrisoned in a base by a percentage of its maximum (never below 1).
+the same for every unit in a base's garrison: each monster loses `percent` of its maximum HP, never below 1.
 
 | Argument | Byte | Meaning |
 |---|---|---|
 | `base` | 2 |  |
-| `percent` | 3 |  |
+| `percent` | 3 | of the maximum HP |
 
 ### 22 `dialogue` (map and hub)
 
-show message `msg` in dialogue window `slot` with a portrait and wait until the window is done.
+show message `msg` in a dialogue window with a portrait and wait until the player presses A (msg none: until the windows stop moving). It needs the dialogue host of a script scene (map_windows mode=close before it, mode=open after it); without one nothing is shown.
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `msg` | 2 (u16) | text bank message id; keep (0xFFFF) continues the text already open; names: keep=65535 |
-| `slot` | 4 | dialogue window 0..2; 3 or more clears all windows; names: clear=3 |
-| `kind` | 5 | portrait group: 0 marshal, 1 monster (any other value is an uninitialised read in the game); names: marshal=0, monster=1 |
-| `face` | 6 (u16) | portrait: marshal or monster id by `kind`; 0xFF or more = no portrait |
+| `msg` | 2 (u16) | text bank message id; none (0xFFFF) = no text: the window's text fades out; names: none=65535 |
+| `slot` | 4 | dialogue window 0..2; any other value (clear = 3) empties all three windows; names: clear=3 |
+| `kind` | 5 | portrait group: 0 a marshal's portrait, 1 a monster's card picture (drawn narrower, in a frame); any other value is an uninitialised read in the game; names: marshal=0, monster=1 |
+| `face` | 6 (u16) | the marshal or monster id of a picture loaded with load_picture; 0xFF or more = no portrait |
 
 ### 23 `camera_base`
 
-move the map camera to a base in `frames` frames; waits.
+move the map camera's focus to a base in a straight line over `frames` frames and wait until it is there (0 frames: ends at once without moving).
 
 | Argument | Byte | Meaning |
 |---|---|---|
@@ -453,18 +473,18 @@ move the map camera to a base in `frames` frames; waits.
 
 ### 24 `camera_point`
 
-move the map camera to a point in `frames` frames; waits.
+move the map camera's focus to a point in a straight line over `frames` frames and wait until it is there (0 frames: ends at once without moving).
 
 | Argument | Byte | Meaning |
 |---|---|---|
 | `x` | 2 (s16) |  |
-| `y` | 4 (s16) |  |
+| `y` | 4 (s16) | height |
 | `z` | 6 (s16) |  |
 | `frames` | 14 |  |
 
 ### 25 `wait` (map and hub)
 
-wait `frames` frames (30 per second); 0 waits until the loader is idle.
+wait: the command takes `frames` + 1 frames (30 per second); frames=0 waits until every picture that is loading (load_picture) is loaded.
 
 | Argument | Byte | Meaning |
 |---|---|---|
@@ -472,11 +492,11 @@ wait `frames` frames (30 per second); 0 waits until the loader is idle.
 
 ### 26 `popup`
 
-open a popup and wait until the player closes it (mode 0: the briefing with the win and lose conditions of the file's header).
+open the briefing window on a page and wait until the player closes it with A; A only reaches it inside a script scene (map_windows mode=close), so without one the script waits there forever.
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `mode` | 2 (u16) | 0 = mission briefing, other = reward page |
+| `mode` | 2 (u16) | the page: 0 = the win and lose conditions of the header (.messages), 1 = the results page (gold and skill cards; end_mission shows it); names: conditions=0, results=1 |
 
 ### 27 `goto` (map and hub)
 
@@ -497,89 +517,89 @@ script flag = value.
 
 ### 29 `set_facilities`
 
-set the two facility slots of a base (value 0..6 gives facility kind value+1, anything above 6 clears the slot).
+set the two facility slots of a base: a value 0..6 builds facility kind value + 1 (1 Anti-Air Cannon, 2 Anti-Ground Cannon, 3 Barricade, 4 Healer, 5 Watch Tower, 6 Trade Union, 7 Supply Unit), a value above 6 empties the slot; a new cannon gets a random reload time.
 
 | Argument | Byte | Meaning |
 |---|---|---|
 | `base` | 2 |  |
-| `a` | 3 | first slot |
-| `b` | 4 | second slot |
+| `a` | 3 | first slot: facility kind - 1, above 6 = empty |
+| `b` | 4 | second slot: the same |
 
 ### 30 `return` (map and hub)
 
-go back to the command after the call that brought the script here (pops one level of the call stack).
+go back to the command after the call that brought the script here (pops one level of the call stack); during a battle on the map that has run 90 frames or more it first waits until the battle is over.
 
 ### 31 `return_all` (map and hub)
 
-go back to the command after the outermost call (the whole call stack is dropped).
+go back to the command after the outermost call (the whole call stack is dropped); waits for a running battle as return does.
 
 ### 32 `battle_marshal`
 
-start a battle when the player's unit led by `marshal` is met by the enemy unit; afterwards `win` or `lose` is called. Conditional: `taken` and `not_taken` are call targets.
+start a battle at once between the player's unit led by `marshal` (the first one out on the map) and enemy unit `enemy`, which is moved to its starting place, wherever the two are; with no such unit nothing happens. While a battle on the map runs, the command waits for its result and calls `win` or `lose`. Conditional: `taken` and `not_taken` are call targets.
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `marshal` | 3 | player marshal id |
-| `enemy` | 5 | enemy unit index |
+| `marshal` | 3 | marshal id of the player's unit |
+| `enemy` | 5 | enemy unit 0..7 |
 | `win` | 6 (u16) | called when the player wins the battle (next = carry on, return = pop the call stack) |
 | `lose` | 8 (u16) | called when the player does not win (loses or draws) |
 
 ### 33 `battle_point`
 
-start a battle when a player unit comes within `radius` of a point (enemy unit placed there); afterwards `win` or `lose` is called. Conditional: `taken` and `not_taken` are call targets.
+start a battle when a player unit out on the map comes within `radius` (plus its own radius) of a point: enemy unit `enemy` is moved there and fights it; then `win` or `lose` is called as for battle_marshal. Conditional: `taken` and `not_taken` are call targets.
 
 | Argument | Byte | Meaning |
 |---|---|---|
 | `x` | 2 (s16) |  |
 | `z` | 4 (s16) |  |
 | `radius` | 6 (u16) | reach added to the unit's own radius |
-| `enemy` | 10 | enemy unit index |
-| `arena` | 11 | battle arena; 0xFF takes it from the terrain; names: terrain=255 |
+| `enemy` | 10 | enemy unit 0..7 |
+| `arena` | 11 | battle arena; terrain (0xFF) takes it from the ground under the player unit; names: terrain=255 |
 | `win` | 12 (u16) | called when the player wins the battle (next = carry on, return = pop the call stack) |
 | `lose` | 14 (u16) | called when the player does not win (loses or draws) |
 
 ### 34 `battle_base`
 
-start a battle at a base between the first unit garrisoned there and the enemy unit; afterwards `win` or `lose` is called. Conditional: `taken` and `not_taken` are call targets.
+start a battle at a base between the first unit of its garrison (taken as a player unit) and enemy unit `enemy`; the arena comes from the base's type. Then `win` or `lose` is called as for battle_marshal. Conditional: `taken` and `not_taken` are call targets.
 
 | Argument | Byte | Meaning |
 |---|---|---|
 | `base` | 2 |  |
-| `enemy` | 4 | enemy unit index |
+| `enemy` | 4 | enemy unit 0..7 |
 | `win` | 6 (u16) | called when the player wins the battle (next = carry on, return = pop the call stack) |
 | `lose` | 8 (u16) | called when the player does not win (loses or draws) |
 
 ### 35 `give` (map and hub)
 
-give the player something: a monster (created at `level`), a skill card, or the story's start unit number `id`.
+give the player a monster (built at `level`; a monster the player has already is built again: its level reset, its experience 0, its skill cards taken off), a skill card, or the story's start unit `id` (its marshal unlocked, its monsters owned).
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `mode` | 4 | 0 monster, 1 skill card, 2 start unit; names: monster=0, skill=1, start_unit=2 |
-| `id` | 2 (u16) | monster id, skill id or start unit index by mode |
+| `mode` | 4 | 0 monster, 1 skill card, any other value the start unit; names: monster=0, skill=1, start_unit=2 |
+| `id` | 2 (u16) | monster id, skill card id or start unit 0..9 by mode |
 | `level` | 5 | monster level (mode 0) |
-| `popup` | 6 | nonzero shows the 'obtained' window (mode 0) |
+| `popup` | 6 | nonzero: show the 'has joined your army' window and wait until it is closed (mode 0; the story hub never shows it) |
 
 ### 36 `remove` (map and hub)
 
-take a marshal out of the army (and lock it), or a monster out of every formation (and clear its owned flag).
+take a marshal slot out of the army (it leaves the map's army and is locked; its formation stays), or take a monster out of all ten formations (it is no longer owned; it stays seen).
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `kind` | 2 | 0 marshal, other monster; names: marshal=0, monster=1 |
-| `id` | 3 | marshal or monster id |
+| `kind` | 2 | 0 a marshal slot, other a monster; names: marshal=0, monster=1 |
+| `id` | 3 | marshal slot 0..9 of the current story (kind 0) or monster id |
 
-### 37 `icon_show` (map and hub)
+### 37 `icon_show` (story hub only)
 
-show location icon `icon` on the hub's story map.
+show location icon `icon` on the story hub's map (the map scene does not know this command and waits there forever).
 
 | Argument | Byte | Meaning |
 |---|---|---|
 | `icon` | 2 | 0..19 |
 
-### 38 `icon_hide` (map and hub)
+### 38 `icon_hide` (story hub only)
 
-hide location icon `icon` on the hub's story map.
+hide location icon `icon` on the story hub's map (story hub only, as icon_show).
 
 | Argument | Byte | Meaning |
 |---|---|---|
@@ -587,7 +607,7 @@ hide location icon `icon` on the hub's story map.
 
 ### 39 `end_mission`
 
-end the mission: lost (result 0) or won (gold and up to three skill cards from the header, then back to the hub).
+end the mission. Lost (result 0): back to the story hub, to play the same mission again. Won: the fanfare, the win gold (.node 7 reward, less a tenth of the summed rating of the player's monsters, never below 0) and the header's three skill cards, the results window, and on to the next mission when the player presses A.
 
 | Argument | Byte | Meaning |
 |---|---|---|
@@ -595,19 +615,19 @@ end the mission: lost (result 0) or won (gold and up to three skill cards from t
 
 ### 40 `map_windows` (map and hub)
 
-close (nonzero) or open (0) the map scene's windows and gauges; close before a dialogue, open after it.
+start (close) or end (open) a script scene: close hides the map's play windows, takes the input away from play and starts the dialogue host that `dialogue` needs; open brings the windows back and stops the host. Bracket dialogues and the briefing popup with it.
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `mode` | 2 | nonzero closes the windows, 0 opens them; names: open=0, close=1 |
+| `mode` | 2 | close (nonzero) starts the scene, open (0) ends it; names: open=0, close=1 |
 
 ### 41 `enemy_squad`
 
-an enemy unit appears: marshal and up to three monsters with levels and skill cards (spans two command slots).
+build enemy unit `unit` from the command: a marshal and up to three monsters with their levels and skill cards, and load its pictures and its first monster's model (the command waits for the loads). The unit stays off the map until unit_on and unit_place. The levels are used as written (no bonus for cleared stories). Spans two command slots.
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `unit` | 3 | enemy unit index |
+| `unit` | 3 | enemy unit (formation and army slot) 0..7 |
 | `marshal` | 5 | marshal id (0x39 = no marshal); names: none=57, none=255 |
 | `marshal_level` | 4 |  |
 | `mon0` | 7 | first monster (0xFF none); names: none=255 |
@@ -628,50 +648,52 @@ an enemy unit appears: marshal and up to three monsters with levels and skill ca
 
 ### 42 `unit_from_formation`
 
-a player unit appears from formation `formation` of `side` (the formation's marshal and monsters).
+a player unit from a start unit: the story's start unit `formation` is given first (that formation set up, its marshal unlocked), then player unit `unit` is built from it and its pictures and model loaded (the command waits for the loads). The unit stays off the map until unit_on and unit_place.
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `side` | 2 | formation list (0 = the player's); names: player=0, enemy=1, base=2 |
-| `unit` | 3 | map unit index |
-| `formation` | 4 | formation index 0..9 |
+| `side` | 2 | 0 (the unit is always a player unit); names: player=0, enemy=1, base=2 |
+| `unit` | 3 | player unit (army slot) 0..7 |
+| `formation` | 4 | marshal slot 0..9 of the current story: the start unit and the formation |
 
-### 43 `load_model` (map and hub)
+### 43 `load_picture` (map and hub)
 
-load the model of a marshal or monster so that it can be shown.
+load the picture a dialogue portrait shows: the marshal's portrait (kind 0) or the monster's card picture (another kind). Pictures only, no model; the command does not wait, so follow it with `wait frames=0`.
+
+The assembler also reads the older name `load_model`.
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `kind` | 4 | 0 marshal, other monster; names: marshal=0, monster=1 |
+| `kind` | 4 | 0 marshal portrait, other monster picture; names: marshal=0, monster=1 |
 | `id` | 2 (u16) | marshal or monster id |
 
 ### 44 `unit_on`
 
-switch a map unit on (counts it).
+switch a unit on and count it for its side; switch the units of a side on in index order (the game's loops over units stop at the count).
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `side` | 2 | names: player=0, enemy=1, base=2 |
+| `side` | 2 | 0 player, other enemy; names: player=0, enemy=1, base=2 |
 | `unit` | 3 |  |
 
 ### 45 `unit_place`
 
-put a unit into a base, or onto the map at a point heading for another unit.
+put a unit into a base (mode base: garrisoned and hidden), or onto the map at x,z walking to where another unit or a base is now (mode map). Its ground ring takes the colour of `side` (0 green, 1 red, 2 orange).
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `side` | 2 | names: player=0, enemy=1, base=2 |
+| `side` | 2 | 0 player, 1 enemy; names: player=0, enemy=1, base=2 |
 | `unit` | 3 |  |
 | `mode` | 4 | 0 into `base`, other onto the map at x,z; names: base=0, map=1 |
-| `base` | 5 | mode 0 |
-| `x` | 6 (s16) | mode 1 |
-| `z` | 8 (s16) | mode 1 |
-| `target_side` | 10 | mode 1: unit it walks towards; names: player=0, enemy=1, base=2 |
-| `target_unit` | 11 |  |
+| `base` | 5 | mode base |
+| `x` | 6 (s16) | mode map |
+| `z` | 8 (s16) | mode map |
+| `target_side` | 10 | mode map: what it walks to: 0 a player unit, 1 an enemy unit, 2 a base; names: player=0, enemy=1, base=2 |
+| `target_unit` | 11 | its index |
 
 ### 46 `unit_remove`
 
-remove a map unit.
+remove a unit: it is cleared, its model hidden, and it no longer counts for its side.
 
 | Argument | Byte | Meaning |
 |---|---|---|
@@ -680,18 +702,18 @@ remove a map unit.
 
 ### 47 `enemy_ai`
 
-set the computer behaviour of an enemy unit.
+set how the computer moves an enemy unit.
 
 | Argument | Byte | Meaning |
 |---|---|---|
 | `unit` | 2 | enemy unit index |
-| `kind` | 3 | behaviour kind |
-| `state` | 4 | 0 = walking to a base, else chasing a unit |
-| `target` | 5 | base or unit index |
+| `kind` | 3 | 0 go to base `target` (with state nonzero: stand still), 1 attack the nearest player base or unit, 2 go to base `target`, then to the nearest player base once `target` belongs to the third party, or chase a player unit |
+| `state` | 4 | 0 aim at bases, other at player units |
+| `target` | 5 | base index (state 0) or player unit index |
 
 ### 48 `if_midnight`
 
-test: the mission clock reads exactly 00:00:00. Conditional: `taken` and `not_taken` are call targets.
+test: the mission clock reads exactly 00:00 (any day). Conditional: `taken` and `not_taken` are call targets.
 
 | Argument | Byte | Meaning |
 |---|---|---|
@@ -700,7 +722,7 @@ test: the mission clock reads exactly 00:00:00. Conditional: `taken` and `not_ta
 
 ### 49 `if_time_up`
 
-test: the clock reads exactly the end time of the header (the time limit is up). Conditional: `taken` and `not_taken` are call targets.
+test: the clock's day, hour and minute are the end time of the header (the time limit is up). Conditional: `taken` and `not_taken` are call targets.
 
 | Argument | Byte | Meaning |
 |---|---|---|
@@ -720,11 +742,11 @@ test: the base belongs to `owner`. Conditional: `taken` and `not_taken` are call
 
 ### 51 `if_battle_at_base`
 
-test: a battle is running at this base. Conditional: `taken` and `not_taken` are call targets.
+test: a battle on the map is running at this base; a true test's block holds the battle until it returns. Conditional: `taken` and `not_taken` are call targets.
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `base` | 6 |  |
+| `base` | 6 | base 0..7; field (0xFF) = a battle away from the bases; names: field=255 |
 | `taken` | 2 (u16) | called when the test is true (next = carry on, return = pop the call stack) |
 | `not_taken` | 4 (u16) | called when the test is false (next = carry on, return = pop the call stack) |
 
@@ -741,7 +763,7 @@ test: script flag equals value. Conditional: `taken` and `not_taken` are call ta
 
 ### 53 `if_battle_between`
 
-test: the battle that just started is between this player marshal and this enemy unit (any = 0xFF matches all). Conditional: `taken` and `not_taken` are call targets.
+test: a battle on the map is running between the player's unit led by `marshal` and enemy unit `enemy` (any = 0xFF matches all); a true test's block holds the battle until it returns. Conditional: `taken` and `not_taken` are call targets.
 
 | Argument | Byte | Meaning |
 |---|---|---|
@@ -752,14 +774,14 @@ test: the battle that just started is between this player marshal and this enemy
 
 ### 54 `if_unit_near`
 
-test: a unit of `side` (led by `marshal`, or any) is within `radius` of a point. Conditional: `taken` and `not_taken` are call targets.
+test: a unit of `side` (led by `marshal`, or any) out on the map is within `radius` (plus its own radius) of a point; all 8 units of the side are tested. Conditional: `taken` and `not_taken` are call targets.
 
 | Argument | Byte | Meaning |
 |---|---|---|
 | `x` | 2 (s16) |  |
 | `z` | 4 (s16) |  |
 | `radius` | 6 (u16) |  |
-| `side` | 8 | names: player=0, enemy=1, base=2 |
+| `side` | 8 | 0 player, 1 enemy; names: player=0, enemy=1, base=2 |
 | `marshal` | 9 | names: any=255 |
 | `taken` | 10 (u16) | called when the test is true (next = carry on, return = pop the call stack) |
 | `not_taken` | 12 (u16) | called when the test is false (next = carry on, return = pop the call stack) |
@@ -801,17 +823,17 @@ test: the clock reads exactly day/hour/minute (day 15 = any day). Conditional: `
 
 ### 58 `if_marshal_owned`
 
-test: the player has this marshal unlocked. Conditional: `taken` and `not_taken` are call targets.
+test: the player's marshal slot `slot` of the current story (its start unit) is unlocked; a slot outside 0..9 counts as no. Conditional: `taken` and `not_taken` are call targets.
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `marshal` | 2 |  |
+| `slot` | 2 | marshal slot 0..9 (not a marshal id); also read as `marshal` |
 | `taken` | 4 (u16) | called when the test is true (next = carry on, return = pop the call stack) |
 | `not_taken` | 6 (u16) | called when the test is false (next = carry on, return = pop the call stack) |
 
 ### 59 `if_monster_owned`
 
-test: the player owns this monster. Conditional: `taken` and `not_taken` are call targets.
+test: the player owns this monster (an id without a roster entry counts as no). Conditional: `taken` and `not_taken` are call targets.
 
 | Argument | Byte | Meaning |
 |---|---|---|
@@ -821,7 +843,7 @@ test: the player owns this monster. Conditional: `taken` and `not_taken` are cal
 
 ### 60 `if_unit_down`
 
-test: map unit has been beaten (side 0: the unit of the player's army led by marshal `unit`; else unit index). Conditional: `taken` and `not_taken` are call targets.
+test: a unit has been beaten (side 0: any of the player's units led by marshal `unit`; else enemy unit `unit`). Conditional: `taken` and `not_taken` are call targets.
 
 | Argument | Byte | Meaning |
 |---|---|---|
@@ -832,7 +854,7 @@ test: map unit has been beaten (side 0: the unit of the player's army led by mar
 
 ### 61 `if_marshal_has`
 
-test: a unit of the player's army led by `marshal` contains `monster`. Misbehaves unless taken is a call and not_taken is next (SCRIPTS.md, conditions that misbehave). Conditional: `taken` and `not_taken` are call targets.
+test: a unit of the player's army led by `marshal` has `monster` in its army slot. Misbehaves unless taken is a call and not_taken is next (SCRIPTS.md, conditions that misbehave). Conditional: `taken` and `not_taken` are call targets.
 
 | Argument | Byte | Meaning |
 |---|---|---|
@@ -841,9 +863,11 @@ test: a unit of the player's army led by `marshal` contains `monster`. Misbehave
 | `taken` | 6 (u16) | called when the test is true (next = carry on, return = pop the call stack) |
 | `not_taken` | 8 (u16) | called when the test is false (next = carry on, return = pop the call stack) |
 
-### 62 `if_map_bit`
+### 62 `if_cannon_fired`
 
-test: bit 11 of the map's state word (set by the game itself); clears it when true. Conditional: `taken` and `not_taken` are call targets.
+test: a cannon of an enemy-owned base has fired at a player unit since the last test (a true test clears it). Conditional: `taken` and `not_taken` are call targets.
+
+The assembler also reads the older name `if_map_bit`.
 
 | Argument | Byte | Meaning |
 |---|---|---|
@@ -861,7 +885,7 @@ test: at least one story (Yugi, Seto or Joey) has been completed on this save, s
 
 ### 64 `sound` (map and hub)
 
-play sound number `id` (the sound driver ids, for example 0x1037 is the victory jingle).
+play sound `id` (a sound driver id: end_mission, for example, plays 0x1037, a 2-second fade of the map music, then the fanfare 0x8704 and 0x8705).
 
 | Argument | Byte | Meaning |
 |---|---|---|
@@ -869,7 +893,7 @@ play sound number `id` (the sound driver ids, for example 0x1037 is the victory 
 
 ### 65 `copy_hp`
 
-copy the HP of the three monsters of one unit to another (capped at their maximum).
+each of the three monsters of the destination unit gets the current HP of the monster in the same place of the source unit, capped at its own maximum; nothing happens when either unit has no army slot.
 
 | Argument | Byte | Meaning |
 |---|---|---|

@@ -755,8 +755,11 @@ static void ops_markdown(void)
     for (i = 0; i < fks_op_count(); i++) {
         const FksOp* op = fks_op_at(i);
 
-        printf("### %d `%s`%s\n\n%s.%s\n\n", op->op, op->name, op->hub ? " (map and hub)" : "", op->doc,
+        printf("### %d `%s`%s\n\n%s.%s\n\n", op->op, op->name, op->hub == FKS_HUB_YES ? " (map and hub)" : op->hub == FKS_HUB_ONLY ? " (story hub only)" : "", op->doc,
                op->flow == FLOW_COND ? " Conditional: `taken` and `not_taken` are call targets." : "");
+        if (op->alias != NULL) {
+            printf("The assembler also reads the older name `%s`.\n\n", op->alias);
+        }
         if (op->nf > 0) {
             printf("| Argument | Byte | Meaning |\n|---|---|---|\n");
             for (k = 0; k < op->nf; k++) {
@@ -770,8 +773,9 @@ static void ops_markdown(void)
                     snprintf(one, sizeof(one), "%s%s=%d", syms[0] ? ", " : "", s->name, s->value);
                     strncat(syms, one, sizeof(syms) - strlen(syms) - 1);
                 }
-                printf("| `%s` | %u%s | %s%s%s%s |\n", f->name, f->off, f->width == 2 ? (f->sgn ? " (s16)" : " (u16)") : "", f->doc, syms[0] && f->doc[0] ? "; " : "",
-                       syms[0] ? "names: " : "", syms);
+                printf("| `%s` | %u%s | %s%s%s%s%s%s%s |\n", f->name, f->off, f->width == 2 ? (f->sgn ? " (s16)" : " (u16)") : "", f->doc,
+                       syms[0] && f->doc[0] ? "; " : "", syms[0] ? "names: " : "", syms, f->alias != NULL ? "; also read as `" : "",
+                       f->alias != NULL ? f->alias : "", f->alias != NULL ? "`" : "");
             }
             printf("\n");
         }

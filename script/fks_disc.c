@@ -487,6 +487,38 @@ const char* fks_skill_name(const FksNames* n, int id)
     return n != NULL && id >= 0 && id < FKS_SKILL_COUNT ? n->skill[id] : NULL;
 }
 
+#define START_UNITS 0x8015B000u /* UnitSetup[3][10], 0x11 bytes each; byte 1 is the marshal (0x39 and up: no unit) */
+
+int fks_start_marshal(const FksNames* n, int story, int slot)
+{
+    const uint8_t* p;
+
+    if (n == NULL || story < 0 || story > 2 || slot < 0 || slot > 9) {
+        return -1;
+    }
+    p = dol_at(n, START_UNITS + (uint32_t)(story * 10 + slot) * 0x11u, 0x11);
+    return p != NULL && p[1] < FKS_MARSHAL_COUNT ? p[1] : -1;
+}
+
+int fks_story_of_name(const char* name)
+{
+    const char* b;
+    char c;
+
+    if (name == NULL) {
+        return -1;
+    }
+    b = name + strlen(name);
+    while (b > name && b[-1] != '/' && b[-1] != '\\') {
+        b--;
+    }
+    c = (char)tolower((unsigned char)b[0]);
+    if (!isdigit((unsigned char)b[1]) || !isdigit((unsigned char)b[2])) {
+        return -1;
+    }
+    return c == 'y' ? 0 : c == 's' ? 1 : c == 'j' ? 2 : -1;
+}
+
 /* case-insensitive comparison that ignores everything but letters and digits */
 static int name_key_eq(const char* a, const char* b)
 {

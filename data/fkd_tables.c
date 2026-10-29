@@ -31,30 +31,38 @@ static const char* const k_monster_groups[] = { "Text", "General", "Stats", "Siz
     U8("trait." #i ".req_level", "Trait " #i " level", 0x2E + 4 * i, MG_TRAITS, 0, 99,                                                 \
        "The trait is active once the monster has reached this level; 0 = no trait."),                                                \
         U8E("trait." #i ".kind", "Trait " #i " kind", 0x2F + 4 * i, MG_TRAITS, 0, 255, FKD_EN_TRAIT_KIND,                            \
-            "Trait kind. Seen: 0 speed -1, 1 status at battle start, 2 immune, 3 attack bonus, 4 move kind reset, 5 and 6 terrain "      \
-            "tests, 7-13 bonus on terrain 0-6, 14 night bonus, 15 critical +10, 0x15 reduced damage taken. The name shown is the "        \
-            "game's description of the kind (message 0x7FE + kind)."),                                                                  \
+            "Trait kind: 0 Swift, 1 Super Stamina (a status at battle start), 2 Status Guard, 3 Magic Craft (attack bonus), 4 Aerial "  \
+            "(flies), 5 and 6 the sea monsters' land rules, 7-13 Road, Field, Wasteland, Forest, Mountain, Water and Castle Adept (on "  \
+            "that terrain: -10 initiative, +500 ATK and DEF, +1 energy), 14 Night Adept, 15 Lucky (+10 luck), 16-20 magic level 1-5 "     \
+            "(the magic cards the monster may carry), 21 Armor (less damage taken). The name shown is the game's description of the "     \
+            "kind (message 0x7FE + kind)."),                                                                                            \
         U16("trait." #i ".value", "Trait " #i " value", 0x30 + 4 * i, MG_TRAITS, 0, 0xFFFF,                                            \
             "Argument of the trait: kind 3 adds it to the attack, kind 1 passes it to the status code.")
 
 static const FkdField k_monster[] = {
     TEXT("name", "Name", MG_TEXT, 0xB7, 1, 0, 0, "The monster's name (message 0xB7 + id)."),
-    BITS("class_id", "Class", 0x00, 1, 4, 4, MG_GENERAL, 0, 15,
-         "High nibble of byte 0: the monster's class (icon index - 0xB, drawn in the status window); passive abilities 1-7 and "
-         "class-bound cards give a bonus against a class."),
+    BITSE("class_id", "Class", 0x00, 1, 4, 4, MG_GENERAL, 0, 15, FKD_EN_CLASS,
+          "High nibble of byte 0: the monster's class, 0 Dragon, 1 Spirit, 2 Beast, 3 Warrior, 4 Fiend, 5 Spellcaster, 6 Machine (its "
+          "icon is index class + 0xB in the status window). The -Killer passive abilities, the class-bound cards and the class target "
+          "modes test it."),
     BITS("growth_class", "Growth class", 0x00, 1, 0, 4, MG_GENERAL, 0, 11, "Row of the growth table (12 classes x 20 level groups)."),
-    BITS("slot_mask", "Slot mask", 0x01, 1, 4, 4, MG_GENERAL, 0, 15,
-         "Bit n set: usable in unit slot n. Bit 2: the monster is given at the start of challenge mode."),
+    BITS("slot_mask", "Model and start bits", 0x01, 1, 4, 4, MG_GENERAL, 0, 15,
+         "Bit 0: the model has a walk animation (set 4), bit 1: it has a special-attack animation (set 3); without the bit the idle "
+         "animation (set 0) or the basic attack (set 1) plays instead. Bit 2: the monster is owned at the start of challenge mode."),
     BITS("energy", "Energy", 0x01, 1, 0, 4, MG_STATS, 0, 12, "Starting energy (action points), 0 to 12."),
-    BITS("move_kind", "Move kind", 0x02, 1, 4, 4, MG_GENERAL, 0, 15, "Movement kind on the map."),
-    BITS("speed", "Speed", 0x02, 1, 0, 4, MG_GENERAL, 0, 4, "Map speed class, 0 to 4."),
+    BITSE("move_kind", "Move kind", 0x02, 1, 4, 4, MG_GENERAL, 0, 15, FKD_EN_MOVE_KIND,
+          "How the unit moves on the map: 0 flying, 1 walking, 2 swimming (a Navy marshal makes swimmers a speed class faster; the "
+          "Aerial trait sets 0)."),
+    BITS("speed", "Speed", 0x02, 1, 0, 4, MG_GENERAL, 0, 4, "Map speed class, 0 (fastest) to 4 (slowest)."),
     U8("size_class", "Size class", 0x03, MG_SIZE, 0, 255, "High nibble x unit scale = the unit's radius on the map."),
-    U8("luck", "Luck", 0x04, MG_GENERAL, 0, 255, "Critical-hit and dodge chance; copied to the battle stats, clamped 0 to 99."),
+    U8("luck", "Luck", 0x04, MG_GENERAL, 0, 255,
+       "The luck stat (clamped 0 to 99): the attacker's critical-hit chance, and the target's chance to avoid a hit or a status "
+       "(luck x 5 in 1,000, x 20 while guarding). The Lucky trait adds 10."),
     U8("initiative", "Initiative", 0x05, MG_GENERAL, 0, 255, "Base of the turn order, copied to the roster entry; lower acts first."),
     U8("aff.0", "Affinity 0", 0x06, MG_STATS, 0, 255, "First of the three affinity values compared with the marshal's."),
     U8("aff.1", "Affinity 1", 0x07, MG_STATS, 0, 255, "Second affinity value."),
     U8("aff.2", "Affinity 2", 0x08, MG_STATS, 0, 255, "Third affinity value."),
-    U8("unk9", "Byte 09", 0x09, MG_GENERAL, 0, 255, "Not known."),
+    U8("unk9", "Byte 09", 0x09, MG_GENERAL, 0, 255, "0 in every monster; nothing is known to read it."),
     U8("book_order", "Book order", 0x0A, MG_GENERAL, 0, 255, "Position in the card menu's book order (sort key 0)."),
     U8("alpha_order", "Alphabetical order", 0x0B, MG_GENERAL, 0, 255, "Position in the card menu's alphabetical order (sort key 1)."),
     { "fx_module", "Special module", 0x0C, 2, 4, 12, 0, FKD_EN_FX_MODULE, MG_SPECIAL, 0, 310, 0xFFF, 0, 0, 0, 0, 0, 0,
@@ -74,16 +82,26 @@ static const FkdField k_monster[] = {
     U16("anim_win.1.1", "Window B last", 0x20, MG_ANIM, 0, 0xFFFF, "Second window: last frame."),
     U8("pas.req_level", "Passive level", 0x22, MG_PASSIVE, 0, 99, "The passive ability is active from this level on; 0 = none."),
     U8E("pas.kind", "Passive kind", 0x23, MG_PASSIVE, 0, 255, FKD_EN_PAS_KIND,
-        "0 status effect on hit, 1-7 attack bonus against icon class kind - 1, 8 raises the target's initiative value, 9 may drain "
-        "energy."),
-    U16("pas.value", "Passive value", 0x24, MG_PASSIVE, 0, 0xFFFF, "Value of the passive ability."),
+        "The game's \"Battle Art\": 0 a status on hit, 1-7 +value attack against class kind - 1 (the -Killer arts), 8 raises the "
+        "target's initiative value, 9 may drain energy, 10 the attacks cannot be dodged."),
+    U16("pas.value", "Passive value", 0x24, MG_PASSIVE, 0, 0xFFFF,
+        "Kind 0: high byte the status, low byte its chance or duration; kinds 1-7: the attack bonus."),
     U8("fx.req_level", "Special level", 0x26, MG_SPECIAL, 0, 99, "The special attack is usable from this level on; 0 = none."),
-    U8("fx.target_kind", "Special target kind", 0x27, MG_SPECIAL, 0, 255, "4 = the special attack uses the second target filter."),
+    U8E("fx.target_kind", "Special effect kind", 0x27, MG_SPECIAL, 0, 255, FKD_EN_FX_KIND,
+        "What the special attack does: 0 damage, 1 combination with the partners in value 2 (they must stand beside the user), 2 heal, "
+        "3 status, 4 revive (targets the fallen), 5 ATK, 6 initiative, 7 energy up or down, 8 damage that needs an equipped card with "
+        "sub effect 2 (otherwise as 0)."),
     U8E("fx.target_mode", "Special target mode", 0x28, MG_SPECIAL, 0, 255, FKD_EN_TARGET_MODE,
         "Which monsters the special attack targets (the same codes as a skill card's target mode)."),
-    U8("fx.eff_up", "Special raises", 0x29, MG_SPECIAL, 0, 255, "Nonzero: the special effect adds its value to the target's stat; 0: subtracts."),
-    U16("fx.eff_val", "Special value", 0x2A, MG_SPECIAL, 0, 0xFFFF, "First value of the special effect."),
-    U16("fx.eff_val2", "Special value 2", 0x2C, MG_SPECIAL, 0, 0xFFFF, "Second value of the special effect."),
+    U8("fx.eff_up", "Special mode", 0x29, MG_SPECIAL, 0, 255,
+       "Kinds 5-7: nonzero raises the stat, 0 lowers it. Kind 0: 2 subtracts the value, 1 also lowers the target's ATK by value 2. "
+       "Kind 1: 0 one partner, else two. Kind 3: 0 (or an own target) always lands, else the target may resist."),
+    U16("fx.eff_val", "Special value", 0x2A, MG_SPECIAL, 0, 0xFFFF,
+        "Kinds 0, 1, 8: added to the ATK; kind 2: the heal (value x 100 + level x 50 hundredths of a percent of the maximum HP); "
+        "kind 3: the status (8 = all); kinds 5-7: the amount."),
+    U16("fx.eff_val2", "Special value 2", 0x2C, MG_SPECIAL, 0, 0xFFFF,
+        "Kind 0: ATK taken from the target (mode 1); kind 1: the partners' monster ids (low byte, and high byte for a second); "
+        "kind 3: the status argument (0 cures)."),
     TRAIT(0),
     TRAIT(1),
     TRAIT(2),
@@ -115,7 +133,10 @@ static const FkdField k_marshal[] = {
     U8("aff.2", "Affinity 2", 0x04, RG_STATS, 0, 255, "Third affinity value."),
     U8("unk5", "Byte 05", 0x05, RG_GENERAL, 0, 255, "Not known."),
     U8("ability_level", "Ability level", 0x06, RG_GENERAL, 0, 255, "Level at which the marshal's ability becomes active; 0 = none."),
-    U8("ability", "Ability", 0x07, RG_GENERAL, 0, 255, "Ability kind (4 is a special case in the battle code)."),
+    U8E("ability", "Ability", 0x07, RG_GENERAL, 0, 255, FKD_EN_ABILITY,
+        "0 Navy (swimming monsters a speed class faster), 1 Constructor (facilities cost three quarters while the marshal is in the "
+        "base), 2 Discount (shop items cost three quarters), 3 Healing (+1 HP per rest tick in a base), 4 Master of the Egyptian "
+        "Gods (needed for the God summon cards). The name shown is the game's (message 0x29 + ability)."),
     U8("unk8.0", "Byte 08", 0x08, RG_GENERAL, 0, 255, "Not known."),
     U8("unk8.1", "Byte 09", 0x09, RG_GENERAL, 0, 255, "Not known."),
 };
@@ -127,15 +148,30 @@ static const char* const k_skill_groups[] = { "Text", "General", "Shop", "Effect
 
 static const FkdField k_skill[] = {
     TEXT("name", "Name", SG_TEXT, 0x552, 1, 0, 0, "The card's name (message 0x552 + id)."),
-    U8("unk0", "Byte 00", 0x00, SG_GENERAL, 0, 255, "Not known."),
+    U8("unk0", "Level needed", 0x00, SG_GENERAL, 0, 255,
+       "The level a monster needs to carry the card; 0 = no monster can. Every original card has 1."),
     BITSE("category", "Category", 0x01, 1, 4, 4, SG_GENERAL, 0, 15, FKD_EN_SKILL_CATEGORY,
-          "0 = permanent stat card (adds its value to ATK), 5-9 = usable attack cards that add the user's power, others usable items."),
+          "Who may carry the card: 0 a permanent card (equipped, adds its value to ATK), 1-3 anyone (1 healing and revival, 2 other "
+          "battle items, 3 map use), 4 a transformation item, 5-9 magic of level 1-5 (needs the matching magic trait; adds the user's "
+          "power)."),
     BITSE("target_mode", "Target mode", 0x01, 1, 0, 4, SG_GENERAL, 0, 15, FKD_EN_TARGET_MODE,
-          "Which monsters the card targets (0-13, shared with the special attacks)."),
-    U8E("effect", "Effect", 0x02, SG_EFFECT, 0, 255, FKD_EN_SKILL_EFFECT, "0 heal %, 1 revive, 3 status related, 6 combination, ..."),
-    U8("sub_effect", "Sub effect", 0x03, SG_EFFECT, 0, 255, "4 grants +1 speed and +10 to a battle stat."),
-    U16("value", "Value", 0x04, SG_EFFECT, 0, 0xFFFF, "Percentage or stat amount."),
-    U16("value2", "Value 2", 0x06, SG_EFFECT, 0, 0xFFFF, "Second value."),
+          "Who the card targets: 0 one own monster, 1 all own, 2 the user, 3 one enemy, 4 all enemies, 5 everyone, 6-12 every monster "
+          "of class mode - 6 on both sides, 13 every Night Adept on both sides. For a permanent card (category 0): who may equip it, "
+          "0 any monster, 1-7 class mode - 1, 8 Spirit or Warrior, 9 the Harpie Ladies, 10 Basic Insect, 11 Kuriboh."),
+    U8E("effect", "Effect", 0x02, SG_EFFECT, 0, 255, FKD_EN_SKILL_EFFECT,
+        "What the card does in battle: 0 heal (value percent of the maximum HP), 1 revive a fallen monster (half HP), 2 damage "
+        "(value), 3 status (value the status, value 2 its argument, 0 cures), 4 ATK up (value), 5 ATK and energy down (value, value "
+        "2), 6 combination (Polymerization), 7 God summon (value the God). 8-10 are map-use codes with no effect."),
+    BITSE("sub_effect", "Sub effect", 0x03, 1, 0, 8, SG_EFFECT, 0, 255, FKD_EN_SUB_EFFECT,
+          "Permanent card: 0 a status on hit, 1 certain critical hits against class value 2 (negative: every class), 2 enables a "
+          "special attack of effect kind 8, 3 the attacks cannot be dodged, 4 +1 energy and +10 luck. Heal: nonzero also cures "
+          "every status. Damage: 0 adds the status in value 2 (high byte the status, low byte its argument), 6 drains value 2 "
+          "energy. ATK up: 0 adds a status as damage does, 5 each other own monster gives value 2 percent of its HP to the boost, "
+          "6 adds value 2 energy."),
+    U16("value", "Value", 0x04, SG_EFFECT, 0, 0xFFFF,
+        "Heal: percent of the maximum HP; damage and ATK cards: the amount (magic cards add the user's power); status: the status "
+        "(8 = all); God summon: the God's monster id; permanent card: the ATK it adds."),
+    U16("value2", "Value 2", 0x06, SG_EFFECT, 0, 0xFFFF, "The second value of the effect (see Sub effect and Effect)."),
     BITSE("start_stock", "Start stock", 0x08, 2, 15, 1, SG_SHOP, 0, 1, FKD_EN_FLAG,
           "1: three of these cards are in the stock of a new game."),
     BITS("price", "Price", 0x08, 2, 0, 15, SG_SHOP, 0, 0x7FFF, "Shop price in gold."),
@@ -154,7 +190,8 @@ static const FkdField k_growth[] = {
     U8("min", "Min", 0, 0, 0, 255, "ATK and DEF grow by a random value in [min, max) per level of the group."),
     U8("max", "Max", 1, 0, 0, 255, "Upper end of the random growth (exclusive)."),
     U8("hp", "HP", 2, 0, 0, 255, "HP grows by hp + the random value when max > min."),
-    U8("unk3", "Byte 3", 3, 0, 0, 255, "Not known."),
+    U8("unk3", "Byte 3", 3, 0, 0, 255,
+       "Not read by the game. It looks like the top of an HP range, but the HP a level gives is hp + a random value below max - min."),
     U8("energy", "Energy", 4, 0, 0, 255, "Energy added every fifth level (capped at 12)."),
 };
 

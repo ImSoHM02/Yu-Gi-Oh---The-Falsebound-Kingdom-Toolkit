@@ -274,7 +274,8 @@ at the right is **Update all (N)** while entries are out of date, else **Write .
   replacement of the same target replaces the earlier one, which stays listed struck through as **Superseded** until the list is cleared.
   Each addition is checked against the disc (the file exists, the record exists and the data fits it). Clear list, Move up, Move down,
   Remove.
-* **Outputs** (the mod name goes into the `.fkp` file); a banner says when entries are out of date (writing then uses the older builds):
+* **Outputs** (the mod name goes into the `.fkp` file and a new mod folder's `mod.ini`); a banner says when entries are out of date
+  (writing then uses the older builds):
   * **Write .fkp patch…**: only what is new (COPY ranges point into the receiver's own disc), with the estimated size. After writing, the
     tab rebuilds every entry from the file on a copy of the disc and compares them ("Verified on a copy of this disc: all 3 entries
     rebuild with matching SHA-1").
@@ -282,7 +283,29 @@ at the right is **Update all (N)** while entries are out of date, else **Write .
     source; the free space of the output drive is checked first (the image needs about 1.46 GB); written as `<name>.partial` and renamed at
     the end, so a cancelled or failed write leaves nothing. Records are written in place and zero-filled to their stride; a whole file
     that fits its old size is written in place, a larger one is moved to the free area of the disc (`IMPORT.md`, "fk_isotool").
-  * **Mod folder…**: shown disabled for now ("Not available yet"; `fk_isotool --mod-dir` says the same).
+  * **Mod folder…**: the same changes as a folder of loose files and data edits, for a game that loads mods from a folder next to the
+    unchanged disc (folder dialog; the mod name goes into a new folder's `mod.ini`). The layout:
+
+        <mod folder>/
+          mod.ini                        name = ..., description = ... (an existing one is kept)
+          files/y01.lsc                  a whole file, at its disc path (scripts from the Scripts tab, files replaced by hand)
+          files/Model/MONSTER.MRG/042.dat  one record of a fixed-stride archive, named <index>.<ext> (the Import tab's models, pictures)
+          data/toolkit_edits.toml        main.dol's table and text edits (Text & Data): [monster.42] base_atk = 1500, [text] 183 = [...]
+          data/events.bin                the cut-scene block (Cut-scenes), when a cut-scene changed
+
+    `main.dol` itself never goes into the folder: the folder takes its changes as edits. Every table member is written by its key
+    (`DATA.md`, "The edits file"); every changed message as its glyph codes, with the text in a comment, so it reads back exactly;
+    the cut-scenes as the block's 104-byte offset table and its commands, or, when the block has more than 51 scripts, more commands
+    than the game's room or other ids, as the area of "More cut-scene numbers" (`FKEV` header, ids, offsets, commands; `EVENTS.md`).
+    What the folder cannot carry is refused, with the reason in the Report, and then **nothing** is written (the patched image and
+    the `.fkp` can still carry it): a `main.dol` byte outside the tables, the text bank and the cut-scenes; `effect/B_MODULE.MRG` and
+    `Z_MODULE.MRG` (program code); a file of a size the game's buffer does not take (a mission script is exactly 16,688 bytes, a
+    map's terrain `map???_map_???.dat` 41,248, a `MAP???W.DAT` 1,236; `PICTURE.MRG` and the `BATTLE`/`LOCAL` archives at most 0x1D0000,
+    `SECTL.MRG` 0x10000, a memory card icon file 0x4000); a cut-scene `jump` or `call` that goes backwards (in a mod folder every
+    cut-scene must end, so they may only go forward; the console takes them). Writing into a folder again replaces the files it
+    writes and keeps the others; a data file of an earlier write that this one does not produce is named in a warning. A folder whose
+    name starts with `.` or `_` gets a warning: such folders are skipped as work in progress. The folder holds whole files (an edited
+    script is the game's script): keep it for yourself and share the `.fkp`.
 * **Report**: the last write or check: what went into the file per entry ("Copied from your disc: 16,402 bytes. New: 462 bytes."), the
   check of it, or the reason it failed. After writing an image, the toolbar has "Verify the image just written". Every job has progress and
   Cancel in the status bar.

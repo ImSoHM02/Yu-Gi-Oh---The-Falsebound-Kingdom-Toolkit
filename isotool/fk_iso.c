@@ -1321,8 +1321,14 @@ int fk_write_patched(FkDisc* d, const FkJob* j, const char* disc_path, const cha
     return 1;
 }
 
-/* the same replacements as a mod folder of the PC port (port/docs/mods.md) */
-static void mkdirs(const char* path)
+/* ---- files for the mod-folder output (fk_mod.c) -------------------------------------------------------------------------- */
+
+FILE* fk_file_open(const char* path, const char* mode)
+{
+    return fk_fopen(path, mode);
+}
+
+void fk_make_dirs(const char* path)
 {
     char t[1024];
     size_t i, n;
@@ -1340,60 +1346,6 @@ static void mkdirs(const char* path)
             t[i] = c;
         }
     }
-}
-
-int fk_write_mod(const FkJob* j, const char* mod_dir, const char* name, const FkLog* log)
-{
-    char p[1024];
-    int i;
-    FILE* f;
-
-    if (j->n == 0) {
-        logf_(log, FK_ERROR, "nothing to replace");
-        return 0;
-    }
-    for (i = 0; i < j->n; i++) {
-        const FkRepl* r = &j->r[i];
-        char dir[1024];
-
-        if (str_ieq(r->path, FK_DOL_PATH)) {
-            logf_(log, FK_WARN, "%s is not written to a mod folder (only to a patched image or an .fkp file)", r->path);
-            continue;
-        }
-        if (r->record >= 0) {
-            snprintf(dir, sizeof(dir), "%s/files/%s", mod_dir, r->path);
-            mkdirs(dir);
-            snprintf(p, sizeof(p), "%s/%03d.%s", dir, r->record, fk_record_ext(r->path));
-        } else {
-            const char* sl = strrchr(r->path, '/');
-
-            snprintf(dir, sizeof(dir), "%s/files/%.*s", mod_dir, sl != NULL ? (int)(sl - r->path) : 0, r->path);
-            mkdirs(dir);
-            snprintf(p, sizeof(p), "%s/files/%s", mod_dir, r->path);
-        }
-        f = fk_fopen(p, "wb");
-        if (f == NULL || fwrite(r->data, 1, r->size, f) != r->size) {
-            logf_(log, FK_ERROR, "cannot write %s", p);
-            if (f != NULL) {
-                fclose(f);
-            }
-            return 0;
-        }
-        fclose(f);
-        logf_(log, FK_INFO, "mod file %s", p);
-    }
-    snprintf(p, sizeof(p), "%s/mod.ini", mod_dir);
-    f = fk_fopen(p, "r");
-    if (f != NULL) {
-        fclose(f);
-    } else {
-        f = fk_fopen(p, "w");
-        if (f != NULL) {
-            fprintf(f, "name = %s\ndescription = made with fk_isotool\n", name != NULL && name[0] != '\0' ? name : "imported model");
-            fclose(f);
-        }
-    }
-    return 1;
 }
 
 /* ---- verify ------------------------------------------------------------------------------------------------------------- */
