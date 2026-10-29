@@ -13,6 +13,8 @@
 #include "tk_tab.h"
 #include "tk_ui.h"
 #include "code_edit.h"
+#include "placement_view.h"
+#include "fkm.h"
 
 #include <imgui.h>
 #include <imgui_internal.h> /* ImGuiInputTextState: the selection of the line being edited (Find's prefill) */
@@ -435,6 +437,13 @@ private:
 
     /* disc */
     FksNames* names = nullptr;
+    std::vector<uint8_t> dol_bytes;     /* main.dol (the stages' base table) */
+    /* the Map view (placement_view.h): the stages read so far, by id */
+    std::map<int, std::unique_ptr<FkmStage>> stages;
+    PlacementView place_view;
+    const FkmStage* stage_of(Context& ctx, int id, std::string& note);
+    void draw_map(Context& ctx, float width, float height);
+    void apply_place(Context& ctx, const PlaceOut& out);
     std::vector<Script> scripts;
     int cur = -1;
     bool plain = false;
@@ -544,7 +553,7 @@ private:
 
     /* the Bytes view (SCRIPTS.md "The bytes"): the built file (or the disc's while the text does not assemble), what every byte is,
      * which line made it, and the bytes that differ from the disc's file */
-    enum { VIEW_TEXT = 0, VIEW_BYTES, VIEW_BOTH };
+    enum { VIEW_TEXT = 0, VIEW_BYTES, VIEW_BOTH, VIEW_MAP };
     int view_mode = VIEW_TEXT;
     bool iso_offsets = false;
     std::unique_ptr<FksByteMap> bmap;
@@ -642,6 +651,8 @@ void ScriptsTab::free_names()
 {
     fks_names_free(names);
     names = nullptr;
+    dol_bytes.clear();
+    stages.clear();
     fks_diag_free(&diag);
     diag = FksDiag{};
 }
@@ -663,6 +674,7 @@ void ScriptsTab::on_disc_opened(Context& ctx)
 
     if (fk_disc_read(d, d->dol_off, dol.data(), dol.size())) {
         names = fks_names_from_dol(dol.data(), dol.size());
+        dol_bytes = dol;
     }
     if (names == nullptr) {
         ctx.log(Level::Warn, "Scripts: the text bank was not found in main.dol: names and message texts are not shown");
@@ -3277,7 +3289,7 @@ void ScriptsTab::draw_editor_frame(Context& ctx, float height)
     if (s == nullptr) {
         return;
     }
-    static const char* const views[] = { "Text", "Bytes", "Both" };
+    static const char* const views[] = { "Text", "Bytes", "Both", "Map" };
     const bool narrow = ImGui::GetContentRegionAvail().x < ui::px(860);
     std::string sub = std::string(story_name(s->story)) + " " MIDDOT " mission " + std::to_string(s->number);
     std::string changed;
@@ -3298,11 +3310,14 @@ void ScriptsTab::draw_editor_frame(Context& ctx, float height)
     fo.header = [&]() {
         int vm = view_mode;
 
-        if (ui::segmented("##view", &vm, views, 3)) {
+        if (ui::segmented("##view", &vm, views, 4)) {
+            if (vm == VIEW_MAP) {
+                flush(ctx);
+            }
             view_mode = vm;
         }
         ui::tooltip("Text: the script as text. Bytes: the file as a hex editor shows it (one command slot per row). Both: side by side, the selection "
-                    "linked both ways.");
+                    "linked both ways. Map: the units' start places and the bases on the mission's map.");
         if (!narrow) {
             ImGui::SameLine();
             draw_view_checks(ctx);
@@ -3315,14 +3330,18 @@ void ScriptsTab::draw_editor_frame(Context& ctx, float height)
         if (narrow) {
             draw_view_checks(ctx);
         }
-        find_keys(ctx);
-        draw_find_bar(ctx);
-        if (view_mode != VIEW_TEXT) {
+        if (view_mode != VIEW_MAP) {
+            find_keys(ctx);
+            draw_find_bar(ctx);
+        }
+        if (view_mode != VIEW_TEXT && view_mode != VIEW_MAP) {
             draw_bytes_bar(ctx);
         }
         float eh = std::max(ui::px(80), ImGui::GetContentRegionAvail().y);
 
-        if (view_mode == VIEW_TEXT) {
+        if (view_mode == VIEW_MAP) {
+            draw_map(ctx, ImGui::GetContentRegionAvail().x, eh);
+        } else if (view_mode == VIEW_TEXT) {
             draw_editor(ctx, 0, eh);
         } else if (view_mode == VIEW_BYTES) {
             ImGui::BeginGroup();
@@ -3345,6 +3364,103 @@ void ScriptsTab::draw_editor_frame(Context& ctx, float height)
         overdraw_subtitle(p0, std::max(ui::font(ui::Font::FrameTitle)->FontSize, ImGui::GetFrameHeight()), s->file, sub + " " MIDDOT " ", changed,
                           ui::pal().change);
     }
+}
+
+/* ---- the Map view ---------------------------------------------------------------------------------------------------------- */
+
+/* A stage's terrain (its map file on the disc) and its base slots (main.dol's table), read once. */
+const FkmStage* ScriptsTab::stage_of(Context& ctx, int id, std::string& note)
+{
+    note.clear();
+    if (id < 0) {
+        note = "This script has no map in the mission table.";
+        return nullptr;
+    }
+    auto it = stages.find(id);
+
+    if (it == stages.end()) {
+        std::unique_ptr<FkmStage> st(new FkmStage);
+        char name[40];
+        size_t n = 0;
+
+        fkm_stage_init(st.get(), id);
+        fkm_terrain_name(id, name, sizeof name);
+        uint8_t* b = ctx.disc().iso != nullptr ? fk_disc_original(ctx.disc().iso, name, -1, &n) : nullptr;
+        char why[160] = "";
+
+        if (b != nullptr) {
+            fkm_terrain_parse(st.get(), b, n, why, sizeof why);
+        }
+        free(b);
+        fkm_bases_from_dol(st.get(), dol_bytes.data(), dol_bytes.size(), id);
+        it = stages.emplace(id, std::move(st)).first;
+    }
+    const FkmStage* st = it->second.get();
+
+    if (!st->has_terrain) {
+        note = "Map " + std::to_string(id) + ": the disc has no terrain for it; the ground is drawn plain.";
+    } else if (!st->has_bases) {
+        note = "Map " + std::to_string(id) + " is not in the game's base table: no bases are shown.";
+    }
+    return st;
+}
+
+void ScriptsTab::apply_place(Context& ctx, const PlaceOut& out)
+{
+    Script* s = current();
+
+    if (s == nullptr) {
+        return;
+    }
+    if (!out.edits.empty()) {
+        if (out.begin) {
+            flush(ctx);
+            push_undo(*s);
+        }
+        for (const PlaceEdit& e : out.edits) {
+            if (e.line >= 0 && e.line < (int)s->lines.size()) {
+                Line& l = s->lines[(size_t)e.line];
+
+                l.body = e.body;
+                l.seg_version = -1;
+                l.width = -1;
+            } else {
+                Line l;
+                size_t at = e.after >= 0 && e.after < (int)s->lines.size() ? (size_t)e.after + 1 : s->lines.size();
+
+                l.body = e.body;
+                s->lines.insert(s->lines.begin() + (long)at, l);
+            }
+        }
+        edit_version++;
+        if (out.commit) {
+            dirty = false;
+            refresh(ctx, false);
+        } else {
+            dirty = true;
+            dirty_t = ImGui::GetTime();
+        }
+        editor.bind(&s->lines, &s->ed);
+    }
+    if (out.goto_line >= 0) {
+        view_mode = VIEW_TEXT;
+        jump_to_row(out.goto_line, true);
+    }
+}
+
+void ScriptsTab::draw_map(Context& ctx, float width, float height)
+{
+    Script* s = current();
+
+    if (s == nullptr) {
+        return;
+    }
+    std::string note;
+    const FkmStage* st = stage_of(ctx, s->stage, note);
+    PlaceOut out;
+
+    place_view.draw(s->lines, st, s->stage, note, names, nullptr, width, height, out);
+    apply_place(ctx, out);
 }
 
 void ScriptsTab::draw_editor(Context& ctx, float width, float height)
@@ -6791,8 +6907,79 @@ bool ScriptsTab::test_action(Context& ctx, const std::string& verb, const std::s
         return true;
     }
     /* ---- the Bytes view ---- */
-    if (verb == "view") { /* text | bytes | both */
-        view_mode = arg == "bytes" ? VIEW_BYTES : arg == "both" ? VIEW_BOTH : VIEW_TEXT;
+    if (verb == "view") { /* text | bytes | both | map */
+        view_mode = arg == "bytes" ? VIEW_BYTES : arg == "both" ? VIEW_BOTH : arg == "map" ? VIEW_MAP : VIEW_TEXT;
+        if (view_mode == VIEW_MAP) {
+            flush(ctx);
+        }
+        return true;
+    }
+    /* ---- the Map view ---- */
+    if (verb == "mapdrop") { /* <placement>,<x>,<z>: a drop on the map at that world point (into a base when it is inside one) */
+        int i = 0, x = 0, z = 0;
+        std::string note;
+
+        if (std::sscanf(arg.c_str(), "%d,%d,%d", &i, &x, &z) != 3) {
+            ctx.test_fail("scripts.mapdrop: <placement>,<x>,<z>");
+            return true;
+        }
+        PlaceOut out;
+
+        place_view.drop_place(s->lines, stage_of(ctx, s->stage, note), i, (float)x, (float)z, out);
+        apply_place(ctx, out);
+        return true;
+    }
+    if (verb == "mapnode") { /* <base>,owner|kind,<value> */
+        int b = 0, v = 0;
+        char key[16] = "";
+
+        if (std::sscanf(arg.c_str(), "%d,%15[a-z],%i", &b, key, &v) != 3) {
+            ctx.test_fail("scripts.mapnode: <base>,owner|kind,<value>");
+            return true;
+        }
+        PlaceOut out;
+
+        place_view.set_node(s->lines, b, key, v, out);
+        apply_place(ctx, out);
+        return true;
+    }
+    if (verb == "mapselect") { /* place:<n> | base:<n> */
+        int n = 0;
+
+        if (std::sscanf(arg.c_str(), "place:%d", &n) == 1) {
+            place_view.select_place(n);
+        } else if (std::sscanf(arg.c_str(), "base:%d", &n) == 1) {
+            place_view.select_base(n);
+        }
+        return true;
+    }
+    if (verb == "mapzoom") { /* <pixels per unit>[,<x>,<z>]; 0 fits the map */
+        float k = 0, x = 0, z = 0;
+        int got = std::sscanf(arg.c_str(), "%f,%f,%f", &k, &x, &z);
+
+        place_view.view_state().zoom = k;
+        if (got == 3) {
+            mapview::center_on(place_view.view_state(), x, z);
+        }
+        return true;
+    }
+    if (verb == "expectplace") { /* <placement>,base:<b> | <placement>,map:<x>:<z> */
+        PlaceRow pr[FKS_PLACE_COUNT];
+        NodeRow nr[FKS_NODE_COUNT];
+        int i = 0, b = 0, x = 0, z = 0;
+
+        PlacementView::parse(s->lines, pr, nr);
+        if (std::sscanf(arg.c_str(), "%d,base:%d", &i, &b) == 2) {
+            if (i < 0 || i >= FKS_PLACE_COUNT || pr[i].mode != 0 || pr[i].base != b) {
+                ctx.test_fail("scripts.expectplace: placement " + std::to_string(i) + " is not in base " + std::to_string(b));
+            }
+        } else if (std::sscanf(arg.c_str(), "%d,map:%d:%d", &i, &x, &z) == 3) {
+            if (i < 0 || i >= FKS_PLACE_COUNT || pr[i].mode != 1 || pr[i].x != x || pr[i].z != z) {
+                ctx.test_fail("scripts.expectplace: placement " + std::to_string(i) + " is not at x " + std::to_string(x) + ", z " + std::to_string(z));
+            }
+        } else {
+            ctx.test_fail("scripts.expectplace: <placement>,base:<b> or <placement>,map:<x>:<z>");
+        }
         return true;
     }
     if (verb == "offsets") { /* file | iso */
