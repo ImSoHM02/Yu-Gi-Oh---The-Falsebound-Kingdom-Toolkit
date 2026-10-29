@@ -79,6 +79,10 @@ std::string disc_display_name(const std::string& disc_path, int record)
     if (lower == "&&systemdata/main.dol" || lower == "main.dol") {
         return "Game code (main.dol)";
     }
+    if (fk_is_newmission(p.c_str())) { /* "New mission y23" */
+        std::string f = p.substr(std::strlen(FK_NEWMISSION_DIR));
+        return "New mission " + f.substr(0, f.find('.'));
+    }
     if (record >= 0) {
         size_t s = p.find_last_of('/');
         return (s == std::string::npos ? p : p.substr(s + 1)) + " record " + std::to_string(record);
@@ -1205,7 +1209,15 @@ bool App::Impl::add_pending(const std::string& disc_path, int record, const uint
         log(Level::Error, "not added: %s", why);
         return false;
     }
-    const FkDiscFile* df = fk_disc_find(disc_.iso, disc_path.c_str());
+    const FkDiscFile* found = fk_disc_find(disc_.iso, disc_path.c_str());
+    FkDiscFile nm_file{}; /* a new mission is no disc file (fk_iso.h FK_NEWMISSION_DIR): its path stands as given */
+    const FkDiscFile* df = found;
+
+    if (df == nullptr) {
+        std::snprintf(nm_file.path, sizeof(nm_file.path), "%s", disc_path.c_str());
+        nm_file.entry = -2;
+        df = &nm_file;
+    }
     uint8_t* copy = (uint8_t*)std::malloc(size + 1);
 
     std::memcpy(copy, data, size);

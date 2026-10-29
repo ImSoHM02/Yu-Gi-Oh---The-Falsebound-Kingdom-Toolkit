@@ -9,6 +9,8 @@
 
 #include "tk_ui.h"
 
+#include <functional>
+
 namespace tk {
 
 namespace {
@@ -117,7 +119,7 @@ int base_at(const FkmStage* stage, const mapview::State& v, float x, float z)
             continue;
         }
         float d = std::hypot(x - b.x, z - b.z);
-        float reach = std::max(b.radius * 10.0f, ui::px(12.0f) / std::max(0.01f, mapview::scale(v)));
+        float reach = mapview::scale(v) > 0 ? std::max(b.radius * 10.0f, ui::px(12.0f) / mapview::scale(v)) : b.radius * 10.0f;
 
         if (d <= reach && d < bd) {
             bd = d;
@@ -435,7 +437,7 @@ void PlacementView::draw(const std::vector<sted::Line>& lines, const FkmStage* s
                 ui::prop_label("Owner");
                 int oi = owner_index(n.owner);
 
-                if (ui::begin_combo("##owner", kOwners[oi], -1)) {
+                if (ui::begin_combo("##owner", kOwners[oi], ImGui::GetContentRegionAvail().x)) {
                     for (int k = 0; k < 4; k++) {
                         if (ImGui::Selectable(kOwners[k], k == oi)) {
                             set_node(lines, sel_base, "owner", k == 3 ? 0xFF : k, out);
@@ -494,7 +496,7 @@ void PlacementView::draw(const std::vector<sted::Line>& lines, const FkmStage* s
                     ui::prop_label("Base");
                     std::string pv = std::to_string(p.base);
 
-                    if (ui::begin_combo("##pbase", pv.c_str(), -1)) {
+                    if (ui::begin_combo("##pbase", pv.c_str(), ImGui::GetContentRegionAvail().x)) {
                         for (int b = 0; b < FKS_NODE_COUNT; b++) {
                             bool exists = stage == nullptr || !stage->has_bases || stage->base[b].type != 0xFF;
                             std::string item = std::to_string(b) + (exists ? "" : " (not on this stage)");

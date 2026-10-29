@@ -89,6 +89,13 @@ const char* fk_record_ext(const char* path);
 
 /* ---- replacements (the pending list) ------------------------------------------------------------------------------------- */
 
+/* A new mission (a story's mission after its last one) is not a disc file: its pending entry is "newmission/<y|s|j><NN>.lsc" (the
+ * name the game gives the mission's script) and carries the script, the mission's table entry and its own lines (fk_mod.h,
+ * fk_newmission_pack). Only a mod folder carries one: the console game has no room for more missions, so the .fkp and patched-image
+ * outputs refuse it. */
+#define FK_NEWMISSION_DIR "newmission/"
+int fk_is_newmission(const char* path);
+
 typedef struct FkRepl {
     char path[256];   /* the disc file, spelt as the disc spells it */
     int record;       /* -1 = the whole file */
@@ -110,6 +117,8 @@ int fk_job_add(FkJob* j, const char* path, int record, uint8_t* data, size_t siz
 void fk_job_remove(FkJob* j, int i);
 void fk_job_move(FkJob* j, int from, int to);
 void fk_job_clear(FkJob* j);
+/* The reason the .fkp and patched-image outputs give for a new mission ("" when the job has none); returns how many it has. */
+int fk_job_newmissions(const FkJob* j, char* why, size_t why_size);
 /* A deep copy (for a background job working while the list may change). */
 void fk_job_copy(FkJob* dst, const FkJob* src);
 
