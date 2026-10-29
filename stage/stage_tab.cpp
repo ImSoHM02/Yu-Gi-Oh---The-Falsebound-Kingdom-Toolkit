@@ -2,7 +2,7 @@
  * The Stages tab: makes a new map stage (STAGES.md). A terrain painter and height editor on the map view (map/map_view.h), the eight
  * bases, the scenery pieces, the donor stage the lights and fog come from, live checks, a 3D preview of the generated scenery through the
  * game's model library, and Add to patch: one mod-only entry ("mod:stageNN") with every file of the stage, written by the Patch tab's
- * mod folder output (the patched image and the .fkp refuse it: the console game has no room for a new stage).
+ * mod folder output (the patched image and the .fkp refuse it: a patched disc has no room for a new map stage).
  *
  * Nothing of a retail stage goes into a new one: a retail stage can be shown on the map for reference (read from the user's disc,
  * read only), the pieces of the disc are only named by reference (local:S:P), and a new terrain starts blank or generated.

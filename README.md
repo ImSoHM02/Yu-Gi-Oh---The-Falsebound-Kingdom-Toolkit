@@ -607,7 +607,7 @@ your own model file, or a reference to a piece on your disc) and the stage (id 2
 an optional mission to try it with; the minimap). **3D preview** draws the generated scenery with the donor's lights. **Reference** shows a
 retail stage on the map, read only. **New** (blank or a generated landscape), **Open…**, **Save**, **Save as…** (`.fkstage`, text),
 Undo and Redo. The primary slot adds the stage as one entry, "New stage 27 (mod folder only)": the Patch tab's **Mod folder…** writes
-its files; the patched image and the `.fkp` refuse it (the console game has no room for a new stage).
+its files; the patched image and the `.fkp` refuse it (a patched disc has no room for a new map stage: its stage, base and minimap tables are full).
 
 ## Text & Data tab
 

@@ -94,7 +94,7 @@ const char* fk_record_ext(const char* path);
 int fk_is_modonly(const char* path);
 /* "New stage 27" for "mod:stage27", else the name after the prefix. */
 void fk_modonly_name(const char* path, char* out, size_t n);
-/* Why the console outputs cannot carry it (one sentence). */
+/* Why the disc outputs cannot carry it (one sentence). */
 void fk_modonly_refusal(const char* path, char* out, size_t n);
 
 /* ---- replacements (the pending list) ------------------------------------------------------------------------------------- */

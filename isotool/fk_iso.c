@@ -639,8 +639,8 @@ void fk_modonly_refusal(const char* path, char* out, size_t n)
     char nm[96];
 
     fk_modonly_name(path, nm, sizeof(nm));
-    snprintf(out, n, "%s can only go into a mod folder: the console game has no room for a new map stage (its stage, base and minimap tables are "
-                     "fixed in the game code), so a patched image or an .fkp file cannot carry it. Write a mod folder, or remove the entry.",
+    snprintf(out, n, "%s can only go into a mod folder: a patched disc has no room for a new map stage (its stage, base and minimap tables are "
+                     "full), so a patched image or an .fkp file cannot carry it. Write a mod folder, or remove the entry.",
              nm);
 }
 

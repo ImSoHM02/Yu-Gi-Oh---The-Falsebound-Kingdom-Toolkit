@@ -2,7 +2,7 @@
 
 The **Stages** tab makes a new map stage: the ground a mission is played on, with its terrain, heights, bases and scenery. You paint
 it, the tab checks it the way the game reads it, and **Add to patch** puts it in the Patch tab's list. A new stage goes into a **mod
-folder** only (Patch tab, **Mod folder…**): the console game has no room for another stage, so a patched image or an `.fkp` file
+folder** only (Patch tab, **Mod folder…**): a patched disc has no room for a new map stage (its stage, base and minimap tables are full), so a patched image or an `.fkp` file
 cannot carry one and refuses it with that reason.
 
 `fk_stage` is the command-line twin (below).
