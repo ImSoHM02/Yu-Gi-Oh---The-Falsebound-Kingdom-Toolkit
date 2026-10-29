@@ -8,6 +8,7 @@
  *       files/<archive>/<n>.<ext>  record n of a fixed-stride archive: files/Model/MONSTER.MRG/042.dat
  *       data/toolkit_edits.toml    the edits of the game code's tables and text bank ([monster.42] base_atk = 1500, [text] 183 = [...])
  *       data/events.bin            the cut-scene block, when a cut-scene changed
+ *       data/stageNN.toml, files/mapNNN_map_NNN.dat, stageNN/... a new map stage (a mod-only entry: the files of its bundle)
  *
  * main.dol itself never goes into the folder: its changes are read back as table, text and cut-scene edits (the Text & Data and
  * Cut-scenes tabs write nothing else there). An entry the folder cannot carry (code modules, a file of the wrong size for the game's
@@ -23,7 +24,7 @@
 extern "C" {
 #endif
 
-enum { FK_MOD_FILE = 0, FK_MOD_RECORD, FK_MOD_DATA, FK_MOD_REFUSED };
+enum { FK_MOD_FILE = 0, FK_MOD_RECORD, FK_MOD_DATA, FK_MOD_REFUSED, FK_MOD_BUNDLE /* a mod-only entry (fk_iso.h FK_MODONLY_PREFIX): its files */ };
 
 #define FK_MOD_EDITS_FILE "data/toolkit_edits.toml"
 #define FK_MOD_EVENTS_FILE "data/events.bin"

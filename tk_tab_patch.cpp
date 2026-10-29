@@ -1008,6 +1008,12 @@ std::string PatchTab::fit_text(Context& ctx, const PendingInfo& pi, size_t size,
     std::string t;
 
     *st = ui::Status::Ok;
+    if (fk_is_modonly(pi.path.c_str())) {
+        /* a new map stage: files the disc does not have; only the mod folder writes them */
+        *st_text = superseded ? "Superseded" : pi.out_of_date ? "Out of date" : "Mod folder only";
+        *st = superseded ? ui::Status::Superseded : pi.out_of_date ? ui::Status::Warn : ui::Status::Info;
+        return human_size(size) + " of new files; a patched image or .fkp cannot carry it";
+    }
     if (df == nullptr) {
         *st_text = "Unknown file";
         *st = ui::Status::Error;

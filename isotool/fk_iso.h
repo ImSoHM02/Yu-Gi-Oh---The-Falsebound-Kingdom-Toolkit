@@ -87,6 +87,16 @@ uint32_t fk_record_stride(const char* path);
 /* The extension a record of that archive gets in a mod folder ("dat", "tpl", "bin"). */
 const char* fk_record_ext(const char* path);
 
+/* Entries only a mod folder can carry: files the disc does not have (a new map stage). The path is FK_MODONLY_PREFIX and a name
+ * ("mod:stage27"), the record -1, the data a bundle of folder-relative files ("FKMB", u32 count, per file u16 path length, path,
+ * u32 size, bytes; big-endian). The mod folder writes the files (fk_mod.h); the .fkp and patched-image outputs refuse such an entry. */
+#define FK_MODONLY_PREFIX "mod:"
+int fk_is_modonly(const char* path);
+/* "New stage 27" for "mod:stage27", else the name after the prefix. */
+void fk_modonly_name(const char* path, char* out, size_t n);
+/* Why the console outputs cannot carry it (one sentence). */
+void fk_modonly_refusal(const char* path, char* out, size_t n);
+
 /* ---- replacements (the pending list) ------------------------------------------------------------------------------------- */
 
 typedef struct FkRepl {

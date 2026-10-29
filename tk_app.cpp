@@ -79,6 +79,11 @@ std::string disc_display_name(const std::string& disc_path, int record)
     if (lower == "&&systemdata/main.dol" || lower == "main.dol") {
         return "Game code (main.dol)";
     }
+    if (fk_is_modonly(p.c_str())) {
+        char nm[96];
+        fk_modonly_name(p.c_str(), nm, sizeof(nm));
+        return std::string(nm) + " (mod folder only)";
+    }
     if (record >= 0) {
         size_t s = p.find_last_of('/');
         return (s == std::string::npos ? p : p.substr(s + 1)) + " record " + std::to_string(record);
@@ -1206,25 +1211,26 @@ bool App::Impl::add_pending(const std::string& disc_path, int record, const uint
         return false;
     }
     const FkDiscFile* df = fk_disc_find(disc_.iso, disc_path.c_str());
+    const char* dpath = df != nullptr ? df->path : disc_path.c_str(); /* a mod-only entry (fk_is_modonly) has no disc file */
     uint8_t* copy = (uint8_t*)std::malloc(size + 1);
 
     std::memcpy(copy, data, size);
-    fk_job_add(&pending_, df->path, record, copy, size, source.c_str());
+    fk_job_add(&pending_, dpath, record, copy, size, source.c_str());
     /* freshness: who built it (the acting tab; the Patch tab's own replacements and .fkp entries have none) */
     {
-        std::string key = meta_key(df->path, record);
+        std::string key = meta_key(dpath, record);
         Tab* origin = acting_tab != nullptr && std::strcmp(acting_tab->id(), "patch") != 0 ? acting_tab : nullptr;
         Meta m;
         auto old = metas.find(key);
 
-        m.info.path = df->path;
+        m.info.path = dpath;
         m.info.record = record;
         m.info.size = size;
         m.info.source = source;
         m.info.built = (long long)std::time(nullptr);
         if (old != metas.end()) {
             PendingInfo s = old->second.info;
-            s.replaced_by = disc_display_name(df->path, record);
+            s.replaced_by = disc_display_name(dpath, record);
             s.out_of_date = false;
             s.stale_note.clear();
             superseded_.insert(superseded_.begin(), s);
@@ -1239,7 +1245,7 @@ bool App::Impl::add_pending(const std::string& disc_path, int record, const uint
             uint64_t v = 0;
             m.info.tab = origin->id();
             m.info.tab_title = origin->title();
-            if (origin->patch_version(*this, df->path, record, v)) {
+            if (origin->patch_version(*this, dpath, record, v)) {
                 m.contrib[origin->id()] = v;
             } else {
                 m.contrib.erase(origin->id());
@@ -1249,9 +1255,9 @@ bool App::Impl::add_pending(const std::string& disc_path, int record, const uint
     }
     pending_changed();
     if (record >= 0) {
-        log(Level::Info, "pending: %s record %d (%zu bytes) from %s", df->path, record, size, source.c_str());
+        log(Level::Info, "pending: %s record %d (%zu bytes) from %s", dpath, record, size, source.c_str());
     } else {
-        log(Level::Info, "pending: %s (%zu bytes) from %s", df->path, size, source.c_str());
+        log(Level::Info, "pending: %s (%zu bytes) from %s", dpath, size, source.c_str());
     }
     return true;
 }

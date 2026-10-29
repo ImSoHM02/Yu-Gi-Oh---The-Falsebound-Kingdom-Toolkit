@@ -501,9 +501,88 @@ done:
 
 /* ---- plan and write -------------------------------------------------------------------------------------------------------- */
 
+/* A mod-only entry's bundle (fk_iso.h): calls `each` per file; 0 and the reason when it is malformed, a path leaves the folder, or a
+ * file under files/ breaks the size rules of the game's buffers. */
+static int bundle_walk(const FkRepl* r, char* why, size_t why_size, int (*each)(void* u, const char* path, const uint8_t* data, size_t n), void* u,
+                       int* count)
+{
+    const uint8_t* p = r->data;
+    size_t left = r->size;
+    uint32_t n, i;
+
+    if (left < 8 || memcmp(p, "FKMB", 4) != 0) {
+        snprintf(why, why_size, "%s is not a mod-folder bundle", r->path);
+        return 0;
+    }
+    n = rd32(p + 4);
+    p += 8;
+    left -= 8;
+    for (i = 0; i < n; i++) {
+        char path[300];
+        size_t pl, k;
+        uint32_t sz;
+
+        if (left < 2 || (pl = (size_t)p[0] << 8 | p[1]) == 0 || pl >= sizeof(path) || left < 2 + pl + 4) {
+            snprintf(why, why_size, "%s: the bundle is cut short", r->path);
+            return 0;
+        }
+        memcpy(path, p + 2, pl);
+        path[pl] = 0;
+        sz = rd32(p + 2 + pl);
+        p += 2 + pl + 4;
+        left -= 2 + pl + 4;
+        if (sz > left) {
+            snprintf(why, why_size, "%s: the bundle is cut short in %s", r->path, path);
+            return 0;
+        }
+        for (k = 0; k < pl; k++) {
+            path[k] = path[k] == '\\' ? '/' : path[k];
+        }
+        if (path[0] == '/' || strchr(path, ':') != NULL || strstr(path, "..") != NULL || path_ieq(path, "mod.ini")) {
+            snprintf(why, why_size, "%s: the file %s would leave the mod folder", r->path, path);
+            return 0;
+        }
+        if (strncmp(path, "files/", 6) == 0) {
+            FkRepl t;
+
+            memset(&t, 0, sizeof(t));
+            snprintf(t.path, sizeof(t.path), "%s", path + 6);
+            t.record = -1;
+            t.size = sz;
+            if (!file_rule_ok(&t, why, why_size)) {
+                return 0;
+            }
+        }
+        if (each != NULL && !each(u, path, p, sz)) {
+            snprintf(why, why_size, "%s could not be written", path);
+            return 0;
+        }
+        p += sz;
+        left -= sz;
+    }
+    if (count != NULL) {
+        *count = (int)n;
+    }
+    return 1;
+}
+
 static void plan_one(FkDisc* d, const FkRepl* r, const uint8_t* orig_dol, size_t orig_n, FkModEntry* e, DolData* dd)
 {
     memset(e, 0, sizeof(*e));
+    if (fk_is_modonly(r->path)) {
+        int n = 0;
+        char nm[96];
+
+        if (!bundle_walk(r, e->why, sizeof(e->why), NULL, NULL, &n)) {
+            e->kind = FK_MOD_REFUSED;
+            return;
+        }
+        fk_modonly_name(r->path, nm, sizeof(nm));
+        e->kind = FK_MOD_BUNDLE;
+        snprintf(e->dest, sizeof(e->dest), "%d files (data/, files/ and the stage's own folder)", n);
+        snprintf(e->what, sizeof(e->what), "%s", nm);
+        return;
+    }
     if (path_ieq(r->path, FK_DOL_PATH) || path_ieq(r->path, "main.dol")) {
         char why[400];
 
@@ -628,6 +707,20 @@ static int file_exists(const char* path)
     return 0;
 }
 
+typedef struct BundleOut {
+    const char* dir;
+    const FkLog* log;
+} BundleOut;
+
+static int bundle_write_one(void* u, const char* path, const uint8_t* data, size_t n)
+{
+    BundleOut* bo = (BundleOut*)u;
+    char p[1024];
+
+    snprintf(p, sizeof(p), "%s/%s", bo->dir, path);
+    return write_file(p, data, n, bo->log);
+}
+
 int fk_mod_write(FkDisc* d, const FkJob* j, const char* mod_dir, const char* name, const FkLog* log)
 {
     uint8_t* orig = NULL;
@@ -684,6 +777,18 @@ int fk_mod_write(FkDisc* d, const FkJob* j, const char* mod_dir, const char* nam
     for (i = 0; i < j->n && ok; i++) {
         const FkRepl* r = &j->r[i];
 
+        if (plan[i].kind == FK_MOD_BUNDLE) {
+            BundleOut bo = { mod_dir, log };
+            char why[400];
+
+            ok = bundle_walk(r, why, sizeof(why), bundle_write_one, &bo, NULL);
+            if (ok) {
+                logf_(log, FK_INFO, "%s -> %s", plan[i].what, plan[i].dest);
+            } else {
+                logf_(log, FK_ERROR, "%s", why);
+            }
+            continue;
+        }
         if (plan[i].kind == FK_MOD_DATA) {
             if (dd[i].toml.n > 0) {
                 snprintf(p, sizeof(p), "%s/%s", mod_dir, FK_MOD_EDITS_FILE);

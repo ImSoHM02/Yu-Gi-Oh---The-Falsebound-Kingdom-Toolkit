@@ -618,9 +618,44 @@ uint8_t* fk_disc_original(FkDisc* d, const char* path, int record, size_t* n)
 
 /* ---- replacements ------------------------------------------------------------------------------------------------------- */
 
+int fk_is_modonly(const char* path)
+{
+    return path != NULL && strncmp(path, FK_MODONLY_PREFIX, strlen(FK_MODONLY_PREFIX)) == 0;
+}
+
+void fk_modonly_name(const char* path, char* out, size_t n)
+{
+    const char* p = path + strlen(FK_MODONLY_PREFIX);
+
+    if (strncmp(p, "stage", 5) == 0 && p[5] >= '0' && p[5] <= '9') {
+        snprintf(out, n, "New stage %s", p + 5);
+    } else {
+        snprintf(out, n, "%s", p);
+    }
+}
+
+void fk_modonly_refusal(const char* path, char* out, size_t n)
+{
+    char nm[96];
+
+    fk_modonly_name(path, nm, sizeof(nm));
+    snprintf(out, n, "%s can only go into a mod folder: the console game has no room for a new map stage (its stage, base and minimap tables are "
+                     "fixed in the game code), so a patched image or an .fkp file cannot carry it. Write a mod folder, or remove the entry.",
+             nm);
+}
+
 int fk_repl_check(const FkDisc* d, const char* path, int record, size_t size, char* why, size_t why_size)
 {
-    const FkDiscFile* df = fk_disc_find(d, path);
+    const FkDiscFile* df;
+
+    if (fk_is_modonly(path)) {
+        if (record >= 0 || size < 8) {
+            snprintf(why, why_size, "%s: a mod-folder entry is one whole bundle", path);
+            return 0;
+        }
+        return 1;
+    }
+    df = fk_disc_find(d, path);
 
     if (df == NULL) {
         snprintf(why, why_size, "the disc has no file %s", path);
@@ -909,6 +944,15 @@ int fk_make_patch(FkDisc* d, const FkJob* j, const char* out_path, const char* n
     FILE* f;
 
     (void)name;
+    for (i = 0; i < j->n; i++) {
+        if (fk_is_modonly(j->r[i].path)) {
+            char why[400];
+
+            fk_modonly_refusal(j->r[i].path, why, sizeof(why));
+            logf_(log, FK_ERROR, "no patch file written: %s", why);
+            return 0;
+        }
+    }
     put(&b, "FKP1", 4);
     put32(&b, (uint32_t)j->n);
     for (i = 0; i < j->n; i++) {
@@ -1136,6 +1180,15 @@ int fk_write_patched(FkDisc* d, const FkJob* j, const char* disc_path, const cha
     if (j->n == 0) {
         logf_(log, FK_ERROR, "nothing to replace");
         return 0;
+    }
+    for (i = 0; i < j->n; i++) {
+        if (fk_is_modonly(j->r[i].path)) {
+            char why[400];
+
+            fk_modonly_refusal(j->r[i].path, why, sizeof(why));
+            logf_(log, FK_ERROR, "no image written: %s", why);
+            return 0;
+        }
     }
     if (str_ieq(out_path, disc_path) || fk_same_file(out_path, disc_path)) {
         logf_(log, FK_ERROR, "the output must be a new file, never the disc image itself (%s)", out_path);
