@@ -7,7 +7,7 @@
  *   fk_stage export <file.fkstage> --out <folder>    the same files without mod.ini (to look at them)
  */
 #define _CRT_SECURE_NO_WARNINGS
-#include "fkm.h"
+#include "fkst.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,7 +61,7 @@ static int usage(void)
     return 2;
 }
 
-static int load(const char* path, FkmStage* s)
+static int load(const char* path, FkstStage* s)
 {
     size_t n = 0;
     uint8_t* t = read_file(path, &n);
@@ -71,7 +71,7 @@ static int load(const char* path, FkmStage* s)
         fprintf(stderr, "fk_stage: %s cannot be read\n", path);
         return 0;
     }
-    if (!fkm_load_text(s, (const char*)t, n, why, sizeof(why))) {
+    if (!fkst_load_text(s, (const char*)t, n, why, sizeof(why))) {
         fprintf(stderr, "fk_stage: %s: %s\n", path, why);
         free(t);
         return 0;
@@ -80,20 +80,20 @@ static int load(const char* path, FkmStage* s)
     return 1;
 }
 
-static int report(const FkmStage* s)
+static int report(const FkstStage* s)
 {
-    FkmCheck c;
+    FkstCheck c;
     int i;
     static const char* lv[3] = { "info", "warning", "error" };
 
     memset(&c, 0, sizeof(c));
-    fkm_check(s, &c);
+    fkst_check(s, &c);
     for (i = 0; i < c.n; i++) {
         printf("%s: %s\n", lv[c.v[i].level], c.v[i].text);
     }
     printf("stage %d: %d error(s), %d warning(s)\n", s->id, c.errors, c.warnings);
     i = c.errors;
-    fkm_check_free(&c);
+    fkst_check_free(&c);
     return i;
 }
 
@@ -101,7 +101,7 @@ int main(int argc, char** argv)
 {
     const char *cmd, *file, *mod_dir = NULL, *out = NULL, *name = NULL, *mission = NULL;
     int id = 27, sample = 0, seed = 1, i;
-    static FkmStage s;
+    static FkstStage s;
 
     if (argc < 3) {
         return usage();
@@ -128,7 +128,7 @@ int main(int argc, char** argv)
         }
     }
     if (strcmp(cmd, "new") == 0) {
-        FkmBuf b = { 0 };
+        FkstBuf b = { 0 };
         FILE* f;
 
         if (id < 23 || id > 28) {
@@ -136,25 +136,25 @@ int main(int argc, char** argv)
             return 2;
         }
         if (sample) {
-            fkm_init_sample(&s, id, seed);
+            fkst_init_sample(&s, id, seed);
         } else {
-            fkm_init_blank(&s, id);
+            fkst_init_blank(&s, id);
         }
-        if (mission != NULL && (s.mission = fkm_parse_mission(mission)) < 0) {
+        if (mission != NULL && (s.mission = fkst_parse_mission(mission)) < 0) {
             fprintf(stderr, "fk_stage: --mission is y01..y23, s01..s22 or j01..j11\n");
             return 2;
         }
         if (name != NULL) {
             snprintf(s.name, sizeof(s.name), "%s", name);
         }
-        fkm_save_text(&s, &b);
+        fkst_save_text(&s, &b);
         f = fopen(file, "wb");
         if (f == NULL || fwrite(b.p, 1, b.n, f) != b.n) {
             fprintf(stderr, "fk_stage: %s cannot be written\n", file);
             return 1;
         }
         fclose(f);
-        fkm_buf_free(&b);
+        fkst_buf_free(&b);
         printf("wrote %s (stage %d, %s)\n", file, id, sample ? "a sample landscape" : "blank");
         return 0;
     }
@@ -168,7 +168,7 @@ int main(int argc, char** argv)
         return report(&s) > 0 ? 1 : 0;
     }
     if ((strcmp(cmd, "mod") == 0 && mod_dir != NULL) || (strcmp(cmd, "export") == 0 && out != NULL)) {
-        FkmOutput o;
+        FkstOutput o;
         char why[400];
         const char* dir = mod_dir != NULL ? mod_dir : out;
         int k;
@@ -177,13 +177,13 @@ int main(int argc, char** argv)
             fprintf(stderr, "fk_stage: the stage has errors; nothing written\n");
             return 1;
         }
-        if (!fkm_build(&s, read_file, &o, why, sizeof(why))) {
+        if (!fkst_build(&s, read_file, &o, why, sizeof(why))) {
             fprintf(stderr, "fk_stage: %s\n", why);
             return 1;
         }
-        if (!fkm_write_dir(&o, dir, why, sizeof(why))) {
+        if (!fkst_write_dir(&o, dir, why, sizeof(why))) {
             fprintf(stderr, "fk_stage: %s\n", why);
-            fkm_output_free(&o);
+            fkst_output_free(&o);
             return 1;
         }
         for (k = 0; k < o.n; k++) {
@@ -203,7 +203,7 @@ int main(int argc, char** argv)
             }
         }
         printf("wrote %s (%d files)\n", dir, o.n);
-        fkm_output_free(&o);
+        fkst_output_free(&o);
         return 0;
     }
     return usage();

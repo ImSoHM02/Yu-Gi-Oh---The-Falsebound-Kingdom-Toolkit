@@ -66,13 +66,13 @@ target_link_libraries(fk_isotool PRIVATE fk_mod)
 # ---- end fk_event ----
 
 # ---- fk_stage: new map stages (stage/, STAGES.md). Plain C, no Aurora, no disc. ----
-# fkm_core is the engine (the Stages tab, stage/stage_tab.cpp, links it): terrain, painting, checks, generated scenery and minimap, the
+# fkst_core is the engine (the Stages tab, stage/stage_tab.cpp, links it): terrain, painting, checks, generated scenery and minimap, the
 # stage entry and the mod folder's files; fk_stage is the command-line tool on top of it.
-add_library(fkm_core STATIC stage/fkm_core.c stage/fkm_gen.c)
-target_include_directories(fkm_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/stage")
-set_target_properties(fkm_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_library(fkst_core STATIC stage/fkst_core.c stage/fkst_gen.c)
+target_include_directories(fkst_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/stage")
+set_target_properties(fkst_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_executable(fk_stage stage/fk_stage.c)
-target_link_libraries(fk_stage PRIVATE fkm_core)
+target_link_libraries(fk_stage PRIVATE fkst_core)
 set_target_properties(fk_stage PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 # ---- end fk_stage ----
 

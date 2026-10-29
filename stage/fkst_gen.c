@@ -1,5 +1,5 @@
 /*
- * fkm: generated scenery and minimap (fkm.h), and the sample landscape. Everything is made from the stage alone:
+ * fkst: generated scenery and minimap (fkst.h), and the sample landscape. Everything is made from the stage alone:
  *
  *   - model archives in the layout of the disc's scene archives: scene_data -> model set -> one joint -> one DObj -> a lit MObj whose
  *     diffuse colour comes from the vertices -> PObjs with indexed f32 positions and normals and RGBA8 colours, display lists of quads or
@@ -12,7 +12,7 @@
  * The map draws the scenery slots at scale 2 (one model unit is two world units).
  */
 #define _CRT_SECURE_NO_WARNINGS
-#include "fkm.h"
+#include "fkst.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -38,18 +38,18 @@ static float smoothstep01(float t)
 
 /* ---- colours ---------------------------------------------------------------------------------------------------------------- */
 
-void fkm_cell_colour(const FkmStage* s, int cx, int cz, uint8_t rgb[3])
+void fkst_cell_colour(const FkstStage* s, int cx, int cz, uint8_t rgb[3])
 {
     int t = s->ids[cz][cx], i;
-    const FkmKind* k = fkm_kind(t);
+    const FkstKind* k = fkst_kind(t);
     float hc = (s->h[cz][cx] + s->h[cz][cx + 1] + s->h[cz + 1][cx] + s->h[cz + 1][cx + 1]) / 4.0f;
     float m = 0.92f + 0.12f * hash01(cx, cz, s->seed);
     int c[3] = { k->rgb[0], k->rgb[1], k->rgb[2] };
 
-    if (t == FKM_MOUNTAIN || t == FKM_WASTE) {
+    if (t == FKST_MOUNTAIN || t == FKST_WASTE) {
         m *= 0.9f + (hc < 240.0f ? hc : 240.0f) / 800.0f;
     }
-    if (t == FKM_MOUNTAIN && hc > 190.0f) {
+    if (t == FKST_MOUNTAIN && hc > 190.0f) {
         c[0] = 228; /* snow on the peaks */
         c[1] = 228;
         c[2] = 232;
@@ -150,7 +150,7 @@ static void cmpr_block(const uint8_t px[16][3], uint8_t out[8])
     }
 }
 
-void fkm_minimap(const FkmStage* s, uint8_t out[FKM_MINIMAP_SIZE])
+void fkst_minimap(const FkstStage* s, uint8_t out[FKST_MINIMAP_SIZE])
 {
     static uint8_t img[96][96][3];
     uint8_t* d = out + 0x40;
@@ -161,19 +161,19 @@ void fkm_minimap(const FkmStage* s, uint8_t out[FKM_MINIMAP_SIZE])
     } zero = { 0.0f };
 
     memset(img, 0, sizeof(img));
-    for (z = 0; z < FKM_CELLS; z++) {
-        for (x = 0; x < FKM_CELLS; x++) {
-            fkm_cell_colour(s, x, z, img[z][x]); /* pixel row = the cell row in z, column = x (as the disc's minimaps) */
+    for (z = 0; z < FKST_CELLS; z++) {
+        for (x = 0; x < FKST_CELLS; x++) {
+            fkst_cell_colour(s, x, z, img[z][x]); /* pixel row = the cell row in z, column = x (as the disc's minimaps) */
         }
     }
-    memset(out, 0, FKM_MINIMAP_SIZE);
+    memset(out, 0, FKST_MINIMAP_SIZE);
     put32(out, 0x0020AF30);
     put32(out + 4, 1);
     put32(out + 8, 0xC);
     put32(out + 0xC, 0x14);
     put32(out + 0x10, 0);
-    put16(out + 0x14, FKM_CELLS);
-    put16(out + 0x16, FKM_CELLS);
+    put16(out + 0x14, FKST_CELLS);
+    put16(out + 0x16, FKST_CELLS);
     put32(out + 0x18, 14); /* GX_TF_CMPR */
     put32(out + 0x1C, 0x40);
     put32(out + 0x20, 0);
@@ -202,7 +202,7 @@ void fkm_minimap(const FkmStage* s, uint8_t out[FKM_MINIMAP_SIZE])
 /* ---- the archive writer ----------------------------------------------------------------------------------------------------- */
 
 typedef struct Hsd {
-    FkmBuf d;
+    FkstBuf d;
     uint32_t* rel;
     int nrel, caprel;
 } Hsd;
@@ -281,7 +281,7 @@ static int cmp_u32(const void* a, const void* b)
     return x < y ? -1 : x > y;
 }
 
-static void hsd_finish(Hsd* w, uint32_t scene_data, FkmBuf* out)
+static void hsd_finish(Hsd* w, uint32_t scene_data, FkstBuf* out)
 {
     static const char strings[] = "scene_data";
     int i, n = 0;
@@ -469,7 +469,7 @@ enum { JOBJ_LIGHTING = 0x80, JOBJ_OPA = 0x40000, JOBJ_ROOT_OPA = 0x10000000 };
 enum { RENDER_DIFFUSE = 0x4, RENDER_VERTEX = 0x2, RENDER_ALPHA_MAT = 0x2000 };
 
 /* One joint with one DObj over the meshes (a lit material whose diffuse colour comes from the vertices; `ambient` its ambient grey). */
-static void write_archive(Mesh* meshes, int n, int ambient, FkmBuf* out)
+static void write_archive(Mesh* meshes, int n, int ambient, FkstBuf* out)
 {
     Hsd w;
     uint32_t next = 0xFFFFFFFFu, mat, mobj, dobj, joint, mset, models, sd;
@@ -575,7 +575,7 @@ static void add_pyramid(Mesh* m, float cx, float cz, float half, float y0, float
     }
 }
 
-static void gen_ground(const FkmStage* s, FkmBuf* out)
+static void gen_ground(const FkstStage* s, FkstBuf* out)
 {
     Mesh m[3];
     int gx, gz, cx, cz;
@@ -584,27 +584,27 @@ static void gen_ground(const FkmStage* s, FkmBuf* out)
     memset(m, 0, sizeof(m));
     /* the height field: positions and normals per vertex, a colour per cell (model units: the map scales the slot by 2) */
     m[0].prim = GX_QUADS;
-    for (gz = 0; gz < FKM_VERTS; gz++) {
-        for (gx = 0; gx < FKM_VERTS; gx++) {
+    for (gz = 0; gz < FKST_VERTS; gz++) {
+        for (gx = 0; gx < FKST_VERTS; gx++) {
             int xa = gx > 0 ? gx - 1 : 0, xb = gx < 90 ? gx + 1 : 90, za = gz > 0 ? gz - 1 : 0, zb = gz < 90 ? gz + 1 : 90;
-            float sx = (s->h[gz][xb] - s->h[gz][xa]) / (FKM_CELL * (float)(xb - xa));
-            float sz = (s->h[zb][gx] - s->h[za][gx]) / (FKM_CELL * (float)(zb - za));
+            float sx = (s->h[gz][xb] - s->h[gz][xa]) / (FKST_CELL * (float)(xb - xa));
+            float sz = (s->h[zb][gx] - s->h[za][gx]) / (FKST_CELL * (float)(zb - za));
 
-            mesh_pos(&m[0], fkm_world(gx) / 2.0f, s->h[gz][gx] / 2.0f, fkm_world(gz) / 2.0f);
+            mesh_pos(&m[0], fkst_world(gx) / 2.0f, s->h[gz][gx] / 2.0f, fkst_world(gz) / 2.0f);
             mesh_nrm(&m[0], -sx, 1.0f, -sz);
         }
     }
-    for (cz = 0; cz < FKM_CELLS; cz++) {
-        for (cx = 0; cx < FKM_CELLS; cx++) {
+    for (cz = 0; cz < FKST_CELLS; cz++) {
+        for (cx = 0; cx < FKST_CELLS; cx++) {
             uint8_t c[3];
             int ci, k;
             static const int q[4][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
 
-            fkm_cell_colour(s, cx, cz, c);
+            fkst_cell_colour(s, cx, cz, c);
             ci = mesh_col(&m[0], c[0], c[1], c[2]);
             /* (gx, gz) first and (gx+1, gz+1) third: the quad's diagonal is the one map_terrain_at interpolates over */
             for (k = 0; k < 4; k++) {
-                int v = (cz + q[k][1]) * FKM_VERTS + cx + q[k][0];
+                int v = (cz + q[k][1]) * FKST_VERTS + cx + q[k][0];
 
                 mesh_vert(&m[0], v, v, ci);
             }
@@ -615,15 +615,15 @@ static void gen_ground(const FkmStage* s, FkmBuf* out)
     m[2].prim = GX_TRIANGLES;
     mesh_col(&m[2], 30, 74, 30);
     mesh_col(&m[2], 70, 128, 56);
-    for (cz = 0; cz < FKM_CELLS; cz++) {
-        for (cx = 0; cx < FKM_CELLS; cx++) {
-            float x0 = fkm_world(cx) / 2.0f, z0 = fkm_world(cz) / 2.0f;
+    for (cz = 0; cz < FKST_CELLS; cz++) {
+        for (cx = 0; cx < FKST_CELLS; cx++) {
+            float x0 = fkst_world(cx) / 2.0f, z0 = fkst_world(cz) / 2.0f;
             float a = s->h[cz][cx], b = s->h[cz][cx + 1], c = s->h[cz + 1][cx], d = s->h[cz + 1][cx + 1];
             float top = fmaxf(fmaxf(a, b), fmaxf(c, d)) / 2.0f, low = fminf(fminf(a, b), fminf(c, d)) / 2.0f;
 
-            if (s->ids[cz][cx] == FKM_WALL) {
+            if (s->ids[cz][cx] == FKST_WALL) {
                 add_box(&m[1], x0, x0 + 16.0f, low - 2.0f, top + 22.0f, z0, z0 + 16.0f, 0, 1);
-            } else if (s->trees && s->ids[cz][cx] == FKM_FOREST && hash01(cx, cz, s->seed + 7) < 0.8f) {
+            } else if (s->trees && s->ids[cz][cx] == FKST_FOREST && hash01(cx, cz, s->seed + 7) < 0.8f) {
                 float jx = (hash01(cx, cz, s->seed + 1) - 0.5f) * 6.0f, jz = (hash01(cx, cz, s->seed + 2) - 0.5f) * 6.0f;
                 float tall = 14.0f + 8.0f * hash01(cx, cz, s->seed + 3);
 
@@ -637,7 +637,7 @@ static void gen_ground(const FkmStage* s, FkmBuf* out)
     mesh_free(&m[2]);
 }
 
-static void gen_fort(float size, FkmBuf* out)
+static void gen_fort(float size, FkstBuf* out)
 {
     Mesh m[2];
     static const uint8_t top[3] = { 196, 186, 164 }, side[3] = { 150, 140, 122 };
@@ -672,7 +672,7 @@ static void gen_fort(float size, FkmBuf* out)
     mesh_free(&m[1]);
 }
 
-static void gen_sky(FkmBuf* out)
+static void gen_sky(FkstBuf* out)
 {
     Mesh m;
     int rings = 10, segs = 24, r, sg;
@@ -706,21 +706,21 @@ static void gen_sky(FkmBuf* out)
     mesh_free(&m);
 }
 
-int fkm_gen_archive(const FkmStage* s, int gen, FkmBuf* out)
+int fkst_gen_archive(const FkstStage* s, int gen, FkstBuf* out)
 {
     memset(out, 0, sizeof(*out));
     switch (gen) {
-    case FKM_GEN_GROUND:
+    case FKST_GEN_GROUND:
         gen_ground(s, out);
         break;
-    case FKM_GEN_SKY:
+    case FKST_GEN_SKY:
         gen_sky(out);
         break;
-    case FKM_GEN_FORT_LARGE:
+    case FKST_GEN_FORT_LARGE:
         gen_fort(44.0f, out);
         break;
-    case FKM_GEN_FORT_SMALL:
-    case FKM_GEN_FORT_AUTO:
+    case FKST_GEN_FORT_SMALL:
+    case FKST_GEN_FORT_AUTO:
         gen_fort(28.0f, out);
         break;
     default:
@@ -765,16 +765,16 @@ static float road_dist(float x, float z)
     return d;
 }
 
-void fkm_init_sample(FkmStage* st, int id, int seed)
+void fkst_init_sample(FkstStage* st, int id, int seed)
 {
     float sd = (float)seed * 0.37f;
     int gx, gz, cx, cz, i;
 
-    fkm_init_blank(st, id);
+    fkst_init_blank(st, id);
     st->seed = seed;
-    for (gz = 0; gz < FKM_VERTS; gz++) {
-        for (gx = 0; gx < FKM_VERTS; gx++) {
-            float x = fkm_world(gx), z = fkm_world(gz), d;
+    for (gz = 0; gz < FKST_VERTS; gz++) {
+        for (gx = 0; gx < FKST_VERTS; gx++) {
+            float x = fkst_world(gx), z = fkst_world(gz), d;
             float v = 16.0f * sinf(x / 170.0f + sd) * cosf(z / 210.0f - sd) + 9.0f * sinf((x + z) / 260.0f + 2 * sd);
 
             v += 230.0f * expf(-((x + 320) * (x + 320) + (z + 920) * (z + 920)) / (2 * 250.0f * 250.0f));
@@ -789,12 +789,12 @@ void fkm_init_sample(FkmStage* st, int id, int seed)
     }
     for (i = 0; i < 4; i++) { /* flat ground at the bases */
         float bx = k_bases[i][0], bz = k_bases[i][1];
-        int bcx = (int)((bx - FKM_ORIGIN) / FKM_CELL), bcz = (int)((bz - FKM_ORIGIN) / FKM_CELL);
+        int bcx = (int)((bx - FKST_ORIGIN) / FKST_CELL), bcz = (int)((bz - FKST_ORIGIN) / FKST_CELL);
         float h0 = fmaxf(st->h[bcz][bcx], 2.0f);
 
-        for (gz = 0; gz < FKM_VERTS; gz++) {
-            for (gx = 0; gx < FKM_VERTS; gx++) {
-                float d = hypotf(fkm_world(gx) - bx, fkm_world(gz) - bz);
+        for (gz = 0; gz < FKST_VERTS; gz++) {
+            for (gx = 0; gx < FKST_VERTS; gx++) {
+                float d = hypotf(fkst_world(gx) - bx, fkst_world(gz) - bz);
 
                 if (d < 260.0f) {
                     st->h[gz][gx] = h0 + (st->h[gz][gx] - h0) * smoothstep01((d - 150.0f) / 110.0f);
@@ -802,9 +802,9 @@ void fkm_init_sample(FkmStage* st, int id, int seed)
             }
         }
     }
-    for (gz = 0; gz < FKM_VERTS; gz++) { /* the roads, with a bridge over the river */
-        for (gx = 0; gx < FKM_VERTS; gx++) {
-            float x = fkm_world(gx), z = fkm_world(gz), d = road_dist(x, z), h = st->h[gz][gx];
+    for (gz = 0; gz < FKST_VERTS; gz++) { /* the roads, with a bridge over the river */
+        for (gx = 0; gx < FKST_VERTS; gx++) {
+            float x = fkst_world(gx), z = fkst_world(gz), d = road_dist(x, z), h = st->h[gz][gx];
 
             if (d < 90.0f) {
                 int river = fabsf(x - river_x(z)) < 60.0f;
@@ -814,43 +814,43 @@ void fkm_init_sample(FkmStage* st, int id, int seed)
             }
         }
     }
-    for (cz = 0; cz < FKM_CELLS; cz++) {
-        for (cx = 0; cx < FKM_CELLS; cx++) {
-            float x = fkm_world(cx) + 16.0f, z = fkm_world(cz) + 16.0f;
+    for (cz = 0; cz < FKST_CELLS; cz++) {
+        for (cx = 0; cx < FKST_CELLS; cx++) {
+            float x = fkst_world(cx) + 16.0f, z = fkst_world(cz) + 16.0f;
             float hc = (st->h[cz][cx] + st->h[cz][cx + 1] + st->h[cz + 1][cx] + st->h[cz + 1][cx + 1]) / 4.0f;
-            int t = FKM_FIELD, near_base = 0;
+            int t = FKST_FIELD, near_base = 0;
 
             for (i = 0; i < 4; i++) {
                 near_base |= hypotf(x - k_bases[i][0], z - k_bases[i][1]) < 150.0f;
             }
             if (hc > 120.0f) {
-                t = FKM_MOUNTAIN;
+                t = FKST_MOUNTAIN;
             } else if (hc > 64.0f) {
-                t = FKM_WASTE;
+                t = FKST_WASTE;
             } else {
                 float f = sinf(x / 95.0f + 1.3f + sd) * cosf(z / 115.0f - 0.7f) + 0.55f * sinf(x / 47.0f - sd) * sinf(z / 53.0f + sd);
 
                 if (f > 0.62f || hypotf(x - 560.0f, z - 260.0f) < 170.0f || hypotf(x + 300.0f, z - 1100.0f) < 140.0f) {
-                    t = FKM_FOREST;
+                    t = FKST_FOREST;
                 }
             }
             if (fabsf(x - river_x(z)) < 48.0f) {
-                t = FKM_WATER;
+                t = FKST_WATER;
             }
             if (road_dist(x, z) < 26.0f) {
-                t = FKM_ROAD;
+                t = FKST_ROAD;
             }
             if (near_base) {
-                t = FKM_FIELD;
+                t = FKST_FIELD;
             }
             /* the walled compound round the enemy headquarters: a south wall with a gate and a west wall */
             if ((fabsf(z + 500.0f) <= 16.0f && x >= 284.0f && !(x >= 608.0f && x <= 736.0f)) || (fabsf(x - 300.0f) <= 16.0f && z <= -484.0f)) {
-                t = FKM_WALL;
+                t = FKST_WALL;
             }
             st->ids[cz][cx] = (uint8_t)t;
         }
     }
-    for (i = 0; i < FKM_BASES; i++) {
+    for (i = 0; i < FKST_BASES; i++) {
         memset(&st->base[i], 0, sizeof(st->base[i]));
         st->base[i].radius = 8;
         st->base[i].type = 3;
