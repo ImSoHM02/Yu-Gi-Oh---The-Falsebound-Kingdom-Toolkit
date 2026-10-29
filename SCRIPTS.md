@@ -340,6 +340,11 @@ Most conditions are `if the test holds call taken, else call not_taken` (0 = car
 * `if_unit_near` (54) with `taken` = 0: the command steps once per matching unit and still runs `not_taken` afterwards. With `taken` set it behaves.
   `S07` command 43 has `taken` = 0 and `not_taken` = 0 (a test with no effect except stepping over commands when its marshal stands there).
 
+**Other commands with quirks.** `enemy_squad` writes 0xBB into the loaded script where a monster byte is 0xFF, so the same
+`enemy_squad` line with an empty monster place must not run twice in one mission: the second run would take the place for a monster
+and write its skill cards through a roster entry that does not exist (no original script runs one twice). `event` with an id the game
+does not have, inside a script scene, waits for the scene's dialogue host instead, likely for good (see `event` below). `fade_*` with a `dir` other than 0 and 1 never ends.
+
 ## Notes on what is certain
 
 Every opcode and argument below comes from the two interpreters, every argument byte of every command was read from the code, and the argument
@@ -371,7 +376,7 @@ words that stand for a value in the text.
 
 ### 12 `event` (map and hub)
 
-play the cut-scene (event script) with the id group * 10000 + number and wait until it ends; afterwards the map puts its base models back. An id the game does not have starts nothing: the command then ends at once, or, inside a script scene (map_windows mode=close), waits for the scene's dialogue host, which only map_windows mode=open stops.
+play the cut-scene (event script) with the id group * 10000 + number and wait until it ends; afterwards the map puts its base models back. An id the game does not have starts nothing: the command then ends at once, or, inside a script scene (map_windows mode=close), waits for the scene's dialogue host, which may never end there (likely a hang).
 
 | Argument | Byte | Meaning |
 |---|---|---|

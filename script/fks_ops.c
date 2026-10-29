@@ -54,7 +54,7 @@ static FksOp ops[] = {
     { 12, FLOW_NEXT, YES, 1, 0, "event",
       "play the cut-scene (event script) with the id group * 10000 + number and wait until it ends; afterwards the map puts its base models "
       "back. An id the game does not have starts nothing: the command then ends at once, or, inside a script scene (map_windows mode=close), "
-      "waits for the scene's dialogue host, which only map_windows mode=open stops",
+      "waits for the scene's dialogue host, which may never end there (likely a hang)",
       { W("group", 2, NUM, NULL, "cut-scene category (the id's ten-thousands)"), W("number", 4, NUM, NULL, "number within the category") } },
     { 13, FLOW_NEXT, YES, 1, 0, "fade_black", "fade the screen to black (dir out) or back from black (dir in) and wait until the fade is done",
       { B("dir", 2, NUM, S_FADE, "0 = fade out to black, 1 = fade back in; any other value never ends (the script waits there forever)"),

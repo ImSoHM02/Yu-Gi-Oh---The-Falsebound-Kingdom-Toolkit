@@ -37,8 +37,8 @@ subroutine at offset 0x5947 that sets up the credits windows.
 **Ids.** A script's id is `group * 10000 + number`, the two values of the `event` command in a mission script (`event group=1000
 number=0` plays script 2). The game looks the id up in the id table, first match wins, and the mission script waits until the cut-scene
 has ended. An id that is not there plays nothing: the mission script goes on at once, except inside a script scene (between
-`map_windows mode=close` and `mode=open`), where script -1 is running and the `event` line waits for it instead, which only `mode=open`
-ends (so the mission stops there). On the disc the mission scripts use 43 different ids, all in the table. Some scripts are started by
+`map_windows mode=close` and `mode=open`), where script -1 is running and the `event` line waits for it instead; script -1 waits for
+the windows to close and may never end there, so the mission would stop (likely, not tested). On the disc the mission scripts use 43 different ids, all in the table. Some scripts are started by
 their number, or by the game itself, instead of a mission script:
 
 | Script | Started by |
