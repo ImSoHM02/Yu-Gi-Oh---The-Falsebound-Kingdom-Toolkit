@@ -567,7 +567,7 @@ Edits live until the disc is closed (save the text to keep them).
 
 A painter for new map stages (`STAGES.md` is the guide; `fk_stage` is the command-line twin). The map view (left) shows the stage's
 terrain by kind and height; **Terrain** paints kinds with a brush, a line or a fill, **Height** raises, lowers, smooths and flattens the
-vertex heights, **Bases** drags the eight bases. On the right: **Checks** (live: a base on a wall or outside the walkable area, bases walls
+vertex heights, **Bases** drags the eight bases (each with a name and a description). On the right: **Checks** (live: a base on a wall or outside the walkable area, bases walls
 cut off, ground no unit reaches, wall corners units can slip through), the tool, the bases, the twenty scenery placements (generated,
 your own model file, or a reference to a piece on your disc) and the stage (id 27 or 28, or 23-26; the donor stage of the lights and fog;
 an optional mission to try it with; the minimap). **3D preview** draws the generated scenery with the donor's lights. **Reference** shows a

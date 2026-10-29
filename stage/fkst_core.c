@@ -352,6 +352,23 @@ void fkst_check(const FkstStage* s, FkstCheck* c)
         if (s->ids[cz][cx] == FKST_WALL) {
             issue(c, FKST_ISSUE_ERROR, i, cx, cz, "Base %d stands on a wall: units could not reach it or leave it.", i);
         }
+        {
+            const char* t[2] = { b->name, b->desc };
+            int k;
+
+            for (k = 0; k < 2; k++) {
+                const unsigned char* q;
+
+                for (q = (const unsigned char*)t[k]; *q; q++) {
+                    if (*q < 0x20 || *q > 0x7E || *q == '[' || *q == ']') {
+                        issue(c, FKST_ISSUE_WARN, i, cx, cz, "Base %d's %s has '%c'%s: keep to plain letters, digits and punctuation.", i,
+                              k == 0 ? "name" : "description", *q >= 0x20 && *q < 0x7F ? *q : '?',
+                              *q == '[' || *q == ']' ? " (brackets write glyph codes)" : " (the game's font may not have it)");
+                        break;
+                    }
+                }
+            }
+        }
         if (b->type < 0 || b->type > 9) {
             issue(c, FKST_ISSUE_ERROR, i, cx, cz, "Base %d has node type %d; the game knows types 0 to 9.", i, b->type);
         }

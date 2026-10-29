@@ -881,8 +881,8 @@ void StagesTab::draw_map(Context& ctx, ImVec2 size)
             m.size = 8;
             m.shape = mapview::Shape::Square;
             m.fill = mapview::side_color(3);
-            m.label = "Base " + std::to_string(i);
-            m.tooltip = "Base " + std::to_string(i) + ": type " + std::to_string(b.type) + ", radius " + std::to_string(b.radius);
+            m.label = b.name[0] ? std::string(b.name) : "Base " + std::to_string(i);
+            m.tooltip = "Base " + std::to_string(i) + (b.name[0] ? std::string(" (") + b.name + ")" : std::string()) + ": type " + std::to_string(b.type) + ", radius " + std::to_string(b.radius);
             m.draggable = true;
             m.selected = i == sel_base;
             mk.push_back(m);
@@ -1142,7 +1142,9 @@ void StagesTab::frame_tool(Context&)
         ui::end_props();
     }
     if (mode == MODE_BASES) {
-        ui::text_dim("Drag a base on the map. Select an unused slot below, then click the map to place it.");
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::pal().dim);
+        ImGui::TextWrapped("Drag a base on the map. Select an unused slot below, then click the map to place it.");
+        ImGui::PopStyleColor();
     }
     ui::end_frame();
 }
@@ -1267,13 +1269,27 @@ void StagesTab::frame_bases(Context&)
 #if FKST_BASE_TEXTS
             ui::prop_label("Name");
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-            if (ImGui::InputText("##bname", b.name, sizeof(b.name))) {
+            char hint[16];
+            std::snprintf(hint, sizeof(hint), "Base %d", sel_base + 1);
+            if (ImGui::InputTextWithHint("##bname", hint, b.name, sizeof(b.name))) {
                 bump();
+            }
+            if (ImGui::IsItemActivated()) {
+                push_undo();
+            }
+            if (ImGui::IsItemHovered()) {
+                ui::tooltip("The base's name on the map: the status window, the base list and the popups. Empty: \"Base <n>\"");
             }
             ui::prop_label("Description");
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-            if (ImGui::InputText("##bdesc", b.desc, sizeof(b.desc))) {
+            if (ImGui::InputTextWithHint("##bdesc", "none", b.desc, sizeof(b.desc))) {
                 bump();
+            }
+            if (ImGui::IsItemActivated()) {
+                push_undo();
+            }
+            if (ImGui::IsItemHovered()) {
+                ui::tooltip("The base's description in the status and base windows. Empty: none");
             }
 #endif
         }
@@ -1632,6 +1648,20 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
             b.heading = (int)v[4];
         }
         sel_base = n;
+        bump();
+    } else if (verb == "basename" || verb == "basedesc") { /* n:text */
+        int n = std::atoi(arg.c_str());
+        size_t c = arg.find(':');
+        if (n < 0 || n >= FKST_BASES || c == std::string::npos) {
+            return false;
+        }
+        push_undo();
+        FkstBase& b = st->base[n];
+        if (verb == "basename") {
+            std::snprintf(b.name, sizeof(b.name), "%s", arg.c_str() + c + 1);
+        } else {
+            std::snprintf(b.desc, sizeof(b.desc), "%s", arg.c_str() + c + 1);
+        }
         bump();
     } else if (verb == "baseoff") {
         int n = std::atoi(arg.c_str());

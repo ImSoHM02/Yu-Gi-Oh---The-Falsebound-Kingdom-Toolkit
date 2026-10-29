@@ -39,9 +39,9 @@ extern "C" {
 #define FKST_MINIMAP_SIZE 0x1240
 #define FKST_PIECES 20
 #define FKST_BASES 8
-/* Base names and descriptions in the stage entry (base.<n>.name / .desc): 0 until the game's mod loader reads those keys (a key it does
- * not know refuses the whole data file). The project file keeps them either way. */
-#define FKST_BASE_TEXTS 0
+/* Base names and descriptions in the stage entry (base.<n>.name / .desc). Without them the game names a new stage's base "Base <n + 1>"
+ * with an empty description. */
+#define FKST_BASE_TEXTS 1
 #define FKST_SCENE_MAX 0x1D0000u /* the stage's scenery archive is read whole into this many bytes */
 #define FKST_WALK_LIMIT 1408.0f  /* units stay inside +-(1408 - their radius) */
 #define FKST_HEIGHT_MIN (-400.0f)

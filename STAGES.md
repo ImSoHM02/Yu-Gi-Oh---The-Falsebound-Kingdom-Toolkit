@@ -21,7 +21,7 @@ the map for reference (from your disc, read only), never copied.
 | Bases | Up to 8: position, radius, node type, heading. The list ends at the first unused slot. |
 | Scenery | 20 placements with fixed jobs (below). |
 | Minimap | 90 x 90 pixels, one per cell, made from the terrain. |
-| Base names | Not yet: a new stage shows other messages as its base names. |
+| Base names | A name and a description per base, shown in the map's status window, base list and popups. Without them the game names the bases "Base 1" to "Base 8" with no description. |
 
 A mission is played on a stage when its table entry names it. **Try it with** (in the Stage frame) adds that entry for one mission
 (`y01` is Yugi's first), to try the stage out.
@@ -99,7 +99,8 @@ with blocks for walls and trees on most forest cells.
     with a soft edge. **Strength** sets how fast.
   * **Bases**: drag a base on the map. Select an unused slot in the list, then click the map to place it.
   * **Brush**: its radius in cells.
-* **Bases**: the eight slots; the selected one's position, height (from the terrain), type, radius and heading.
+* **Bases**: the eight slots; the selected one's position, height (from the terrain), type, radius, heading, name and description
+  (plain letters, digits and punctuation; Checks warns about other characters).
 * **Scenery**: the twenty placements and what fills each one.
 * **Stage**: the id, the mod's name, the donor, **Try it with**, trees, the seed of the generated colours and trees, the minimap.
 * **Toolbar**: **New** (a blank stage, or a generated landscape from the seed: hills, a river, forests, roads, a walled compound with a
@@ -140,6 +141,8 @@ The entry in `data/stage27.toml`:
     base.0.radius = 13
     base.0.type = 5
     base.0.heading = 0
+    base.0.name = "Iron Keep"
+    base.0.desc = "The enemy's last stronghold."
     base.4.type = 255        # no base 4
 
     [mission.0.0]            # Try it with y01
@@ -162,7 +165,7 @@ files without `mod.ini`. No disc is needed.
 `open:<path>`, `save:<path>`, `mode:paint|height|bases`, `shape:brush|line|fill`, `kind:<id>`, `htool:raise|lower|smooth|flatten`,
 `brush:<cells>`, `paint:<x>,<z>` (one dab at a cell), `line:<x0>,<z0>,<x1>,<z1>`, `rect:<x0>,<z0>,<x1>,<z1>`, `fill:<x>,<z>`,
 `height:<x>,<z>,<amount>[,<level>]` (the height tool at a vertex), `base:<n>:<x>,<z>[,<radius>,<type>,<heading>]` (world units),
-`baseoff:<n>`, `selectbase:<n>`, `piece:<n>:gen:<ground|sky|fort|fort_large|fort_small>|file:<path>|ref:<local:S:P>|none`, `undo`,
+`basename:<n>:<text>`, `basedesc:<n>:<text>`, `baseoff:<n>`, `selectbase:<n>`, `piece:<n>:gen:<ground|sky|fort|fort_large|fort_small>|file:<path>|ref:<local:S:P>|none`, `undo`,
 `redo`, `view:map|3d`, `tod:<0..2>`, `cam:<yaw deg>,<pitch deg>,<distance>`, `camtarget:<x>,<y>,<z>`, `ref:<stage>|none`, `fit`,
 `addpatch`, `mapdrag:<x0>,<z0>,<x1>,<z1>` and `mapclick:<x>,<z>` (real mouse events on the map, world units; they paint, drag bases or
 place them as the current tool does), `info` (logs the cell counts and the checks), and the checks `expecterrors:<n>`,
@@ -173,6 +176,5 @@ preview), `expectundo:<steps>`. Dialog ids: `stage_open`, `stage_save`, `stage_p
 ## Limits
 
 * Two new ids (27, 28) and the four unused ones (23-26): six stages at most.
-* Base names and descriptions are not written yet (the stage entry has no keys for them).
 * The generated scenery is coloured by its vertices, without textures.
 * Battles in the open use the retail arenas the terrain ids name; new arenas are not part of a stage.
