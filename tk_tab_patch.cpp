@@ -218,6 +218,7 @@ private:
     void write_iso_to(Context& ctx, const std::string& out, const std::string& fkp);
     void write_mod(Context& ctx, const std::string& fkp = std::string());
     void write_fkp(Context& ctx);
+    bool refuse_new_missions(Context& ctx, const char* what);
     void apply_fkp(Context& ctx, int target); /* 0 pending list, 1 patched ISO, 2 mod folder */
     void apply_fkp_file(Context& ctx, const std::string& fkp, int target);
     void verify(Context& ctx, const std::string& path = std::string());
@@ -426,9 +427,25 @@ void PatchTab::write_iso_to(Context& ctx, const std::string& out, const std::str
         });
 }
 
+/* The .fkp and the patched image cannot carry a new mission (the game on a disc has no room for one): refused before any dialog. */
+bool PatchTab::refuse_new_missions(Context& ctx, const char* what)
+{
+    char why[400];
+
+    if (fk_job_newmissions(&ctx.pending(), why, sizeof(why)) == 0) {
+        return false;
+    }
+    ctx.log(Level::Error, "%s refused: %s", what, why);
+    set_report(std::string(what) + ": refused", false, { { Level::Error, std::string(why) + "." } });
+    return true;
+}
+
 void PatchTab::write_iso(Context& ctx, const std::string& fkp)
 {
     if (!usable(ctx, fkp.empty())) {
+        return;
+    }
+    if (fkp.empty() && refuse_new_missions(ctx, "Patched image")) {
         return;
     }
     std::string start_path = default_out_dir(ctx) + "/" + stem_of(ctx.disc().path) + "_patched.iso";
@@ -465,6 +482,9 @@ void PatchTab::write_mod(Context& ctx, const std::string& fkp)
 void PatchTab::write_fkp(Context& ctx)
 {
     if (!usable(ctx, true)) {
+        return;
+    }
+    if (refuse_new_missions(ctx, "Patch file")) {
         return;
     }
     std::string name = mod_name[0] != '\0' ? std::string(mod_name) : std::string("mymod");
@@ -678,8 +698,10 @@ void PatchTab::toolbar(Context& ctx)
         if (ui::button(l, ui::Button_Primary, nullptr, "Rebuild every out-of-date entry from its tab", !dlg)) {
             ctx.rebuild_out_of_date();
         }
-    } else if (FK_MOD_FOLDER_ENABLED && has_modonly(ctx.pending())) {
-        if (ui::button("Mod folder" TK_ELLIPSIS, ui::Button_Primary, nullptr, "The list holds a new map stage, which only a mod folder can carry", plain && !dlg)) {
+    } else if (FK_MOD_FOLDER_ENABLED && (has_modonly(ctx.pending()) || fk_job_newmissions(&ctx.pending(), nullptr, 0) > 0)) {
+        /* a new mission or a new map stage goes into a mod folder only, so that is the one thing to do next */
+        if (ui::button("Mod folder" TK_ELLIPSIS, ui::Button_Primary, nullptr, "The list has a new mission or a new map stage: only a mod folder carries it",
+                       plain && !dlg)) {
             write_mod(ctx);
         }
     } else if (ui::button("Write .fkp patch" TK_ELLIPSIS, ui::Button_Primary, nullptr, any ? "Only your changes, to share" : "Nothing pending yet", plain && any && !dlg)) {
@@ -1030,6 +1052,11 @@ std::string PatchTab::fit_text(Context& ctx, const PendingInfo& pi, size_t size,
         *st = superseded ? ui::Status::Superseded : pi.out_of_date ? ui::Status::Warn : ui::Status::Info;
         return human_size(size) + " of new files; a patched image or .fkp cannot carry it";
     }
+    if (df == nullptr && fk_is_newmission(pi.path.c_str())) {
+        *st_text = "Mod folder only";
+        *st = ui::Status::Info;
+        return "script, table entry and lines";
+    }
     if (df == nullptr) {
         *st_text = "Unknown file";
         *st = ui::Status::Error;
@@ -1347,22 +1374,29 @@ void PatchTab::draw_outputs(Context& ctx)
             return clicked;
         };
         bool modonly = has_modonly(ctx.pending());
-        std::string fkp_text = modonly ? std::string("~~Not with a new map stage in the list: only a mod folder can carry one.~~")
-                             : any     ? "Only your changes, " + std::string(est_exact ? "about " : "at most ") + human_size(est_bytes) + ". Share this file."
+        std::string fkp_text = any ? "Only your changes, " + std::string(est_exact ? "about " : "at most ") + human_size(est_bytes) + ". Share this file."
                                    : std::string("Only your changes. Share this file.");
-        if (row("Write .fkp patch" TK_ELLIPSIS, plain && any && !modonly && !dlg, fkp_text, false, false)) {
+        std::string iso_text = "A new " + human_size(ctx.disc().size) + " image to play. Keep it private: it contains the game.";
+        const int new_missions = fk_job_newmissions(&ctx.pending(), nullptr, 0);
+        const bool blocked = new_missions > 0 || modonly;
+
+        if (new_missions > 0) {
+            /* the game on a disc has no room for more missions: these outputs refuse the list (the reason is on the row) */
+            fkp_text = iso_text = "Not with a new mission in the list: the game on a disc has no room for more missions. Only the mod folder carries one.";
+        } else if (modonly) {
+            fkp_text = iso_text = "Not with a new map stage in the list: the game on a disc has no room for one. Only the mod folder carries it.";
+        }
+        if (row("Write .fkp patch" TK_ELLIPSIS, plain && any && !dlg && !blocked, fkp_text, blocked, false)) {
             write_fkp(ctx);
         }
-        if (row("Write patched ISO" TK_ELLIPSIS, plain && any && !modonly && !dlg,
-                modonly ? std::string("~~Not with a new map stage in the list: the console game has no room for one.~~")
-                        : "A new " + human_size(ctx.disc().size) + " image to play. Keep it private: it contains the game.",
-                false, false)) {
+        if (row("Write patched ISO" TK_ELLIPSIS, plain && any && !dlg && !blocked, iso_text, blocked, false)) {
             write_iso(ctx);
         }
         if (FK_MOD_FOLDER_ENABLED &&
             row("Mod folder" TK_ELLIPSIS, plain && any && !dlg,
                 "The same changes as a mod folder: mod.ini, files/ for files and archive records, data/ for the tables, text and cut-scenes "
-                "of the game code. It holds whole files (an edited script, for one): keep it for yourself and share the .fkp.",
+                "of the game code, missions/ and data/mission.toml for new missions. It holds whole files (an edited script, for one): keep it "
+                "for yourself and share the .fkp.",
                 false, true)) {
             write_mod(ctx);
         }

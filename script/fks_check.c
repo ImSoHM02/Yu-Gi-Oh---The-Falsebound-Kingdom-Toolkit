@@ -17,6 +17,7 @@ typedef struct Chk {
     FksDiag* d;
     FksScan sc;
     int strict;
+    const FksCheckOpts* o;
 } Chk;
 
 /* Script modes the flow analysis tells apart: 0..4 exactly, and index 5 for "5 or more". Mode 4 must stay apart from the higher ones:
@@ -72,15 +73,35 @@ static int target_ok(const Chk* c, int off, int* slot, const char** why)
     }
 }
 
+/* A message id: the text bank's, or (a new mission) one of its own lines. */
+static void check_msg(Chk* c, int slot, const char* what, int v)
+{
+    int mod = v >= FKS_MOD_MSG_FIRST && v <= FKS_MOD_MSG_LAST;
+
+    if (v == 0xFFFF || v < FKS_TEXT_MESSAGES) {
+        return;
+    }
+    if (mod && c->o != NULL && c->o->new_mission) {
+        if (c->o->has_text != NULL && !c->o->has_text(c->o->text_ctx, v)) {
+            slot_msg(c, 1, slot, "%s: message 0x%04X has no line in this mission's text (the game shows a blank)", what, v);
+        }
+        return;
+    }
+    if (mod) {
+        slot_msg(c, 2, slot, "%s: message 0x%04X is beyond the text bank (%d messages); ids 0x%04X-0x%04X are a new mission's own lines, which "
+                 "only a mod folder carries", what, v, FKS_TEXT_MESSAGES, FKS_MOD_MSG_FIRST, FKS_MOD_MSG_LAST);
+    } else {
+        slot_msg(c, 2, slot, "%s: message 0x%04X is beyond the text bank (%d messages)", what, v, FKS_TEXT_MESSAGES);
+    }
+}
+
 static void check_value(Chk* c, int slot, const FksOp* op, const FksField* f, int v, const FksNames* n)
 {
     int sentinel = fks_sym_name(f->syms, v) != NULL;
 
     switch (f->sem) {
     case SEM_MSG:
-        if (v != 0xFFFF && v >= FKS_TEXT_MESSAGES) {
-            slot_msg(c, 2, slot, "%s: message 0x%04X is beyond the text bank (%d messages)", f->name, v, FKS_TEXT_MESSAGES);
-        }
+        check_msg(c, slot, f->name, v);
         break;
     case SEM_BASE:
         if (!sentinel && v >= FKS_NODE_COUNT) {
@@ -197,6 +218,18 @@ static void check_op(Chk* c, int slot, const FksOp* op, const int* v)
             if (ts >= 0 && c->sc.type[ts] != REC_MARKER) {
                 slot_msg(c, 1, slot, "if_marshal_has skips the first command of its taken block (the game steps past it after the call): start that block with a marker");
             }
+        }
+        break;
+    case 37:
+    case 38:
+        /* the hub picture's location icons: 0..19 the game's, 20..31 a new mission's own (a mod folder), above 31 none */
+        if (v[0] > 31) {
+            slot_msg(c, 1, slot, "%s: icon %d does not exist (0..19; a new mission's own icons are 20..31)", op->name, v[0]);
+        } else if (v[0] >= 20 && (c->o == NULL || !c->o->new_mission)) {
+            slot_msg(c, 1, slot, "%s: icon %d is not one of the game's (0..19): only a new mission has icons 20..31, and nothing draws it here",
+                     op->name, v[0]);
+        } else if (v[0] >= 20 && c->o->has_icon != NULL && !c->o->has_icon(c->o->text_ctx, v[0])) {
+            slot_msg(c, 1, slot, "%s: icon %d is not one of this mission's own icons (add it in the Mission view): nothing is drawn", op->name, v[0]);
         }
         break;
     case 42:
@@ -507,10 +540,442 @@ static void depth_walk(Chk* c, int start, uint8_t* reported_over, uint8_t* repor
     }
 }
 
+/* ---- structure checks ---------------------------------------------------------------------------------------------------- */
+
+/* Commands that let time pass (the interpreter stops for the frame): 12-14, 22-26, 32-34, 39, 41, 42, 35 with its popup, the skip
+ * record (one frame) and unknown records (for good). The returns (30, 31) wait only during an engagement and end a block anyway. */
+static int slot_waits(const Chk* c, int s)
+{
+    const uint8_t* r = c->lsc + FKS_SLOT_OFF(s);
+
+    switch (c->sc.type[s]) {
+    case REC_SKIP:
+    case REC_RAW:
+    case REC_ZERO:
+    case REC_DATA:
+        return 1;
+    case REC_MARKER:
+        return 0;
+    default:
+        break;
+    }
+    switch (r[1]) {
+    case 12: case 13: case 14: case 22: case 23: case 24: case 25: case 26: case 32: case 33: case 34: case 39: case 41: case 42:
+        return 1;
+    case 35:
+        return r[6] != 0;
+    default:
+        return 0;
+    }
+}
+
+/* The successors of a slot for the structure checks: the fall-through, a jump's target, a condition's fall-through (a call comes
+ * back there). `calls` (may be NULL) gets a condition's call targets, `returns` whether the slot can return. Returns the count. */
+static int slot_succ(const Chk* c, int s, int* out, int* calls, int* ncalls, int* returns)
+{
+    const uint8_t* r = c->lsc + FKS_SLOT_OFF(s);
+    int n = 0, k;
+
+    if (ncalls != NULL) {
+        *ncalls = 0;
+    }
+    if (returns != NULL) {
+        *returns = 0;
+    }
+    if (c->sc.type[s] == REC_MARKER) {
+        out[n++] = s + 1;
+    } else if (c->sc.type[s] == REC_CMD) {
+        const FksOp* op = fks_op_by_code(r[1]);
+        int nxt = s + op->records;
+
+        switch (op->flow) {
+        case FLOW_NEXT:
+            out[n++] = nxt;
+            break;
+        case FLOW_GOTO: {
+            int slot = 0;
+            const char* why = "";
+
+            if (target_ok(c, fks_field_get(&op->f[0], r), &slot, &why)) {
+                out[n++] = slot;
+            }
+            break;
+        }
+        case FLOW_COND: {
+            int falls = 0;
+
+            for (k = 0; k < op->nf; k++) {
+                const FksField* fl = &op->f[k];
+                int v, slot = 0;
+                const char* why = "";
+
+                if (fl->sem != SEM_TARGET) {
+                    continue;
+                }
+                v = fks_field_get(fl, r);
+                if (v == (int)TARGET_NEXT) {
+                    falls = 1;
+                } else if (v == (int)TARGET_RETURN) {
+                    if (returns != NULL) {
+                        *returns = 1;
+                    }
+                } else if (target_ok(c, v, &slot, &why)) {
+                    falls = 1; /* the call comes back after the condition */
+                    if (calls != NULL && *ncalls < 4) {
+                        calls[(*ncalls)++] = slot;
+                    }
+                }
+            }
+            if (falls) {
+                out[n++] = nxt;
+            }
+            break;
+        }
+        case FLOW_RETURN:
+        case FLOW_RETURN_ALL:
+            if (returns != NULL) {
+                *returns = 1;
+            }
+            break;
+        default:
+            break;
+        }
+    }
+    for (k = 0; k < n; k++) {
+        if (out[k] >= (int)FKS_CMD_COUNT) {
+            out[k--] = out[--n];
+        }
+    }
+    return n;
+}
+
+/* Loops that never wait: cycles of slots none of which waits, over the fall-through, jump and (as a step over the call) condition
+ * edges, among the slots the entry points reach. A condition's call is taken as returning without waiting: when the condition does
+ * not hold, nothing waits. */
+static void check_wait_loops(Chk* c, const uint8_t* seen)
+{
+    static int idx[FKS_CMD_COUNT], low[FKS_CMD_COUNT], stk[FKS_CMD_COUNT], cs[FKS_CMD_COUNT][2];
+    static uint8_t on[FKS_CMD_COUNT], comp[FKS_CMD_COUNT];
+    int counter = 1, sp = 0, i;
+
+    memset(idx, 0, sizeof(idx));
+    memset(on, 0, sizeof(on));
+    for (i = 0; i < (int)FKS_CMD_COUNT; i++) {
+        int csp = 0;
+
+        if (!seen[i] || idx[i] || slot_waits(c, i)) {
+            continue;
+        }
+        /* iterative Tarjan: cs = (slot, next successor index) */
+        cs[csp][0] = i;
+        cs[csp][1] = 0;
+        csp++;
+        idx[i] = low[i] = counter++;
+        stk[sp++] = i;
+        on[i] = 1;
+        while (csp > 0) {
+            int v = cs[csp - 1][0], succ[4], n = slot_succ(c, v, succ, NULL, NULL, NULL);
+
+            if (cs[csp - 1][1] < n) {
+                int w = succ[cs[csp - 1][1]++];
+
+                if (!seen[w] || slot_waits(c, w)) {
+                    continue;
+                }
+                if (!idx[w]) {
+                    idx[w] = low[w] = counter++;
+                    stk[sp++] = w;
+                    on[w] = 1;
+                    cs[csp][0] = w;
+                    cs[csp][1] = 0;
+                    csp++;
+                } else if (on[w] && idx[w] < low[v]) {
+                    low[v] = idx[w];
+                }
+                continue;
+            }
+            csp--;
+            if (csp > 0 && low[v] < low[cs[csp - 1][0]]) {
+                low[cs[csp - 1][0]] = low[v];
+            }
+            if (low[v] == idx[v]) {
+                int size = 0, first = FKS_CMD_COUNT, last = -1, w, jump = -1;
+
+                memset(comp, 0, sizeof(comp));
+                do {
+                    w = stk[--sp];
+                    on[w] = 0;
+                    comp[w] = 1;
+                    size++;
+                    first = w < first ? w : first;
+                    last = w > last ? w : last;
+                } while (w != v);
+                if (size < 2) {
+                    continue; /* a single slot jumping to itself is reported as an error already */
+                }
+                /* the jump that closes the loop: a slot inside it whose successor inside it is at or before it */
+                for (w = first; w <= last; w++) {
+                    int succ[4], n, k;
+
+                    if (!comp[w]) {
+                        continue;
+                    }
+                    n = slot_succ(c, w, succ, NULL, NULL, NULL);
+                    for (k = 0; k < n; k++) {
+                        if (comp[succ[k]] && succ[k] <= w) {
+                            jump = w;
+                        }
+                    }
+                }
+                slot_msg(c, 1, jump >= 0 ? jump : first,
+                         "a loop without a command that waits (slots %d-%d): when none of its conditions calls a block that waits, the game runs it "
+                         "again and again inside one frame and freezes. Put a skip, a wait or another waiting command into it",
+                         first, last);
+            }
+        }
+    }
+}
+
+/* Blocks that run on into the next block: a marker reached by falling through from the command before it, in the main loop's mode
+ * or a block's (4 and up). */
+static void check_block_ends(Chk* c, const Flow* mapf)
+{
+    int s, m;
+
+    for (s = 1; s < (int)FKS_CMD_COUNT; s++) {
+        int prev = s - 1, succ[4], n, k, hit = 0;
+
+        if (c->sc.type[s] != REC_MARKER) {
+            continue;
+        }
+        if (c->sc.type[prev] == REC_DATA) {
+            prev--;
+        }
+        if (prev < 0 || (c->sc.type[prev] != REC_CMD && c->sc.type[prev] != REC_MARKER)) {
+            continue;
+        }
+        for (m = 4; m < MODES; m++) {
+            if (mapf->reach[prev][m]) {
+                hit = 1;
+            }
+        }
+        if (!hit) {
+            continue;
+        }
+        if (c->sc.type[prev] == REC_CMD && fks_op_by_code(c->lsc[FKS_SLOT_OFF(prev) + 1])->flow == FLOW_GOTO) {
+            continue; /* a jump to the next block is an end of its own */
+        }
+        n = slot_succ(c, prev, succ, NULL, NULL, NULL);
+        for (k = 0; k < n; k++) {
+            if (succ[k] == s) {
+                slot_msg(c, 1, prev,
+                         "the block runs on into the next one (the marker at slot %d): end it with return, goto or skip, or the commands after "
+                         "the marker run as part of it",
+                         s);
+                break;
+            }
+        }
+    }
+}
+
+/* The hub's part must fade in: the hub starts black. */
+static void check_hub_fade(Chk* c, const Flow* hubf)
+{
+    int s, m, wait_slot = -1;
+
+    for (s = 0; s < (int)FKS_CMD_COUNT; s++) {
+        int reached = 0;
+
+        for (m = 0; m < MODES; m++) {
+            reached |= hubf->reach[s][m];
+        }
+        if (!reached) {
+            continue;
+        }
+        if (c->sc.type[s] == REC_SKIP && hubf->reach[s][2] && wait_slot < 0) {
+            wait_slot = s;
+        }
+        if (c->sc.type[s] == REC_CMD) {
+            const uint8_t* r = c->lsc + FKS_SLOT_OFF(s);
+
+            if ((r[1] == 13 || r[1] == 14) && r[2] == 1) {
+                return;
+            }
+        }
+    }
+    if (wait_slot >= 0) {
+        slot_msg(c, 1, wait_slot,
+                 "the story hub's part never fades in (fade_black or fade_white dir=in): the hub starts black, so it stays black until START");
+    }
+}
+
+static int hub_reached(const Flow* hubf, int s)
+{
+    int m;
+
+    for (m = 0; m < MODES; m++) {
+        if (hubf->reach[s][m]) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Whether slot s loads picture `id` of portrait group `group` (0 marshals, 1 monsters). */
+static int load_of(const Chk* c, int s, int group, int id)
+{
+    const uint8_t* r = c->lsc + FKS_SLOT_OFF(s);
+
+    if (c->sc.type[s] != REC_CMD) {
+        return 0;
+    }
+    switch (r[1]) {
+    case 43:
+        return (group == 0) == (r[4] == 0) && (r[2] << 8 | r[3]) == id;
+    case 41:
+        return group == 0 ? r[5] == id : (r[7] == id || r[12] == id || (s + 1 < (int)FKS_CMD_COUNT && c->lsc[FKS_SLOT_OFF(s + 1) + 1] == id));
+    case 42:
+        return group == 0; /* a start unit's marshal: not known here */
+    default:
+        return 0;
+    }
+}
+
+/* A dialogue's portrait: in the story hub's part, loaded (load_picture) on some path before the dialogue (the map scene has the
+ * portraits of the armies' marshals already, which the script cannot know, so map dialogues are not checked); and anywhere, a
+ * load_picture not followed straight away by its dialogue with nothing that waits in between. */
+static void check_portraits(Chk* c, const uint8_t* seen, const Flow* hubf, int map_slot)
+{
+    static uint8_t reach[FKS_CMD_COUNT], done[FKS_CMD_COUNT];
+    static int queue[FKS_CMD_COUNT * 2];
+    static int call_site_next[FKS_CMD_COUNT];
+    int ncs = 0, s;
+
+    /* where a return can go: after any condition that calls */
+    for (s = 0; s < (int)FKS_CMD_COUNT; s++) {
+        int succ[4], calls[4], nc = 0;
+
+        if (!seen[s] || c->sc.type[s] != REC_CMD) {
+            continue;
+        }
+        slot_succ(c, s, succ, calls, &nc, NULL);
+        if (nc > 0) {
+            call_site_next[ncs++] = s + fks_op_by_code(c->lsc[FKS_SLOT_OFF(s) + 1])->records;
+        }
+    }
+    memset(done, 0, sizeof(done));
+    for (s = 0; s < (int)FKS_CMD_COUNT; s++) {
+        const uint8_t* r = c->lsc + FKS_SLOT_OFF(s);
+        int group, id, head = 0, tail = 0, q;
+
+        if (!seen[s] || done[s] || c->sc.type[s] != REC_CMD || r[1] != 22 || !hub_reached(hubf, s)) {
+            continue;
+        }
+        group = r[5];
+        id = r[6] << 8 | r[7];
+        if (group > 1 || id >= 0xFF) {
+            continue;
+        }
+        /* everything reachable from a load of this picture */
+        memset(reach, 0, sizeof(reach));
+        for (q = 0; q < (int)FKS_CMD_COUNT; q++) {
+            if (seen[q] && load_of(c, q, group, id)) {
+                reach[q] = 1;
+                queue[tail++] = q;
+            }
+        }
+        while (head < tail) {
+            int v = queue[head++], succ[12], calls[4], nc = 0, ret = 0, n, k;
+
+            n = slot_succ(c, v, succ, calls, &nc, &ret);
+            for (k = 0; k < nc; k++) {
+                succ[n++] = calls[k];
+            }
+            if (c->sc.type[v] == REC_SKIP) {
+                succ[n++] = v + 1;
+                if (map_slot >= 0) {
+                    succ[n++] = map_slot;
+                }
+            }
+            for (k = 0; k < n; k++) {
+                int w = succ[k];
+
+                if (w >= 0 && w < (int)FKS_CMD_COUNT && !reach[w]) {
+                    reach[w] = 1;
+                    queue[tail++] = w;
+                }
+            }
+            if (ret) {
+                for (k = 0; k < ncs; k++) {
+                    int w = call_site_next[k];
+
+                    if (w < (int)FKS_CMD_COUNT && !reach[w]) {
+                        reach[w] = 1;
+                        queue[tail++] = w;
+                    }
+                }
+            }
+        }
+        for (q = 0; q < (int)FKS_CMD_COUNT; q++) {
+            const uint8_t* rq = c->lsc + FKS_SLOT_OFF(q);
+
+            if (seen[q] && hub_reached(hubf, q) && c->sc.type[q] == REC_CMD && rq[1] == 22 && rq[5] == group && (rq[6] << 8 | rq[7]) == id) {
+                done[q] = 1;
+                if (!reach[q]) {
+                    slot_msg(c, 1, q,
+                             "dialogue face=%d: no load_picture id=%d kind=%s comes before it, so the window shows no portrait. Load it first, "
+                             "then wait frames=0",
+                             id, id, group == 0 ? "marshal" : "monster");
+                }
+            }
+        }
+    }
+    /* a load followed by its dialogue with nothing in between that lets the load finish */
+    for (s = 0; s < (int)FKS_CMD_COUNT; s++) {
+        const uint8_t* r = c->lsc + FKS_SLOT_OFF(s);
+        int v, steps;
+
+        if (!seen[s] || c->sc.type[s] != REC_CMD || r[1] != 43) {
+            continue;
+        }
+        v = s + 1;
+        for (steps = 0; steps < 64 && v < (int)FKS_CMD_COUNT; steps++) {
+            const uint8_t* rv = c->lsc + FKS_SLOT_OFF(v);
+            int succ[4], n;
+
+            if (c->sc.type[v] == REC_CMD && rv[1] == 22) {
+                if (rv[5] == (r[4] == 0 ? 0 : 1) && (rv[6] << 8 | rv[7]) == (r[2] << 8 | r[3])) {
+                    slot_msg(c, 1, v, "dialogue right after load_picture with nothing that waits in between: the portrait may not be loaded yet. "
+                             "Put wait frames=0 after the load_picture");
+                }
+                break;
+            }
+            if (slot_waits(c, v)) {
+                break;
+            }
+            n = slot_succ(c, v, succ, NULL, NULL, NULL);
+            if (n != 1 || (c->sc.type[v] == REC_CMD && fks_op_by_code(rv[1])->flow == FLOW_COND)) {
+                break;
+            }
+            v = succ[0];
+        }
+    }
+}
+
 /* ---- the whole check ---------------------------------------------------------------------------------------------------- */
 
 int fks_check(const uint8_t* lsc, size_t size, const FksNames* names, int strict, const int* slot_line, FksDiag* d)
 {
+    FksCheckOpts o;
+
+    memset(&o, 0, sizeof(o));
+    o.strict = strict;
+    return fks_check_ex(lsc, size, names, &o, slot_line, d);
+}
+
+int fks_check_ex(const uint8_t* lsc, size_t size, const FksNames* names, const FksCheckOpts* o, const int* slot_line, FksDiag* d)
+{
+    int strict = o != NULL ? o->strict : 0;
     Chk c;
     int errors_before = d != NULL ? d->errors : 0;
     int i, k, used = 0;
@@ -529,6 +994,7 @@ int fks_check(const uint8_t* lsc, size_t size, const FksNames* names, int strict
     c.slot_line = slot_line;
     c.d = d;
     c.strict = strict;
+    c.o = o;
     fks_scan(lsc, &c.sc);
 
     /* header */
@@ -569,9 +1035,10 @@ int fks_check(const uint8_t* lsc, size_t size, const FksNames* names, int strict
     for (k = 0; k < 6; k++) {
         int m = be16(lsc + FKS_OFF_WIN_MSG + 2 * k);
 
-        if (m != 0xFFFF && m >= FKS_TEXT_MESSAGES) {
-            fks_diag(d, 2, 0, "%s message %d: 0x%04X is beyond the text bank", k < 3 ? "win" : "lose", k % 3 + 1, m);
-        }
+        char what[32];
+
+        snprintf(what, sizeof(what), "%s message %d", k < 3 ? "win" : "lose", k % 3 + 1);
+        check_msg(&c, -1, what, m);
     }
     for (i = 0; i < FKS_PLACE_COUNT; i++) {
         const uint8_t* p = lsc + FKS_OFF_PLACEMENTS + (unsigned)i * 8;
@@ -698,6 +1165,14 @@ int fks_check(const uint8_t* lsc, size_t size, const FksNames* names, int strict
             }
         }
     }
+    /* structure */
+    if (map_slot >= 3) {
+        /* (a story's end has no map part: its hub part plays the ending, which needs no fade) */
+        check_hub_fade(&c, hubf);
+        check_block_ends(&c, mapf);
+    }
+    check_wait_loops(&c, seen);
+    check_portraits(&c, seen, hubf, map_slot);
     if (strict) {
         int run_start = -1;
 

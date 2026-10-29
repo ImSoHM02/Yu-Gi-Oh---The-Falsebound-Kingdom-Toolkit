@@ -8,6 +8,9 @@
  *       files/<archive>/<n>.<ext>  record n of a fixed-stride archive: files/Model/MONSTER.MRG/042.dat
  *       data/toolkit_edits.toml    the edits of the game code's tables and text bank ([monster.42] base_atk = 1500, [text] 183 = [...])
  *       data/events.bin            the cut-scene block, when a cut-scene changed
+ *       missions/y23.lsc           a new mission's script (a story's mission after its last one)
+ *       data/mission.toml          the new missions' table entries: [mission.yugi.22] script = "missions/y23.lsc", title, stage, ...
+ *       data/text.toml             the new missions' own lines: [text] 0x4000 = "..."
  *       data/stageNN.toml, files/mapNNN_map_NNN.dat, stageNN/... a new map stage (a mod-only entry: the files of its bundle)
  *
  * main.dol itself never goes into the folder: its changes are read back as table, text and cut-scene edits (the Text & Data and
@@ -24,10 +27,35 @@
 extern "C" {
 #endif
 
-enum { FK_MOD_FILE = 0, FK_MOD_RECORD, FK_MOD_DATA, FK_MOD_REFUSED, FK_MOD_BUNDLE /* a mod-only entry (fk_iso.h FK_MODONLY_PREFIX): its files */ };
+enum { FK_MOD_FILE = 0, FK_MOD_RECORD, FK_MOD_DATA, FK_MOD_REFUSED, FK_MOD_MISSION,
+       FK_MOD_BUNDLE /* a mod-only entry (fk_iso.h FK_MODONLY_PREFIX): its files */ };
 
 #define FK_MOD_EDITS_FILE "data/toolkit_edits.toml"
 #define FK_MOD_EVENTS_FILE "data/events.bin"
+#define FK_MOD_MISSIONS_FILE "data/mission.toml"
+#define FK_MOD_TEXT_FILE "data/text.toml"
+
+/* A new mission as the pending list carries it (fk_iso.h FK_NEWMISSION_DIR): its story (0 Yugi, 1 Seto, 2 Joey), its 0-based index
+ * in the story (the story's retail count plus the new missions before it), the script (0x4130 bytes, as the disc stores scripts),
+ * the members of its table entry as TOML lines ("title = \"...\"", "stage = 3", "enemy.0.marshal = 20"; not `script`, which the
+ * folder writer sets) and its own lines as TOML lines of a [text] section ("0x4000 = \"Take the fort.\""). */
+typedef struct FkNewMission {
+    int story, index;
+    const uint8_t* lsc;
+    size_t lsc_size;
+    const char* members;
+    const char* lines;
+} FkNewMission;
+
+#define FK_NEWMISSION_RETAIL_Y 22
+#define FK_NEWMISSION_RETAIL_S 21
+#define FK_NEWMISSION_RETAIL_J 10
+/* The pending path of a new mission: "newmission/y23.lsc" (the script's name, mission number index + 1). */
+void fk_newmission_path(int story, int index, char* out, size_t n);
+/* The entry's bytes (malloc'd): "FKNM", version, story, index, then the script, the members and the lines with their lengths. */
+uint8_t* fk_newmission_pack(const FkNewMission* m, size_t* n);
+/* Reads an entry back (the pointers point into `data`). 0 and the reason when it is not one. */
+int fk_newmission_unpack(const uint8_t* data, size_t n, FkNewMission* m, char* why, size_t why_size);
 
 typedef struct FkModEntry {
     int kind;        /* FK_MOD_FILE, FK_MOD_RECORD, FK_MOD_DATA or FK_MOD_REFUSED */
