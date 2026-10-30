@@ -1230,6 +1230,17 @@ int fkd_import(FkdDb* db, const char* text, size_t len, FkdDiag* d)
         }
     }
     if (d->errors == 0) {
+        /* the battle camera masks: set one by one, checked as each arena ends up (fkd_arena_masks_check) */
+        int32_t* before = (int32_t*)calloc((size_t)(ops.n > 0 ? ops.n : 1), sizeof(int32_t));
+        unsigned touched = 0;
+
+        fkd_arena_batch(db, 1);
+        for (k = 0; k < ops.n; k++) {
+            if (ops.v[k].msg < 0 && fkd_is_arena_mask(ops.v[k].t, ops.v[k].f) && ops.v[k].row >= 0 && ops.v[k].row < 32) {
+                before[k] = fkd_get(db, ops.v[k].t, ops.v[k].row, ops.v[k].f, 0);
+                touched |= 1u << ops.v[k].row;
+            }
+        }
         for (k = 0; k < ops.n; k++) {
             const Op* o = &ops.v[k];
             char why[300];
@@ -1257,6 +1268,27 @@ int fkd_import(FkdDb* db, const char* text, size_t len, FkdDiag* d)
                 fkd_diag(d, 2, o->line, "%s", why);
             }
         }
+        for (k = 0; touched != 0 && k < 32; k++) {
+            char why[300];
+            int j, first = -1;
+
+            if (!(touched & (1u << k)) || fkd_arena_masks_check(db, k, why, sizeof(why))) {
+                continue;
+            }
+            /* the file's masks for this arena are not applied: put back what was there before the file (still in batch mode) */
+            for (j = ops.n - 1; j >= 0; j--) {
+                const Op* o = &ops.v[j];
+                char w2[300];
+
+                if (o->msg < 0 && fkd_is_arena_mask(o->t, o->f) && o->row == k) {
+                    fkd_set(db, o->t, o->row, o->f, before[j], w2, sizeof(w2));
+                    first = j;
+                }
+            }
+            fkd_diag(d, 2, first >= 0 ? ops.v[first].line : 0, "%s; the file's masks for arena %d are not applied", why, k);
+        }
+        fkd_arena_batch(db, 0);
+        free(before);
     }
     for (k = 0; k < ops.n; k++) {
         free(ops.v[k].codes);

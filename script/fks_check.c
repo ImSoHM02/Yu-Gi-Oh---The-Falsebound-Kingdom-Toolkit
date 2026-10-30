@@ -138,6 +138,13 @@ static void check_value(Chk* c, int slot, const FksOp* op, const FksField* f, in
             slot_msg(c, 1, slot, "%s: skill card 0x%02X does not exist (0..0x3C)", f->name, v);
         }
         break;
+    case SEM_ARENA:
+        if (!sentinel && v == 19) {
+            slot_msg(c, 2, slot, "%s: arena 19 has no camera positions: the battle would hang as it starts (arenas 0..18, or terrain)", f->name);
+        } else if (!sentinel && v > 19) {
+            slot_msg(c, 2, slot, "%s: arena %d does not exist (0..18, or terrain): the battle would crash as it starts", f->name, v);
+        }
+        break;
     case SEM_PERCENT:
         if (v > 100) {
             slot_msg(c, 1, slot, "%s: %d percent", f->name, v);

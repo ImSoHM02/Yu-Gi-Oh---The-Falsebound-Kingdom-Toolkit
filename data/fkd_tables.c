@@ -332,10 +332,15 @@ static const FkdField k_arena_cam[] = {
     CAMV("cam_pos_c.0", "C0", 0x944, CG_BC), CAMV("cam_pos_c.1", "C1", 0x950, CG_BC), CAMV("cam_pos_c.2", "C2", 0x95C, CG_BC),
     CAMV("cam_pos_c.3", "C3", 0x968, CG_BC), CAMV("cam_pos_c.4", "C4", 0x974, CG_BC),
     HEX16("cursor_mask.0", "Mask row 0", 0x980, CG_LIM, FKD_EN_NONE, "Battle camera: bit n set = position n (0 to 9) of cursor 0 is allowed in row 0."),
-    HEX16("cursor_mask.1", "Mask row 1", 0x982, CG_LIM, FKD_EN_NONE, "The same for row 1."),
+    HEX16("cursor_mask.1", "Mask row 1", 0x982, CG_LIM, FKD_EN_NONE,
+          "The same for row 1. A battle starts with cursor 0 on position 3 of row 1 (position 2 in arenas 14, 17 and 18) and steps it "
+          "until it reaches an allowed position: row 1 must allow a position 0 to 9, and some row the start position, or every battle "
+          "in the arena hangs as it starts. Masks that would hang it are refused; the original masks always pass."),
     HEX16("cursor_mask.2", "Mask row 2", 0x984, CG_LIM, FKD_EN_NONE, "The same for row 2."),
-    HEX16("cursor_mask_b", "Mask B", 0x986, CG_LIM, FKD_EN_NONE, "Allowed positions 0 to 4 of cursor 1."),
-    HEX16("cursor_mask_c", "Mask C", 0x988, CG_LIM, FKD_EN_NONE, "Allowed positions 0 to 4 of cursor 2."),
+    HEX16("cursor_mask_b", "Mask B", 0x986, CG_LIM, FKD_EN_NONE,
+          "Allowed positions 0 to 4 of cursor 1. At least one must be allowed, or moving the cursor hangs the battle."),
+    HEX16("cursor_mask_c", "Mask C", 0x988, CG_LIM, FKD_EN_NONE,
+          "Allowed positions 0 to 4 of cursor 2. At least one must be allowed, or moving the cursor hangs the battle."),
     F32("cam_max", "Max offset", 0x98C, CG_LIM, "Upper limit of the battle camera's offsets."),
 };
 
@@ -387,7 +392,9 @@ static const FkdField k_start_unit[] = {
 };
 
 static const FkdField k_debug_duel[] = {
-    U8("scene_arg", "Scene value", 0x00, UG_MARSHAL, 0, 255, "Written to debug variable 3 of the scene state before the duel (the arena)."),
+    U8("scene_arg", "Scene value", 0x00, UG_MARSHAL, 0, 18,
+       "The duel's battle arena (written to debug variable 3 of the scene state before the duel). Arena 19 has no camera positions and "
+       "hangs the battle; there is no arena 20 or above."),
     U8("variant", "Variant", 0x01, UG_MARSHAL, 0, 2, "Written as the battle variant (0 to 2; the time of day)."),
     UNIT_FIELDS("foe.", 2, "The opponent marshal's level."),
 };

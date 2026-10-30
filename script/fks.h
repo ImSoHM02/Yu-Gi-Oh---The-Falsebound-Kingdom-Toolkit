@@ -116,7 +116,8 @@ typedef enum FksSem {
     SEM_TARGET,  /* command offset in the file (label) */
     SEM_COORD,   /* signed map coordinate */
     SEM_FRAMES,  /* a duration in frames */
-    SEM_PERCENT  /* 0..100 */
+    SEM_PERCENT, /* 0..100 */
+    SEM_ARENA    /* a battle arena 0..18 (19 has no camera positions and hangs the battle; there is none above) */
 } FksSem;
 
 typedef struct FksSym {

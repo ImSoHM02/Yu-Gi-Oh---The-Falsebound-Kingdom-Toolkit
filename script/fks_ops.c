@@ -123,7 +123,7 @@ static FksOp ops[] = {
       "start a battle when a player unit out on the map comes within `radius` (plus its own radius) of a point: enemy unit `enemy` is moved "
       "there and fights it; then `win` or `lose` is called as for battle_marshal",
       { SW("x", 2, COORD, NULL, ""), SW("z", 4, COORD, NULL, ""), W("radius", 6, NUM, NULL, "reach added to the unit's own radius"),
-        B("enemy", 10, UNIT, NULL, "enemy unit 0..7"), B("arena", 11, NUM, S_ARENA, "battle arena; terrain (0xFF) takes it from the ground under the player unit"),
+        B("enemy", 10, UNIT, NULL, "enemy unit 0..7"), B("arena", 11, ARENA, S_ARENA, "battle arena 0..18; terrain (0xFF) takes it from the ground under the player unit"),
         WIN(12), LOSE(14) } },
     { 34, FLOW_COND, NO, 1, 0, "battle_base",
       "start a battle at a base between the first unit of its garrison (taken as a player unit) and enemy unit `enemy`; the arena comes "

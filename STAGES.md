@@ -41,7 +41,9 @@ A cell's id is the arena a battle in the open on that cell is fought in; the wal
 | Field | 16 | arena 16, a field |
 | Wall | 99 | no unit stands on it: a move that would put a unit's middle on it is refused |
 
-**Other id** paints any id (0 to 19 are arenas). Water does not stop units; only the wall does.
+**Other id** paints any id. Ids 0 to 18 are arenas (17 is fought as 3); any other id but the wall stops the game when a battle starts
+on it: arena 19 has no camera positions, so the battle hangs, and there is no arena 20 or above, so the battle crashes. Checks shows
+those cells as errors, and the stage is not written while they are there. Water does not stop units; only the wall does.
 
 ### Bases
 
@@ -87,7 +89,8 @@ with blocks for walls and trees on most forest cells.
   A left drag turns, a right drag moves, the wheel zooms.
 * **Reference**: a retail stage on the map, read only, with its bases. **None: your stage** returns to yours.
 * **Checks**: every problem the game would have, as you paint:
-  * an error for a base on a wall, a base outside the area units walk, an unused base slot before a used one, a stage without bases;
+  * an error for a base on a wall, a base outside the area units walk, an unused base slot before a used one, a stage without bases,
+    cells whose id is neither an arena that can hold a battle (0 to 18) nor the wall (one error per id, with the first cell);
   * a warning for bases that walls cut off from the others, bases that overlap, wall cells that meet only at a corner (a unit moving
     diagonally can slip through);
   * a note for open ground no unit can reach, and walls on the outer ring of cells (units never stand there).

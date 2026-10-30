@@ -317,6 +317,7 @@ Errors stop the build (the game would hang, crash or read outside its data); war
 | base number above 7, flag above 15, unit above 7, side above 2; message id past the text bank; skill card (give) out of range; start unit above 9; formation above 9 | error |
 | a path from the hub part reaches an opcode the hub does not know, or one from the map part reaches `icon_show`/`icon_hide`; a path reaches an empty slot, an unknown record or runs off the end of the file | error |
 | `fade_*` with a `dir` other than 0 and 1 (the fade never ends) | error |
+| `battle_point` with an `arena` of 19 (no camera positions: the battle hangs as it starts) or 20 and above (no such arena: it crashes); 0 to 18 and `terrain` are fine | error |
 | a fifth nested call (the stack holds four) | error |
 | entry point not a command, or the map entry in the first three slots | error |
 | monster, marshal or skill id outside its table; percent above 100; hour or minute out of range; end time not after the start time; `give` with level 0 or above 99, or of a monster without a roster entry (0xB1-0xB3, 0xB7 and up give nothing; 0xB4-0xB6 give 0xA1-0xA3) | warning |
@@ -577,7 +578,7 @@ start a battle when a player unit out on the map comes within `radius` (plus its
 | `z` | 4 (s16) |  |
 | `radius` | 6 (u16) | reach added to the unit's own radius |
 | `enemy` | 10 | enemy unit 0..7 |
-| `arena` | 11 | battle arena; terrain (0xFF) takes it from the ground under the player unit; names: terrain=255 |
+| `arena` | 11 | battle arena 0..18; terrain (0xFF) takes it from the ground under the player unit; names: terrain=255 |
 | `win` | 12 (u16) | called when the player wins the battle (next = carry on, return = pop the call stack) |
 | `lose` | 14 (u16) | called when the player does not win (loses or draws) |
 
