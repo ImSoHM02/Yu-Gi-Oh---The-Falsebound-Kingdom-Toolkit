@@ -82,6 +82,14 @@ whole numbers (signed 16 bits). Colours are four bytes, red, green, blue and alp
 `#RRGGBB`, `#RRGGBBAA` or four numbers (`255 0 0 255`); files write `[r, g, b, a]`. Masks and flag bytes are shown and written in hex
 (`0x0205`) with their meaning beside them in the grid and as a comment in files.
 
+**Battle camera masks.** A battle puts camera cursor 0 on position 3 of row 1 (position 2 in arenas 14, 17 and 18) and steps it a few
+times along the row and across the rows, each step going on until it reaches a position the masks allow; cursors 1 and 2 step the same
+way over positions 0 to 4 of masks B and C. So an arena hangs every battle in it unless Mask row 1 allows a position 0 to 9, some row
+allows the start position, and masks B and C each allow a position 0 to 4. An edit that would break that is refused with the arena and
+the reason; an edits file is checked on the masks it leaves (its lines may set them in any order), and the arena keeps its masks when
+they fail. The original masks always pass (arena 19's are all 0: no mission or duel of the game is fought there). A debug duel's scene value is
+its arena, 0 to 18.
+
 **Lights.** Each time of day of an arena or a stage has eight lights of 0x38 bytes: a flag byte whose high nibble is the light's type
 (0 none, 1 ambient, 2 infinite, 3 point, 4 point with attenuation, 5 spot, 6 spot with attenuation) and whose low bits are diffuse (1),
 specular (2), alpha (4) and shadow map (8), a colour, a position, a target and six 32-bit words of description. Those six words are
@@ -602,10 +610,10 @@ The battle camera of each arena: the eye positions the three camera cursors step
 | `cam_pos_c.4.1` | C4 Y | +0x978 (f32) | any finite number | Eye position, Y. |
 | `cam_pos_c.4.2` | C4 Z | +0x97C (f32) | any finite number | Eye position, Z. |
 | `cursor_mask.0` | Mask row 0 | +0x980 (u16) | 0x0 to 0xFFFF | Battle camera: bit n set = position n (0 to 9) of cursor 0 is allowed in row 0. |
-| `cursor_mask.1` | Mask row 1 | +0x982 (u16) | 0x0 to 0xFFFF | The same for row 1. |
+| `cursor_mask.1` | Mask row 1 | +0x982 (u16) | 0x0 to 0xFFFF | The same for row 1. A battle starts with cursor 0 on position 3 of row 1 (position 2 in arenas 14, 17 and 18) and steps it until it reaches an allowed position: row 1 must allow a position 0 to 9, and some row the start position, or every battle in the arena hangs as it starts. Masks that would hang it are refused; the original masks always pass. |
 | `cursor_mask.2` | Mask row 2 | +0x984 (u16) | 0x0 to 0xFFFF | The same for row 2. |
-| `cursor_mask_b` | Mask B | +0x986 (u16) | 0x0 to 0xFFFF | Allowed positions 0 to 4 of cursor 1. |
-| `cursor_mask_c` | Mask C | +0x988 (u16) | 0x0 to 0xFFFF | Allowed positions 0 to 4 of cursor 2. |
+| `cursor_mask_b` | Mask B | +0x986 (u16) | 0x0 to 0xFFFF | Allowed positions 0 to 4 of cursor 1. At least one must be allowed, or moving the cursor hangs the battle. |
+| `cursor_mask_c` | Mask C | +0x988 (u16) | 0x0 to 0xFFFF | Allowed positions 0 to 4 of cursor 2. At least one must be allowed, or moving the cursor hangs the battle. |
 | `cam_max` | Max offset | +0x98C (f32) | any finite number | Upper limit of the battle camera's offsets. |
 
 ### `stage_place`: Scenery
@@ -724,7 +732,7 @@ The duels of the debug menu (set 0 offers entries 0 to 6, set 1 entries 0 to 9):
 
 | Member | Column | Bytes | Range | What it is |
 |---|---|---|---|---|
-| `scene_arg` | Scene value | +0x00 | 0 to 255 | Written to debug variable 3 of the scene state before the duel (the arena). |
+| `scene_arg` | Scene value | +0x00 | 0 to 18 | The duel's battle arena (written to debug variable 3 of the scene state before the duel). Arena 19 has no camera positions and hangs the battle; there is no arena 20 or above. |
 | `variant` | Variant | +0x01 | 0 to 2 | Written as the battle variant (0 to 2; the time of day). |
 | `foe.marshal_level` | Marshal level | +0x02 | 0 to 99 | The opponent marshal's level. |
 | `foe.marshal` | Marshal | +0x03 | 0 to 255 | Marshal (0 to 0x38); 0x39 and up (the game uses 99 and 255) = no unit in this slot: its monsters are not read. |

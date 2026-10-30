@@ -394,6 +394,34 @@ void fkst_check(const FkstStage* s, FkstCheck* c)
     if (used == 0) {
         issue(c, FKST_ISSUE_ERROR, -1, -1, -1, "The stage has no base: a mission's units start in bases.");
     }
+    {
+        /* a battle in the open is fought in the arena the cell's id names: arenas 0 to 18 (17 is read as 3) and the wall; arena 19
+         * has no camera positions (the battle hangs as it starts) and there is no arena 20 or above (the battle crashes) */
+        int count[256] = { 0 }, first[256], id;
+
+        for (z = 0; z < FKST_CELLS; z++) {
+            for (x = 0; x < FKST_CELLS; x++) {
+                id = s->ids[z][x];
+                if (count[id]++ == 0) {
+                    first[id] = z * FKST_CELLS + x;
+                }
+            }
+        }
+        for (id = 19; id < 256; id++) {
+            if (count[id] == 0 || id == FKST_WALL) {
+                continue;
+            }
+            if (id == 19) {
+                issue(c, FKST_ISSUE_ERROR, -1, first[id] % FKST_CELLS, first[id] / FKST_CELLS,
+                      "%d cell%s of id 19: a battle there would hang as it starts (arena 19 has no camera positions).", count[id],
+                      count[id] == 1 ? "" : "s");
+            } else {
+                issue(c, FKST_ISSUE_ERROR, -1, first[id] % FKST_CELLS, first[id] / FKST_CELLS,
+                      "%d cell%s of id %d: a battle there would crash as it starts (there is no arena %d; ids 0 to 18 are arenas, %d is a wall).",
+                      count[id], count[id] == 1 ? "" : "s", id, id, FKST_WALL);
+            }
+        }
+    }
     /* reach: 8-connected flood from every base (a move can cut a corner; corners are reported below) */
     for (i = 0; i < FKST_BASES; i++) {
         int cx, cz, mark = 10 + i;

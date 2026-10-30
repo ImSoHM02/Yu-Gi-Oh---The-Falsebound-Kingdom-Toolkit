@@ -175,6 +175,7 @@ struct FkdDb {
     uint32_t limit;                     /* u16 units the text may use from the start of the region: all of it, or up to the cut-scene
                                            area of the "More cut-scene numbers" patch (fke_patch.h) */
     uint16_t nl, half_base, full_base; /* the newline glyph, the half-width (with 0x2000) and full-width ASCII bases */
+    int arena_batch;                   /* fkd_arena_batch: the camera mask check waits for the end of an edits file */
 };
 
 static int layout_ok(const uint8_t* dol, size_t size)
@@ -475,6 +476,7 @@ int fkd_check(const FkdTable* t, const FkdField* f, int64_t value, char* why, si
 int fkd_set(FkdDb* db, const FkdTable* t, int row, const FkdField* f, int64_t value, char* why, size_t n)
 {
     uint8_t* p;
+    int32_t old;
 
     if (!fkd_row_exists(t, row)) {
         snprintf(why, n, "%s has no row %d", t->key, row);
@@ -488,8 +490,78 @@ int fkd_set(FkdDb* db, const FkdTable* t, int row, const FkdField* f, int64_t va
         snprintf(why, n, "%s is outside main.dol", f->key);
         return 0;
     }
+    old = fkd_get(db, t, row, f, 0);
     write_value(p, f, (int32_t)value);
+    if (fkd_is_arena_mask(t, f) && !db->arena_batch && !fkd_arena_masks_check(db, row, why, n)) {
+        write_value(p, f, old);
+        return 0;
+    }
     return 1;
+}
+
+/* ---- the battle camera's cursor masks ------------------------------------------------------------------------------------------- */
+
+int fkd_is_arena_mask(const FkdTable* t, const FkdField* f)
+{
+    return t != NULL && f != NULL && strcmp(t->key, "arena_camera") == 0 && strncmp(f->key, "cursor_mask", 11) == 0;
+}
+
+void fkd_arena_batch(FkdDb* db, int on)
+{
+    db->arena_batch = on;
+}
+
+/*
+ * At the start of a battle the camera cursor is put on position 3 of row 1 (position 2 in arenas 14, 17 and 18) and stepped a random
+ * number of times along the row and across the rows; each step goes on until it reaches a position the arena's masks allow. So the game
+ * hangs unless row 1 allows a position 0 to 9, some row allows the start position (when the cursor does not first step along the row),
+ * and masks B and C each allow a position 0 to 4 (cursors 1 and 2 start at 0 and step by one over 5 positions). Bits above those are
+ * never read.
+ */
+int fkd_arena_masks_ok(int arena, const uint16_t m[5], char* why, size_t n)
+{
+    int start = arena == 14 || arena == 17 || arena == 18 ? 2 : 3;
+
+    if ((m[1] & 0x3FF) == 0) {
+        snprintf(why, n, "Mask row 1 allows no position 0 to 9");
+        return 0;
+    }
+    if (((m[0] | m[1] | m[2]) & (1u << start)) == 0) {
+        snprintf(why, n, "no mask row allows position %d, where the cursor starts", start);
+        return 0;
+    }
+    if ((m[3] & 0x1F) == 0 || (m[4] & 0x1F) == 0) {
+        snprintf(why, n, "Mask %s allows no position 0 to 4", (m[3] & 0x1F) == 0 ? "B" : "C");
+        return 0;
+    }
+    return 1;
+}
+
+int fkd_arena_masks_check(const FkdDb* db, int arena, char* why, size_t n)
+{
+    static const char* const keys[5] = { "cursor_mask.0", "cursor_mask.1", "cursor_mask.2", "cursor_mask_b", "cursor_mask_c" };
+    const FkdTable* t = fkd_table_find("arena_camera");
+    uint16_t cur[5], orig[5];
+    char w[160];
+    int i;
+
+    if (t == NULL || !fkd_row_exists(t, arena)) {
+        return 1;
+    }
+    for (i = 0; i < 5; i++) {
+        int fi = fkd_field_find(t, keys[i]);
+
+        if (fi < 0) {
+            return 1;
+        }
+        cur[i] = (uint16_t)fkd_get(db, t, arena, &t->f[fi], 0);
+        orig[i] = (uint16_t)fkd_get(db, t, arena, &t->f[fi], 1);
+    }
+    if (memcmp(cur, orig, sizeof(cur)) == 0 || fkd_arena_masks_ok(arena, cur, w, sizeof(w))) {
+        return 1; /* the disc's own masks (arena 19's are all 0, as on the disc) or masks that work */
+    }
+    snprintf(why, n, "arena %d: %s, so the battle camera's cursor search would never end and every battle in this arena would hang", arena, w);
+    return 0;
 }
 
 int fkd_changed(const FkdDb* db, const FkdTable* t, int row, const FkdField* f)

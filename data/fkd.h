@@ -199,8 +199,20 @@ void fkd_field_key(const FkdTable* t, int row, const FkdField* f, char* out, siz
 int32_t fkd_get(const FkdDb* db, const FkdTable* t, int row, const FkdField* f, int orig);
 /* Checks a value for a field; 0 and a reason otherwise. */
 int fkd_check(const FkdTable* t, const FkdField* f, int64_t value, char* why, size_t n);
-/* Sets a value (checked); returns 0 and a reason when refused. */
+/* Sets a value (checked); returns 0 and a reason when refused. A battle camera mask is also checked with the arena's other masks
+ * (fkd_arena_masks_check) unless an edits file is being applied (fkd_arena_batch). */
 int fkd_set(FkdDb* db, const FkdTable* t, int row, const FkdField* f, int64_t value, char* why, size_t n);
+
+/* The battle camera's cursor masks of an arena (the arena_camera table: Mask row 0-2, Mask B, Mask C). The game hangs at the start of
+ * every battle in an arena whose masks let its cursor search run for ever: row 1 must allow a position 0 to 9, some row the start
+ * position (2 in arenas 14, 17 and 18, else 3), masks B and C a position 0 to 4. fkd_arena_masks_ok checks five masks;
+ * fkd_arena_masks_check checks an arena's current masks (masks equal to the original's always pass: the original arena 19 has none);
+ * 0 and a reason when they would hang the game. */
+int fkd_is_arena_mask(const FkdTable* t, const FkdField* f);
+int fkd_arena_masks_ok(int arena, const uint16_t m[5], char* why, size_t n);
+int fkd_arena_masks_check(const FkdDb* db, int arena, char* why, size_t n);
+/* While on, fkd_set leaves the mask check to the caller (an edits file sets the masks one by one; their end state counts). */
+void fkd_arena_batch(FkdDb* db, int on);
 int fkd_changed(const FkdDb* db, const FkdTable* t, int row, const FkdField* f);
 void fkd_revert(FkdDb* db, const FkdTable* t, int row, const FkdField* f);
 /* The message of a text column for a row, or -1 when the column has no message for that row. */

@@ -943,6 +943,7 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `isotool/fk_iso.c/.h` | the disc patcher library; `isotool/fk_isotool.c` its command-line front end |
 | `mv_*.c/.h` | the viewer and importer core (disc, catalogue, model, HSD drawing, export, archive graph and writer, glTF import, texture codecs) |
 | `tools/gltf_edit_test.py` | test edits of an exported glTF without Blender |
+| `tools/arena_check_test.py` | test of the checks that keep a battle from hanging or crashing as it starts (terrain ids, camera masks, duel and script arenas) |
 | `tools/make_fonts.py` | makes the embedded Noto Sans subset (`third_party/fonts/noto_sans_*.inc`) |
 
 ## glTF export
@@ -1035,6 +1036,10 @@ Driven by the test hooks (no clicks; in-app captures only), window on the second
   key, own icon and army, `data/text.toml`), read back and written again to the same files; six broken copies of the skeleton give
   their warning each; the 56 scripts of the disc still give one warning (S07) and round-trip 56/56.
 * `tools/script_mode_test.py` and `tools/mod_folder_test.py`: 0 failed.
+* `tools/arena_check_test.py <bin> <iso>` (2026-10-31): 12 checks pass: a stage with cells of ids 19 and 40 has two errors and writes
+  no mod folder, ids 16, 17 and the wall none; edits files that leave arenas 5, 6 and 7 with camera masks that hang the battle are
+  refused with the arena named, masks set through such a state that end usable are accepted, the disc's own camera table (arena 19's
+  zero masks) reads back; a duel in arena 19 is refused; a battle_point in arena 19 or 25 is an error, terrain and arena 14 pass.
 * The game, with the written mod folder as its mods folder and `--start-mission y23`: the story's map shows the mission's title and
   its hub line with the hero's portrait, Team Make Up opens, START starts the map on stage 0, the briefing shows the mission's own
   win and loss conditions, and the map plays. The map view's orientation (x to the right, z down) matches the game's minimap.
