@@ -16,6 +16,7 @@ The engine is plain C (`script/`, no Aurora); `fk_script` is the command line to
     ... edit y01.txt ...
     fk_script build y01.txt -o y01.lsc --iso <iso>          assemble and check; the file is only written when there are no errors
     fk_script check y01.lsc                                 check a built file (or a text file) again; --strict also lists unreachable code
+    fk_script check y23.txt --text data/text.toml           a new mission (below): its own message ids, checked against its lines
     fk_isotool patch --disc <iso> --file y01.lsc=y01.lsc --out <new.iso>                    a patched disc copy (for an emulator or a console)
     fk_isotool make-patch --disc <iso> --file y01.lsc=y01.lsc --out y01.fkp                a small patch file that carries only what is new
     fk_script hexdump <iso> --script y01 --annotate -o y01_bytes.txt                       the file as a hex editor shows it, every byte explained
@@ -325,9 +326,31 @@ Errors stop the build (the game would hang, crash or read outside its data); war
 | `return` or `return_all` with no call open | warning |
 | a marker of mode 5 or more reached while the mode is still below 4 (a block with a marker called from the set-up part), and a `skip` of the map part reached in such a mode (it runs on instead of returning to the `map=` entry) | warning |
 | `if_marshal_has` and `if_unit_near` with the quirks of "Conditions that misbehave" below | warning |
+| a story hub part (of a script with a map part) that never fades in from black: the hub starts black and stays so until START | warning |
+| a block of the main loop or after it that runs on into the next block's marker (it needs a return, goto or skip) | warning |
+| a loop with no command that waits (a skip, a wait, a dialogue, a fade, a camera move, a battle...): the game runs it inside one frame and freezes when its conditions call nothing that waits | warning |
+| a dialogue of the story hub's part whose portrait no `load_picture` loads before it (the map scene has the portraits of both armies' marshals already, the hub none), and a `load_picture` followed by its dialogue with nothing that waits in between | warning |
+| `icon_show`/`icon_hide` with an icon above 31; 20 to 31 outside a new mission, or one the new mission does not have | warning |
+| a new mission (`--new-mission`, `--text`): message ids 0x4000 to 0x7FFF are its own lines; with `--text`, an id the file has no line for | warning |
 | `--strict`: command ranges that no entry point reaches (the originals have a few leftovers) | note |
 
 The 56 original scripts pass with 0 errors; the one warning is real (`S07` command 43, below).
+
+## New missions
+
+A story can get missions after its last one: the Scripts tab's **New mission…** writes one from a blank skeleton (README, "Scripts
+tab"). It plays from a mod folder only (the game on a disc has no room for more), which holds three parts:
+
+    missions/y23.lsc          the script, in the same format as the 56 others
+    data/mission.toml         [mission.yugi.22] script = "missions/y23.lsc", title, key, icon.<20..31>.x/.y/.image, stage, deploy_max,
+                              allowed, required, enemy.<0..7>.* (the same members as the game's missions)
+    data/text.toml            [text] 0x4000 = "Take the fort." ...: the mission's own lines
+
+The section's number is the 0-based mission index: Yugi's missions are 0 to 21, Seto's 0 to 20 and Joey's 0 to 9, so their first new
+ones are `yugi.22` (`y23`), `seto.21` (`s22`) and `joey.10` (`j11`); each further one follows without a gap. A new mission's script
+names its own lines by their ids (0x4000 to 0x7FFF): `dialogue msg=0x4004`, `.messages win=0x4000,none,none lose=0x4001,0x4002,0x4003`.
+Its own hub location icons are numbered 20 to 31 (`icon_show icon=20`). `fk_script check --new-mission` (or `--text <text.toml>`,
+which also checks that every id has a line) takes both.
 
 ## Conditions that misbehave
 

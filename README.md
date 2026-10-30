@@ -1,7 +1,7 @@
 # Falsebound Kingdom Toolkit
 
 An all-in-one tool for Yu-Gi-Oh! The Falsebound Kingdom (GameCube, USA, `GYFEA4`): a model viewer and extractor, a model importer, a
-disc patcher, a mission script editor, a cut-scene editor and an editor of the game's tables and text in one window, with more tools to come as tabs. The models are drawn by the game's own model library (HSD) through
+disc patcher, a mission script editor, a cut-scene editor, an editor of the game's tables and text and a map stage painter in one window, with more tools to come as tabs. The models are drawn by the game's own model library (HSD) through
 Aurora.
 
 * `fk_toolkit.exe`: the GUI (formerly `fk_modelview.exe`; every command-line option of the viewer still works, see below).
@@ -10,6 +10,7 @@ Aurora.
 * `fk_script.exe`: the Scripts tab's command-line twin (`SCRIPTS.md`).
 * `fk_data.exe`: the Text & Data tab's command-line twin (`DATA.md`).
 * `fk_event.exe`: the Cut-scenes tab's command-line twin (`EVENTS.md`).
+* `fk_stage.exe`: the Stages tab's command-line twin (`STAGES.md`).
 
 The toolkit reads your own disc image and never writes to it. Exports, imported archives and patched images contain the game's data:
 keep them private. `.fkp` patch files carry only your own changes and are the way to share a change (`IMPORT.md`, "Sharing a
@@ -51,7 +52,7 @@ restart: running jobs are cancelled first, the tabs free what they hold, and the
   edit commands), View (Theme: dark or light; Text size: 90 to 150 %; Log; the current tab's view options), Tools (switch tabs, the
   current tab's tools, open the settings folder), Help (Guides, where the documentation is, About). The open disc is named at the right
   of the menu bar (file name, game id, retail or not; the full path as a tooltip).
-* **Tabs.** Model Viewer, Scene, Import, Scripts, Cut-scenes, Text & Data, Patch (and every tab that registers itself, see "Writing a
+* **Tabs.** Model Viewer, Scene, Import, Scripts, Cut-scenes, Stages, Text & Data, Patch (and every tab that registers itself, see "Writing a
   tab"). The Patch tab carries the number of pending entries. `Ctrl+Tab` and `Ctrl+Shift+Tab` go to the next and previous tab.
 * **Toolbar row.** A full-width row under the tabs with the current tab's actions in named clusters, and the tab's one primary action at
   the right end (on the Patch tab: Update all while entries are out of date, else Write .fkp patch…).
@@ -269,13 +270,16 @@ at the right is **Update all (N)** while entries are out of date, else **Write .
 * **Pending replacements**: what the outputs will contain, in order: scripts from the Scripts tab, the game code from Text & Data or
   Cut-scenes, records from the Import tab, files or records replaced here by hand and entries of applied `.fkp` files. Each row says
   where it came from and when it was built, how it fits ("16,688 to 16,864 bytes, fits in place", "401 KB of its 512 KB slot", "moves to
-  free space") and its state: **Fits in place**, **Fits its slot**, **Moves to free space**, or **Out of date** when the tab it was built
+  free space") and its state: **Fits in place**, **Fits its slot**, **Moves to free space**, **Mod folder only** (a new map stage from the Stages tab: only
+  **Mod folder…** writes it, and it is then the primary action; the patched image and the `.fkp` refuse the whole list with the reason), or **Out of date** when the tab it was built
   from has changed since ("Scripts has 2 newer changed lines"); **Update** on the row, or Update all, builds it again from the tab. A later
   replacement of the same target replaces the earlier one, which stays listed struck through as **Superseded** until the list is cleared.
   Each addition is checked against the disc (the file exists, the record exists and the data fits it). Clear list, Move up, Move down,
   Remove.
 * **Outputs** (the mod name goes into the `.fkp` file and a new mod folder's `mod.ini`); a banner says when entries are out of date
   (writing then uses the older builds):
+  * A **new mission** (Scripts, New mission) goes into the mod folder only: while the list has one, Write .fkp patch and Write
+    patched ISO are off and say why (the game on a disc has no room for more missions).
   * **Write .fkp patch…**: only what is new (COPY ranges point into the receiver's own disc), with the estimated size. After writing, the
     tab rebuilds every entry from the file on a copy of the disc and compares them ("Verified on a copy of this disc: all 3 entries
     rebuild with matching SHA-1").
@@ -292,6 +296,10 @@ at the right is **Update all (N)** while entries are out of date, else **Write .
           files/Model/MONSTER.MRG/042.dat  one record of a fixed-stride archive, named <index>.<ext> (the Import tab's models, pictures)
           data/toolkit_edits.toml        main.dol's table and text edits (Text & Data): [monster.42] base_atk = 1500, [text] 183 = [...]
           data/events.bin                the cut-scene block (Cut-scenes), when a cut-scene changed
+          missions/y23.lsc               a new mission's script (Scripts, New mission)
+          data/mission.toml              the new missions' table entries: [mission.yugi.22] script, title, key, icon.*, stage, ...
+          data/text.toml                 the new missions' own lines: [text] 0x4000 = "Take the fort."
+          data/stage27.toml, files/map027_map_027.dat, stage27/...  a new map stage (Stages; STAGES.md "The mod folder")
 
     `main.dol` itself never goes into the folder: the folder takes its changes as edits. Every table member is written by its key
     (`DATA.md`, "The edits file"); every changed message as its glyph codes, with the text in a comment, so it reads back exactly;
@@ -329,7 +337,7 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
   searches the whole sentence) and a story switch. An edited script's file cell is tinted with the change colour and a corner mark.
   Edits are kept while you look at other scripts and are dropped when the disc is closed (save the text first; the start screen warns).
 * **Editor** (the middle frame, titled with the file name, then story, mission, map and "N lines changed" in the change colour): the
-  frame's border carries the view switch **Text | Bytes | Both** and the tick boxes **Original bytes**, **Unreachable code** and
+  frame's border carries the view switch **Text | Bytes | Both | Map** (and **Mission** for a new mission) and the tick boxes **Original bytes**, **Unreachable code** and
   **Autocomplete** (on a row inside the frame when the window is narrow). The text is the disassembly as one document you edit like code in
   a code editor (VS Code, Notepad++): a free caret, selections, the clipboard, undo, indenting, comments, line moves (keys below). One line
   is one 16-byte command slot. The text is coloured by what each word is (the colour key below); the gutter shows the line number, the
@@ -395,6 +403,35 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
   characters, of Backspaces or of Deletes is one step; the caret and selection come back with it).
 * **Add to patch** builds the script and puts it in the Patch tab's pending list as the replacement of the disc's file (`y01.lsc`...). The
   Patch tab then writes a patched image or an `.fkp` patch file, as for any other replacement.
+* **Map** (the fourth view): the script's sixteen units and eight bases on a top-down picture of the mission's stage, read from the
+  stage's terrain file on the disc: each of its 90 x 90 cells coloured by terrain (road, field, wasteland, forest, mountains, water,
+  castles and towns, walls) and shaded by height, the edge of the map and, dashed, the line no unit crosses, the stage's bases (a
+  ring of the base's size, its number, its owner's colour, "HQ" for a headquarters) and the units: player units as blue circles
+  (`P0`..`P7`), enemy units as red diamonds (`E0`..`E7`), units in a base gathered around it. **Drag** a unit into a base (the base
+  it would land in is outlined) or onto the ground; the wheel zooms about the pointer, a right or middle drag pans, `+`, `-` and `0`
+  zoom and fit. A click selects a unit or a base: beside the map a unit's start (in a base or on the map), its base or its x and z,
+  and a base's owner and headquarters flag can be set; the stage's own base positions are shown, not edited. The list under it
+  names where every unit starts. Every change is a change of the `.place` and `.node` lines of the text (one Undo step each), so
+  the text, the bytes and the check follow at once. The line under the map names the cell under the pointer (its position, cell,
+  terrain and battle arena, height) and the hovered base's type.
+* **New mission…** (Script cluster) adds a mission after a story's last one: pick Yugi, Seto or Joey, and the toolkit writes a
+  blank skeleton (never a copy of a game script): the two empty sections, the story hub's part (the hero's portrait, a fade in, one
+  line), the map's set-up (camera, fade in, the briefing), the main loop with the four conditions every mission has (the hero's
+  team beaten, the player's base lost and the time limit lose; taking the enemy's base wins), a win and a loss block, a base and
+  eight units each side. It becomes the story's next mission (Yugi's first is mission 23, `y23`; the story's ending then comes after
+  it; 16 at most a story) and is listed after the story's scripts as "New: <title>". **Open from a mod folder…** in the same popup
+  reads new missions back from a folder this toolkit wrote. A new mission is checked like any script, with two differences: message
+  ids 0x4000 to 0x7FFF are its own lines (an id without a line is a warning), and its own hub icons 20 to 31 may be shown. The Names
+  panel edits the line of the caret's `msg=` in place. A new mission lives only in a mod folder: the Patch tab lists it as "Mod
+  folder only", and the `.fkp` and patched-image outputs refuse a list that has one (the game on a disc has no room for more
+  missions); the mod folder gets its script, its entry in `data/mission.toml` and its lines in `data/text.toml`.
+* **Mission** (the fifth view, a new mission only): its title (what the story's map shows when it starts), its key (what a save
+  remembers it by: start it with your mod's name and keep it), the stage (0 to 28; the list names the game's missions on each stage,
+  27 and 28 are a stage mod's), how many teams go, which start units may and must go, its own hub icons (number 20 to 31, x and y on
+  the 640 x 480 picture, the picture of one of the game's icons 1 to 19), the enemy army (eight units: marshal and level, three
+  monsters with levels and skill cards; a unit without a marshal is not in the army, and the Map view draws its placement faint) and
+  its lines (id, text, how many script lines use it; Add a line, and an unused line can be removed). Every value is checked as it is
+  typed the way the game reads it (a line: printable ASCII and line breaks, 1 to 250 characters).
 * **View: Text / Bytes / Both.** The command names of the text are the toolkit's; the game only sees bytes. **Bytes** shows the file as a
   hex editor (HxD) shows it: an offset column, 16 bytes per row and an ASCII column, hex in upper case and 0-based, so the numbers match
   HxD one to one. From 0x130 on every row is one command slot (slot N at 0x130 + N * 0x10), and a **Decoded** column names the command
@@ -560,6 +597,18 @@ The layout is the Scripts tab's: the list on the left behind a divider, the edit
 
 Edits live until the disc is closed (save the text to keep them).
 
+## Stages tab
+
+A painter for new map stages (`STAGES.md` is the guide; `fk_stage` is the command-line twin). The map view (left) shows the stage's
+terrain by kind and height; **Terrain** paints kinds with a brush, a line or a fill, **Height** raises, lowers, smooths and flattens the
+vertex heights, **Bases** drags the eight bases (each with a name and a description). On the right: **Checks** (live: a base on a wall or outside the walkable area, bases walls
+cut off, ground no unit reaches, wall corners units can slip through), the tool, the bases, the twenty scenery placements (generated,
+your own model file, or a reference to a piece on your disc) and the stage (id 27 or 28, or 23-26; the donor stage of the lights and fog;
+an optional mission to try it with; the minimap). **3D preview** draws the generated scenery with the donor's lights. **Reference** shows a
+retail stage on the map, read only. **New** (blank or a generated landscape), **Open…**, **Save**, **Save as…** (`.fkstage`, text),
+Undo and Redo. The primary slot adds the stage as one entry, "New stage 27 (mod folder only)": the Patch tab's **Mod folder…** writes
+its files; the patched image and the `.fkp` refuse it (a patched disc has no room for a new map stage: its stage, base and minimap tables are full).
+
 ## Text & Data tab
 
 The editor of the game's tables and text (`DATA.md` is the reference: every table and member, the text notation, the edits file and the
@@ -674,8 +723,9 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
 * **Dialog answers**: `TK_TEST_PICK_<ID>=<path>` answers the dialog `<id>` (upper case) from another thread, as the dialog would;
   several answers for repeated dialogs are separated by `|` (the last one repeats); `cancel` answers like a cancelled dialog. During a test
   run a dialog without an answer is cancelled and logged, never opened. `MV_TEST_PICK` still answers the export folder dialog.
-  Dialog ids: `start_fkp`, `data_export`, `data_import`, `data_dump`, `scripts_save_txt`, `scripts_save_lsc`, `scripts_open_txt`, `scripts_export_dir`, `events_save_txt`, `events_open_txt`, `events_save_block`, `open_iso`, `export_dir`, `import_gltf`, `import_save_dat`, `patch_repl_file`, `patch_extract`, `patch_out_iso`,
-  `patch_mod_dir`, `patch_fkp_save`, `patch_fkp_open`, `patch_verify_iso`, `scene_open`, `scene_save`, `scene_capture`, `scene_bg_image`.
+  Dialog ids: `start_fkp`, `data_export`, `data_import`, `data_dump`, `scripts_save_txt`, `scripts_save_lsc`, `scripts_open_txt`, `scripts_open_mission`, `scripts_export_dir`, `events_save_txt`, `events_open_txt`, `events_save_block`, `open_iso`, `export_dir`, `import_gltf`, `import_save_dat`, `patch_repl_file`, `patch_extract`, `patch_out_iso`,
+  `patch_mod_dir`, `patch_fkp_save`, `patch_fkp_open`, `patch_verify_iso`, `scene_open`, `scene_save`, `scene_capture`, `scene_bg_image`,
+  `stage_open`, `stage_save`, `stage_piece`.
 * **Actions** (`verb:arg`):
   * app: `open` (the Open disc image dialog) or `open:<path>`, `recent:<n>`, `close`, `tab:<id>`, `wait:<frames>`, `shot:<png>` (the
     toolkit's own window capture), `expect:<text>` (a log line since the last expect contains the text; consecutive expects match in
@@ -687,7 +737,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     Log at its line), `expectdropped:<text>` (the start screen's "Edits were not kept" banner contains it), `mouse:<x>,<y>` (the pointer
     held there, window pixels, for hover states) and `mouse:off`, `mousedown:1|0` (the left button held down at that point, for pressed
     states, and let go; move the pointer off the item first, or the release is a click), `navinfo` (logs where the keyboard focus is); the start screen: `start.applyfkp` (dialogs `start_fkp`, then
-    `open_iso`), `start.guide:<0..4>` (README, SCRIPTS, EVENTS, DATA, IMPORT; a test run only logs the path), `start.reopen:1|0`;
+    `open_iso`), `start.guide:<0..5>` (README, SCRIPTS, EVENTS, DATA, IMPORT, STAGES; a test run only logs the path), `start.reopen:1|0`;
   * Model Viewer (`viewer.`): `select:<sel>`, `set:<n>`, `frame:<f>`, `expectmodel:<text>`, and `model`, `modeltex`, `tpl`,
     `allmonsters`, `alltextures`, `browse` (also without the `viewer.` prefix, as in the former viewer); the view with the real mouse
     (events through ImGui's input queue, one per frame): `viewdrag:<dx>,<dy>[,<button>]` (a drag from the view's middle; 0 left, 1 right,
@@ -709,7 +759,13 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `beginedit:<line>` (the caret to the line's end, the editor focused), `openfinder[:<text>]`, `opendiff`, `closepopups`, and the checks `expectok:1|0`, `expecterrors:<n>`,
     `expectwarnings:<n>`, `expectdiag:<text>`, `expecttext:<text>`, `expectnotext:<text>`, `expectlines:<n>`, `expectmodified:1|0`,
     `expectchanges:<n>`, `expectsel:<line>`, `expectslot:<line>:<slot>`, `expectidentical` (the built file is the disc's file byte for byte),
-    `expectaddrefused`, `finder:<id>:<text>` (a message of the text bank contains the text). The Bytes view: `view:text|bytes|both`,
+    `expectaddrefused`, `finder:<id>:<text>` (a message of the text bank contains the text). The Map view: `view:map`, `mapdrop:<unit>,<x>,<z>`
+    (a drop at that world point: into a base when it is inside one), `mapnode:<base>,owner|kind,<value>`, `mapselect:place:<n>|base:<n>`,
+    `mapzoom:<pixels per unit>[,<x>,<z>]` (0 fits), `mapbases` (logs the stage's bases), and the check `expectplace:<unit>,base:<b>` or
+    `expectplace:<unit>,map:<x>:<z>`. New missions: `newmission:yugi|seto|joey`, `openmission:<mod folder>`, `nmset:<member>=<value>`
+    (`title`, `key`, `stage`, `deploy_max`, `allowed`, `required`, `enemy.<u>.marshal`, `.marshal_level`, `.monster.<k>.id|level|skill.<s>`,
+    `icon.<20..31>.x|y|image`), `nmline:<id>=<text>` (`\n` a line break; empty removes the line), `view:mission`; `select:newmission/y23`
+    picks one. The Bytes view: `view:text|bytes|both`,
     `offsets:file|iso`, `clickbyte:<offset>[:shift]` (a click on a byte, offsets in hex), `hoverbyte:<offset>` (logs the hover text),
     `scrolltext:<line>`, `scrollbytes:<row>` (a scroll as the user's), `copyhex`, `copyoffset` (a test run keeps the system clipboard
     untouched), `openbytediff`, `exportbytes`, `exportchanges`, and the checks `expectbytesel:<a>-<b>|none` (the selected bytes, hex file
@@ -776,6 +832,8 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `expectnewrefused:<group>/<number>`, `removescript` (the selected new one, the last), `undopatch`, `expectscripts:<n>` (scripts with an
     id), `expectextended:1|0` (the build needs the code patch), `expectdiscpatched:1|0`. Scripts tab: `openevent` (the caret's `event`
     line opens its cut-scene).
+  * Stages (`stages.`): painting, bases, pieces, the 3D preview, real mouse drags on the map and their checks; the list is in
+    `STAGES.md`, "Test hooks";
   * Text & Data (`data.`): `view:<table>|text` (`arena_light`, `stage_fog`, `enemy`...), `set:<section>:<key>=<value>`
     (`set:monster.0:base_atk=3500`, `set:exp:level.2=60`, `set:monster.0:name=...`, `set:arena.4:env.2.light.6.color=#FF000080`,
     `set:mission.0.0:enemy.0.monster.1.id=Seiyaryu`; as typed into a cell), `edit:<row>:<key>=<value>` (through the cell editor of the
@@ -816,7 +874,7 @@ The tab framework is `tk_tab.h` (read its comments first). A tab is one file and
         }
     };
     }
-    TK_REGISTER_TAB(ScriptsTab, 40);   // order: Model Viewer 10, Scene 15, Import 20, Scripts 40, Cut-scenes 45, Text & Data 50, Patch 90
+    TK_REGISTER_TAB(ScriptsTab, 40);   // order: Model Viewer 10, Scene 15, Import 20, Scripts 40, Cut-scenes 45, Stages 47, Text & Data 50, Patch 90
 
 A folder may add sources or libraries with a `tk_tab.cmake` file next to the tab (included by `CMakeLists.txt` after the `fk_toolkit`
 target exists, e.g. `target_sources(fk_toolkit PRIVATE ${CMAKE_CURRENT_LIST_DIR}/script_asm.c)`). Re-run CMake's configure (any build
@@ -861,12 +919,17 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `tk_tab_import.cpp` | Import tab |
 | `tk_tab_patch.cpp` | Patch tab |
 | `script/scripts_tab.cpp`, `script/code_edit.h`, `script/code_edit.cpp`, `script/tk_tab.cmake` | Scripts tab and its code editor (links `fks_core`) |
+| `script/placement_view.cpp/.h` | the Scripts tab's Map view: placements and bases of a script on the map view |
+| `script/new_mission.cpp/.h` | new missions: the blank skeleton, the table entry, the lines, the Mission view, reading a mod folder back |
+| `map/map_view.cpp/.h`, `map/fkm.h`, `map/fkm_stage.c`, `map/tk_tab.cmake` | the map view, a component any tab can use (a top-down stage with zoom, pan, markers, pick and drag; its API is in `map_view.h`), and the plain C stage reader under it (terrain grid, heights, base slots; `fkm_core`) |
 | `data/data_tab.cpp`, `data/tk_tab.cmake` | Text & Data tab (links `fkd_core`) |
 | `event/events_tab.cpp`, `event/tk_tab.cmake` | Cut-scenes tab (links `fke_core`; uses the Scripts tab's code editor) |
 | `event/fke*.c/.h` | the cut-scene engine: command table (`fke_ops.c`), the block in `main.dol`, disassembler, assembler, checker and summaries (`fke_core.c`) (`fke_core`, on top of `fks_core` and `fkd_core`); `event/fk_event.c` is the command-line tool; `EVENTS.md` |
 | `event/fke_patch.c/.h` | the "More cut-scene numbers" code patch: its 15 instructions, the area at the end of the text region, reading and writing them (`fke_patch`, no dependencies; the data engine uses it to keep its text below the area) |
 | `data/fkd*.c/.h` | the data engine: table descriptors (`fkd_tables.c`), values, text bank, layouts and output (`fkd_core.c`), the edits file (`fkd_toml.c`) (`fkd_core`); `data/fk_data.c` is the command-line tool; `DATA.md` |
 | `script/fks_*.c/.h` | the script engine: opcode table, disassembler, assembler, validator, disc and text-bank reader, byte map, hex listing and byte changes (`fks_bytes.c`) (`fks_core`); `script/fk_script.c` is the command-line tool; `SCRIPTS.md` |
+| `stage/stage_tab.cpp`, `stage/tk_tab.cmake` | Stages tab (painter on the map view, bases, pieces, checks, 3D preview; links `fkst_core`) |
+| `stage/fkst*.c/.h` | the stage engine: terrain, painting, checks, generated scenery and minimap, the stage entry, the mod folder's files, the `.fkstage` project file (`fkst_core`, plain C, no disc); `stage/fk_stage.c` is the command-line tool; `STAGES.md` |
 | `scene/scene_tab.cpp`, `scene/tk_tab.cmake` | Scene tab (models, posing, backgrounds, captures, scene files, presets) |
 | `scene/sc_doc.cpp/.h` | scene files (`.fkscene`) and pose presets (`.fkpose`) |
 | `scene/sc_ik.cpp/.h`, `scene/scene_ik_anim.inc` | IK solvers (two bones, joint by joint); the tab's IK and animated-capture parts |
@@ -948,6 +1011,33 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### The Stages tab and fk_stage (2026-10-30)
+
+* A stage painted from blank through the test hooks (103 actions, 0 failures): hills with the height tools (real mouse drags on the map
+  and vertex edits), a river and a road with a bridge (lines), a forest (mouse drags), a walled compound with a gate, four bases with
+  names; the checks (a base on a wall is an error; closing the gate cuts base 0 off; undo takes both back), save, both themes, the 3D
+  preview with the donor's lights, Add to patch, the `.fkp` refused with the reason (no file written), the mod folder written.
+* The mod folder played: Yugi's first mission on the stage. The map, minimap and generated scenery draw; a team walked over the hills
+  stays on the terrain's own heights (174 samples within 0.1 of the terrain file's height, 0 to 174.6 units); ordered across the
+  compound's west wall it stops at the wall cell's edge; through the gate it goes in; a battle on a river cell was fought in arena 2;
+  the base names and descriptions show in the base list and the status window.
+* `fk_stage new --sample` / `mod` against the sample generator it was written from: the same files (the minimap byte for byte, the
+  archives of the same sizes and layout; heights differ in the last float bits). `mod_folder_test.py` 0 failed,
+  `new_mission_test.py` 0 failed, `fk_script roundtrip` 56/56, `fk_data roundtrip` and `fk_event roundtrip` byte-identical.
+
+### New missions, the Map view and the map view component (2026-10-30)
+
+Driven by the test hooks (no clicks; in-app captures only), window on the second monitor, a scratch user folder:
+
+* `tools/new_mission_test.py <bin> <iso>`: 16 checks pass: a new mission of Yugi's story written, checked (0 errors, 0 warnings),
+  refused by the `.fkp` and patched-image outputs, written as a mod folder (`missions/y23.lsc`, `data/mission.toml` with the entry,
+  key, own icon and army, `data/text.toml`), read back and written again to the same files; six broken copies of the skeleton give
+  their warning each; the 56 scripts of the disc still give one warning (S07) and round-trip 56/56.
+* `tools/script_mode_test.py` and `tools/mod_folder_test.py`: 0 failed.
+* The game, with the written mod folder as its mods folder and `--start-mission y23`: the story's map shows the mission's title and
+  its hub line with the hero's portrait, Team Make Up opens, START starts the map on stage 0, the briefing shows the mission's own
+  win and loss conditions, and the map plays. The map view's orientation (x to the right, z down) matches the game's minimap.
 
 ### The redesign, follow-up: small windows and large text (2026-10-21)
 

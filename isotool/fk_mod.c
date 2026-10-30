@@ -501,9 +501,180 @@ done:
 
 /* ---- plan and write -------------------------------------------------------------------------------------------------------- */
 
+/* A mod-only entry's bundle (fk_iso.h): calls `each` per file; 0 and the reason when it is malformed, a path leaves the folder, or a
+ * file under files/ breaks the size rules of the game's buffers. */
+static int bundle_walk(const FkRepl* r, char* why, size_t why_size, int (*each)(void* u, const char* path, const uint8_t* data, size_t n), void* u,
+                       int* count)
+{
+    const uint8_t* p = r->data;
+    size_t left = r->size;
+    uint32_t n, i;
+
+    if (left < 8 || memcmp(p, "FKMB", 4) != 0) {
+        snprintf(why, why_size, "%s is not a mod-folder bundle", r->path);
+        return 0;
+    }
+    n = rd32(p + 4);
+    p += 8;
+    left -= 8;
+    for (i = 0; i < n; i++) {
+        char path[300];
+        size_t pl, k;
+        uint32_t sz;
+
+        if (left < 2 || (pl = (size_t)p[0] << 8 | p[1]) == 0 || pl >= sizeof(path) || left < 2 + pl + 4) {
+            snprintf(why, why_size, "%s: the bundle is cut short", r->path);
+            return 0;
+        }
+        memcpy(path, p + 2, pl);
+        path[pl] = 0;
+        sz = rd32(p + 2 + pl);
+        p += 2 + pl + 4;
+        left -= 2 + pl + 4;
+        if (sz > left) {
+            snprintf(why, why_size, "%s: the bundle is cut short in %s", r->path, path);
+            return 0;
+        }
+        for (k = 0; k < pl; k++) {
+            path[k] = path[k] == '\\' ? '/' : path[k];
+        }
+        if (path[0] == '/' || strchr(path, ':') != NULL || strstr(path, "..") != NULL || path_ieq(path, "mod.ini")) {
+            snprintf(why, why_size, "%s: the file %s would leave the mod folder", r->path, path);
+            return 0;
+        }
+        if (strncmp(path, "files/", 6) == 0) {
+            FkRepl t;
+
+            memset(&t, 0, sizeof(t));
+            snprintf(t.path, sizeof(t.path), "%s", path + 6);
+            t.record = -1;
+            t.size = sz;
+            if (!file_rule_ok(&t, why, why_size)) {
+                return 0;
+            }
+        }
+        if (each != NULL && !each(u, path, p, sz)) {
+            snprintf(why, why_size, "%s could not be written", path);
+            return 0;
+        }
+        p += sz;
+        left -= sz;
+    }
+    if (count != NULL) {
+        *count = (int)n;
+    }
+    return 1;
+}
+
+/* ---- new missions ------------------------------------------------------------------------------------------------------- */
+
+static const char* const k_story_key[3] = { "yugi", "seto", "joey" };
+
+void fk_newmission_path(int story, int index, char* out, size_t n)
+{
+    snprintf(out, n, "%s%c%02d.lsc", FK_NEWMISSION_DIR, "ysj"[story >= 0 && story < 3 ? story : 0], index + 1);
+}
+
+static void put32(uint8_t* p, uint32_t v)
+{
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)v;
+}
+
+uint8_t* fk_newmission_pack(const FkNewMission* m, size_t* n)
+{
+    size_t ml = strlen(m->members != NULL ? m->members : "") + 1, ll = strlen(m->lines != NULL ? m->lines : "") + 1;
+    size_t total = 8 + 4 + m->lsc_size + 4 + ml + 4 + ll, o = 0;
+    uint8_t* b = (uint8_t*)malloc(total);
+
+    if (b == NULL) {
+        abort();
+    }
+    memcpy(b, "FKNM", 4);
+    b[4] = 1;
+    b[5] = (uint8_t)m->story;
+    b[6] = (uint8_t)m->index;
+    b[7] = 0;
+    o = 8;
+    put32(b + o, (uint32_t)m->lsc_size);
+    memcpy(b + o + 4, m->lsc, m->lsc_size);
+    o += 4 + m->lsc_size;
+    put32(b + o, (uint32_t)ml);
+    memcpy(b + o + 4, m->members != NULL ? m->members : "", ml);
+    o += 4 + ml;
+    put32(b + o, (uint32_t)ll);
+    memcpy(b + o + 4, m->lines != NULL ? m->lines : "", ll);
+    *n = total;
+    return b;
+}
+
+int fk_newmission_unpack(const uint8_t* data, size_t n, FkNewMission* m, char* why, size_t why_size)
+{
+    size_t o = 8, l;
+
+    memset(m, 0, sizeof(*m));
+    if (n < 8 + 12 || memcmp(data, "FKNM", 4) != 0 || data[4] != 1 || data[5] > 2) {
+        snprintf(why, why_size, "not a new mission entry");
+        return 0;
+    }
+    m->story = data[5];
+    m->index = data[6];
+    l = rd32(data + o);
+    if (l != 0x4130u || o + 4 + l + 4 > n) {
+        snprintf(why, why_size, "the new mission's script is %u bytes; a mission script has exactly 16,688", (unsigned)l);
+        return 0;
+    }
+    m->lsc = data + o + 4;
+    m->lsc_size = l;
+    o += 4 + l;
+    l = rd32(data + o);
+    if (l == 0 || o + 4 + l + 4 > n || data[o + 4 + l - 1] != '\0') {
+        snprintf(why, why_size, "a damaged new mission entry");
+        return 0;
+    }
+    m->members = (const char*)data + o + 4;
+    o += 4 + l;
+    l = rd32(data + o);
+    if (l == 0 || o + 4 + l > n || data[o + 4 + l - 1] != '\0') {
+        snprintf(why, why_size, "a damaged new mission entry");
+        return 0;
+    }
+    m->lines = (const char*)data + o + 4;
+    return 1;
+}
+
 static void plan_one(FkDisc* d, const FkRepl* r, const uint8_t* orig_dol, size_t orig_n, FkModEntry* e, DolData* dd)
 {
     memset(e, 0, sizeof(*e));
+    if (fk_is_modonly(r->path)) {
+        int n = 0;
+        char nm[96];
+
+        if (!bundle_walk(r, e->why, sizeof(e->why), NULL, NULL, &n)) {
+            e->kind = FK_MOD_REFUSED;
+            return;
+        }
+        fk_modonly_name(r->path, nm, sizeof(nm));
+        e->kind = FK_MOD_BUNDLE;
+        snprintf(e->dest, sizeof(e->dest), "%d files (data/, files/ and the stage's own folder)", n);
+        snprintf(e->what, sizeof(e->what), "%s", nm);
+        return;
+    }
+    if (fk_is_newmission(r->path)) {
+        FkNewMission m;
+
+        if (!fk_newmission_unpack(r->data, r->size, &m, e->why, sizeof(e->why))) {
+            e->kind = FK_MOD_REFUSED;
+            return;
+        }
+        e->kind = FK_MOD_MISSION;
+        snprintf(e->dest, sizeof(e->dest), "missions/%s + %s [mission.%s.%d] + %s", r->path + strlen(FK_NEWMISSION_DIR), FK_MOD_MISSIONS_FILE,
+                 k_story_key[m.story], m.index, FK_MOD_TEXT_FILE);
+        snprintf(e->what, sizeof(e->what), "new mission %d of %s's story", m.index + 1, m.story == 0 ? "Yugi" : m.story == 1 ? "Kaiba" : "Joey");
+        return;
+    }
     if (path_ieq(r->path, FK_DOL_PATH) || path_ieq(r->path, "main.dol")) {
         char why[400];
 
@@ -592,6 +763,26 @@ int fk_mod_plan(FkDisc* d, const FkJob* j, FkModEntry** out, const FkLog* log)
     return refused;
 }
 
+typedef struct FkMBuf {
+    char* p;
+    size_t n, cap;
+} FkMBuf;
+
+static void fk_mbuf_puts(FkMBuf* b, const char* s)
+{
+    size_t l = strlen(s);
+
+    if (b->n + l + 1 > b->cap) {
+        b->cap = (b->n + l + 1) * 2;
+        b->p = (char*)realloc(b->p, b->cap);
+        if (b->p == NULL) {
+            abort();
+        }
+    }
+    memcpy(b->p + b->n, s, l + 1);
+    b->n += l;
+}
+
 static int write_file(const char* path, const void* data, size_t n, const FkLog* log)
 {
     FILE* f;
@@ -628,6 +819,20 @@ static int file_exists(const char* path)
     return 0;
 }
 
+typedef struct BundleOut {
+    const char* dir;
+    const FkLog* log;
+} BundleOut;
+
+static int bundle_write_one(void* u, const char* path, const uint8_t* data, size_t n)
+{
+    BundleOut* bo = (BundleOut*)u;
+    char p[1024];
+
+    snprintf(p, sizeof(p), "%s/%s", bo->dir, path);
+    return write_file(p, data, n, bo->log);
+}
+
 int fk_mod_write(FkDisc* d, const FkJob* j, const char* mod_dir, const char* name, const FkLog* log)
 {
     uint8_t* orig = NULL;
@@ -637,6 +842,7 @@ int fk_mod_write(FkDisc* d, const FkJob* j, const char* mod_dir, const char* nam
     int i, refused = 0, ok = 1, wrote_toml = 0, wrote_ev = 0;
     char p[1024];
     const char* base;
+    FkMBuf missions = { 0 }, texts = { 0 };
 
     if (j->n == 0) {
         logf_(log, FK_ERROR, "nothing to replace");
@@ -684,6 +890,45 @@ int fk_mod_write(FkDisc* d, const FkJob* j, const char* mod_dir, const char* nam
     for (i = 0; i < j->n && ok; i++) {
         const FkRepl* r = &j->r[i];
 
+        if (plan[i].kind == FK_MOD_BUNDLE) {
+            BundleOut bo = { mod_dir, log };
+            char why[400];
+
+            ok = bundle_walk(r, why, sizeof(why), bundle_write_one, &bo, NULL);
+            if (ok) {
+                logf_(log, FK_INFO, "%s -> %s", plan[i].what, plan[i].dest);
+            } else {
+                logf_(log, FK_ERROR, "%s", why);
+            }
+            continue;
+        }
+        if (plan[i].kind == FK_MOD_MISSION) {
+            FkNewMission m;
+            char why[200];
+
+            fk_newmission_unpack(r->data, r->size, &m, why, sizeof(why));
+            snprintf(p, sizeof(p), "%s/missions/%s", mod_dir, r->path + strlen(FK_NEWMISSION_DIR));
+            ok = write_file(p, m.lsc, m.lsc_size, log);
+            if (ok) {
+                char head[200];
+
+                if (missions.n == 0) {
+                    fk_mbuf_puts(&missions, "# New missions: each one follows its story's last mission (written by the Falsebound Kingdom Toolkit).\n");
+                }
+                snprintf(head, sizeof(head), "\n[mission.%s.%d]\nscript = \"missions/%s\"\n", k_story_key[m.story], m.index,
+                         r->path + strlen(FK_NEWMISSION_DIR));
+                fk_mbuf_puts(&missions, head);
+                fk_mbuf_puts(&missions, m.members);
+                if (m.lines[0] != '\0') {
+                    if (texts.n == 0) {
+                        fk_mbuf_puts(&texts, "# The new missions' own lines (message ids 0x4000 to 0x7FFF).\n[text]\n");
+                    }
+                    fk_mbuf_puts(&texts, m.lines);
+                }
+                logf_(log, FK_INFO, "%s -> %s", r->path, plan[i].dest);
+            }
+            continue;
+        }
         if (plan[i].kind == FK_MOD_DATA) {
             if (dd[i].toml.n > 0) {
                 snprintf(p, sizeof(p), "%s/%s", mod_dir, FK_MOD_EDITS_FILE);
@@ -704,6 +949,25 @@ int fk_mod_write(FkDisc* d, const FkJob* j, const char* mod_dir, const char* nam
         ok = write_file(p, r->data, r->size, log);
         if (ok) {
             logf_(log, FK_INFO, "%s%s -> %s (%s)", r->path, r->record >= 0 ? " record" : "", plan[i].dest, plan[i].what);
+        }
+    }
+    if (ok && missions.n > 0) {
+        snprintf(p, sizeof(p), "%s/%s", mod_dir, FK_MOD_MISSIONS_FILE);
+        ok = write_file(p, missions.p, missions.n, log);
+        if (ok) {
+            snprintf(p, sizeof(p), "%s/%s", mod_dir, FK_MOD_TEXT_FILE);
+            if (texts.n > 0) {
+                ok = write_file(p, texts.p, texts.n, log);
+            } else if (file_exists(p)) {
+                logf_(log, FK_WARN, "%s is from an earlier write and stays in the folder (the new missions have no lines); delete it if it is not wanted",
+                      FK_MOD_TEXT_FILE);
+            }
+        }
+    } else if (ok) {
+        snprintf(p, sizeof(p), "%s/%s", mod_dir, FK_MOD_MISSIONS_FILE);
+        if (file_exists(p)) {
+            logf_(log, FK_WARN, "%s is from an earlier write and stays in the folder (this one has no new mission); delete it if it is not wanted",
+                  FK_MOD_MISSIONS_FILE);
         }
     }
     if (!ok) {
@@ -735,6 +999,8 @@ int fk_mod_write(FkDisc* d, const FkJob* j, const char* mod_dir, const char* nam
         logf_(log, FK_INFO, "wrote the mod folder %s (%d entr%s)", mod_dir, j->n, j->n == 1 ? "y" : "ies");
     }
 out:
+    free(missions.p);
+    free(texts.p);
     for (i = 0; i < j->n; i++) {
         dol_data_free(&dd[i]);
     }

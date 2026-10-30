@@ -79,6 +79,15 @@ std::string disc_display_name(const std::string& disc_path, int record)
     if (lower == "&&systemdata/main.dol" || lower == "main.dol") {
         return "Game code (main.dol)";
     }
+    if (fk_is_modonly(p.c_str())) {
+        char nm[96];
+        fk_modonly_name(p.c_str(), nm, sizeof(nm));
+        return std::string(nm) + " (mod folder only)";
+    }
+    if (fk_is_newmission(p.c_str())) { /* "New mission y23" */
+        std::string f = p.substr(std::strlen(FK_NEWMISSION_DIR));
+        return "New mission " + f.substr(0, f.find('.'));
+    }
     if (record >= 0) {
         size_t s = p.find_last_of('/');
         return (s == std::string::npos ? p : p.substr(s + 1)) + " record " + std::to_string(record);
@@ -1205,26 +1214,35 @@ bool App::Impl::add_pending(const std::string& disc_path, int record, const uint
         log(Level::Error, "not added: %s", why);
         return false;
     }
-    const FkDiscFile* df = fk_disc_find(disc_.iso, disc_path.c_str());
+    const FkDiscFile* found = fk_disc_find(disc_.iso, disc_path.c_str());
+    FkDiscFile nm_file{}; /* a new mission is no disc file (fk_iso.h FK_NEWMISSION_DIR): its path stands as given */
+    const FkDiscFile* df = found;
+
+    if (df == nullptr) {
+        std::snprintf(nm_file.path, sizeof(nm_file.path), "%s", disc_path.c_str());
+        nm_file.entry = -2;
+        df = &nm_file;
+    }
+    const char* dpath = df->path; /* a mod-only entry (fk_is_modonly) or a new mission has no disc file */
     uint8_t* copy = (uint8_t*)std::malloc(size + 1);
 
     std::memcpy(copy, data, size);
-    fk_job_add(&pending_, df->path, record, copy, size, source.c_str());
+    fk_job_add(&pending_, dpath, record, copy, size, source.c_str());
     /* freshness: who built it (the acting tab; the Patch tab's own replacements and .fkp entries have none) */
     {
-        std::string key = meta_key(df->path, record);
+        std::string key = meta_key(dpath, record);
         Tab* origin = acting_tab != nullptr && std::strcmp(acting_tab->id(), "patch") != 0 ? acting_tab : nullptr;
         Meta m;
         auto old = metas.find(key);
 
-        m.info.path = df->path;
+        m.info.path = dpath;
         m.info.record = record;
         m.info.size = size;
         m.info.source = source;
         m.info.built = (long long)std::time(nullptr);
         if (old != metas.end()) {
             PendingInfo s = old->second.info;
-            s.replaced_by = disc_display_name(df->path, record);
+            s.replaced_by = disc_display_name(dpath, record);
             s.out_of_date = false;
             s.stale_note.clear();
             superseded_.insert(superseded_.begin(), s);
@@ -1239,7 +1257,7 @@ bool App::Impl::add_pending(const std::string& disc_path, int record, const uint
             uint64_t v = 0;
             m.info.tab = origin->id();
             m.info.tab_title = origin->title();
-            if (origin->patch_version(*this, df->path, record, v)) {
+            if (origin->patch_version(*this, dpath, record, v)) {
                 m.contrib[origin->id()] = v;
             } else {
                 m.contrib.erase(origin->id());
@@ -1249,9 +1267,9 @@ bool App::Impl::add_pending(const std::string& disc_path, int record, const uint
     }
     pending_changed();
     if (record >= 0) {
-        log(Level::Info, "pending: %s record %d (%zu bytes) from %s", df->path, record, size, source.c_str());
+        log(Level::Info, "pending: %s record %d (%zu bytes) from %s", dpath, record, size, source.c_str());
     } else {
-        log(Level::Info, "pending: %s (%zu bytes) from %s", df->path, size, source.c_str());
+        log(Level::Info, "pending: %s (%zu bytes) from %s", dpath, size, source.c_str());
     }
     return true;
 }
@@ -1455,6 +1473,7 @@ const char* const k_guides[][3] = {
     { "Editing cut-scenes", "Cut-scene commands and new scenes.", "EVENTS.md" },
     { "Editing text and data", "Tables, the text bank and its space.", "DATA.md" },
     { "Importing models", "glTF onto a monster's skeleton.", "IMPORT.md" },
+    { "Making map stages", "Terrain, bases and scenery of a new stage.", "STAGES.md" },
 };
 
 /* What each tab does (the start screen), by tab id. */
@@ -1467,6 +1486,7 @@ const char* tab_blurb(const char* id)
         { "scripts", "Edit mission scripts, checked the way the game reads them." },
         { "events", "Edit the story cut-scenes and add new ones." },
         { "data", "Edit names, messages, stats, missions and armies." },
+        { "stages", "Paint a new map stage: terrain, heights, bases and scenery, for a mod folder." },
         { "patch", "Collect your changes and write a .fkp patch to share, or a patched copy to play." },
     };
     for (const auto& e : t) {
@@ -2434,6 +2454,7 @@ void App::Impl::draw_about()
                 ui::prop_rich("EVENTS.md", "Cut-scenes and new cut-scene numbers (`fk_event`).");
                 ui::prop_rich("DATA.md", "The game's tables and the text bank (`fk_data`).");
                 ui::prop_rich("IMPORT.md", "Importing a model from Blender (glTF), disc patches and .fkp files (`fk_isotool`).");
+                ui::prop_rich("STAGES.md", "New map stages: painting the terrain, the bases, the scenery, the mod folder (`fk_stage`).");
                 ui::end_props();
             }
             ImGui::Spacing();
@@ -2718,7 +2739,7 @@ bool App::Impl::run_test_action(const std::string& action)
         start_apply_fkp();
         return true;
     }
-    if (verb == "start.guide") { /* start.guide:<0..4>: README, SCRIPTS, EVENTS, DATA, IMPORT (a test run only logs the path) */
+    if (verb == "start.guide") { /* start.guide:<0..5>: README, SCRIPTS, EVENTS, DATA, IMPORT, STAGES (a test run only logs the path) */
         int i = std::atoi(arg.c_str());
         if (i < 0 || i > 4) {
             return false;

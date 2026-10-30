@@ -13,6 +13,10 @@
 #include "tk_tab.h"
 #include "tk_ui.h"
 #include "code_edit.h"
+#include "placement_view.h"
+#include "new_mission.h"
+#include "fk_mod.h"
+#include "fkm.h"
 
 #include <imgui.h>
 #include <imgui_internal.h> /* ImGuiInputTextState: the selection of the line being edited (Find's prefill) */
@@ -202,6 +206,7 @@ struct Script {
     sted::EdState ed;  /* caret and selection in the text */
     float scroll = 0;
     long long iso_off = -1; /* where the file starts in the disc image */
+    std::shared_ptr<NewMission> nm; /* a new mission (new_mission.h): file is its pending path "newmission/y23.lsc" */
 };
 
 /* The Bytes view's colours (the legend draws the same ones), from the design tokens: tints of the code colours over the well. */
@@ -435,6 +440,23 @@ private:
 
     /* disc */
     FksNames* names = nullptr;
+    std::vector<uint8_t> dol_bytes;     /* main.dol (the stages' base table) */
+    /* the Map view (placement_view.h): the stages read so far, by id */
+    std::map<int, std::unique_ptr<FkmStage>> stages;
+    PlacementView place_view;
+    /* new missions (new_mission.h) */
+    bool new_mission_open = false;
+    int new_mission_story = 0;
+    std::string nm_scratch;             /* message_text's answer for a new mission's own line */
+    Script* create_new_mission(Context& ctx, int story, std::shared_ptr<NewMission> loaded = nullptr);
+    void open_mission_folder(Context& ctx, const std::string& dir);
+    void draw_new_mission_popup(Context& ctx);
+    void draw_entry(Context& ctx, float width, float height);
+    std::string file_label(const Script& s) const { return s.nm ? nm_name(s.nm->story, s.nm->index) + ".lsc" : s.file; }
+    void nm_changed(Script& s);
+    const FkmStage* stage_of(Context& ctx, int id, std::string& note);
+    void draw_map(Context& ctx, float width, float height);
+    void apply_place(Context& ctx, const PlaceOut& out);
     std::vector<Script> scripts;
     int cur = -1;
     bool plain = false;
@@ -544,7 +566,7 @@ private:
 
     /* the Bytes view (SCRIPTS.md "The bytes"): the built file (or the disc's while the text does not assemble), what every byte is,
      * which line made it, and the bytes that differ from the disc's file */
-    enum { VIEW_TEXT = 0, VIEW_BYTES, VIEW_BOTH };
+    enum { VIEW_TEXT = 0, VIEW_BYTES, VIEW_BOTH, VIEW_MAP, VIEW_ENTRY };
     int view_mode = VIEW_TEXT;
     bool iso_offsets = false;
     std::unique_ptr<FksByteMap> bmap;
@@ -642,6 +664,8 @@ void ScriptsTab::free_names()
 {
     fks_names_free(names);
     names = nullptr;
+    dol_bytes.clear();
+    stages.clear();
     fks_diag_free(&diag);
     diag = FksDiag{};
 }
@@ -663,6 +687,7 @@ void ScriptsTab::on_disc_opened(Context& ctx)
 
     if (fk_disc_read(d, d->dol_off, dol.data(), dol.size())) {
         names = fks_names_from_dol(dol.data(), dol.size());
+        dol_bytes = dol;
     }
     if (names == nullptr) {
         ctx.log(Level::Warn, "Scripts: the text bank was not found in main.dol: names and message texts are not shown");
@@ -830,19 +855,34 @@ void ScriptsTab::load_script(Context& ctx, Script& s)
         return;
     }
     size_t n = 0;
-    uint8_t* b = ctx.disc().iso != nullptr ? fk_disc_original(ctx.disc().iso, s.file.c_str(), -1, &n) : nullptr;
+    if (s.nm) {
+        /* a new mission: the toolkit's blank skeleton is its "original" (Revert file and the change list go back to it) */
+        std::string t = s.nm->start_text.empty() ? nm_skeleton(*s.nm, names) : s.nm->start_text;
+        std::vector<int> sl(FKS_CMD_COUNT, 0);
+        FksDiag d0 = {};
 
-    if (b == nullptr || n != FKS_LSC_SIZE) {
+        s.orig.assign(FKS_LSC_SIZE, 0);
+        fks_assemble(t.data(), t.size(), names, s.orig.data(), sl.data(), &d0);
+        fks_diag_free(&d0);
+        set_text(s, t);
+    }
+    uint8_t* b = s.nm ? nullptr : ctx.disc().iso != nullptr ? fk_disc_original(ctx.disc().iso, s.file.c_str(), -1, &n) : nullptr;
+
+    if (!s.nm && (b == nullptr || n != FKS_LSC_SIZE)) {
         ctx.log(Level::Error, "Scripts: cannot read %s from the disc", s.file.c_str());
         free(b);
         return;
     }
-    s.orig.assign(b, b + n);
+    if (!s.nm) {
+        s.orig.assign(b, b + n);
+    }
     free(b);
     FksBuf out = {};
     FksDiag d = {};
 
-    if (!fks_disassemble(s.orig.data(), s.orig.size(), s.file.c_str(), names, 0, &out, &d)) {
+    if (s.nm) {
+        /* the text is set above */
+    } else if (!fks_disassemble(s.orig.data(), s.orig.size(), s.file.c_str(), names, 0, &out, &d)) {
         ctx.log(Level::Error, "Scripts: cannot disassemble %s", s.file.c_str());
     } else {
         set_text(s, out.p != nullptr ? std::string(out.p, out.n) : std::string());
@@ -891,6 +931,7 @@ void ScriptsTab::select_script(Context& ctx, int index)
 
     load_script(ctx, s);
     ctx.set_setting("scripts_last", s.file);
+    place_view.reset();
     back_stack.clear();
     scroll_to = s.sel >= 0 ? s.sel : 0;
     undo_merge_ok = false;
@@ -1086,7 +1127,16 @@ void ScriptsTab::refresh(Context& ctx, bool strict_check)
     std::memset(slot_line, 0, sizeof(slot_line));
     asm_ok = fks_assemble(text.data(), text.size(), names, img, slot_line, &diag) != 0;
     if (asm_ok) {
-        fks_check(img, FKS_LSC_SIZE, names, (strict || strict_check) ? 1 : 0, slot_line, &diag);
+        FksCheckOpts co = {};
+
+        co.strict = (strict || strict_check) ? 1 : 0;
+        if (s->nm) {
+            co.new_mission = 1;
+            co.has_text = [](void* c, int id) { return ((const NewMission*)c)->lines.count(id) != 0 ? 1 : 0; };
+            co.text_ctx = s->nm.get();
+            co.has_icon = [](void* c, int n) { return ((const NewMission*)c)->icons.count(n) != 0 ? 1 : 0; };
+        }
+        fks_check_ex(img, FKS_LSC_SIZE, names, &co, slot_line, &diag);
     }
     last_errors = diag.errors;
     last_warnings = diag.warnings;
@@ -2440,11 +2490,44 @@ bool ScriptsTab::add_to_patch(Context& ctx)
         ctx.log(Level::Error, "Scripts: %s has %d error(s): fix them before adding it to the patch", s->file.c_str(), last_errors);
         return false;
     }
-    if (!s->modified) {
-        ctx.log(Level::Warn, "Scripts: %s is the disc's version; adding it anyway", s->file.c_str());
-    }
-    if (!ctx.add_pending(s->file, -1, img, FKS_LSC_SIZE, "Scripts tab: " + s->file)) {
-        return false;
+    if (s->nm) {
+        /* script, table entry and lines as one entry; only the mod-folder output carries it */
+        std::string why;
+
+        for (const auto& kv : s->nm->lines) {
+            if (!nm_line_ok(kv.second, why)) {
+                ctx.log(Level::Error, "Scripts: %s line 0x%04X: %s: fix it before adding the mission to the patch", file_label(*s).c_str(), kv.first, why.c_str());
+                return false;
+            }
+        }
+        if (!s->nm->title.empty() && !nm_line_ok(s->nm->title, why)) {
+            ctx.log(Level::Error, "Scripts: %s title: %s", file_label(*s).c_str(), why.c_str());
+            return false;
+        }
+        std::string members = nm_members_toml(*s->nm), lines = nm_lines_toml(*s->nm);
+        FkNewMission m = {};
+        size_t n = 0;
+
+        m.story = s->nm->story;
+        m.index = s->nm->index;
+        m.lsc = img;
+        m.lsc_size = FKS_LSC_SIZE;
+        m.members = members.c_str();
+        m.lines = lines.c_str();
+        uint8_t* bundle = fk_newmission_pack(&m, &n);
+        bool ok = ctx.add_pending(s->file, -1, bundle, n, "Scripts tab: new mission " + nm_name(m.story, m.index));
+
+        std::free(bundle);
+        if (!ok) {
+            return false;
+        }
+    } else {
+        if (!s->modified) {
+            ctx.log(Level::Warn, "Scripts: %s is the disc's version; adding it anyway", s->file.c_str());
+        }
+        if (!ctx.add_pending(s->file, -1, img, FKS_LSC_SIZE, "Scripts tab: " + s->file)) {
+            return false;
+        }
     }
     {
         std::vector<std::string>& b = built_lines[s->file];
@@ -2462,8 +2545,20 @@ int ScriptsTab::script_index(const std::string& disc_path) const
     size_t sl = disc_path.find_last_of("/\\");
     std::string f = sl == std::string::npos ? disc_path : disc_path.substr(sl + 1);
 
+    if (fk_is_newmission(disc_path.c_str())) {
+        for (size_t i = 0; i < scripts.size(); i++) {
+            if (scripts[i].nm && scripts[i].file == disc_path) {
+                return (int)i;
+            }
+        }
+        return -1;
+    }
     for (size_t i = 0; i < scripts.size(); i++) {
         const std::string& n = scripts[i].file;
+
+        if (scripts[i].nm) {
+            continue;
+        }
         if (n.size() == f.size() && std::equal(n.begin(), n.end(), f.begin(), [](char a, char b) { return std::tolower((unsigned char)a) == std::tolower((unsigned char)b); })) {
             return (int)i;
         }
@@ -2488,6 +2583,9 @@ bool ScriptsTab::patch_version(Context&, const std::string& disc_path, int recor
         uint64_t h = 1469598103934665603ull;
         for (unsigned char ch : t) {
             h = (h ^ ch) * 1099511628211ull;
+        }
+        if (s.nm) {
+            h ^= nm_hash(*s.nm) * 31u;
         }
         c = { edit_version, h | 2u };
     }
@@ -2836,7 +2934,7 @@ void ScriptsTab::draw_list(Context& ctx)
                     }
                     ImGui::PushFont(ui::font(ui::Font::Mono));
                     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + mono_dy);
-                    ImGui::TextUnformatted(s.file.c_str());
+                    ImGui::TextUnformatted(file_label(s).c_str());
                     ImGui::PopFont();
                     if (show_story) {
                         ImGui::TableNextColumn();
@@ -2851,7 +2949,13 @@ void ScriptsTab::draw_list(Context& ctx)
                         }
                     }
                     ImGui::TableNextColumn();
-                    if (s.desc.empty()) {
+                    if (s.nm) {
+                        auto w = s.nm->lines.find(0x4000);
+                        std::string d = !s.nm->title.empty() ? s.nm->title : w != s.nm->lines.end() ? w->second : std::string();
+
+                        ui::text_fit("New: " + d, 0, 0, false);
+                        ui::tooltip("A new mission after the story's last one. Only the mod-folder output carries it.");
+                    } else if (s.desc.empty()) {
                         ui::text_dim("%s", s.stage < 0 ? "Story ending" : "");
                     } else {
                         /* the short form, cut to the column; the briefing's whole sentence on hover either way */
@@ -2983,6 +3087,12 @@ void ScriptsTab::toolbar(Context& ctx)
         editor.bind(&s->lines, &s->ed);
     }
     ui::toolbar_cluster("Script");
+    if (ui::button("New mission" TK_ELLIPSIS, 0, nullptr, "A new mission after a story's last one, from a blank skeleton (for a mod folder)", plain)) {
+        new_mission_open = true;
+        ImGui::OpenPopup("##newmission");
+    }
+    draw_new_mission_popup(ctx);
+    ImGui::SameLine();
     if (ui::button("Open text" TK_ELLIPSIS, 0, nullptr, "Load script text from a file into this script (Undo brings the old text back)", on)) {
         open_text_dialog(ctx);
     }
@@ -3277,9 +3387,15 @@ void ScriptsTab::draw_editor_frame(Context& ctx, float height)
     if (s == nullptr) {
         return;
     }
-    static const char* const views[] = { "Text", "Bytes", "Both" };
+    static const char* const views[] = { "Text", "Bytes", "Both", "Map", "Mission" };
+    if (!s->nm && view_mode == VIEW_ENTRY) {
+        view_mode = VIEW_TEXT;
+    }
+    if (s->nm) {
+        s->stage = s->nm->def[0];
+    }
     const bool narrow = ImGui::GetContentRegionAvail().x < ui::px(860);
-    std::string sub = std::string(story_name(s->story)) + " " MIDDOT " mission " + std::to_string(s->number);
+    std::string sub = std::string(story_name(s->story)) + " " MIDDOT " " + (s->nm ? "new mission " : "mission ") + std::to_string(s->number);
     std::string changed;
 
     if (s->stage >= 0) {
@@ -3298,31 +3414,41 @@ void ScriptsTab::draw_editor_frame(Context& ctx, float height)
     fo.header = [&]() {
         int vm = view_mode;
 
-        if (ui::segmented("##view", &vm, views, 3)) {
+        if (ui::segmented("##view", &vm, views, s->nm ? 5 : 4)) {
+            if (vm == VIEW_MAP) {
+                flush(ctx);
+            }
             view_mode = vm;
         }
         ui::tooltip("Text: the script as text. Bytes: the file as a hex editor shows it (one command slot per row). Both: side by side, the selection "
-                    "linked both ways.");
+                    "linked both ways. Map: the units' start places and the bases on the mission's map. Mission (a new mission): its title, "
+                    "stage, units, enemy army and its own lines.");
         if (!narrow) {
             ImGui::SameLine();
             draw_view_checks(ctx);
         }
     };
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    const std::string title = s->file + "###editorframe";
+    const std::string title = file_label(*s) + "###editorframe";
 
     if (ui::begin_frame(title.c_str(), fo)) {
         if (narrow) {
             draw_view_checks(ctx);
         }
-        find_keys(ctx);
-        draw_find_bar(ctx);
-        if (view_mode != VIEW_TEXT) {
+        if (view_mode != VIEW_MAP && view_mode != VIEW_ENTRY) {
+            find_keys(ctx);
+            draw_find_bar(ctx);
+        }
+        if (view_mode != VIEW_TEXT && view_mode != VIEW_MAP && view_mode != VIEW_ENTRY) {
             draw_bytes_bar(ctx);
         }
         float eh = std::max(ui::px(80), ImGui::GetContentRegionAvail().y);
 
-        if (view_mode == VIEW_TEXT) {
+        if (view_mode == VIEW_ENTRY) {
+            draw_entry(ctx, ImGui::GetContentRegionAvail().x, eh);
+        } else if (view_mode == VIEW_MAP) {
+            draw_map(ctx, ImGui::GetContentRegionAvail().x, eh);
+        } else if (view_mode == VIEW_TEXT) {
             draw_editor(ctx, 0, eh);
         } else if (view_mode == VIEW_BYTES) {
             ImGui::BeginGroup();
@@ -3342,9 +3468,284 @@ void ScriptsTab::draw_editor_frame(Context& ctx, float height)
     }
     ui::end_frame();
     if (!changed.empty()) {
-        overdraw_subtitle(p0, std::max(ui::font(ui::Font::FrameTitle)->FontSize, ImGui::GetFrameHeight()), s->file, sub + " " MIDDOT " ", changed,
+        overdraw_subtitle(p0, std::max(ui::font(ui::Font::FrameTitle)->FontSize, ImGui::GetFrameHeight()), file_label(*s), sub + " " MIDDOT " ", changed,
                           ui::pal().change);
     }
+}
+
+/* ---- the Map view ---------------------------------------------------------------------------------------------------------- */
+
+/* A stage's terrain (its map file on the disc) and its base slots (main.dol's table), read once. */
+const FkmStage* ScriptsTab::stage_of(Context& ctx, int id, std::string& note)
+{
+    note.clear();
+    if (id < 0) {
+        note = "This script has no map in the mission table.";
+        return nullptr;
+    }
+    auto it = stages.find(id);
+
+    if (it == stages.end()) {
+        std::unique_ptr<FkmStage> st(new FkmStage);
+        char name[40];
+        size_t n = 0;
+
+        fkm_stage_init(st.get(), id);
+        fkm_terrain_name(id, name, sizeof name);
+        uint8_t* b = ctx.disc().iso != nullptr ? fk_disc_original(ctx.disc().iso, name, -1, &n) : nullptr;
+        char why[160] = "";
+
+        if (b != nullptr) {
+            fkm_terrain_parse(st.get(), b, n, why, sizeof why);
+        }
+        free(b);
+        fkm_bases_from_dol(st.get(), dol_bytes.data(), dol_bytes.size(), id);
+        it = stages.emplace(id, std::move(st)).first;
+    }
+    const FkmStage* st = it->second.get();
+
+    if (!st->has_terrain) {
+        note = "Map " + std::to_string(id) + ": the disc has no terrain for it; the ground is drawn plain.";
+    } else if (!st->has_bases) {
+        note = "Map " + std::to_string(id) + " is not in the game's base table: no bases are shown.";
+    }
+    return st;
+}
+
+void ScriptsTab::apply_place(Context& ctx, const PlaceOut& out)
+{
+    Script* s = current();
+
+    if (s == nullptr) {
+        return;
+    }
+    if (!out.edits.empty()) {
+        if (out.begin) {
+            flush(ctx);
+            push_undo(*s);
+        }
+        for (const PlaceEdit& e : out.edits) {
+            if (e.line >= 0 && e.line < (int)s->lines.size()) {
+                Line& l = s->lines[(size_t)e.line];
+
+                l.body = e.body;
+                l.seg_version = -1;
+                l.width = -1;
+            } else {
+                Line l;
+                size_t at = e.after >= 0 && e.after < (int)s->lines.size() ? (size_t)e.after + 1 : s->lines.size();
+
+                l.body = e.body;
+                s->lines.insert(s->lines.begin() + (long)at, l);
+            }
+        }
+        edit_version++;
+        if (out.commit) {
+            dirty = false;
+            refresh(ctx, false);
+        } else {
+            dirty = true;
+            dirty_t = ImGui::GetTime();
+        }
+        editor.bind(&s->lines, &s->ed);
+    }
+    if (out.goto_line >= 0) {
+        view_mode = VIEW_TEXT;
+        jump_to_row(out.goto_line, true);
+    }
+}
+
+void ScriptsTab::draw_map(Context& ctx, float width, float height)
+{
+    Script* s = current();
+
+    if (s == nullptr) {
+        return;
+    }
+    std::string note;
+    const FkmStage* st = stage_of(ctx, s->stage, note);
+    PlaceOut out;
+    bool present[8];
+
+    if (s->nm) {
+        for (int u = 0; u < 8; u++) {
+            present[u] = s->nm->def[6 + NM_UNIT_SIZE * u + 1] < FKS_MARSHAL_COUNT;
+        }
+    }
+    place_view.draw(s->lines, st, s->stage, note, names, s->nm ? present : nullptr, width, height, out);
+    apply_place(ctx, out);
+}
+
+/* ---- new missions ------------------------------------------------------------------------------------------------------------ */
+
+Script* ScriptsTab::create_new_mission(Context& ctx, int story, std::shared_ptr<NewMission> loaded)
+{
+    int have = 0;
+
+    for (const Script& o : scripts) {
+        have += o.nm && o.nm->story == story ? 1 : 0;
+    }
+    if (story < 0 || story > 2 || have >= NM_MAX_PER_STORY) {
+        ctx.log(Level::Error, "Scripts: a story can have %d new missions at most", NM_MAX_PER_STORY);
+        return nullptr;
+    }
+    Script s;
+    char path[64];
+
+    if (loaded) {
+        if (loaded->index != nm_retail_count(story) + have) {
+            ctx.log(Level::Error, "Scripts: the folder's [mission.%s.%d] does not follow the story's last mission here (the next one is %d): not opened",
+                    story == 0 ? "yugi" : story == 1 ? "seto" : "joey", loaded->index, nm_retail_count(story) + have);
+            return nullptr;
+        }
+        s.nm = loaded;
+    } else {
+        s.nm = std::make_shared<NewMission>();
+        s.nm->story = story;
+        s.nm->index = nm_retail_count(story) + have;
+        nm_blank_def(s.nm->def);
+        nm_skeleton_lines(*s.nm);
+    }
+    fk_newmission_path(story, s.nm->index, path, sizeof path);
+    s.file = path;
+    s.story = "ysj"[story];
+    s.number = s.nm->index + 1;
+    s.stage = 0;
+    /* after the story's last script (its retail ones and the new missions before it) */
+    size_t at = 0;
+    for (size_t i = 0; i < scripts.size(); i++) {
+        if (std::string("ysj").find(scripts[i].story) <= (size_t)story) {
+            at = i + 1;
+        }
+    }
+    scripts.insert(scripts.begin() + (long)at, std::move(s));
+    if (cur >= (int)at) {
+        cur++;
+    }
+    select_script(ctx, (int)at);
+    Script* ns = current();
+    if (ns != nullptr) {
+        ns->modified = true;
+        refresh(ctx, false);
+    }
+    ctx.log(Level::Info, "Scripts: new mission %s (mission %d of %s's story) %s; the Mission view holds its table entry and lines",
+            nm_name(story, nm_retail_count(story) + have).c_str(), nm_retail_count(story) + have + 1, story == 0 ? "Yugi" : story == 1 ? "Kaiba" : "Joey",
+            loaded ? "opened from a mod folder" : "from the blank skeleton");
+    return ns;
+}
+
+/* New missions read back from a mod folder that the mod-folder output wrote (data/mission.toml, data/text.toml, the scripts). */
+void ScriptsTab::open_mission_folder(Context& ctx, const std::string& dir)
+{
+    std::vector<NmLoaded> v;
+    std::string why;
+
+    if (!nm_read_mod(dir, v, why)) {
+        ctx.log(Level::Error, "Scripts: %s: %s", dir.c_str(), why.c_str());
+        return;
+    }
+    std::sort(v.begin(), v.end(), [](const NmLoaded& a, const NmLoaded& b) { return a.m.story != b.m.story ? a.m.story < b.m.story : a.m.index < b.m.index; });
+    for (NmLoaded& n : v) {
+        FksBuf out = {};
+        FksDiag d = {};
+        auto m = std::make_shared<NewMission>(n.m);
+
+        fks_disassemble(n.lsc.data(), n.lsc.size(), n.script_path.c_str(), names, 0, &out, &d);
+        m->start_text = out.p != nullptr ? std::string(out.p, out.n) : std::string();
+        fks_buf_free(&out);
+        fks_diag_free(&d);
+        if (create_new_mission(ctx, m->story, m) == nullptr) {
+            return;
+        }
+    }
+}
+
+void ScriptsTab::draw_new_mission_popup(Context& ctx)
+{
+    if (!ImGui::BeginPopup("##newmission")) {
+        new_mission_open = false;
+        return;
+    }
+    ui::FontScope fs(ui::Font::Body);
+    static const char* const stories[] = { "Yugi", "Seto", "Joey" };
+    int have = 0;
+
+    for (const Script& o : scripts) {
+        have += o.nm && o.nm->story == new_mission_story ? 1 : 0;
+    }
+    ImGui::TextUnformatted("A new mission after the story's last one");
+    ImGui::Dummy(ImVec2(1, ui::px(4)));
+    ui::segmented("##nmstory", &new_mission_story, stories, 3);
+    const int idx = nm_retail_count(new_mission_story) + have;
+    ui::text_dim("It becomes mission %d (%s): the story's ending then comes after it.", idx + 1, nm_name(new_mission_story, idx).c_str());
+    ui::text_dim("Only a mod folder carries a new mission; the .fkp and patched-image outputs refuse it.");
+    ImGui::Dummy(ImVec2(1, ui::px(4)));
+    if (ui::button("Create", ui::Button_None, nullptr, "Write the blank skeleton: a base each, eight units each, the win and loss conditions", have < NM_MAX_PER_STORY)) {
+        create_new_mission(ctx, new_mission_story);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    ImGui::SameLine();
+    if (ui::button("Open from a mod folder" TK_ELLIPSIS, ui::Button_None, nullptr,
+                   "Read back the new missions of a mod folder this toolkit wrote (data/mission.toml, data/text.toml and the scripts)")) {
+        ImGui::CloseCurrentPopup();
+        ctx.folder_dialog("scripts_open_mission", "Open new missions from a mod folder", ctx.setting("patch_mod_dir"),
+                          [this](Context& c, const std::string& dir) { open_mission_folder(c, dir); });
+    }
+    ImGui::SameLine();
+    if (ui::button("Cancel")) {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+void ScriptsTab::nm_changed(Script& s)
+{
+    s.modified = true;
+    edit_version++;
+    dirty = true;
+    dirty_t = ImGui::GetTime() - 1.0; /* the check (the lines it knows) runs at once */
+}
+
+void ScriptsTab::draw_entry(Context& ctx, float width, float height)
+{
+    Script* s = current();
+
+    if (s == nullptr || !s->nm) {
+        return;
+    }
+    /* stage names: the retail missions that use each stage */
+    static std::vector<std::string> stage_names;
+    if (stage_names.empty()) {
+        for (int st = 0; st <= 28; st++) {
+            std::string used;
+
+            for (const Script& o : scripts) {
+                if (!o.nm && o.stage == st) {
+                    used += (used.empty() ? "" : ", ") + lower(o.file.substr(0, o.file.find('.')));
+                }
+            }
+            stage_names.push_back("Stage " + std::to_string(st) + (st >= 27 ? " (a new stage of a mod)" : used.empty() ? (st > 22 ? " (unused)" : "") : " (" + used + ")"));
+        }
+    }
+    /* how many lines of the script name each of the mission's ids */
+    std::vector<int> uses(FKS_MOD_MSG_LAST - FKS_MOD_MSG_FIRST + 1, 0);
+    for (const Line& l : s->lines) {
+        std::string b = lower(l.body.substr(0, l.body.find(';')));
+
+        for (const auto& kv : s->nm->lines) {
+            char hx[12];
+
+            std::snprintf(hx, sizeof hx, "0x%04x", kv.first);
+            if (b.find(hx) != std::string::npos || b.find("=" + std::to_string(kv.first)) != std::string::npos) {
+                uses[(size_t)(kv.first - FKS_MOD_MSG_FIRST)]++;
+            }
+        }
+    }
+    if (nm_draw_entry(*s->nm, names, width, height, stage_names, uses, nullptr)) {
+        nm_changed(*s);
+    }
+    (void)ctx;
 }
 
 void ScriptsTab::draw_editor(Context& ctx, float width, float height)
@@ -4139,7 +4540,33 @@ void ScriptsTab::draw_names(Context& ctx)
                 std::snprintf(id, sizeof(id), r.kind == 0 ? "0x%04X" : "0x%02X", r.id);
                 ui::prop_label(id, ui::Font::MonoCaption);
                 ImGui::PushID((int)i);
-                if (r.kind == 0) {
+                if (r.kind == 0 && s->nm && r.id >= FKS_MOD_MSG_FIRST && r.id <= FKS_MOD_MSG_LAST) {
+                    /* a new mission's own line: edited here, next to the script */
+                    auto it = s->nm->lines.find(r.id);
+
+                    if (it == s->nm->lines.end()) {
+                        ui::status(ui::Status::Warn, "No line yet");
+                        if (ui::button("Add the line", ui::Button_Small, nullptr, "A line of this mission's own text for this id")) {
+                            s->nm->lines[r.id] = "New line.";
+                            nm_changed(*s);
+                        }
+                    } else {
+                        static char buf[512];
+                        std::snprintf(buf, sizeof buf, "%s", it->second.c_str());
+                        int nl = 1 + (int)std::count(it->second.begin(), it->second.end(), '\n');
+
+                        if (ImGui::InputTextMultiline("##nmline", buf, sizeof buf,
+                                                      ImVec2(-1, ImGui::GetTextLineHeight() * (float)nl + ImGui::GetStyle().FramePadding.y * 2))) {
+                            it->second = buf;
+                            nm_changed(*s);
+                        }
+                        ui::tooltip("This mission's own line (the Mission view lists them all). Enter makes a new line in the window.");
+                        std::string why;
+                        if (!nm_line_ok(it->second, why)) {
+                            ui::status(ui::Status::Error, why.c_str());
+                        }
+                    }
+                } else if (r.kind == 0) {
                     const std::string& t = message_text(r.id);
                     std::string q = t.empty() ? std::string("(no text)") : "\"" + t + "\"";
 
@@ -4187,6 +4614,19 @@ const std::string& ScriptsTab::message_text(int id)
 {
     static const std::string none;
 
+    if (id >= FKS_MOD_MSG_FIRST && id <= FKS_MOD_MSG_LAST) {
+        const Script* cs = current();
+        auto it = cs != nullptr && cs->nm ? cs->nm->lines.find(id) : std::map<int, std::string>::const_iterator();
+
+        if (cs == nullptr || !cs->nm || it == cs->nm->lines.end()) {
+            return none;
+        }
+        nm_scratch = it->second;
+        for (size_t at; (at = nm_scratch.find('\n')) != std::string::npos;) {
+            nm_scratch.replace(at, 1, " / ");
+        }
+        return nm_scratch;
+    }
     if (names == nullptr || id < 0 || id >= FKS_TEXT_MESSAGES) {
         return none;
     }
@@ -6540,6 +6980,49 @@ bool ScriptsTab::test_action(Context& ctx, const std::string& verb, const std::s
 {
     Script* s = current();
 
+    if (verb == "openmission") { /* <mod folder>: its new missions */
+        open_mission_folder(ctx, arg);
+        return true;
+    }
+    if (verb == "newmission") { /* yugi | seto | joey (or 0, 1, 2) */
+        int st = arg == "seto" || arg == "kaiba" || arg == "1" ? 1 : arg == "joey" || arg == "2" ? 2 : 0;
+
+        if (create_new_mission(ctx, st) == nullptr) {
+            ctx.test_fail("scripts.newmission: refused");
+        }
+        return true;
+    }
+    if (verb == "nmset" || verb == "nmline") { /* nmset:<member>=<value>; nmline:<id>=<text> (\n a line break; empty: remove) */
+        size_t eq = arg.find('=');
+
+        if (s == nullptr || !s->nm || eq == std::string::npos) {
+            ctx.test_fail("scripts." + verb + ": select a new mission, <key>=<value>");
+            return true;
+        }
+        std::string k = arg.substr(0, eq), v = arg.substr(eq + 1), why;
+
+        for (size_t at; (at = v.find("\\n")) != std::string::npos;) {
+            v.replace(at, 2, "\n");
+        }
+        if (verb == "nmset") {
+            if (!nm_set_member(*s->nm, k, v, why)) {
+                ctx.test_fail("scripts.nmset: " + k + ": " + why);
+            }
+        } else {
+            int id = (int)std::strtol(k.c_str(), nullptr, 0);
+
+            if (id < FKS_MOD_MSG_FIRST || id > FKS_MOD_MSG_LAST) {
+                ctx.test_fail("scripts.nmline: ids 0x4000 to 0x7FFF");
+            } else if (v.empty()) {
+                s->nm->lines.erase(id);
+            } else {
+                s->nm->lines[id] = v;
+            }
+        }
+        nm_changed(*s);
+        flush(ctx);
+        return true;
+    }
     if (verb == "select") {
         for (size_t i = 0; i < scripts.size(); i++) {
             if (lower(scripts[i].file).rfind(lower(arg), 0) == 0) {
@@ -6791,8 +7274,89 @@ bool ScriptsTab::test_action(Context& ctx, const std::string& verb, const std::s
         return true;
     }
     /* ---- the Bytes view ---- */
-    if (verb == "view") { /* text | bytes | both */
-        view_mode = arg == "bytes" ? VIEW_BYTES : arg == "both" ? VIEW_BOTH : VIEW_TEXT;
+    if (verb == "view") { /* text | bytes | both | map */
+        view_mode = arg == "bytes" ? VIEW_BYTES : arg == "both" ? VIEW_BOTH : arg == "map" ? VIEW_MAP : arg == "mission" && s->nm ? VIEW_ENTRY : VIEW_TEXT;
+        if (view_mode == VIEW_MAP) {
+            flush(ctx);
+        }
+        return true;
+    }
+    /* ---- the Map view ---- */
+    if (verb == "mapdrop") { /* <placement>,<x>,<z>: a drop on the map at that world point (into a base when it is inside one) */
+        int i = 0, x = 0, z = 0;
+        std::string note;
+
+        if (std::sscanf(arg.c_str(), "%d,%d,%d", &i, &x, &z) != 3) {
+            ctx.test_fail("scripts.mapdrop: <placement>,<x>,<z>");
+            return true;
+        }
+        PlaceOut out;
+
+        place_view.drop_place(s->lines, stage_of(ctx, s->stage, note), i, (float)x, (float)z, out);
+        apply_place(ctx, out);
+        return true;
+    }
+    if (verb == "mapnode") { /* <base>,owner|kind,<value> */
+        int b = 0, v = 0;
+        char key[16] = "";
+
+        if (std::sscanf(arg.c_str(), "%d,%15[a-z],%i", &b, key, &v) != 3) {
+            ctx.test_fail("scripts.mapnode: <base>,owner|kind,<value>");
+            return true;
+        }
+        PlaceOut out;
+
+        place_view.set_node(s->lines, b, key, v, out);
+        apply_place(ctx, out);
+        return true;
+    }
+    if (verb == "mapbases") { /* logs the stage's base slots */
+        std::string note;
+        const FkmStage* st = stage_of(ctx, s->stage, note);
+
+        for (int b = 0; st != nullptr && st->has_bases && b < FKM_BASES; b++) {
+            ctx.log(Level::Info, "Scripts test: stage %d base %d at x %.0f, z %.0f, type %d, radius %d", s->stage, b, st->base[b].x, st->base[b].z,
+                    st->base[b].type, st->base[b].radius);
+        }
+        return true;
+    }
+    if (verb == "mapselect") { /* place:<n> | base:<n> */
+        int n = 0;
+
+        if (std::sscanf(arg.c_str(), "place:%d", &n) == 1) {
+            place_view.select_place(n);
+        } else if (std::sscanf(arg.c_str(), "base:%d", &n) == 1) {
+            place_view.select_base(n);
+        }
+        return true;
+    }
+    if (verb == "mapzoom") { /* <pixels per unit>[,<x>,<z>]; 0 fits the map */
+        float k = 0, x = 0, z = 0;
+        int got = std::sscanf(arg.c_str(), "%f,%f,%f", &k, &x, &z);
+
+        place_view.view_state().zoom = k;
+        if (got == 3) {
+            mapview::center_on(place_view.view_state(), x, z);
+        }
+        return true;
+    }
+    if (verb == "expectplace") { /* <placement>,base:<b> | <placement>,map:<x>:<z> */
+        PlaceRow pr[FKS_PLACE_COUNT];
+        NodeRow nr[FKS_NODE_COUNT];
+        int i = 0, b = 0, x = 0, z = 0;
+
+        PlacementView::parse(s->lines, pr, nr);
+        if (std::sscanf(arg.c_str(), "%d,base:%d", &i, &b) == 2) {
+            if (i < 0 || i >= FKS_PLACE_COUNT || pr[i].mode != 0 || pr[i].base != b) {
+                ctx.test_fail("scripts.expectplace: placement " + std::to_string(i) + " is not in base " + std::to_string(b));
+            }
+        } else if (std::sscanf(arg.c_str(), "%d,map:%d:%d", &i, &x, &z) == 3) {
+            if (i < 0 || i >= FKS_PLACE_COUNT || pr[i].mode != 1 || pr[i].x != x || pr[i].z != z) {
+                ctx.test_fail("scripts.expectplace: placement " + std::to_string(i) + " is not at x " + std::to_string(x) + ", z " + std::to_string(z));
+            }
+        } else {
+            ctx.test_fail("scripts.expectplace: <placement>,base:<b> or <placement>,map:<x>:<z>");
+        }
         return true;
     }
     if (verb == "offsets") { /* file | iso */

@@ -65,6 +65,17 @@ set_target_properties(fk_mod PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(fk_isotool PRIVATE fk_mod)
 # ---- end fk_event ----
 
+# ---- fk_stage: new map stages (stage/, STAGES.md). Plain C, no Aurora, no disc. ----
+# fkst_core is the engine (the Stages tab, stage/stage_tab.cpp, links it): terrain, painting, checks, generated scenery and minimap, the
+# stage entry and the mod folder's files; fk_stage is the command-line tool on top of it.
+add_library(fkst_core STATIC stage/fkst_core.c stage/fkst_gen.c)
+target_include_directories(fkst_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/stage")
+set_target_properties(fkst_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_executable(fk_stage stage/fk_stage.c)
+target_link_libraries(fk_stage PRIVATE fkst_core)
+set_target_properties(fk_stage PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+# ---- end fk_stage ----
+
 if (AURORA_LIBS)
   add_library(mv_core STATIC
     mv_disc.c mv_catalog.c mv_scene.c mv_model.c mv_export.c
@@ -99,7 +110,8 @@ if (AURORA_LIBS)
       "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/OFL-CascadiaMono.txt" "$<TARGET_FILE_DIR:fk_toolkit>/fonts"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       "${CMAKE_CURRENT_SOURCE_DIR}/README.md" "${CMAKE_CURRENT_SOURCE_DIR}/SCRIPTS.md" "${CMAKE_CURRENT_SOURCE_DIR}/EVENTS.md"
-      "${CMAKE_CURRENT_SOURCE_DIR}/DATA.md" "${CMAKE_CURRENT_SOURCE_DIR}/IMPORT.md" "$<TARGET_FILE_DIR:fk_toolkit>/guides"
+      "${CMAKE_CURRENT_SOURCE_DIR}/DATA.md" "${CMAKE_CURRENT_SOURCE_DIR}/IMPORT.md" "${CMAKE_CURRENT_SOURCE_DIR}/STAGES.md"
+      "$<TARGET_FILE_DIR:fk_toolkit>/guides"
     VERBATIM)
   aurora_copy_runtime_dlls(fk_toolkit)
 endif ()

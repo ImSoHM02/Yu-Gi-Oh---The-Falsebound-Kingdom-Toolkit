@@ -3,8 +3,8 @@
  *
  *   fk_script list      <iso>
  *   fk_script dump      <iso|file.lsc> [--script y01|all] [-o <file|dir>] [--iso <iso>] [--no-raw] [--no-comments]
- *   fk_script build     <file.txt> -o <file.lsc> [--iso <iso>] [--strict] [--no-check]
- *   fk_script check     <file.lsc|file.txt> [--iso <iso>] [--strict]
+ *   fk_script build     <file.txt> -o <file.lsc> [--iso <iso>] [--strict] [--no-check] [--new-mission] [--text <text.toml>]
+ *   fk_script check     <file.lsc|file.txt> [--iso <iso>] [--strict] [--new-mission] [--text <text.toml>]
  *   fk_script roundtrip <iso> [--script y01]
  *   fk_script ops       [--markdown]
  *   fk_script hexdump   <iso|file.lsc|file.txt> [--script y01] [--annotate] [--iso-offsets] [--iso <iso>] [-o <file.txt>]
@@ -94,7 +94,67 @@ typedef struct Opts {
     const char* out;
     unsigned dis_flags;
     int strict, no_check, markdown, annotate, iso_offsets;
+    int new_mission;          /* --new-mission (or --text): message ids 0x4000..0x7FFF are the mission's own lines */
+    const char* text;         /* --text: the mission's lines (a text.toml); ids without a line are reported */
 } Opts;
+
+/* --text: the message ids a text.toml has a line for (keys of its [text] section, decimal or hex). */
+static uint8_t g_text_ids[0x10000 / 8];
+
+static int has_text(void* ctx, int id)
+{
+    (void)ctx;
+    return id >= 0 && id < 0x10000 && (g_text_ids[id >> 3] >> (id & 7) & 1);
+}
+
+static int load_text_ids(const char* path)
+{
+    FILE* f = fopen(path, "rb");
+    char line[4096];
+    int in_text = 0, n = 0;
+
+    if (f == NULL) {
+        fprintf(stderr, "cannot read %s\n", path);
+        return -1;
+    }
+    memset(g_text_ids, 0, sizeof(g_text_ids));
+    while (fgets(line, sizeof(line), f) != NULL) {
+        char* p = line;
+        char* e;
+        long id;
+
+        while (*p == ' ' || *p == '\t') {
+            p++;
+        }
+        if (*p == '[') {
+            in_text = strncmp(p, "[text]", 6) == 0;
+            continue;
+        }
+        if (!in_text || *p == '#' || *p == '\0' || *p == '\r' || *p == '\n') {
+            continue;
+        }
+        id = strtol(p, &e, 0);
+        while (*e == ' ' || *e == '\t') {
+            e++;
+        }
+        if (e != p && *e == '=' && id >= 0 && id < 0x10000) {
+            g_text_ids[id >> 3] |= (uint8_t)(1u << (id & 7));
+            n++;
+        }
+    }
+    fclose(f);
+    return n;
+}
+
+static void check_opts(const Opts* o, FksCheckOpts* co)
+{
+    memset(co, 0, sizeof(*co));
+    co->strict = o->strict;
+    co->new_mission = o->new_mission || o->text != NULL;
+    if (o->text != NULL) {
+        co->has_text = has_text;
+    }
+}
 
 static int parse_opts(int argc, char** argv, int first, Opts* o, const char** positional, int max_pos)
 {
@@ -114,6 +174,8 @@ static int parse_opts(int argc, char** argv, int first, Opts* o, const char** po
         else if (strcmp(a, "--markdown") == 0) o->markdown = 1;
         else if (strcmp(a, "--annotate") == 0) o->annotate = 1;
         else if (strcmp(a, "--iso-offsets") == 0) o->iso_offsets = 1;
+        else if (strcmp(a, "--new-mission") == 0) o->new_mission = 1;
+        else if (strcmp(a, "--text") == 0 && i + 1 < argc) o->text = argv[++i];
         else if (a[0] == '-' && a[1] != '\0') {
             fprintf(stderr, "unknown option %s\n", a);
             return 0;
@@ -374,13 +436,19 @@ static int cmd_build(int argc, char** argv)
     int errs;
 
     if (!parse_opts(argc, argv, 2, &o, pos, 1) || pos[0] == NULL || o.out == NULL) {
-        fprintf(stderr, "usage: fk_script build <file.txt> -o <file.lsc> [--iso <iso>] [--strict] [--no-check]\n");
+        fprintf(stderr, "usage: fk_script build <file.txt> -o <file.lsc> [--iso <iso>] [--strict] [--no-check] [--new-mission] [--text <text.toml>]\n");
         return 2;
+    }
+    if (o.text != NULL && load_text_ids(o.text) < 0) {
+        return 1;
     }
     names = names_from_iso(o.iso);
     errs = assemble_file(pos[0], names, img, slot_line, &dg);
     if (errs == 0 && !o.no_check) {
-        fks_check(img, sizeof(img), names, o.strict, slot_line, &dg);
+        FksCheckOpts co;
+
+        check_opts(&o, &co);
+        fks_check_ex(img, sizeof(img), names, &co, slot_line, &dg);
     }
     report(&dg, pos[0], 1);
     errs = dg.errors;
@@ -406,8 +474,11 @@ static int cmd_check(int argc, char** argv)
     uint8_t* data;
 
     if (!parse_opts(argc, argv, 2, &o, pos, 1) || pos[0] == NULL) {
-        fprintf(stderr, "usage: fk_script check <file.lsc|file.txt> [--iso <iso>] [--strict]\n");
+        fprintf(stderr, "usage: fk_script check <file.lsc|file.txt> [--iso <iso>] [--strict] [--new-mission] [--text <text.toml>]\n");
         return 2;
+    }
+    if (o.text != NULL && load_text_ids(o.text) < 0) {
+        return 1;
     }
     names = names_from_iso(o.iso);
     data = read_file(pos[0], &sz);
@@ -415,12 +486,15 @@ static int cmd_check(int argc, char** argv)
         fprintf(stderr, "cannot read %s\n", pos[0]);
         return 1;
     }
-    if (sz == FKS_LSC_SIZE) {
-        memcpy(img, data, sz);
-        fks_check(img, sz, names, o.strict, NULL, &dg);
-    } else {
-        if (fks_assemble((const char*)data, sz, names, img, slot_line, &dg)) {
-            fks_check(img, sizeof(img), names, o.strict, slot_line, &dg);
+    {
+        FksCheckOpts co;
+
+        check_opts(&o, &co);
+        if (sz == FKS_LSC_SIZE) {
+            memcpy(img, data, sz);
+            fks_check_ex(img, sz, names, &co, NULL, &dg);
+        } else if (fks_assemble((const char*)data, sz, names, img, slot_line, &dg)) {
+            fks_check_ex(img, sizeof(img), names, &co, slot_line, &dg);
         }
     }
     free(data);
@@ -804,8 +878,8 @@ int main(int argc, char** argv)
                 "fk_script: mission script disassembler / assembler / validator (Yu-Gi-Oh! The Falsebound Kingdom, USA)\n"
                 "  fk_script list      <iso>\n"
                 "  fk_script dump      <iso|file.lsc> [--script y01|all] [-o <file|dir>] [--iso <iso>] [--no-raw] [--no-comments]\n"
-                "  fk_script build     <file.txt> -o <file.lsc> [--iso <iso>] [--strict] [--no-check]\n"
-                "  fk_script check     <file.lsc|file.txt> [--iso <iso>] [--strict]\n"
+                "  fk_script build     <file.txt> -o <file.lsc> [--iso <iso>] [--strict] [--no-check] [--new-mission] [--text <text.toml>]\n"
+                "  fk_script check     <file.lsc|file.txt> [--iso <iso>] [--strict] [--new-mission] [--text <text.toml>]\n"
                 "  fk_script roundtrip <iso> [--script y01]\n"
                 "  fk_script ops       [--markdown]\n"
                 "  fk_script hexdump   <iso|file.lsc|file.txt> [--script y01] [--annotate] [--iso-offsets] [--iso <iso>] [-o <file.txt>]\n"

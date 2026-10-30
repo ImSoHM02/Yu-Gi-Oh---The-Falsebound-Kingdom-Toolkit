@@ -87,7 +87,24 @@ uint32_t fk_record_stride(const char* path);
 /* The extension a record of that archive gets in a mod folder ("dat", "tpl", "bin"). */
 const char* fk_record_ext(const char* path);
 
+/* Entries only a mod folder can carry: files the disc does not have (a new map stage). The path is FK_MODONLY_PREFIX and a name
+ * ("mod:stage27"), the record -1, the data a bundle of folder-relative files ("FKMB", u32 count, per file u16 path length, path,
+ * u32 size, bytes; big-endian). The mod folder writes the files (fk_mod.h); the .fkp and patched-image outputs refuse such an entry. */
+#define FK_MODONLY_PREFIX "mod:"
+int fk_is_modonly(const char* path);
+/* "New stage 27" for "mod:stage27", else the name after the prefix. */
+void fk_modonly_name(const char* path, char* out, size_t n);
+/* Why the disc outputs cannot carry it (one sentence). */
+void fk_modonly_refusal(const char* path, char* out, size_t n);
+
 /* ---- replacements (the pending list) ------------------------------------------------------------------------------------- */
+
+/* A new mission (a story's mission after its last one) is not a disc file: its pending entry is "newmission/<y|s|j><NN>.lsc" (the
+ * name the game gives the mission's script) and carries the script, the mission's table entry and its own lines (fk_mod.h,
+ * fk_newmission_pack). Only a mod folder carries one: the console game has no room for more missions, so the .fkp and patched-image
+ * outputs refuse it. */
+#define FK_NEWMISSION_DIR "newmission/"
+int fk_is_newmission(const char* path);
 
 typedef struct FkRepl {
     char path[256];   /* the disc file, spelt as the disc spells it */
@@ -110,6 +127,8 @@ int fk_job_add(FkJob* j, const char* path, int record, uint8_t* data, size_t siz
 void fk_job_remove(FkJob* j, int i);
 void fk_job_move(FkJob* j, int from, int to);
 void fk_job_clear(FkJob* j);
+/* The reason the .fkp and patched-image outputs give for a new mission ("" when the job has none); returns how many it has. */
+int fk_job_newmissions(const FkJob* j, char* why, size_t why_size);
 /* A deep copy (for a background job working while the list may change). */
 void fk_job_copy(FkJob* dst, const FkJob* src);
 

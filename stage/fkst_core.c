@@ -1,0 +1,1215 @@
+/*
+ * fkst: the stage, painting, checks, the stage entry, the mod folder's files and the project file (fkst.h). The generated scenery and
+ * the minimap are in fkst_gen.c.
+ */
+#define _CRT_SECURE_NO_WARNINGS
+#include "fkst.h"
+
+#include <ctype.h>
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#include <direct.h>
+#include <windows.h>
+#endif
+
+const FkstKind fkst_kinds[] = {
+    { FKST_ROAD, "Road", "Battles in the open here are fought in arena 0, a road (the road terrain of the Adept traits).", { 192, 168, 118 } },
+    { FKST_FIELD, "Field", "Arena 16, a field.", { 108, 156, 70 } },
+    { FKST_WASTE, "Wasteland", "Arena 4, a wasteland.", { 156, 128, 86 } },
+    { FKST_FOREST, "Forest", "Arena 1, a forest. The map shows falling leaves over it.", { 52, 104, 44 } },
+    { FKST_MOUNTAIN, "Mountain", "Arena 5, the mountains. The map shows sparks of rock over it.", { 132, 122, 112 } },
+    { FKST_WATER, "Water", "Arena 2, water. The map shows splashes over it and keeps the unit rings at height 0.", { 56, 104, 176 } },
+    { FKST_CASTLE, "Castle or town", "Arena 6, a castle courtyard (the castle and town terrain).", { 168, 112, 150 } },
+    { FKST_WALL, "Wall", "Units cannot stand here: a move that would put a unit's middle on it is refused.", { 112, 108, 102 } },
+};
+const int fkst_n_kinds = (int)(sizeof(fkst_kinds) / sizeof(fkst_kinds[0]));
+
+const FkstKind* fkst_kind(int id)
+{
+    static FkstKind other[256];
+    static char names[256][12];
+    int i;
+
+    for (i = 0; i < fkst_n_kinds; i++) {
+        if (fkst_kinds[i].id == id) {
+            return &fkst_kinds[i];
+        }
+    }
+    id &= 0xFF;
+    if (other[id].name == NULL) {
+        snprintf(names[id], sizeof(names[id]), "Id %d", id);
+        other[id].id = id;
+        other[id].name = names[id];
+        other[id].what = id < 20 ? "Battles in the open here are fought in the arena of this number." : "Not an arena: a battle here could not set up.";
+        other[id].rgb[0] = (uint8_t)(90 + (id * 37) % 120);
+        other[id].rgb[1] = (uint8_t)(90 + (id * 59) % 120);
+        other[id].rgb[2] = (uint8_t)(90 + (id * 83) % 120);
+    }
+    return &other[id];
+}
+
+float fkst_world(int i)
+{
+    return FKST_ORIGIN + FKST_CELL * (float)i;
+}
+
+void fkst_cell_of(float x, float z, int* cx, int* cz)
+{
+    int gx = (int)((1440.0f + x) / 32.0f), gz = (int)((1440.0f + z) / 32.0f);
+
+    *cx = gx < 0 ? 0 : gx > 89 ? 89 : gx;
+    *cz = gz < 0 ? 0 : gz > 89 ? 89 : gz;
+}
+
+float fkst_height_at(const FkstStage* s, float x, float z)
+{
+    int gx, gz;
+    float fx, fz, wa, wb, h0, h1, h2;
+
+    fkst_cell_of(x, z, &gx, &gz);
+    fx = (float)fmod(1440.0f + x, 32.0);
+    fz = (float)fmod(1440.0f + z, 32.0);
+    if (fz >= fx) {
+        wa = (32.0f - fz) / 32.0f;
+        wb = fx / 32.0f;
+        h0 = s->h[gz + 1][gx];
+        h1 = s->h[gz][gx];
+        h2 = s->h[gz + 1][gx + 1];
+    } else {
+        wa = fz / 32.0f;
+        wb = (32.0f - fx) / 32.0f;
+        h0 = s->h[gz][gx + 1];
+        h1 = s->h[gz + 1][gx + 1];
+        h2 = s->h[gz][gx];
+    }
+    return h0 + (wa * (h1 - h0) + wb * (h2 - h0));
+}
+
+/* ---- the stage ------------------------------------------------------------------------------------------------------------- */
+
+void fkst_default_pieces(FkstStage* s)
+{
+    int i;
+
+    memset(s->piece, 0, sizeof(s->piece));
+    s->piece[0].kind = FKST_PIECE_GEN;
+    s->piece[0].gen = FKST_GEN_GROUND;
+    s->piece[9].kind = FKST_PIECE_GEN;
+    s->piece[9].gen = FKST_GEN_SKY;
+    for (i = 0; i < FKST_BASES; i++) {
+        s->piece[10 + i].kind = FKST_PIECE_GEN;
+        s->piece[10 + i].gen = FKST_GEN_FORT_AUTO;
+    }
+    s->piece[19].kind = FKST_PIECE_REF;
+    snprintf(s->piece[19].ref, sizeof(s->piece[19].ref), "local:0:19");
+}
+
+static void base_set(FkstBase* b, float x, float z, int r, int type)
+{
+    memset(b, 0, sizeof(*b));
+    b->used = 1;
+    b->x = x;
+    b->z = z;
+    b->radius = r;
+    b->type = type;
+}
+
+void fkst_init_blank(FkstStage* s, int id)
+{
+    int i;
+
+    memset(s, 0, sizeof(*s));
+    s->id = id;
+    s->donor = 0;
+    s->mission = -1;
+    s->trees = 1;
+    s->seed = 1;
+    snprintf(s->name, sizeof(s->name), "NewStage%d", id);
+    memset(s->ids, FKST_FIELD, sizeof(s->ids));
+    base_set(&s->base[0], 900.0f, -900.0f, 13, 5);
+    base_set(&s->base[1], -900.0f, 900.0f, 13, 5);
+    for (i = 2; i < FKST_BASES; i++) {
+        s->base[i].radius = 8;
+        s->base[i].type = 3;
+    }
+    fkst_default_pieces(s);
+}
+
+/* ---- painting -------------------------------------------------------------------------------------------------------------- */
+
+int fkst_paint(FkstStage* s, float fx, float fz, float radius, int id)
+{
+    int x, z, n = 0;
+    int x0 = (int)floorf(fx - radius - 1), x1 = (int)ceilf(fx + radius + 1);
+    int z0 = (int)floorf(fz - radius - 1), z1 = (int)ceilf(fz + radius + 1);
+
+    for (z = z0 < 0 ? 0 : z0; z <= z1 && z < FKST_CELLS; z++) {
+        for (x = x0 < 0 ? 0 : x0; x <= x1 && x < FKST_CELLS; x++) {
+            float dx = (float)x + 0.5f - fx, dz = (float)z + 0.5f - fz;
+
+            if (dx * dx + dz * dz <= radius * radius && s->ids[z][x] != (uint8_t)id) {
+                s->ids[z][x] = (uint8_t)id;
+                n++;
+            }
+        }
+    }
+    return n;
+}
+
+int fkst_paint_line(FkstStage* s, int x0, int z0, int x1, int z1, float radius, int id)
+{
+    int dx = abs(x1 - x0), dz = abs(z1 - z0), sx = x0 < x1 ? 1 : -1, sz = z0 < z1 ? 1 : -1, n = 0, ix = 0, iz = 0;
+
+    n += fkst_paint(s, (float)x0 + 0.5f, (float)z0 + 0.5f, radius, id);
+    while (ix < dx || iz < dz) {
+        /* one axis per step, the one that is further behind the line: the line stays 4-connected (a wall drawn with it has no corner gaps) */
+        if (iz >= dz || (ix < dx && (2 * ix + 1) * dz < (2 * iz + 1) * dx)) {
+            x0 += sx;
+            ix++;
+        } else {
+            z0 += sz;
+            iz++;
+        }
+        n += fkst_paint(s, (float)x0 + 0.5f, (float)z0 + 0.5f, radius, id);
+    }
+    return n;
+}
+
+int fkst_fill(FkstStage* s, int cx, int cz, int id)
+{
+    int* stack;
+    int sp = 0, n = 0;
+    uint8_t from;
+
+    if (cx < 0 || cz < 0 || cx >= FKST_CELLS || cz >= FKST_CELLS) {
+        return 0;
+    }
+    from = s->ids[cz][cx];
+    if (from == (uint8_t)id) {
+        return 0;
+    }
+    stack = (int*)malloc(sizeof(int) * FKST_CELLS * FKST_CELLS * 4);
+    if (stack == NULL) {
+        return 0;
+    }
+    stack[sp++] = cz * FKST_CELLS + cx;
+    s->ids[cz][cx] = (uint8_t)id;
+    while (sp > 0) {
+        int c = stack[--sp], x = c % FKST_CELLS, z = c / FKST_CELLS, k;
+        static const int d[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+
+        n++;
+        for (k = 0; k < 4; k++) {
+            int nx = x + d[k][0], nz = z + d[k][1];
+
+            if (nx >= 0 && nz >= 0 && nx < FKST_CELLS && nz < FKST_CELLS && s->ids[nz][nx] == from) {
+                s->ids[nz][nx] = (uint8_t)id;
+                stack[sp++] = nz * FKST_CELLS + nx;
+            }
+        }
+    }
+    free(stack);
+    return n;
+}
+
+static float clampf(float v, float lo, float hi)
+{
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+int fkst_height_tool(FkstStage* s, int tool, float fx, float fz, float radius, float amount, float level)
+{
+    static float src[FKST_VERTS][FKST_VERTS];
+    int x, z, n = 0;
+    float r = radius < 0.5f ? 0.5f : radius;
+    int x0 = (int)floorf(fx - r), x1 = (int)ceilf(fx + r), z0 = (int)floorf(fz - r), z1 = (int)ceilf(fz + r);
+
+    if (tool == FKST_SMOOTH) {
+        memcpy(src, s->h, sizeof(src));
+    }
+    for (z = z0 < 0 ? 0 : z0; z <= z1 && z < FKST_VERTS; z++) {
+        for (x = x0 < 0 ? 0 : x0; x <= x1 && x < FKST_VERTS; x++) {
+            float dx = (float)x - fx, dz = (float)z - fz, d = sqrtf(dx * dx + dz * dz), w, v = s->h[z][x], nv = v;
+
+            if (d > r) {
+                continue;
+            }
+            w = 1.0f - d / (r + 0.5f); /* soft edge, never 0 inside */
+            w = w * w * (3.0f - 2.0f * w);
+            switch (tool) {
+            case FKST_RAISE:
+                nv = v + amount * w;
+                break;
+            case FKST_LOWER:
+                nv = v - amount * w;
+                break;
+            case FKST_SMOOTH: {
+                float sum = 0;
+                int k = 0, a, b;
+
+                for (b = -1; b <= 1; b++) {
+                    for (a = -1; a <= 1; a++) {
+                        int xx = x + a, zz = z + b;
+
+                        if (xx >= 0 && zz >= 0 && xx < FKST_VERTS && zz < FKST_VERTS) {
+                            sum += src[zz][xx];
+                            k++;
+                        }
+                    }
+                }
+                nv = v + (sum / (float)k - v) * clampf(amount, 0, 1) * w;
+                break;
+            }
+            case FKST_FLATTEN:
+                nv = v + (level - v) * clampf(amount, 0, 1) * (w < 0.5f ? w * 2.0f : 1.0f);
+                break;
+            }
+            nv = clampf(nv, FKST_HEIGHT_MIN, FKST_HEIGHT_MAX);
+            if (nv != v) {
+                s->h[z][x] = nv;
+                n++;
+            }
+        }
+    }
+    return n;
+}
+
+/* ---- checks ---------------------------------------------------------------------------------------------------------------- */
+
+static void issue(FkstCheck* c, int level, int base, int cx, int cz, const char* fmt, ...)
+{
+    va_list ap;
+    FkstIssue* e;
+
+    if (c->n == c->cap) {
+        c->cap = c->cap ? c->cap * 2 : 16;
+        c->v = (FkstIssue*)realloc(c->v, sizeof(FkstIssue) * (size_t)c->cap);
+        if (c->v == NULL) {
+            abort();
+        }
+    }
+    e = &c->v[c->n++];
+    e->level = level;
+    e->base = base;
+    e->cx = cx;
+    e->cz = cz;
+    va_start(ap, fmt);
+    vsnprintf(e->text, sizeof(e->text), fmt, ap);
+    va_end(ap);
+    c->errors += level == FKST_ISSUE_ERROR;
+    c->warnings += level == FKST_ISSUE_WARN;
+}
+
+void fkst_check_free(FkstCheck* c)
+{
+    free(c->v);
+    memset(c, 0, sizeof(*c));
+}
+
+/* Cells whose middle a unit can stand on: inside the walkable square (units keep their middle within 1408 - radius of the middle;
+ * the outer ring of cells, -1440..-1408 and 1408..1440, is never stood on). */
+static int border_cell(int x, int z)
+{
+    return x == 0 || z == 0 || x == FKST_CELLS - 1 || z == FKST_CELLS - 1;
+}
+
+void fkst_check(const FkstStage* s, FkstCheck* c)
+{
+    int* q;
+    int qh = 0, qt = 0, i, j, x, z, used = 0;
+    int comp[FKST_BASES];
+
+    free(c->v);
+    memset(c, 0, sizeof(*c));
+    for (z = 0; z < FKST_CELLS; z++) {
+        for (x = 0; x < FKST_CELLS; x++) {
+            c->reach[z][x] = border_cell(x, z) ? 3 : s->ids[z][x] == FKST_WALL ? 2 : 0;
+        }
+    }
+    q = (int*)malloc(sizeof(int) * FKST_CELLS * FKST_CELLS);
+    if (q == NULL) {
+        abort();
+    }
+    for (i = 0; i < FKST_BASES; i++) {
+        const FkstBase* b = &s->base[i];
+        int cx, cz;
+        float lim = FKST_WALK_LIMIT - 32.0f;
+
+        comp[i] = -1;
+        if (!b->used) {
+            continue;
+        }
+        used++;
+        fkst_cell_of(b->x, b->z, &cx, &cz);
+        if (fabsf(b->x) > lim || fabsf(b->z) > lim) {
+            issue(c, FKST_ISSUE_ERROR, i, cx, cz, "Base %d is outside the area units walk (|x| and |z| at most %.0f).", i, lim);
+        }
+        if (s->ids[cz][cx] == FKST_WALL) {
+            issue(c, FKST_ISSUE_ERROR, i, cx, cz, "Base %d stands on a wall: units could not reach it or leave it.", i);
+        }
+        {
+            const char* t[2] = { b->name, b->desc };
+            int k;
+
+            for (k = 0; k < 2; k++) {
+                const unsigned char* q;
+
+                for (q = (const unsigned char*)t[k]; *q; q++) {
+                    if (*q < 0x20 || *q > 0x7E || *q == '[' || *q == ']') {
+                        issue(c, FKST_ISSUE_WARN, i, cx, cz, "Base %d's %s has '%c'%s: keep to plain letters, digits and punctuation.", i,
+                              k == 0 ? "name" : "description", *q >= 0x20 && *q < 0x7F ? *q : '?',
+                              *q == '[' || *q == ']' ? " (brackets write glyph codes)" : " (the game's font may not have it)");
+                        break;
+                    }
+                }
+            }
+        }
+        if (b->type < 0 || b->type > 9) {
+            issue(c, FKST_ISSUE_ERROR, i, cx, cz, "Base %d has node type %d; the game knows types 0 to 9.", i, b->type);
+        }
+        for (j = 0; j < i; j++) {
+            const FkstBase* o = &s->base[j];
+            float d;
+
+            if (!o->used) {
+                continue;
+            }
+            d = sqrtf((b->x - o->x) * (b->x - o->x) + (b->z - o->z) * (b->z - o->z));
+            if (d < 10.0f * (float)(b->radius + o->radius)) {
+                issue(c, FKST_ISSUE_WARN, i, cx, cz, "Bases %d and %d overlap (%.0f apart, their radii add up to %d).", j, i, d, 10 * (b->radius + o->radius));
+            }
+        }
+    }
+    for (i = 1; i < FKST_BASES; i++) {
+        if (s->base[i].used && !s->base[i - 1].used) {
+            issue(c, FKST_ISSUE_ERROR, i, -1, -1, "Base %d comes after an unused base %d: the game's list of bases ends at the first unused one.", i, i - 1);
+            break;
+        }
+    }
+    if (used == 0) {
+        issue(c, FKST_ISSUE_ERROR, -1, -1, -1, "The stage has no base: a mission's units start in bases.");
+    }
+    /* reach: 8-connected flood from every base (a move can cut a corner; corners are reported below) */
+    for (i = 0; i < FKST_BASES; i++) {
+        int cx, cz, mark = 10 + i;
+
+        if (!s->base[i].used) {
+            continue;
+        }
+        fkst_cell_of(s->base[i].x, s->base[i].z, &cx, &cz);
+        if (c->reach[cz][cx] >= 10) {
+            comp[i] = comp[c->reach[cz][cx] - 10];
+            continue;
+        }
+        if (c->reach[cz][cx] != 0) {
+            continue;
+        }
+        comp[i] = i;
+        qh = qt = 0;
+        c->reach[cz][cx] = (uint8_t)mark;
+        q[qt++] = cz * FKST_CELLS + cx;
+        while (qh < qt) {
+            int cc = q[qh++], px = cc % FKST_CELLS, pz = cc / FKST_CELLS, a, b2;
+
+            for (b2 = -1; b2 <= 1; b2++) {
+                for (a = -1; a <= 1; a++) {
+                    int nx = px + a, nz = pz + b2;
+
+                    if ((a || b2) && nx >= 0 && nz >= 0 && nx < FKST_CELLS && nz < FKST_CELLS && c->reach[nz][nx] == 0) {
+                        c->reach[nz][nx] = (uint8_t)mark;
+                        q[qt++] = nz * FKST_CELLS + nx;
+                    }
+                }
+            }
+        }
+    }
+    free(q);
+    {
+        int size[FKST_BASES] = { 0 }, big = -1;
+
+        for (i = 0; i < FKST_BASES; i++) {
+            if (s->base[i].used && comp[i] >= 0) {
+                size[comp[i]]++;
+            }
+        }
+        for (i = 0; i < FKST_BASES; i++) { /* the largest group of bases that reach each other (the first one on a tie) */
+            if (size[i] > 0 && (big < 0 || size[i] > size[big])) {
+                big = i;
+            }
+        }
+        for (i = 0; i < FKST_BASES; i++) {
+            int cx, cz;
+
+            if (s->base[i].used && comp[i] >= 0 && comp[i] != big) {
+                fkst_cell_of(s->base[i].x, s->base[i].z, &cx, &cz);
+                issue(c, FKST_ISSUE_WARN, i, cx, cz, "Walls cut base %d off from base %d: no unit can walk from one to the other.", i, big);
+            }
+        }
+    }
+    {
+        int fx = -1, fz = -1;
+
+        for (z = 0; z < FKST_CELLS; z++) {
+            for (x = 0; x < FKST_CELLS; x++) {
+                if (c->reach[z][x] >= 10) {
+                    c->reach[z][x] = 1;
+                } else if (c->reach[z][x] == 0) {
+                    c->unreachable++;
+                    if (fx < 0) {
+                        fx = x;
+                        fz = z;
+                    }
+                }
+            }
+        }
+        if (c->unreachable > 0 && used > 0) {
+            issue(c, FKST_ISSUE_INFO, -1, fx, fz, "%d cell%s of open ground no unit can reach (walls close them in).", c->unreachable,
+                  c->unreachable == 1 ? "" : "s");
+        }
+    }
+    /* wall corners: two wall cells that meet only at a corner, with open ground on both other sides */
+    {
+        int fx = -1, fz = -1;
+
+        for (z = 0; z + 1 < FKST_CELLS; z++) {
+            for (x = 0; x + 1 < FKST_CELLS; x++) {
+                int a = s->ids[z][x] == FKST_WALL, b = s->ids[z][x + 1] == FKST_WALL, d = s->ids[z + 1][x] == FKST_WALL, e = s->ids[z + 1][x + 1] == FKST_WALL;
+
+                if ((a && e && !b && !d) || (b && d && !a && !e)) {
+                    c->corner_gaps++;
+                    if (fx < 0) {
+                        fx = x;
+                        fz = z;
+                    }
+                }
+            }
+        }
+        if (c->corner_gaps > 0) {
+            issue(c, FKST_ISSUE_WARN, -1, fx, fz, "%d wall corner%s where two wall cells meet only diagonally: a unit moving diagonally can slip through.",
+                  c->corner_gaps, c->corner_gaps == 1 ? "" : "s");
+        }
+    }
+    {
+        int edge_paint = 0;
+
+        for (i = 0; i < FKST_CELLS; i++) {
+            edge_paint += s->ids[0][i] == FKST_WALL || s->ids[FKST_CELLS - 1][i] == FKST_WALL || s->ids[i][0] == FKST_WALL || s->ids[i][FKST_CELLS - 1] == FKST_WALL;
+        }
+        if (edge_paint > 0) {
+            issue(c, FKST_ISSUE_INFO, -1, -1, -1, "Walls on the border ring are not needed: units never stand on the outer ring of cells.");
+        }
+    }
+    (void)j;
+}
+
+/* ---- buffers --------------------------------------------------------------------------------------------------------------- */
+
+static void buf_put(FkstBuf* b, const void* p, size_t n)
+{
+    if (b->n + n > b->cap) {
+        size_t c = b->cap ? b->cap : 4096;
+
+        while (c < b->n + n) {
+            c *= 2;
+        }
+        b->p = (uint8_t*)realloc(b->p, c);
+        if (b->p == NULL) {
+            abort();
+        }
+        b->cap = c;
+    }
+    memcpy(b->p + b->n, p, n);
+    b->n += n;
+}
+
+static void buf_printf(FkstBuf* b, const char* fmt, ...)
+{
+    char tmp[2048];
+    va_list ap;
+    int n;
+
+    va_start(ap, fmt);
+    n = vsnprintf(tmp, sizeof(tmp), fmt, ap);
+    va_end(ap);
+    if (n > 0) {
+        buf_put(b, tmp, (size_t)(n < (int)sizeof(tmp) ? n : (int)sizeof(tmp) - 1));
+    }
+}
+
+void fkst_buf_free(FkstBuf* b)
+{
+    free(b->p);
+    memset(b, 0, sizeof(*b));
+}
+
+static void be32(uint8_t* p, uint32_t v)
+{
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)v;
+}
+
+static uint32_t rd32(const uint8_t* p)
+{
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+/* ---- the terrain file ------------------------------------------------------------------------------------------------------ */
+
+void fkst_terrain_file(const FkstStage* s, uint8_t out[FKST_TERRAIN_SIZE])
+{
+    int x, z;
+    uint8_t* p = out;
+
+    memset(out, 0, FKST_TERRAIN_SIZE);
+    for (z = 0; z < FKST_VERTS; z++) {
+        for (x = 0; x < FKST_VERTS; x++) {
+            uint32_t u;
+
+            memcpy(&u, &s->h[z][x], 4);
+            be32(p, u);
+            p += 4;
+        }
+    }
+    memcpy(out + 0x8164, s->ids, sizeof(s->ids));
+}
+
+int fkst_terrain_read(FkstStage* s, const uint8_t* data, size_t n)
+{
+    int x, z;
+
+    if (n != FKST_TERRAIN_SIZE) {
+        return 0;
+    }
+    for (z = 0; z < FKST_VERTS; z++) {
+        for (x = 0; x < FKST_VERTS; x++) {
+            uint32_t u = rd32(data + 4 * (z * FKST_VERTS + x));
+            float f;
+
+            memcpy(&f, &u, 4);
+            s->h[z][x] = f == f ? f : 0.0f;
+        }
+    }
+    memcpy(s->ids, data + 0x8164, sizeof(s->ids));
+    return 1;
+}
+
+/* ---- missions --------------------------------------------------------------------------------------------------------------- */
+
+static const int k_mission_counts[3] = { 23, 22, 11 };
+
+int fkst_parse_mission(const char* t)
+{
+    const char* letters = "ysj";
+    const char* p;
+    int n;
+
+    if (t == NULL || strlen(t) != 3 || (p = strchr(letters, tolower((unsigned char)t[0]))) == NULL || !isdigit((unsigned char)t[1]) ||
+        !isdigit((unsigned char)t[2])) {
+        return -1;
+    }
+    n = (t[1] - '0') * 10 + (t[2] - '0');
+    if (n < 1 || n > k_mission_counts[p - letters]) {
+        return -1;
+    }
+    return (int)(p - letters) * 100 + n - 1;
+}
+
+void fkst_mission_name(int m, char out[8])
+{
+    if (m < 0) {
+        snprintf(out, 8, "none");
+        return;
+    }
+    snprintf(out, 8, "%c%02d", "ysj"[(m / 100) % 3], m % 100 + 1);
+}
+
+/* ---- the stage entry ------------------------------------------------------------------------------------------------------- */
+
+int fkst_fort_for(const FkstStage* s, int base)
+{
+    const FkstPiece* p = &s->piece[10 + base];
+
+    if (p->kind == FKST_PIECE_GEN && p->gen != FKST_GEN_FORT_AUTO) {
+        return p->gen;
+    }
+    return s->base[base].radius >= 12 ? FKST_GEN_FORT_LARGE : FKST_GEN_FORT_SMALL;
+}
+
+static void toml_str(FkstBuf* b, const char* s)
+{
+    buf_put(b, "\"", 1);
+    for (; *s; s++) {
+        if (*s == '"' || *s == '\\') {
+            buf_put(b, "\\", 1);
+        }
+        if ((unsigned char)*s < 0x20) {
+            continue;
+        }
+        buf_put(b, s, 1);
+    }
+    buf_put(b, "\"", 1);
+}
+
+static const char* k_piece_job[FKST_PIECES] = {
+    "the ground",  "scenery", "scenery", "scenery", "scenery", "scenery", "scenery", "scenery", "scenery", "the sky",
+    "base 0",      "base 1",  "base 2",  "base 3",  "base 4",  "base 5",  "base 6",  "base 7",  "unused",  "the map's pointer",
+};
+
+void fkst_toml(const FkstStage* s, const char* const piece_path[FKST_PIECES], FkstBuf* b)
+{
+    int i;
+
+    buf_printf(b, "# A map stage made with the Falsebound Kingdom Toolkit.\n\n[new_stage.%d]\n", s->id);
+    if (s->donor >= 0) {
+        buf_printf(b, "donor = %d                              # the lights and fog of the three times of day come from stage %d\n", s->donor, s->donor);
+    }
+    for (i = 0; i < FKST_PIECES; i++) {
+        const FkstPiece* p = &s->piece[i];
+
+        if (p->kind == FKST_PIECE_REF && p->ref[0]) {
+            buf_printf(b, "scenery.%d = ", i);
+            toml_str(b, p->ref);
+            buf_printf(b, "   # %s, read from the disc\n", k_piece_job[i]);
+        } else if (piece_path != NULL && piece_path[i] != NULL) {
+            buf_printf(b, "scenery.%d = ", i);
+            toml_str(b, piece_path[i]);
+            buf_printf(b, "   # %s\n", k_piece_job[i]);
+        }
+    }
+    if (piece_path != NULL && piece_path[9] != NULL && s->piece[9].kind == FKST_PIECE_GEN) {
+        buf_printf(b, "place.9.flags_f = 0                    # the generated sky takes no fog\n");
+    }
+    if (s->piece[19].kind != FKST_PIECE_NONE) {
+        buf_printf(b, "place.19.flags_e = 0                   # the pointer: the map shows and moves it itself\nplace.19.flags_f = 0\n");
+    }
+    for (i = 0; i < FKST_BASES; i++) {
+        const FkstBase* bs = &s->base[i];
+
+        if (!bs->used) {
+            buf_printf(b, "base.%d.type = 255                      # no base %d\n", i, i);
+            continue;
+        }
+        buf_printf(b, "base.%d.x = %.2f\nbase.%d.z = %.2f\nbase.%d.y = %.2f\nbase.%d.radius = %d\nbase.%d.type = %d\nbase.%d.heading = %d\n", i,
+                   bs->x / 2.0f, i, bs->z / 2.0f, i, fkst_height_at(s, bs->x, bs->z), i, bs->radius, i, bs->type, i, bs->heading);
+        if (FKST_BASE_TEXTS && bs->name[0]) {
+            buf_printf(b, "base.%d.name = ", i);
+            toml_str(b, bs->name);
+            buf_put(b, "\n", 1);
+        }
+        if (FKST_BASE_TEXTS && bs->desc[0]) {
+            buf_printf(b, "base.%d.desc = ", i);
+            toml_str(b, bs->desc);
+            buf_put(b, "\n", 1);
+        }
+    }
+    if (s->mission >= 0) {
+        char m[8];
+
+        fkst_mission_name(s->mission, m);
+        buf_printf(b, "\n[mission.%d.%d]\nstage = %d                             # %s is played on this map\n", s->mission / 100, s->mission % 100, s->id, m);
+    }
+}
+
+/* ---- the mod folder's files ------------------------------------------------------------------------------------------------ */
+
+static void out_add(FkstOutput* o, const char* path, uint8_t* data, size_t n)
+{
+    o->f = (FkstFile*)realloc(o->f, sizeof(FkstFile) * (size_t)(o->n + 1));
+    if (o->f == NULL) {
+        abort();
+    }
+    snprintf(o->f[o->n].path, sizeof(o->f[o->n].path), "%s", path);
+    o->f[o->n].data = data;
+    o->f[o->n].size = n;
+    o->n++;
+}
+
+void fkst_output_free(FkstOutput* o)
+{
+    int i;
+
+    for (i = 0; i < o->n; i++) {
+        free(o->f[i].data);
+    }
+    free(o->f);
+    memset(o, 0, sizeof(*o));
+}
+
+static const char* base_name_of(const char* p)
+{
+    const char* b = p;
+
+    for (; *p; p++) {
+        if (*p == '/' || *p == '\\') {
+            b = p + 1;
+        }
+    }
+    return b;
+}
+
+static const char* k_gen_file[FKST_GEN_COUNT] = { "ground.dat", "sky.dat", "fort.dat", "fort_large.dat", "fort_small.dat" };
+
+int fkst_build(const FkstStage* s, FkstReadFile read_file, FkstOutput* o, char* why, size_t why_size)
+{
+    char path[FKST_PIECES][160];
+    const char* pp[FKST_PIECES];
+    char p[200];
+    int i, j, gen_done[FKST_GEN_COUNT];
+    size_t total = 0;
+    FkstBuf t = { 0 };
+    uint8_t* b;
+
+    memset(o, 0, sizeof(*o));
+    memset(gen_done, -1, sizeof(gen_done));
+    if (s->id < 23 || s->id > 28) {
+        snprintf(why, why_size, "the stage id is %d; a new stage is 27 or 28, or one of the unused stages 23 to 26", s->id);
+        return 0;
+    }
+    for (i = 0; i < FKST_PIECES; i++) {
+        const FkstPiece* pc = &s->piece[i];
+
+        pp[i] = NULL;
+        if (i >= 10 && i <= 17 && !s->base[i - 10].used) {
+            continue; /* a base model without its base is never shown */
+        }
+        if (pc->kind == FKST_PIECE_GEN) {
+            int g = pc->gen == FKST_GEN_FORT_AUTO ? fkst_fort_for(s, i - 10) : pc->gen;
+            FkstBuf a = { 0 };
+
+            snprintf(path[i], sizeof(path[i]), "stage%d/%s", s->id, k_gen_file[g]);
+            pp[i] = path[i];
+            if (gen_done[g] >= 0) {
+                continue; /* the same file serves several placements */
+            }
+            if (!fkst_gen_archive(s, g, &a)) {
+                snprintf(why, why_size, "the %s could not be generated", k_gen_file[g]);
+                fkst_output_free(o);
+                return 0;
+            }
+            gen_done[g] = i;
+            total += (a.n + 31) & ~(size_t)31;
+            out_add(o, path[i], a.p, a.n);
+        } else if (pc->kind == FKST_PIECE_FILE) {
+            size_t n = 0;
+            uint8_t* d = read_file != NULL && pc->path[0] ? read_file(pc->path, &n) : NULL;
+
+            if (d == NULL || n < 0x20) {
+                snprintf(why, why_size, "scenery piece %d (%s): the file %s %s", i, k_piece_job[i], pc->path[0] ? pc->path : "(none)",
+                         d == NULL ? "cannot be read" : "is too small for a model archive");
+                free(d);
+                fkst_output_free(o);
+                return 0;
+            }
+            if (rd32(d) > n || rd32(d) < 0x20) {
+                snprintf(why, why_size, "scenery piece %d: %s is not a model archive (its size word does not fit the file)", i, pc->path);
+                free(d);
+                fkst_output_free(o);
+                return 0;
+            }
+            snprintf(path[i], sizeof(path[i]), "stage%d/piece%02d_%s", s->id, i, base_name_of(pc->path));
+            for (j = 0; path[i][j]; j++) {
+                if (path[i][j] == ' ') {
+                    path[i][j] = '_';
+                }
+            }
+            pp[i] = path[i];
+            total += (n + 31) & ~(size_t)31;
+            out_add(o, path[i], d, n);
+        }
+    }
+    if (total > FKST_SCENE_MAX) {
+        snprintf(why, why_size, "the scenery pieces take %zu bytes; the stage's scenery archive is read whole into 0x%X (%u) bytes", total, FKST_SCENE_MAX,
+                 FKST_SCENE_MAX);
+        fkst_output_free(o);
+        return 0;
+    }
+    b = (uint8_t*)malloc(FKST_TERRAIN_SIZE);
+    fkst_terrain_file(s, b);
+    snprintf(p, sizeof(p), "files/map%03d_map_%03d.dat", s->id, s->id);
+    out_add(o, p, b, FKST_TERRAIN_SIZE);
+    b = (uint8_t*)calloc(1, FKST_WORLD_SIZE);
+    snprintf(p, sizeof(p), "files/MAP%03dW.DAT", s->id);
+    out_add(o, p, b, FKST_WORLD_SIZE);
+    b = (uint8_t*)malloc(FKST_MINIMAP_SIZE);
+    fkst_minimap(s, b);
+    snprintf(p, sizeof(p), "files/Texture/MINIMAP.MRG/%03d.tpl", s->id);
+    out_add(o, p, b, FKST_MINIMAP_SIZE);
+    fkst_toml(s, pp, &t);
+    snprintf(o->toml_name, sizeof(o->toml_name), "data/stage%d.toml", s->id);
+    out_add(o, o->toml_name, t.p, t.n);
+    return 1;
+}
+
+void fkst_bundle(const FkstOutput* o, FkstBuf* b)
+{
+    uint8_t h[8];
+    int i;
+
+    memcpy(h, "FKMB", 4);
+    be32(h + 4, (uint32_t)o->n);
+    buf_put(b, h, 8);
+    for (i = 0; i < o->n; i++) {
+        uint16_t l = (uint16_t)strlen(o->f[i].path);
+        uint8_t t[4];
+
+        t[0] = (uint8_t)(l >> 8);
+        t[1] = (uint8_t)l;
+        buf_put(b, t, 2);
+        buf_put(b, o->f[i].path, l);
+        be32(t, (uint32_t)o->f[i].size);
+        buf_put(b, t, 4);
+        buf_put(b, o->f[i].data, o->f[i].size);
+    }
+}
+
+static void make_dirs_for(const char* file)
+{
+    char d[1200];
+    size_t i;
+
+    snprintf(d, sizeof(d), "%s", file);
+    for (i = 1; d[i]; i++) {
+        if (d[i] == '/' || d[i] == '\\') {
+            char c = d[i];
+
+            d[i] = 0;
+#ifdef _WIN32
+            {
+                wchar_t w[1200];
+
+                if (MultiByteToWideChar(CP_UTF8, 0, d, -1, w, 1200) > 0) {
+                    CreateDirectoryW(w, NULL);
+                }
+            }
+#else
+            mkdir(d, 0777);
+#endif
+            d[i] = c;
+        }
+    }
+}
+
+static FILE* open_utf8(const char* path, const char* mode)
+{
+#ifdef _WIN32
+    wchar_t w[1200], m[8];
+
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 1200) <= 0 || MultiByteToWideChar(CP_UTF8, 0, mode, -1, m, 8) <= 0) {
+        return NULL;
+    }
+    return _wfopen(w, m);
+#else
+    return fopen(path, mode);
+#endif
+}
+
+int fkst_write_dir(const FkstOutput* o, const char* dir, char* why, size_t why_size)
+{
+    int i;
+
+    for (i = 0; i < o->n; i++) {
+        char p[1200];
+        FILE* f;
+
+        snprintf(p, sizeof(p), "%s/%s", dir, o->f[i].path);
+        make_dirs_for(p);
+        f = open_utf8(p, "wb");
+        if (f == NULL || fwrite(o->f[i].data, 1, o->f[i].size, f) != o->f[i].size) {
+            if (f) {
+                fclose(f);
+            }
+            snprintf(why, why_size, "%s could not be written", p);
+            return 0;
+        }
+        fclose(f);
+    }
+    return 1;
+}
+
+/* ---- the project file ------------------------------------------------------------------------------------------------------- */
+
+static const char* k_kind_name[4] = { "none", "generated", "file", "reference" };
+static const char* k_gen_name[FKST_GEN_COUNT] = { "ground", "sky", "fort", "fort_large", "fort_small" };
+
+static void text_str(FkstBuf* b, const char* key, const char* v)
+{
+    buf_printf(b, "%s = ", key);
+    toml_str(b, v);
+    buf_put(b, "\n", 1);
+}
+
+void fkst_save_text(const FkstStage* s, FkstBuf* b)
+{
+    int i, x, z;
+
+    buf_printf(b, "# Falsebound Kingdom Toolkit stage project\nformat = 1\nid = %d\ndonor = %d\n", s->id, s->donor);
+    text_str(b, "name", s->name);
+    if (s->mission >= 0) {
+        char m[8];
+
+        fkst_mission_name(s->mission, m);
+        text_str(b, "mission", m);
+    }
+    buf_printf(b, "trees = %d\nseed = %d\n", s->trees, s->seed);
+    for (i = 0; i < FKST_BASES; i++) {
+        const FkstBase* bs = &s->base[i];
+
+        buf_printf(b, "\n[base.%d]\nused = %d\nx = %.3f\nz = %.3f\nradius = %d\ntype = %d\nheading = %d\n", i, bs->used, bs->x, bs->z, bs->radius, bs->type,
+                   bs->heading);
+        if (bs->name[0]) {
+            text_str(b, "name", bs->name);
+        }
+        if (bs->desc[0]) {
+            text_str(b, "desc", bs->desc);
+        }
+    }
+    for (i = 0; i < FKST_PIECES; i++) {
+        const FkstPiece* p = &s->piece[i];
+
+        if (p->kind == FKST_PIECE_NONE) {
+            continue;
+        }
+        buf_printf(b, "\n[piece.%d]\nkind = %s\n", i, k_kind_name[p->kind]);
+        if (p->kind == FKST_PIECE_GEN) {
+            buf_printf(b, "gen = %s\n", k_gen_name[p->gen]);
+        } else if (p->kind == FKST_PIECE_FILE) {
+            text_str(b, "path", p->path);
+        } else {
+            text_str(b, "ref", p->ref);
+        }
+    }
+    buf_printf(b, "\n[terrain]\n# 90 rows of 90 terrain ids (hex), north (z = -1440) first\n");
+    for (z = 0; z < FKST_CELLS; z++) {
+        buf_printf(b, "ids = ");
+        for (x = 0; x < FKST_CELLS; x++) {
+            buf_printf(b, "%02x", s->ids[z][x]);
+        }
+        buf_put(b, "\n", 1);
+    }
+    buf_printf(b, "# 91 rows of 91 vertex heights (world units)\n");
+    for (z = 0; z < FKST_VERTS; z++) {
+        buf_printf(b, "heights =");
+        for (x = 0; x < FKST_VERTS; x++) {
+            buf_printf(b, " %.6g", s->h[z][x]);
+        }
+        buf_put(b, "\n", 1);
+    }
+}
+
+static int find_index(const char* const* names, int n, const char* v)
+{
+    int i;
+
+    for (i = 0; i < n; i++) {
+        if (strcmp(names[i], v) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void unquote(char* v)
+{
+    size_t n = strlen(v), i, o = 0;
+
+    if (n >= 2 && v[0] == '"' && v[n - 1] == '"') {
+        for (i = 1; i + 1 < n; i++) {
+            if (v[i] == '\\' && i + 2 < n) {
+                i++;
+            }
+            v[o++] = v[i];
+        }
+        v[o] = 0;
+    }
+}
+
+int fkst_load_text(FkstStage* s, const char* text, size_t n, char* why, size_t why_size)
+{
+    char sect[32] = "";
+    int idx = -1, line = 0, idrow = 0, hrow = 0, ok = 1;
+    size_t pos = 0;
+    char* buf = (char*)malloc(n + 1);
+    char* ln;
+    char* next;
+
+    fkst_init_blank(s, 27);
+    memset(s->piece, 0, sizeof(s->piece));
+    memcpy(buf, text, n);
+    buf[n] = 0;
+    (void)pos;
+    for (ln = buf; ln != NULL && ok; ln = next) {
+        char* k = ln;
+        char* v;
+        char* e;
+
+        next = strchr(ln, '\n');
+        if (next != NULL) {
+            *next++ = 0;
+        }
+        line++;
+        while (*k == ' ' || *k == '\t') {
+            k++;
+        }
+        e = k + strlen(k);
+        while (e > k && (e[-1] == '\r' || e[-1] == ' ' || e[-1] == '\t')) {
+            *--e = 0;
+        }
+        if (*k == 0 || *k == '#') {
+            continue;
+        }
+        if (*k == '[') {
+            char* d;
+
+            snprintf(sect, sizeof(sect), "%s", k + 1);
+            if ((d = strchr(sect, ']')) != NULL) {
+                *d = 0;
+            }
+            idx = -1;
+            if ((d = strchr(sect, '.')) != NULL) {
+                *d = 0;
+                idx = atoi(d + 1);
+            }
+            if ((strcmp(sect, "base") == 0 && (idx < 0 || idx >= FKST_BASES)) || (strcmp(sect, "piece") == 0 && (idx < 0 || idx >= FKST_PIECES))) {
+                snprintf(why, why_size, "line %d: [%s.%d] is out of range", line, sect, idx);
+                ok = 0;
+            }
+            continue;
+        }
+        v = strchr(k, '=');
+        if (v == NULL) {
+            snprintf(why, why_size, "line %d: \"key = value\" expected", line);
+            ok = 0;
+            break;
+        }
+        *v++ = 0;
+        e = v - 1;
+        while (e > k && (e[-1] == ' ' || e[-1] == '\t')) {
+            *--e = 0;
+        }
+        while (*v == ' ' || *v == '\t') {
+            v++;
+        }
+        if (sect[0] == 0) {
+            if (strcmp(k, "id") == 0) {
+                s->id = atoi(v);
+            } else if (strcmp(k, "donor") == 0) {
+                s->donor = atoi(v);
+            } else if (strcmp(k, "name") == 0) {
+                unquote(v);
+                snprintf(s->name, sizeof(s->name), "%s", v);
+            } else if (strcmp(k, "mission") == 0) {
+                unquote(v);
+                s->mission = fkst_parse_mission(v);
+            } else if (strcmp(k, "trees") == 0) {
+                s->trees = atoi(v);
+            } else if (strcmp(k, "seed") == 0) {
+                s->seed = atoi(v);
+            }
+        } else if (strcmp(sect, "base") == 0) {
+            FkstBase* b = &s->base[idx];
+
+            if (strcmp(k, "used") == 0) {
+                b->used = atoi(v);
+            } else if (strcmp(k, "x") == 0) {
+                b->x = (float)atof(v);
+            } else if (strcmp(k, "z") == 0) {
+                b->z = (float)atof(v);
+            } else if (strcmp(k, "radius") == 0) {
+                b->radius = atoi(v);
+            } else if (strcmp(k, "type") == 0) {
+                b->type = atoi(v);
+            } else if (strcmp(k, "heading") == 0) {
+                b->heading = atoi(v);
+            } else if (strcmp(k, "name") == 0) {
+                unquote(v);
+                snprintf(b->name, sizeof(b->name), "%s", v);
+            } else if (strcmp(k, "desc") == 0) {
+                unquote(v);
+                snprintf(b->desc, sizeof(b->desc), "%s", v);
+            }
+        } else if (strcmp(sect, "piece") == 0) {
+            FkstPiece* p = &s->piece[idx];
+
+            unquote(v);
+            if (strcmp(k, "kind") == 0) {
+                p->kind = find_index(k_kind_name, 4, v);
+                if (p->kind < 0) {
+                    snprintf(why, why_size, "line %d: piece kind \"%s\" (none, generated, file, reference)", line, v);
+                    ok = 0;
+                }
+            } else if (strcmp(k, "gen") == 0) {
+                p->gen = find_index(k_gen_name, FKST_GEN_COUNT, v);
+                if (p->gen < 0) {
+                    snprintf(why, why_size, "line %d: generated piece \"%s\" (ground, sky, fort, fort_large, fort_small)", line, v);
+                    ok = 0;
+                }
+            } else if (strcmp(k, "path") == 0) {
+                snprintf(p->path, sizeof(p->path), "%s", v);
+            } else if (strcmp(k, "ref") == 0) {
+                snprintf(p->ref, sizeof(p->ref), "%s", v);
+            }
+        } else if (strcmp(sect, "terrain") == 0) {
+            if (strcmp(k, "ids") == 0) {
+                int x;
+
+                if (idrow >= FKST_CELLS || strlen(v) != 2 * FKST_CELLS) {
+                    snprintf(why, why_size, "line %d: a row of terrain ids has 180 hex digits, and there are 90 rows", line);
+                    ok = 0;
+                    break;
+                }
+                for (x = 0; x < FKST_CELLS; x++) {
+                    char hx[3] = { v[2 * x], v[2 * x + 1], 0 };
+
+                    s->ids[idrow][x] = (uint8_t)strtoul(hx, NULL, 16);
+                }
+                idrow++;
+            } else if (strcmp(k, "heights") == 0) {
+                int x;
+                char* q = v;
+
+                if (hrow >= FKST_VERTS) {
+                    snprintf(why, why_size, "line %d: more than 91 rows of heights", line);
+                    ok = 0;
+                    break;
+                }
+                for (x = 0; x < FKST_VERTS; x++) {
+                    char* end;
+                    double d = strtod(q, &end);
+
+                    if (end == q) {
+                        snprintf(why, why_size, "line %d: a row of heights has 91 numbers", line);
+                        ok = 0;
+                        break;
+                    }
+                    s->h[hrow][x] = clampf((float)d, FKST_HEIGHT_MIN, FKST_HEIGHT_MAX);
+                    q = end;
+                }
+                hrow++;
+            }
+        }
+    }
+    free(buf);
+    if (ok && (idrow != FKST_CELLS || hrow != FKST_VERTS)) {
+        snprintf(why, why_size, "the terrain is incomplete (%d of 90 rows of ids, %d of 91 rows of heights)", idrow, hrow);
+        ok = 0;
+    }
+    if (ok && (s->id < 23 || s->id > 28)) {
+        snprintf(why, why_size, "id = %d: a new stage is 23 to 28", s->id);
+        ok = 0;
+    }
+    if (ok && (s->donor < -1 || s->donor > 26)) {
+        snprintf(why, why_size, "donor = %d: a retail stage 0 to 26, or -1", s->donor);
+        ok = 0;
+    }
+    if (!ok) {
+        fkst_init_blank(s, 27);
+    }
+    return ok;
+}

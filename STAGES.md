@@ -1,0 +1,180 @@
+# Making map stages
+
+The **Stages** tab makes a new map stage: the ground a mission is played on, with its terrain, heights, bases and scenery. You paint
+it, the tab checks it the way the game reads it, and **Add to patch** puts it in the Patch tab's list. A new stage goes into a **mod
+folder** only (Patch tab, **Mod folder…**): a patched disc has no room for a new map stage (its stage, base and minimap tables are full), so a patched image or an `.fkp` file
+cannot carry one and refuses it with that reason.
+
+`fk_stage` is the command-line twin (below).
+
+Nothing of the game goes into a new stage. The terrain starts blank or generated; the scenery is generated, a model of your own, or a
+reference such as `local:0:19` (stage 0's piece 19), which the game reads from your disc when it plays. A retail stage can be shown on
+the map for reference (from your disc, read only), never copied.
+
+## What a stage is
+
+| Part | What it does |
+|---|---|
+| Id | 27 and 28 are free. 23 to 26 are stages the game has but never uses; a new stage with one of those ids replaces it. |
+| Lights and fog | Copied from a retail stage (the donor): its lights and fog at the three times of day. |
+| Terrain | 90 x 90 cells of 32 world units (the map runs from -1440 to 1440 on x and z) and 91 x 91 vertex heights. |
+| Bases | Up to 8: position, radius, node type, heading. The list ends at the first unused slot. |
+| Scenery | 20 placements with fixed jobs (below). |
+| Minimap | 90 x 90 pixels, one per cell, made from the terrain. |
+| Base names | A name and a description per base, shown in the map's status window, base list and popups. Without them the game names the bases "Base 1" to "Base 8" with no description. |
+
+A mission is played on a stage when its table entry names it. **Try it with** (in the Stage frame) adds that entry for one mission
+(`y01` is Yugi's first), to try the stage out.
+
+### Terrain kinds
+
+A cell's id is the arena a battle in the open on that cell is fought in; the wall stops units.
+
+| Kind | Id | In the game |
+|---|---|---|
+| Road | 0 | arena 0, a road |
+| Forest | 1 | arena 1, a forest; falling leaves over it on the map |
+| Water | 2 | arena 2, water; splashes over it, the unit rings stay at height 0 |
+| Wasteland | 4 | arena 4, a wasteland |
+| Mountain | 5 | arena 5, the mountains; sparks of rock over it |
+| Castle or town | 6 | arena 6, a castle courtyard |
+| Field | 16 | arena 16, a field |
+| Wall | 99 | no unit stands on it: a move that would put a unit's middle on it is refused |
+
+**Other id** paints any id (0 to 19 are arenas). Water does not stop units; only the wall does.
+
+### Bases
+
+| Type | Battle at the base in arena | Defenders |
+|---|---|---|
+| 0 | 13 | -20 initiative, +500 ATK and DEF |
+| 1 | 7 | -10, +400 |
+| 2 | 6 | -5, +200 |
+| 3 | 11 | +100 ATK and DEF |
+| 4 | 8 | -5, +200 |
+| 5 | 9 | none |
+| 6 | 12 | none |
+| 7, 9 | 14 | none |
+| 8 | 10 | none |
+
+The radius is in tens of world units. The mission script decides who owns each base and who is garrisoned there.
+
+### Scenery placements
+
+| Placement | Job |
+|---|---|
+| 0 | the ground |
+| 1-8 | more scenery, where the placement puts it |
+| 9 | the sky (scaled 2, 3, 2; it follows the clock) |
+| 10-17 | the model of base 0-7: the map moves it to the base and turns it by the base's heading |
+| 18 | nothing |
+| 19 | the map's pointer (the white glove) |
+
+Every piece can be **Generated** (the ground from your terrain, the sky, a fort sized by the base's radius), **Your file** (an HSD
+model archive, such as one the Import tab saved) or **From the disc** (`local:<stage>:<piece>` or `battle:<arena>:<piece>`, read by
+the game from your disc). The scenery is drawn at scale 2: one model unit is two world units. All the pieces of a stage together may
+take at most 0x1D0000 bytes.
+
+The generated ground is one quad per cell over your heights, split along the same diagonal the game walks on, coloured by terrain kind,
+with blocks for walls and trees on most forest cells.
+
+## The tab
+
+* **The map** (left): the terrain coloured by kind and shaded by height, the border (the map's edge, and dashed, the line units stay
+  inside), the bases. The wheel zooms about the pointer, a right or middle drag pans, `0` fits the whole map. Cells no unit can reach
+  are tinted red. Under the map: what is under the pointer, or the legend.
+* **3D preview** (View): the generated scenery and the pieces from your disc, lit by the donor's lights at a time of day, with its fog.
+  A left drag turns, a right drag moves, the wheel zooms.
+* **Reference**: a retail stage on the map, read only, with its bases. **None: your stage** returns to yours.
+* **Checks**: every problem the game would have, as you paint:
+  * an error for a base on a wall, a base outside the area units walk, an unused base slot before a used one, a stage without bases;
+  * a warning for bases that walls cut off from the others, bases that overlap, wall cells that meet only at a corner (a unit moving
+    diagonally can slip through);
+  * a note for open ground no unit can reach, and walls on the outer ring of cells (units never stand there).
+  A click on a check shows the place. Add to patch is refused while there are errors.
+* **Tool**:
+  * **Terrain**: pick a kind, then **Brush** (paints while you drag), **Line** (from where you press to where you let go; a line of
+    one cell's width is 4-connected, so a wall drawn with it has no corner gaps) or **Fill** (the connected area of one kind).
+  * **Height**: **Raise**, **Lower**, **Smooth**, **Flatten** (to the height where the stroke starts) on the vertices under the brush,
+    with a soft edge. **Strength** sets how fast.
+  * **Bases**: drag a base on the map. Select an unused slot in the list, then click the map to place it.
+  * **Brush**: its radius in cells.
+* **Bases**: the eight slots; the selected one's position, height (from the terrain), type, radius, heading, name and description
+  (plain letters, digits and punctuation; Checks warns about other characters).
+* **Scenery**: the twenty placements and what fills each one.
+* **Stage**: the id, the mod's name, the donor, **Try it with**, trees, the seed of the generated colours and trees, the minimap.
+* **Toolbar**: **New** (a blank stage, or a generated landscape from the seed: hills, a river, forests, roads, a walled compound with a
+  gate, four bases), **Open…**, **Save** (`Ctrl+S`), **Save as…**, Undo and Redo (`Ctrl+Z`, `Ctrl+Y`; every stroke and change is one
+  step), Map or 3D preview, and the patch slot.
+
+### The stage project
+
+**Save** writes a `.fkstage` file: a text file with the id, donor, bases, pieces and the whole terrain (90 rows of ids in hex, 91 rows
+of heights). It holds only your own work.
+
+## The mod folder
+
+Add to patch puts one entry in the Patch tab's list, "New stage 27 (mod folder only)". **Mod folder…** writes:
+
+    <mod folder>/
+      mod.ini
+      data/stage27.toml                  the stage entry: donor, scenery pieces, bases, placement flags (and the Try it with mission)
+      files/map027_map_027.dat           the terrain (41,248 bytes)
+      files/MAP027W.DAT                  1,236 zero bytes, a file the game reads with every mission
+      files/Texture/MINIMAP.MRG/027.tpl  the minimap (a 90 x 90 CMPR texture of 4,672 bytes)
+      stage27/ground.dat ...             the generated pieces and your own
+
+The entry in `data/stage27.toml`:
+
+    [new_stage.27]
+    donor = 0
+    scenery.0 = "stage27/ground.dat"
+    scenery.9 = "stage27/sky.dat"
+    scenery.10 = "stage27/fort_large.dat"
+    scenery.19 = "local:0:19"
+    place.9.flags_f = 0
+    place.19.flags_e = 0
+    place.19.flags_f = 0
+    base.0.x = 450.00        # half the world position
+    base.0.z = -450.00
+    base.0.y = 4.50          # the terrain's height there
+    base.0.radius = 13
+    base.0.type = 5
+    base.0.heading = 0
+    base.0.name = "Iron Keep"
+    base.0.desc = "The enemy's last stronghold."
+    base.4.type = 255        # no base 4
+
+    [mission.0.0]            # Try it with y01
+    stage = 27
+
+## fk_stage
+
+    fk_stage new <file.fkstage> [--id 27] [--sample] [--seed N] [--mission y01] [--name NAME]
+    fk_stage check <file.fkstage>
+    fk_stage mod <file.fkstage> --mod-dir <folder> [--name NAME]
+    fk_stage export <file.fkstage> --out <folder>
+
+`new` writes a blank stage project, or with `--sample` the generated landscape. `check` prints every check and ends with status 1 when
+there are errors. `mod` writes the mod folder (the same files as the tab, and `mod.ini` when the folder has none); `export` writes the
+files without `mod.ini`. No disc is needed.
+
+## Test hooks
+
+`stages.<verb>` (README, "Test hooks"): `new:blank|sample[:seed]`, `id:<n>`, `donor:<n>`, `name:<text>`, `mission:<y01|none>`,
+`open:<path>`, `save:<path>`, `mode:paint|height|bases`, `shape:brush|line|fill`, `kind:<id>`, `htool:raise|lower|smooth|flatten`,
+`brush:<cells>`, `paint:<x>,<z>` (one dab at a cell), `line:<x0>,<z0>,<x1>,<z1>`, `rect:<x0>,<z0>,<x1>,<z1>`, `fill:<x>,<z>`,
+`height:<x>,<z>,<amount>[,<level>]` (the height tool at a vertex), `base:<n>:<x>,<z>[,<radius>,<type>,<heading>]` (world units),
+`basename:<n>:<text>`, `basedesc:<n>:<text>`, `baseoff:<n>`, `selectbase:<n>`, `piece:<n>:gen:<ground|sky|fort|fort_large|fort_small>|file:<path>|ref:<local:S:P>|none`, `undo`,
+`redo`, `view:map|3d`, `tod:<0..2>`, `cam:<yaw deg>,<pitch deg>,<distance>`, `camtarget:<x>,<y>,<z>`, `ref:<stage>|none`, `fit`,
+`addpatch`, `mapdrag:<x0>,<z0>,<x1>,<z1>` and `mapclick:<x>,<z>` (real mouse events on the map, world units; they paint, drag bases or
+place them as the current tool does), `info` (logs the cell counts and the checks), and the checks `expecterrors:<n>`,
+`expectwarnings:<n>`, `expectissue:<text>`, `expectnoissue:<text>`, `expectunreachable:<n>`, `expectcell:<x>,<z>,<id>`,
+`expectheight:<x>,<z>,<min>,<max>` (a vertex), `expectbase:<n>:<x>,<z>|off`, `expectpreview:<pieces>` (after a frame in the 3D
+preview), `expectundo:<steps>`. Dialog ids: `stage_open`, `stage_save`, `stage_piece`.
+
+## Limits
+
+* Two new ids (27, 28) and the four unused ones (23-26): six stages at most.
+* The generated scenery is coloured by its vertices, without textures.
+* Battles in the open use the retail arenas the terrain ids name; new arenas are not part of a stage.
