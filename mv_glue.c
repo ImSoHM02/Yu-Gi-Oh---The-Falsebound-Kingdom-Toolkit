@@ -28,6 +28,7 @@
 #undef GXGetProjectionv
 #undef GXBegin
 #undef GXDrawDone
+#undef GXSetTexCopySrc
 #undef GXSetTexCopyDst
 #undef GXCopyTex
 #undef GXSetChanMatColor
@@ -78,6 +79,11 @@ void port_GXBegin(GXPrimitive type, GXVtxFmt fmt, u16 nverts)
 void port_GXDrawDone(void)
 {
     GXDrawDone();
+}
+
+void port_GXSetTexCopySrc(u16 left, u16 top, u16 width, u16 height)
+{
+    GXSetTexCopySrc(left, top, width, height);
 }
 
 void port_GXSetTexCopyDst(u16 width, u16 height, GXTexFmt fmt, GXBool mipmap)
