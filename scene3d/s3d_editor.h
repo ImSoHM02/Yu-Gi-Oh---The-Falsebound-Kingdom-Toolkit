@@ -191,7 +191,7 @@ public:
     Rules rules;
     MvEnv env{};                    /* the place's lights and fog at `time` */
     bool has_env = false;
-    int time = 1;                   /* 0 day, 1 evening, 2 night (the toolbar's switch; the host reads it) */
+    int time = 0;                   /* 0 day, 1 evening, 2 night (the toolbar's switch, opening on the game's day; the host reads it) */
     const char* const* time_labels = nullptr; /* the switch's three names (null: Day, Evening, Night); the map's say their clock keys */
     const char* time_tip = nullptr;
     uint64_t budget_used = 0, budget_limit = 0; /* the scenery bytes and the host's budget (0: no meter); the arena host passes FKA_SCENE_MAX */
@@ -291,6 +291,8 @@ public:
     const std::vector<AssetItem>& items(int cat) const;
     void set_category(int c) { browse_cat = c; }
     int browser_selection_count() const;
+    /* the asset selected in the browser and its chosen mesh (-1 the whole); false when none is selected */
+    bool browser_asset(Asset& a, int& part) const;
 
 private:
     struct ModelSlot {

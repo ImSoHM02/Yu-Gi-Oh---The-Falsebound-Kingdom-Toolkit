@@ -152,6 +152,17 @@ int Editor::browser_selection_count() const
     return browse_sel;
 }
 
+bool Editor::browser_asset(Asset& a, int& part) const
+{
+    const std::vector<AssetItem>& list = items(browse_cat);
+    if (browse_sel < 0 || browse_sel >= (int)list.size()) {
+        return false;
+    }
+    a = list[(size_t)browse_sel].asset;
+    part = browse_part;
+    return true;
+}
+
 /* ---- thumbnails ---------------------------------------------------------------------------------------------------------------- */
 
 std::string Editor::thumb_key(const Asset& a, int part) const

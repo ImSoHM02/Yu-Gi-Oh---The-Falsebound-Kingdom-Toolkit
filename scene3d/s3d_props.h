@@ -48,6 +48,9 @@ struct Prop {
     float rot[3] = { 0, 0, 0 };    /* degrees, X Y Z as the placements */
     float scale[3] = { 1, 1, 1 };
     int group = 0;
+    /* map stages: whether the prop's footprint becomes wall cells (the toolkit's own setting, kept as a "# prop.<n>.blocks = true"
+     * comment; the game reads no such member): -1 by the asset (props_blocks_default), 0 off, 1 on */
+    int blocks = -1;
 };
 
 struct PropsPlace {
@@ -92,10 +95,16 @@ struct PropsDoc {
     std::string add_file(const std::string& from, const std::vector<uint8_t>& bytes);
     /* the files props use (what the mod folder writes) */
     std::vector<std::string> used_files() const;
-    /* undo: everything but the files' bytes (kept) */
-    std::string snapshot() const;
-    void restore(const std::string& s);
+    /* undo: everything but the files' bytes (kept); `kind` 0 every place, 1 the arenas' only, 2 the stages' only (a restore of one kind
+     * leaves the places of the other kind alone: the arena and stage tabs share one document but keep their own undo lists) */
+    std::string snapshot(int kind = 0) const;
+    void restore(const std::string& s, int kind = 0);
+    /* a fingerprint of what data/props.toml and its files would hold (a pending entry's version) */
+    uint64_t fingerprint() const;
 };
+
+/* The one document every place tab edits (New arenas, Stages): one mod folder, one data/props.toml. */
+PropsDoc& shared_props_doc();
 
 /* The reference rules the game's scan applies to `asset` (the disc's ranges, a path inside the mod). False and why when refused. */
 bool props_asset_ok(const std::string& asset, std::string& why);
@@ -143,9 +152,15 @@ void props_check(const PropsPlace* pl, const PropsBase& base, const PropsInfoFn&
 
 enum { kPropTag = 0x100000 }; /* Object::tag of a prop: kPropTag + its number */
 
+/* "Blocks units" by default (a prop on a map stage whose footprint becomes wall cells): base buildings (local:<stage>:<10-17>) and any
+ * other whole model or mesh of a building's size: at its size on the map at least 48 world units on both sides of its plan box (one
+ * and a half cells) and 32 tall, and at most 800 on its longer side (larger is a landscape, not a building). Monsters and cut-scene
+ * models never. `w`, `d`, `h`: the box's world size (the editor's object box times the object's scale). */
+bool props_blocks_default(const std::string& asset, float w, float d, float h);
+
 class PropsEdit {
 public:
-    PropsDoc doc;
+    PropsDoc& doc = shared_props_doc();
     float world_scale = 1.0f;  /* 2 on a map stage (s3d_props.h) */
     /* the host's undo and version: `changing` before a panel edit (push the editor's undo), `changed` after it */
     std::function<void()> changing, changed;
@@ -183,9 +198,54 @@ public:
     int group_for_new(const Editor& ed, const PropsPlace& pl) const;
     static std::string group_label(const PropGroup& g);
 
+    /* ---- "blocks units" on a map stage ---- */
+    /* what selected() shows for it: 0 nothing (an arena), 1 the setting, 2 the setting shown unavailable with blocks_note (a retail
+     * stage, whose terrain is the disc's) */
+    int blocks_ui = 0;
+    std::string blocks_note;
+    /* whether the prop blocks units (its own setting, else props_blocks_default from its box at its size) */
+    bool blocks(Editor& ed, Context& ctx, const Prop& p);
+    /* the footprint of a prop: its box's middle on the ground (x, z), half sizes (world units) and its turn about the vertical; false
+     * when its model cannot be read */
+    bool footprint(Editor& ed, Context& ctx, const Prop& p, float& x, float& z, float& hx, float& hz, float& deg);
+
+    /* ---- the scatter brush (a tool of the host's: the Stages tab) ---- */
+    struct Brush {
+        std::vector<std::pair<Asset, int>> assets; /* what it paints (asset, mesh or -1), one picked at random per prop */
+        float radius = 96.0f;     /* world units */
+        float density = 3.0f;     /* props per 100 x 100 world units */
+        float size_min = 0.8f, size_max = 1.2f; /* the prop's scale (the map draws it at twice that) */
+        bool turn = true;         /* a random turn about the vertical */
+        int mode = 0;             /* 0 paint, 1 erase */
+    } brush;
+    /* the ground's height under a world point (the host's terrain) */
+    std::function<bool(float x, float z, float& y)> ground;
+    /* a stroke: begin (the host has taken one undo step), dabs while the pointer moves, end. A dab paints props of the brush's assets
+     * round (x, z) into the active group, apart from every other prop by the density's spacing, or erases the brush's assets (every
+     * prop when the list is empty) inside the ring. Past a limit of the place (the props, monsters, meshes, joints or the scene buffer
+     * the place's checks report) the dab keeps what fits and the stroke stops with the reason in `stopped`. Returns the props added or removed. */
+    void stroke_begin(uint32_t seed);
+    int stroke_dab(Editor& ed, Context& ctx, PropsPlace& pl, const PropsBase& base, float x, float z);
+    int stroke_end();
+    bool stroking() const { return stroke_on; }
+    std::string stopped;          /* why the last stroke stopped ("" when it did not) */
+    int stroke_count = 0;         /* props added or removed by the current (or last) stroke */
+    /* the brush's panel (asset list, radius, density, sizes, turn, paint or erase); `pick` gives the browser's selected asset */
+    void brush_panel(Context& ctx, Editor& ed, const std::function<bool(Asset&, int&)>& pick);
+
 private:
     char name_buf[64] = "";
     int name_edit = -1;
+    bool stroke_on = false;
+    uint32_t stroke_rng = 1;
+    float stroke_last[2] = { 0, 0 };
+    bool stroke_has_last = false;
+    struct BoxSlot {
+        bool ok = false;
+        V3 lo, hi;
+    };
+    std::map<std::string, BoxSlot> boxes; /* model-space boxes by asset key and mesh */
+    bool box(Editor& ed, Context& ctx, const Asset& a, int part, V3& lo, V3& hi);
     void edit(const std::function<void()>& f);  /* a panel's edit: changing, f, changed */
     void apply(const std::function<void()>& f); /* an edit the editor already put on its undo list: f, changed */
 };

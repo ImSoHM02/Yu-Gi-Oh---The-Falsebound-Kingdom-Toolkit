@@ -149,7 +149,8 @@ public:
         if (p != ARENAS_PATH) {
             return false;
         }
-        v = version;
+        /* the entry carries data/props.toml, which holds the Stages tab's props too (one document) */
+        v = (version * 1099511628211ull) ^ pe.doc.fingerprint();
         return true;
     }
     bool patch_rebuild(Context& ctx, const std::string& p, int) override { return p == ARENAS_PATH && add_to_patch(ctx); }

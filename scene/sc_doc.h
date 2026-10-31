@@ -50,7 +50,7 @@ struct SceneSettings {
     std::string bg_image;          /* path of a PNG/JPG (kept as given) */
     int bg_fit = MV_FIT_COVER;
     int arena = 0, stage = 0;
-    int time = 1;                  /* 0 day, 1 evening, 2 night */
+    int time = 0;                  /* 0 day (the game's day: a scene opens on it), 1 evening, 2 night */
     bool env_lights = true;        /* the environment's own lights (else the viewer's) */
     bool env_fog = true;
     bool rare = false;             /* an arena's "one battle in ten" objects */

@@ -15,6 +15,7 @@
 #include "map/map_view.h"
 #include "mv_stage.h"
 #include "s3d_editor.h"
+#include "s3d_props.h"
 #include "tk_modelpane.h"
 #include "tk_ui.h"
 
@@ -38,7 +39,7 @@ namespace {
 using namespace tk;
 namespace fs = std::filesystem;
 
-enum Mode { MODE_PAINT = 0, MODE_HEIGHT, MODE_BASES, MODE_SCENERY };
+enum Mode { MODE_PAINT = 0, MODE_HEIGHT, MODE_BASES, MODE_SCENERY, MODE_PROPS };
 enum Shape { SHAPE_BRUSH = 0, SHAPE_LINE, SHAPE_FILL };
 
 const char* const k_job[FKST_PIECES] = {
@@ -178,7 +179,12 @@ public:
 
 private:
     std::unique_ptr<FkstStage> st;
-    std::vector<std::unique_ptr<FkstStage>> undo_, redo_;
+    /* one undo step: the stage and the stages' props (the arenas' props are the New arenas tab's own undo) */
+    struct Step {
+        std::unique_ptr<FkstStage> st;
+        std::string props;
+    };
+    std::vector<Step> undo_, redo_;
     uint64_t version = 1, saved_version = 1, check_version = 0, view_version = 0, edits = 0;
     FkstCheck chk{};
     std::unique_ptr<FkmStage> view; /* the map view's form of the stage */
@@ -225,6 +231,51 @@ private:
     float mc_focus[2] = { 0, 0 }, mc_yaw = 3.1415927f, mc_pitch = -1.05f, mc_dist = 500.0f;
     bool mc_ptr_set = false;      /* the pointer moved off the camera's point (test hook mappointer): its light goes with it */
     float mc_ptr[2] = { 0, 0 };
+
+    /* props (scene3d/s3d_props.h; the document is shared with the New arenas tab: one data/props.toml): [props.stage.<id>] on the new
+     * stage, or on the retail stage shown (0-22, read only but for its props) */
+    s3d::PropsEdit pe;
+    s3d::PropsReport prep;
+    s3d::PropsBase pbase;
+    bool fold_props = true;
+    int props_tool = 0;           /* in Props: 0 place and edit, 1 the scatter brush */
+    bool scatter_stroke = false;  /* the brush has the left button */
+    uint32_t stroke_seed = 1;
+    uint64_t props_fp = 0;        /* the stages' props at the last look (another tab may have read a mod folder) */
+    bool props_seen = false;
+    std::unique_ptr<FkstStage> refst; /* the retail stage shown, as a stage (its heights, cells and bases) */
+    MvEnvDef ref_env{};
+    bool ref_env_ok = false;
+    /* "blocks units": the cells the props' footprints make walls (90 x 90, 1 = wall), and the stage with them (what the checks, the map
+     * view and the terrain file use; the generated ground is made from the painted cells, so no wall block stands inside a building) */
+    std::vector<uint8_t> feet = std::vector<uint8_t>(FKST_CELLS * FKST_CELLS, 0);
+    uint64_t feet_key = 0, eff_ver = 0, eff_feet = ~0ull;
+    int feet_cells = 0, feet_props = 0;
+    std::unique_ptr<FkstStage> eff{ new FkstStage };
+    const FkstStage* shown() const { return ref_stage >= 0 && refst != nullptr ? refst.get() : st.get(); }
+    int props_id() const { return ref_stage >= 0 && refst != nullptr ? ref_stage : st->id; }
+    /* why the shown place takes no props ("" when it does) */
+    std::string props_refusal() const
+    {
+        if (ref_stage >= 0 && refst != nullptr && ref_stage > 22) {
+            return "Stages 23 to 26 are the game's unused stages: props on one come with a new stage of that id.";
+        }
+        return std::string();
+    }
+    s3d::PropsPlace* props_place(bool make)
+    {
+        if (!props_refusal().empty()) {
+            return nullptr;
+        }
+        return make ? &pe.doc.get(false, props_id()) : pe.doc.find(false, props_id());
+    }
+    bool props_mode() const { return mode == MODE_PROPS || (ref_stage >= 0 && refst != nullptr); }
+    void props_base(Context& ctx, s3d::PropsBase& b);
+    void sync_feet(Context& ctx);
+    const FkstStage* effective();
+    bool add_props_to_patch(Context& ctx);
+    std::string props_patch_path() const { return std::string(FK_MODONLY_PREFIX) + "props"; }
+    void frame_props(Context& ctx);
 
     std::string patch_path() const { return std::string(FK_MODONLY_PREFIX) + "stage" + std::to_string(st->id); }
     void bump();
@@ -278,6 +329,19 @@ StagesTab::StagesTab()
     st.reset(new FkstStage);
     fkst_init_blank(st.get(), 27);
     view.reset(new FkmStage);
+    pe.world_scale = 2.0f; /* the map draws scenery at 2; positions stay world units */
+    pe.changing = [this]() { push_undo(); };
+    pe.changed = [this]() {
+        bump();
+        synced = 0;
+        if (ctx_ != nullptr && !ctx_->engine_busy() && view_mode == 1) {
+            sync_editor(*ctx_);
+        }
+    };
+    pe.ground = [this](float x, float z, float& y) {
+        y = fkst_height_at(shown(), x, z);
+        return true;
+    };
 }
 
 StagesTab::~StagesTab()
@@ -312,7 +376,7 @@ void StagesTab::bump()
 
 void StagesTab::push_undo()
 {
-    undo_.emplace_back(new FkstStage(*st));
+    undo_.push_back(Step{ std::unique_ptr<FkstStage>(new FkstStage(*st)), pe.doc.snapshot(2) });
     if (undo_.size() > 80) {
         undo_.erase(undo_.begin());
     }
@@ -324,10 +388,13 @@ void StagesTab::do_undo(Context& ctx)
     if (undo_.empty()) {
         return;
     }
-    redo_.emplace_back(std::move(st));
-    st = std::move(undo_.back());
+    redo_.push_back(Step{ std::move(st), pe.doc.snapshot(2) });
+    st = std::move(undo_.back().st);
+    pe.doc.restore(undo_.back().props, 2);
     undo_.pop_back();
     bump();
+    synced = 0;
+    ed.sel.clear();
     ctx.log(Level::Info, "Stages: undone.");
 }
 
@@ -336,10 +403,13 @@ void StagesTab::do_redo(Context& ctx)
     if (redo_.empty()) {
         return;
     }
-    undo_.emplace_back(std::move(st));
-    st = std::move(redo_.back());
+    undo_.push_back(Step{ std::move(st), pe.doc.snapshot(2) });
+    st = std::move(redo_.back().st);
+    pe.doc.restore(redo_.back().props, 2);
     redo_.pop_back();
     bump();
+    synced = 0;
+    ed.sel.clear();
     ctx.log(Level::Info, "Stages: redone.");
 }
 
@@ -367,7 +437,7 @@ void StagesTab::sync_view()
     view_version = version;
     fkm_stage_init(view.get(), st->id);
     std::memcpy(view->height, st->h, sizeof(view->height));
-    std::memcpy(view->cell, st->ids, sizeof(view->cell));
+    std::memcpy(view->cell, effective()->ids, sizeof(view->cell)); /* the props' footprints as walls */
     view->has_terrain = 1;
     fkm_stage_height_range(view.get());
     view->has_bases = 1;
@@ -394,9 +464,9 @@ void StagesTab::sync_checks()
         for (int i = 0; i < 256; i++) {
             why[i] = a_why[(size_t)i].c_str();
         }
-        fkst_check_arenas(st.get(), a_ok.data(), why, &chk);
+        fkst_check_arenas(effective(), a_ok.data(), why, &chk);
     } else {
-        fkst_check(st.get(), &chk);
+        fkst_check(effective(), &chk);
     }
     if (sel_issue >= chk.n) {
         sel_issue = -1;
@@ -462,8 +532,31 @@ bool StagesTab::save_to(Context& ctx, const std::string& p)
 {
     FkstBuf b{};
     fkst_save_text(st.get(), &b);
-    bool ok = write_bytes(p, b.p, b.n);
+    std::string text(b.p != nullptr ? (const char*)b.p : "", b.n);
     fkst_buf_free(&b);
+    /* the stage's props after it, as comment lines the stage reader skips ("#@ " and the line of data/props.toml; "#@file <path in the
+     * mod> = <the file it was read from>" for a model file of your own, read again from there) */
+    if (const s3d::PropsPlace* pl = pe.doc.find(false, st->id)) {
+        s3d::PropsDoc one;
+        one.places.push_back(*pl);
+        std::string t = one.toml();
+        if (!t.empty()) {
+            text += "\n# the stage's props (the Stages tab reads them back)\n";
+            size_t q = 0;
+            while (q < t.size()) {
+                size_t nl = t.find('\n', q);
+                text += "#@ " + t.substr(q, nl - q) + "\n";
+                q = nl == std::string::npos ? t.size() : nl + 1;
+            }
+            for (const s3d::Prop& pr : pl->props) {
+                auto fr = pe.doc.file_from.find(pr.asset);
+                if (fr != pe.doc.file_from.end() && text.find("#@file " + pr.asset + " =") == std::string::npos) {
+                    text += "#@file " + pr.asset + " = " + fr->second + "\n";
+                }
+            }
+        }
+    }
+    bool ok = write_bytes(p, text.data(), text.size());
     if (!ok) {
         ctx.log(Level::Error, "Stages: %s could not be written.", p.c_str());
         return false;
@@ -488,10 +581,53 @@ bool StagesTab::open_from(Context& ctx, const std::string& p)
         ctx.log(Level::Error, "Stages: %s is not a stage project: %s.", p.c_str(), why);
         return false;
     }
+    /* the stage's props ("#@ " lines) replace the ones held for that stage */
+    std::string ptoml;
+    std::vector<std::pair<std::string, std::string>> pfiles;
+    for (size_t q = 0; q < text.size();) {
+        size_t nl = text.find('\n', q);
+        std::string line = text.substr(q, nl == std::string::npos ? std::string::npos : nl - q);
+        q = nl == std::string::npos ? text.size() : nl + 1;
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (line.rfind("#@ ", 0) == 0) {
+            ptoml += line.substr(3) + "\n";
+        } else if (line.rfind("#@file ", 0) == 0) {
+            size_t eq = line.find(" = ");
+            if (eq != std::string::npos) {
+                pfiles.emplace_back(line.substr(7, eq - 7), line.substr(eq + 3));
+            }
+        }
+    }
+    int sid = s->id;
     set_stage(std::move(s));
+    pe.doc.remove_place(false, sid);
+    if (!ptoml.empty()) {
+        std::vector<std::string> problems;
+        pe.doc.read_toml(ptoml, p, problems);
+        for (const std::string& pr : problems) {
+            ctx.log(Level::Warn, "Stages: %s", pr.c_str());
+        }
+        for (const auto& f : pfiles) {
+            std::vector<uint8_t> bytes;
+            std::string t;
+            if (read_text(f.second, t)) {
+                bytes.assign(t.begin(), t.end());
+                std::string got = pe.doc.add_file(f.second, bytes);
+                if (got != f.first) {
+                    ctx.log(Level::Warn, "Stages: the prop file %s was read from %s as %s.", f.first.c_str(), f.second.c_str(), got.c_str());
+                }
+            } else {
+                ctx.log(Level::Warn, "Stages: the prop file %s (from %s) cannot be read; its props are left out.", f.first.c_str(), f.second.c_str());
+            }
+        }
+    }
     path = p;
     ctx.set_setting("stages_dir", u8(from_u8(p).parent_path()));
-    ctx.log(Level::Info, "Stages: opened %s (stage %d).", p.c_str(), st->id);
+    const s3d::PropsPlace* pl = pe.doc.find(false, st->id);
+    ctx.log(Level::Info, "Stages: opened %s (stage %d, %d prop%s).", p.c_str(), st->id, pl != nullptr ? (int)pl->props.size() : 0,
+            pl != nullptr && pl->props.size() == 1 ? "" : "s");
     return true;
 }
 
@@ -524,12 +660,65 @@ void StagesTab::new_stage(Context& ctx, bool sample, int seed)
         fkst_init_blank(s.get(), id);
     }
     set_stage(std::move(s));
+    pe.doc.remove_place(false, id); /* a new stage starts without props */
     path.clear();
     ctx.log(Level::Info, sample ? "Stages: a new stage %d from a generated landscape (seed %d)." : "Stages: a new blank stage %d.", id, seed);
 }
 
+/* The props entry: data/props.toml (every place's props: the New arenas tab writes the same file from the same document) and the model
+ * files of your own they name. */
+bool StagesTab::add_props_to_patch(Context& ctx)
+{
+    std::string t = pe.doc.toml();
+    if (t.empty()) {
+        ctx.log(Level::Error, "Stages: no place has props.");
+        return false;
+    }
+    if (ctx_ != nullptr && !ctx.engine_busy()) {
+        sync_editor(ctx);
+    }
+    if (prep.errors() > 0) {
+        ctx.log(Level::Error, "Stages: the props are not added: %d error%s (see Props).", prep.errors(), prep.errors() == 1 ? "" : "s");
+        return false;
+    }
+    std::vector<std::pair<std::string, const std::vector<uint8_t>*>> fl;
+    std::vector<uint8_t> tb(t.begin(), t.end());
+    fl.emplace_back("data/props.toml", &tb);
+    for (const std::string& f : pe.doc.used_files()) {
+        fl.emplace_back(f, &pe.doc.files[f]);
+    }
+    std::vector<uint8_t> b = { 'F', 'K', 'M', 'B' };
+    auto put32 = [&](uint32_t v) {
+        for (int s = 24; s >= 0; s -= 8) {
+            b.push_back((uint8_t)(v >> s));
+        }
+    };
+    put32((uint32_t)fl.size());
+    for (const auto& f : fl) {
+        b.push_back((uint8_t)(f.first.size() >> 8));
+        b.push_back((uint8_t)f.first.size());
+        b.insert(b.end(), f.first.begin(), f.first.end());
+        put32((uint32_t)f.second->size());
+        b.insert(b.end(), f.second->begin(), f.second->end());
+    }
+    int n = pe.doc.count();
+    char src[160];
+    std::snprintf(src, sizeof(src), "Stages: %d prop%s (data/props.toml)", n, n == 1 ? "" : "s");
+    bool ok = ctx.add_pending(props_patch_path(), -1, b.data(), b.size(), src);
+    if (ok) {
+        ctx.log(Level::Info, "Stages: %d prop%s in the patch: write them with the Patch tab's Mod folder output.", n, n == 1 ? "" : "s");
+    }
+    return ok;
+}
+
 bool StagesTab::add_to_patch(Context& ctx)
 {
+    if (ref_stage >= 0 && refst != nullptr) {
+        return add_props_to_patch(ctx); /* a retail stage takes props only */
+    }
+    if (ctx_ != nullptr && !ctx.engine_busy()) {
+        sync_feet(ctx);
+    }
     sync_checks();
     if (chk.errors > 0) {
         ctx.log(Level::Error, "Stages: not added: the stage has %d error%s (see Checks).", chk.errors, chk.errors == 1 ? "" : "s");
@@ -539,6 +728,16 @@ bool StagesTab::add_to_patch(Context& ctx)
     char why[400] = "";
     if (!fkst_build(st.get(), read_local, &o, why, sizeof(why))) {
         ctx.log(Level::Error, "Stages: not added: %s.", why);
+        return false;
+    }
+    /* the terrain file with the props' footprints as wall cells (the ground and the minimap stay as painted) */
+    for (int i = 0; i < o.n; i++) {
+        if (o.f[i].size == FKST_TERRAIN_SIZE && std::strncmp(o.f[i].path, "files/map", 9) == 0) {
+            fkst_terrain_file(effective(), o.f[i].data);
+        }
+    }
+    if (pe.doc.find(false, st->id) != nullptr && !pe.doc.find(false, st->id)->props.empty() && !add_props_to_patch(ctx)) {
+        fkst_output_free(&o);
         return false;
     }
     FkstBuf b{};
@@ -556,6 +755,10 @@ bool StagesTab::add_to_patch(Context& ctx)
 
 bool StagesTab::patch_version(Context&, const std::string& disc_path, int, uint64_t& v)
 {
+    if (disc_path == props_patch_path()) {
+        v = pe.doc.fingerprint();
+        return true;
+    }
     if (disc_path != patch_path()) {
         return false;
     }
@@ -565,6 +768,9 @@ bool StagesTab::patch_version(Context&, const std::string& disc_path, int, uint6
 
 bool StagesTab::patch_rebuild(Context& ctx, const std::string& disc_path, int)
 {
+    if (disc_path == props_patch_path()) {
+        return add_props_to_patch(ctx);
+    }
     if (disc_path != patch_path()) {
         ctx.log(Level::Error, "Stages: %s is not the stage open in the tab (stage %d).", disc_path.c_str(), st->id);
         return false;
@@ -572,8 +778,11 @@ bool StagesTab::patch_rebuild(Context& ctx, const std::string& disc_path, int)
     return add_to_patch(ctx);
 }
 
-std::string StagesTab::patch_stale_note(Context&, const std::string&, int)
+std::string StagesTab::patch_stale_note(Context&, const std::string& disc_path, int)
 {
+    if (disc_path == props_patch_path()) {
+        return "The props have newer changes";
+    }
     return "Stages has newer changes to the stage";
 }
 
@@ -582,8 +791,12 @@ std::string StagesTab::patch_stale_note(Context&, const std::string&, int)
 void StagesTab::load_ref(Context& ctx, int stage)
 {
     ref.reset();
+    refst.reset();
     ref_stage = -1;
     ref_msg.clear();
+    synced = 0;
+    ed.sel.clear();
+    ed.marker_sel = -1;
     if (stage < 0) {
         return;
     }
@@ -621,6 +834,23 @@ void StagesTab::load_ref(Context& ctx, int stage)
         s->has_bases = 1;
         fkm_stage_count_bases(s.get());
     }
+    /* the same stage as a stage of the painter (its heights, cells and bases): the 3D view's surface, rings and map camera */
+    refst.reset(new FkstStage);
+    fkst_init_blank(refst.get(), stage);
+    for (int z = 0; z < FKST_VERTS; z++) {
+        for (int x = 0; x < FKST_VERTS; x++) {
+            refst->h[z][x] = s->height[z * FKST_VERTS + x];
+        }
+    }
+    std::memcpy(refst->ids, s->cell, sizeof refst->ids);
+    for (int i = 0; i < FKST_BASES; i++) {
+        FkstBase& b = refst->base[i];
+        b = FkstBase{};
+        b.used = s->has_bases && i < s->base_count && s->base[i].type != 0xFF;
+        b.x = s->base[i].x, b.z = s->base[i].z;
+        b.radius = s->base[i].radius, b.type = s->base[i].type, b.heading = s->base[i].heading;
+    }
+    ref_env_ok = mv_env_read(ctx.disc().mv, 1, stage, &ref_env) != 0;
     ref = std::move(s);
     ref_stage = stage;
     mapview::fit(mv);
@@ -684,12 +914,16 @@ void StagesTab::toolbar(Context& ctx)
         ui::tooltip("The map (precise painting) or the stage in 3D (the same tools on the surface, the bases and scenery moved by hand, the map camera)");
     }
     ui::toolbar_right();
-    PatchState ps = ctx.patch_state(this, patch_path(), -1);
+    bool retail = ref_stage >= 0 && refst != nullptr; /* a retail stage shown: the slot adds its props */
+    PatchState ps = ctx.patch_state(this, retail ? props_patch_path() : patch_path(), -1);
     ui::PatchSlot slot = ps == PatchState::InPatch ? ui::PatchSlot::InPatch : ps == PatchState::OutOfDate ? ui::PatchSlot::Update : ui::PatchSlot::Add;
     sync_checks();
-    std::string tip = chk.errors > 0 ? "Fix the errors under Checks first"
-                                     : "Put the stage in the Patch tab's list (for its Mod folder output: a new stage exists only in a mod folder)";
-    if (ui::primary_slot(slot, tip.c_str(), chk.errors == 0 && ctx.disc().iso != nullptr)) {
+    bool can = retail ? !pe.doc.empty() && prep.errors() == 0 : chk.errors == 0;
+    std::string tip = retail ? (pe.doc.empty() ? "Place props first" : prep.errors() > 0 ? "Fix the errors under Props first"
+                                                                                           : "Put the props in the Patch tab's list (data/props.toml, Mod folder output only)")
+                    : chk.errors > 0 ? "Fix the errors under Checks first"
+                                     : "Put the stage and its props in the Patch tab's list (for its Mod folder output: a new stage exists only in a mod folder)";
+    if (ui::primary_slot(slot, tip.c_str(), can && ctx.disc().iso != nullptr)) {
         add_to_patch(ctx);
     }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S) && !dlg) {
@@ -752,6 +986,23 @@ void StagesTab::frame(Context& ctx)
     ctx_ = &ctx;
     mouse.step();
     ed.frame(ctx);
+    /* the stages' props changed elsewhere too (the New arenas tab reads a mod folder's props): the view, the walls and the entry follow */
+    std::string ps = pe.doc.snapshot(2);
+    uint64_t fp = 1469598103934665603ull;
+    for (char c : ps) {
+        fp = (fp ^ (uint8_t)c) * 1099511628211ull;
+    }
+    if (fp != props_fp) {
+        props_fp = fp;
+        synced = 0;
+        if (props_seen) {
+            bump();
+        }
+    }
+    props_seen = true;
+    if (!ctx.engine_busy() && ctx.has_disc()) {
+        sync_feet(ctx);
+    }
     /* the arena view of the New arenas tab (the mod's own arenas, those of the mods it requires): the painter's ids and the checks */
     std::vector<std::pair<std::string, std::string>> v;
     Tab* t = ctx.find_tab("arenas");
@@ -915,6 +1166,7 @@ void StagesTab::frame_stage(Context& ctx)
                 std::snprintf(l, sizeof(l), "%d%s", v, v >= 27 ? " (free)" : " (replaces the retail game's unused stage)");
                 if (ImGui::Selectable(l, v == st->id) && v != st->id) {
                     push_undo();
+                    pe.doc.move_place(false, st->id, v); /* its props go with it */
                     st->id = v;
                     bump();
                 }
@@ -1015,10 +1267,38 @@ void StagesTab::frame_tool(Context& ctx)
         ui::end_frame();
         return;
     }
-    static const char* const modes[] = { "Terrain", "Height", "Bases", "Scenery" };
-    ui::segmented("##mode", &mode, modes, 4);
-    if (ImGui::IsItemHovered()) {
-        ui::tooltip("Terrain and Height paint on the map or on the ground in 3D; Bases drags the bases; Scenery moves and turns placements 1-8 (in 3D)");
+    bool retail = ref_stage >= 0 && refst != nullptr;
+    if (!retail) {
+        static const char* const modes[] = { "Terrain", "Height", "Bases", "Scenery", "Props" };
+        ui::segmented("##mode", &mode, modes, 5);
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("Terrain and Height paint on the map or on the ground in 3D; Bases drags the bases; Scenery moves and turns placements 1-8 "
+                        "(in 3D); Props places any model on the stage, as many as the limits allow (in 3D)");
+        }
+    }
+    if (props_mode()) {
+        static const char* const ptools[] = { "Place", "Scatter" };
+        ui::segmented("##ptool", &props_tool, ptools, 2);
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("Place: put one prop from Assets (double-click, Place or drag into the view), then move, turn and scale it with the handles. "
+                        "Scatter: paint props of the brush's assets on the ground (Erase takes them out); one undo step per stroke.");
+        }
+        if (view_mode != 1) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ui::pal().dim);
+            ImGui::TextWrapped("%s", "Props are placed in the 3D view (View: 3D). The map shows the wall cells of the props that block units.");
+            ImGui::PopStyleColor();
+        }
+        if (props_tool == 1) {
+            pe.brush_panel(ctx, ed, [this](s3d::Asset& a, int& part) { return ed.browser_asset(a, part); });
+        } else if (retail) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ui::pal().dim);
+            ImGui::TextWrapped("The game's stage %d is shown read only: its pieces and terrain stay as they are; props placed on it go into the mod "
+                               "folder's [props.stage.%d].",
+                               ref_stage, ref_stage);
+            ImGui::PopStyleColor();
+        }
+        ui::end_frame();
+        return;
     }
     if (mode == MODE_PAINT) {
         static const char* const shapes[] = { "Brush", "Line", "Fill" };
@@ -1425,14 +1705,24 @@ void StagesTab::frame_checks(Context&)
 
 void StagesTab::draw_side(Context& ctx)
 {
-    frame_checks(ctx);
+    bool retail = ref_stage >= 0 && refst != nullptr;
+    if (!retail) {
+        frame_checks(ctx);
+    }
     frame_tool(ctx);
-    frame_bases(ctx);
-    frame_pieces(ctx);
+    if (props_mode()) {
+        frame_props(ctx);
+    }
+    if (!retail) {
+        frame_bases(ctx);
+        frame_pieces(ctx);
+    }
     if (view_mode == 1) {
         frame_mapcam(ctx);
     }
-    frame_stage(ctx);
+    if (!retail) {
+        frame_stage(ctx);
+    }
 }
 
 void StagesTab::draw_panel(Context& ctx)
@@ -1545,6 +1835,7 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
             ctx.test_fail("stages.id: 23 to 28");
             return true;
         }
+        pe.doc.move_place(false, st->id, id);
         st->id = id;
         bump();
     } else if (verb == "donor") {
@@ -1562,7 +1853,7 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
     } else if (verb == "save") {
         save_to(ctx, arg);
     } else if (verb == "mode") {
-        mode = arg == "height" ? MODE_HEIGHT : arg == "bases" ? MODE_BASES : arg == "scenery" ? MODE_SCENERY : MODE_PAINT;
+        mode = arg == "height" ? MODE_HEIGHT : arg == "bases" ? MODE_BASES : arg == "scenery" ? MODE_SCENERY : arg == "props" ? MODE_PROPS : MODE_PAINT;
     } else if (verb == "shape") {
         shape = arg == "line" ? SHAPE_LINE : arg == "fill" ? SHAPE_FILL : SHAPE_BRUSH;
     } else if (verb == "kind") {
