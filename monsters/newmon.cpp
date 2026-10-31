@@ -510,7 +510,7 @@ std::vector<uint8_t> nmon_picture_from_rgba(const uint8_t* rgba, int w, int h, c
     return out;
 }
 
-std::vector<NmIssue> nmon_check(const FkdDb* db, const std::vector<NewMonster>& set)
+std::vector<NmIssue> nmon_check(const FkdDb* db, const std::vector<NewMonster>& set, const std::vector<std::string>* skins)
 {
     std::vector<NmIssue> v;
     auto add = [&](int level, int mon, const std::string& t) {
@@ -579,9 +579,9 @@ std::vector<NmIssue> nmon_check(const FkdDb* db, const std::vector<NewMonster>& 
         if (m.basic_effect > 182) {
             add(1, mi, "basic_effect " + std::to_string(m.basic_effect) + " holds no module: the basic attack shows no effect");
         }
-        if (!m.effect_skin.empty()) {
-            add(1, mi, "effect_skin \"" + m.effect_skin + "\": the skin must come from an installed mod ([effect_skin." + m.effect_skin +
-                           "]); the toolkit does not write skins");
+        if (!m.effect_skin.empty() && (skins == nullptr || std::find(skins->begin(), skins->end(), m.effect_skin) == skins->end())) {
+            add(1, mi, "effect_skin \"" + m.effect_skin + "\": no skin of that name in the Effect skins tab, so another installed mod must define it "
+                           "([effect_skin." + m.effect_skin + "])");
         }
         if (m.texts.count("name") == 0) {
             add(1, mi, "it has its donor's name: the card menu would show two monsters of that name");

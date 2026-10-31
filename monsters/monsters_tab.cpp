@@ -89,6 +89,17 @@ public:
     std::string patch_stale_note(Context&, const std::string&, int) override { return "New monsters has newer changes"; }
     bool test_action(Context& ctx, const std::string& verb, const std::string& arg) override;
     bool navigate(Context& ctx, const std::string& target) override;
+    void frame(Context& ctx) override
+    {
+        std::vector<std::pair<std::string, std::string>> v;
+        if (Tab* t = ctx.find_tab("skins")) {
+            t->link_values(ctx, "effect_skins", v);
+        }
+        skin_names_.clear();
+        for (const auto& kv : v) {
+            skin_names_.push_back(kv.first);
+        }
+    }
     void link_values(Context& ctx, const std::string& what, std::vector<std::pair<std::string, std::string>>& out) override;
 
 private:
@@ -101,6 +112,7 @@ private:
     char donor_filter[64] = "";
     bool new_popup = false;
     std::string last_error; /* the last refused value (shown under the checks) */
+    std::vector<std::string> skin_names_; /* the Effect skins tab's skins (a monster naming one gets no warning) */
 
     /* the text field being edited: its id and buffer */
     std::string edit_id;
@@ -336,7 +348,7 @@ bool MonstersTab::add_to_patch(Context& ctx)
         return false;
     }
     int errors = 0;
-    for (const NmIssue& i : nmon_check(db, set)) {
+    for (const NmIssue& i : nmon_check(db, set, &skin_names_)) {
         errors += i.level >= 2 ? 1 : 0;
     }
     if (errors > 0) {
@@ -428,7 +440,7 @@ void MonstersTab::toolbar(Context& ctx)
     PatchState ps = ctx.patch_state(this, nmon_patch_path(), -1);
     ui::PatchSlot slot = ps == PatchState::InPatch ? ui::PatchSlot::InPatch : ps == PatchState::OutOfDate ? ui::PatchSlot::Update : ui::PatchSlot::Add;
     int errors = 0;
-    for (const NmIssue& i : nmon_check(db, set)) {
+    for (const NmIssue& i : nmon_check(db, set, &skin_names_)) {
         errors += i.level >= 2 ? 1 : 0;
     }
     std::string tip = set.empty() ? "Make a new monster first"
@@ -450,7 +462,6 @@ void MonstersTab::status(Context&, std::vector<std::string>& parts)
     std::vector<int> plan = nmon_plan_ids(set);
     parts.push_back("**" + mon_name(*m) + "** `" + m->key + "`");
     parts.push_back(m->id != 0 ? "id `" + hex2(m->id) + "` (fixed)" : plan[(size_t)sel] != 0 ? "id `" + hex2(plan[(size_t)sel]) + "` (automatic)" : "no id");
-    parts.push_back("donor " + donor_label(m->donor));
 }
 
 void MonstersTab::draw_new_popup(Context& ctx)
@@ -577,7 +588,7 @@ void MonstersTab::draw_list(Context& ctx, ImVec2 size)
 
 void MonstersTab::frame_checks(Context&)
 {
-    std::vector<NmIssue> is = nmon_check(db, set);
+    std::vector<NmIssue> is = nmon_check(db, set, &skin_names_);
     int e = 0, w = 0;
     for (const NmIssue& i : is) {
         (i.level >= 2 ? e : w)++;
@@ -1035,7 +1046,7 @@ bool MonstersTab::test_action(Context& ctx, const std::string& verb, const std::
     }
     if (verb == "expecterrors" || verb == "expectwarnings") {
         int n = 0;
-        for (const NmIssue& i : nmon_check(db, set)) {
+        for (const NmIssue& i : nmon_check(db, set, &skin_names_)) {
             n += (verb == "expecterrors") == (i.level >= 2) ? 1 : 0;
         }
         return n == std::atoi(arg.c_str()) || fail(std::to_string(n));

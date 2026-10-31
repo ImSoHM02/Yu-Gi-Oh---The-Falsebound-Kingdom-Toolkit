@@ -91,7 +91,8 @@ NewMonster nmon_make(const FkdDb* db, int donor, const std::vector<NewMonster>& 
  * monster that would not be added (a fixed id another one holds, or past the last id). */
 std::vector<int> nmon_plan_ids(const std::vector<NewMonster>& set);
 /* Every problem of the set (errors refuse Add to patch). */
-std::vector<NmIssue> nmon_check(const FkdDb* db, const std::vector<NewMonster>& set);
+/* `skins`: names of skins the same mod defines (no warning for those), or NULL. */
+std::vector<NmIssue> nmon_check(const FkdDb* db, const std::vector<NewMonster>& set, const std::vector<std::string>* skins = nullptr);
 /* The special-attack modules a monster may name (the effect modules the game has, 4095 = none). */
 bool nmon_fx_module_ok(int v);
 

@@ -81,6 +81,14 @@ public:
     bool patch_rebuild(Context& ctx, const std::string& p, int) override { return p == fxskin_patch_path() && add_to_patch(ctx); }
     std::string patch_stale_note(Context&, const std::string&, int) override { return "Effect skins has newer changes"; }
     bool test_action(Context& ctx, const std::string& verb, const std::string& arg) override;
+    void link_values(Context&, const std::string& what, std::vector<std::pair<std::string, std::string>>& out) override
+    {
+        if (what == "effect_skins") {
+            for (const FxSkin& k : set.skins) {
+                out.emplace_back(k.name, std::to_string(k.textures.size()) + " texture(s)");
+            }
+        }
+    }
 
 private:
     FkdDb* db = nullptr;
