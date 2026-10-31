@@ -515,8 +515,8 @@ void PropsEdit::frame(Context& ctx, Editor& ed, PropsPlace& pl, const PropsBase&
     /* the active group's settings */
     PropGroup* g = ag >= 0 ? pl.group(ag) : nullptr;
     if (g != nullptr) {
-        ui::prop_heading(group_label(*g).c_str());
         if (ui::begin_props("##pgrp", 84)) {
+            ui::prop_heading(group_label(*g).c_str());
             ImGui::BeginDisabled(!can_edit);
             ui::prop_label("Name");
             char buf[64];
@@ -895,6 +895,21 @@ bool PropsEdit::test_action(Context& ctx, Editor& ed, PropsPlace& pl, const Prop
         for (const Object& o : ed.objs) {
             if (o.tag == kPropTag + std::atoi(a.c_str())) {
                 return (int)o.shown == std::atoi(b.c_str()) || fail(o.shown ? "1" : "0");
+            }
+        }
+        return fail("no prop " + a + " in the view");
+    }
+    if (verb == "expectfoot" || verb == "expectmiddle") { /* <n>=x,y,z: where the prop's box stands on the ground / its middle (the handles) */
+        float v[3];
+        if (!parse3(b, v)) {
+            return fail("<n>=x,y,z");
+        }
+        for (const Object& o : ed.objs) {
+            if (o.tag == kPropTag + std::atoi(a.c_str())) {
+                V3 w = Editor::world_point(o, verb == "expectfoot" ? o.foot : o.pivot);
+                char t[96];
+                std::snprintf(t, sizeof t, "%.2f,%.2f,%.2f", w.x, w.y, w.z);
+                return (std::fabs(w.x - v[0]) <= 0.6f && std::fabs(w.y - v[1]) <= 0.6f && std::fabs(w.z - v[2]) <= 0.6f) || fail(t);
             }
         }
         return fail("no prop " + a + " in the view");

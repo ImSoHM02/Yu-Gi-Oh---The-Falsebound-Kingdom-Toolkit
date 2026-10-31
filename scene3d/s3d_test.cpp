@@ -165,9 +165,13 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
             return fail("x,y,z");
         }
         push_undo();
-        V3 P(objs[(size_t)sel[0]].pos);
+        V3 P = world_pivot(objs[(size_t)sel[0]]); /* turns go round the main object's pivot, as the ring's do */
         for (int i : sel) {
+            if (!editable(i)) {
+                continue;
+            }
             Object& o = objs[(size_t)i];
+            V3 piv0 = world_pivot(o);
             if (verb == "move") {
                 for (int k = 0; k < 3; k++) {
                     o.pos[k] += v[k];
@@ -190,6 +194,13 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
                 drop_to_ground(ctx, o);
             }
             apply_rules(o);
+            if (verb == "scale" || verb == "setrot") { /* the object's own pivot stays where it stands, as the fields keep it */
+                V3 now = world_pivot(o);
+                for (int k = 0; k < 3; k++) {
+                    o.pos[k] += piv0[k] - now[k];
+                }
+                apply_rules(o);
+            }
         }
         if (host != nullptr) {
             host->edited(*this, true);
@@ -598,6 +609,48 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
         }
         ctx.log(Level::Info, "%s: %d asset%s, %d meshes numbered alike; %d can stand alone.", place_label.c_str(), checked, checked == 1 ? "" : "s", meshes, alone);
         return checked > 0 || fail("no asset read");
+    }
+    if (verb == "saverawall") {
+        /* saverawall:<group>=<folder>: every asset of a browser group as its raw archive (<key>.dat, ':' as '_'), and a line per asset
+         * with what the archive walk found ("parts <key> <meshes> <joints> <meshes that cannot stand alone>"): a test's input for
+         * comparing the numbering with another reader of the same bytes. The files hold disc content: keep them in a scratch folder. */
+        size_t e = arg.find('=');
+        static const char* const n[] = { "arena", "stage", "buildings", "scene", "monsters", "mod" };
+        int c = -1;
+        for (int i = 0; i < CatCount; i++) {
+            c = arg.substr(0, e) == n[i] ? i : c;
+        }
+        if (c < 0 || e == std::string::npos) {
+            return fail("<group>=<folder>");
+        }
+        std::string dir = arg.substr(e + 1);
+        int saved = 0;
+        for (const AssetItem& it : items(c)) {
+            std::vector<uint8_t> b;
+            if (!asset_raw(ctx, it.asset, b)) {
+                continue;
+            }
+            std::string k = it.asset.key();
+            std::replace(k.begin(), k.end(), ':', '_');
+            std::replace(k.begin(), k.end(), '/', '_');
+            FILE* f = std::fopen((dir + "/" + k + ".dat").c_str(), "wb");
+            if (f == nullptr) {
+                return fail("cannot write into " + dir);
+            }
+            std::fwrite(b.data(), 1, b.size(), f);
+            std::fclose(f);
+            ArcInfo ai;
+            tk::s3d::arc_info(b.data(), b.size(), ai);
+            std::string bad;
+            for (size_t i = 0; i < ai.parts.size(); i++) {
+                if (!ai.parts[i].ok) {
+                    bad += " " + std::to_string(i);
+                }
+            }
+            ctx.log(Level::Info, "parts %s %d %d %d%s", k.c_str(), ai.ok ? 1 : 0, ai.dobjs, ai.joints, bad.c_str());
+            saved++;
+        }
+        return saved > 0 || fail("nothing saved");
     }
     if (verb == "expectpartok") { /* expectpartok:<asset>,<part>=0|1 (can the mesh stand alone as a prop) */
         size_t c = arg.rfind(','), eq = arg.find('=');
