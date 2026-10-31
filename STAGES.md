@@ -238,7 +238,9 @@ Found by playing painted stages; **Checks** warns about the first two (the walk 
 
 * **Units walk in straight lines** between where they are and where they are sent. A gate in a wall must lie on the straight line
   between the bases on either side of it, or units bump into the wall and stay there (an enemy stood at a compound's corner for a whole
-  mission). Checks names every pair of bases whose straight line crosses a wall, and the first wall cell on it.
+  mission). Checks names every pair of bases whose straight line crosses a wall, and the first wall cell on it. Where a gate cannot
+  lie on that line, give the mission's enemy units routes through it (the Scripts tab's Map view, **Enemy routes**: a point just inside
+  and one just outside the gate, each in its middle); player teams are steered by the player.
 * **Keep heights below about 150 units.** The map camera looks down from a fixed height: on ground about 200 units high it ends up inside
   the hill. Checks counts the points above 150 and shows the highest; in 3D, **Map camera** shows it from the player's eye and tints the
   places where it happens.

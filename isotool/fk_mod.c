@@ -666,6 +666,8 @@ static void plan_one(FkDisc* d, const FkRepl* r, const uint8_t* orig_dol, size_t
             snprintf(e->dest, sizeof(e->dest), "%d file%s (data/arena.toml and the arenas' own pieces)", n, n == 1 ? "" : "s");
         } else if (strcmp(r->path + strlen(FK_MODONLY_PREFIX), "units") == 0) {
             snprintf(e->dest, sizeof(e->dest), "data/mod_units.toml");
+        } else if (strcmp(r->path + strlen(FK_MODONLY_PREFIX), "routes") == 0) {
+            snprintf(e->dest, sizeof(e->dest), "data/routes.toml");
         } else {
             snprintf(e->dest, sizeof(e->dest), "%d files (data/, files/ and the stage's own folder)", n);
         }

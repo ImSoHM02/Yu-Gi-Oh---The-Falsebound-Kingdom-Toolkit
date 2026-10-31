@@ -637,6 +637,8 @@ void fk_modonly_name(const char* path, char* out, size_t n)
         snprintf(out, n, "Units with new monsters or arenas");
     } else if (strcmp(p, "arenas") == 0) {
         snprintf(out, n, "New arenas");
+    } else if (strcmp(p, "routes") == 0) {
+        snprintf(out, n, "Enemy routes");
     } else {
         snprintf(out, n, "%s", p);
     }
@@ -662,6 +664,12 @@ void fk_modonly_refusal(const char* path, char* out, size_t n)
     if (strcmp(path + strlen(FK_MODONLY_PREFIX), "arenas") == 0) {
         snprintf(out, n, "%s can only go into a mod folder: a patched disc has no room for a new arena (its arena table and scenery archives "
                          "are fixed), so a patched image or an .fkp file cannot carry them. Write a mod folder, or remove the entry.",
+                 nm);
+        return;
+    }
+    if (strcmp(path + strlen(FK_MODONLY_PREFIX), "routes") == 0) {
+        snprintf(out, n, "%s can only go into a mod folder: the game on a disc has no enemy routes (its enemy teams walk straight at their "
+                         "targets), so a patched image or an .fkp file cannot carry them. Write a mod folder, or remove the entry.",
                  nm);
         return;
     }

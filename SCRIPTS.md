@@ -37,7 +37,8 @@ numbers in the gutter, squiggles under lines with problems, Ctrl+click on a labe
 argument names, labels and the game's names), a check that runs as you type with a clickable message list, an insert menu built from the
 opcode table, Find and Replace (Ctrl+F, Ctrl+H; Find also in the bytes) and Go to a line or offset (Ctrl+G), a lookup of the game's message
 texts and names, Build, Save text, Save .lsc, Revert, Undo and a list of the changes against the disc's version. **Add to patch** puts the built file in the Patch tab's list, which writes a patched image
-or an `.fkp` file. The toolkit's `README.md` ("Scripts tab") describes it.
+or an `.fkp` file. Its **Map** view places the units and sets the bases' owners, and draws and checks the mission's enemy routes ("Enemy
+routes" below). The toolkit's `README.md` ("Scripts tab") describes it.
 
 ## The text format
 
@@ -356,6 +357,41 @@ ones are `yugi.22` (`y23`), `seto.21` (`s22`) and `joey.10` (`j11`); each furthe
 names its own lines by their ids (0x4000 to 0x7FFF): `dialogue msg=0x4004`, `.messages win=0x4000,none,none lose=0x4001,0x4002,0x4003`.
 Its own hub location icons are numbered 20 to 31 (`icon_show icon=20`). `fk_script check --new-mission` (or `--text <text.toml>`,
 which also checks that every id has a line) takes both.
+
+## Enemy routes
+
+An enemy team walks straight at what its AI picked and stops at the first wall in its way. A mod folder can give the enemy units of a
+mission (the game's or a new one) **routes**: points the team walks through in straight lines, up to 8 routes a unit, of which one is
+chosen at random by weight when the mission starts. The Scripts tab draws and edits them in the Map view's **Enemy routes** mode (README,
+"Scripts tab"); the file is `data/routes.toml`:
+
+    [enemy_route.y23.1]
+    route.0.points = [[912, -700], [912, -560], [-600, -500], [-900, 200], "base:1"]
+    route.0.weight = 1
+    route.1.points = [[912, -700], [912, -560], [944, -150], [600, 600], "base:1"]
+    route.1.weight = 2
+    route.1.after = "loop"
+    route.1.start = "mission"
+
+* `[enemy_route.<mission>.<unit>]`: the mission as its script is named (`y04`, `s03`, `j10`; a new mission by its number, `y23`, or by its
+  key: the toolkit writes the key, which stays right when other mods add missions too), the enemy unit 0 to 7 (`enemy.<unit>` of the
+  mission's army: the unit the script's `.place <8 + unit>` puts on the map). An empty slot of the army has no team and no routes.
+* `points`: 1 to 32 points, each `[x, z]` in map units (x east, z south, -1408 to 1408; a cell is 32 units and the map starts at -1440) or
+  `"base:<n>"`, base n's position. `weight`: 1 to 1000, the route's share (default 1). `after`: `"ai"` (default: the unit's own AI takes
+  over after the last point), `"stay"` (it stays at the last point) or `"loop"` (it walks the route again from point 0). `start`: `"ai"`
+  (default: when the unit's own AI first sends it out) or `"mission"` (it leaves its base on its own when the mission's play starts).
+* The script still decides: a route set to start with the AI starts when the AI (or the script's `enemy_ai`, opcode 47) first sends the
+  unit out, and an `enemy_ai` that gives the unit other orders while it is on its route ends the route for the rest of the mission (the
+  same orders again change nothing).
+* Bases: a team that touches a base is taken in by the game (garrisoned, a capture or a battle), except a base of the enemy's side (as
+  the script's `.node` lines give the owners at the start) that is the team's current point and not its last one (on a loop, the last one
+  too): the team walks through it to its next point. Keep the lines a base's radius plus the team's radius away from the bases it should
+  not enter; the editor warns about the ones that come closer.
+* After a battle the team goes on from the nearest remaining point it can walk to; a team that gets no nearer to its point for 5 seconds
+  goes on to the next one; a beaten team that comes back walks its route again from the start.
+* What the game refuses (the entry or the route, with the file, the line and the reason in its mod list): a point on a wall cell or past
+  ±1408, a weight outside 1 to 1000, a bad `after` or `start` word, a unit outside 0 to 7 or an empty slot, an unknown mission, more than
+  8 routes or 32 points; it warns about a line between two `[x, z]` points that crosses a wall cell.
 
 ## Monster ids above 255
 
