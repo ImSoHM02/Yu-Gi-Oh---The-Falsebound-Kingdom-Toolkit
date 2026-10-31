@@ -752,7 +752,11 @@ building).
   an occupied placement without Replace, no free placement left; the limits per arena, all mods together: 512 props, 16 monster props,
   2,048 meshes and 8,192 joints (a single mesh counts one mesh and eight joints; the props past a limit are left out); and the scene
   buffer: the arena's pieces and its groups (each group about its distinct models' archives plus a little per prop) against 32 MB. Each
-  limit has a meter under the view; the scenery meter counts the groups too.
+  limit has a meter under the view; the scenery meter counts the groups too. A warning when a mod folder beside the one opened, or a mod
+  it requires, has a group that fills the same placement of the same arena: with both installed, the group of the mod later in the load
+  order takes the next free placement (the game lists the conflict in its Mods tab).
+* **Times of day.** A group's **Shown** has the game's three environments, day, evening and night (`show = [day, evening, night]` in
+  the file).
 
 In the mod folder: `data/arena.toml` (one `[new_arena.<id>]` section per arena: `donor`, `like` when set, `scenery.<n>`, and every
 member that differs from the start) and `arena/<id>/piece<n>.dat` for the pieces of your own; `data/props.toml` (one
@@ -1140,7 +1144,8 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
   * New arenas (`arenas.`): `new:<id>,<donor or -1>`, `select:<id>`, `set:<entry>=<value>` (`id`, `donor` (`none`), `like` (`donor`),
     `scenery.<n>` (a reference or `none`), a member as typed, or `<member>=revert`) and `setbad:` (must be refused), `piecefile:<n>=<file>`,
     `require:<mod folder>`, `openmod:<folder>`, `group:<0-3>` (Camera, Fog, Lights, Placements), `addpatch`, and the checks
-    `expectcount:<n>`, `expecterrors:<n>`, `expectwarnings:<n>`, `expectusable:<id>=0|1` (the arena view), `expectvalue:<member>=<shown>`;
+    `expectcount:<n>`, `expecterrors:<n>`, `expectwarnings:<n>`, `expectissue:<text>` (a line under Checks holds it),
+    `expectusable:<id>=0|1` (the arena view), `expectvalue:<member>=<shown>`;
     the 3D view's overlays `ref:<0-18>|none` (a retail arena shown read only), `overlay:monsters|camera|lights=1|0`,
     `camcell:a,<col>,<row>|b,<i>|c,<i>`, `look:1|0`, `monster:<side>,<slot>=<id|-1>`, `logmember:<member>` (logs its value), and the checks
     `expectmonsterpos:<side>,<slot>=x,y,z`, `expectmarker:<kind>,<id>=x,y,z` (1 light, 2 grid camera position with id column * 3 + row,

@@ -510,6 +510,42 @@ const std::vector<std::pair<int, std::string>>& ArenasTab::props_issues()
         for (const auto& l : r.lines) {
             pissues.emplace_back(l.level, l.text);
         }
+        /* another mod folder (beside it, or required) whose group fills the same placement of this place: the game gives it to the mod
+         * earlier in the load order and the other group takes the next free placement, with a conflict line in the Mods tab */
+        static s3d::ArcInfo k_file_info; /* their own files are not read: counted as one mesh each */
+        if (!k_file_info.ok) {
+            k_file_info.ok = true, k_file_info.joints = 1, k_file_info.dobjs = 1, k_file_info.model_sets = 1;
+        }
+        for (const OtherProps& o : other_props) {
+            const s3d::PropsPlace* op = o.doc.find(true, pl.id);
+            if (op == nullptr || op->props.empty()) {
+                continue;
+            }
+            s3d::PropsReport orep;
+            s3d::props_check(op, b,
+                             [&](const std::string& asset, std::string& why) -> const s3d::ArcInfo* {
+                                 s3d::Asset as;
+                                 if (!s3d::Asset::parse(asset, as)) {
+                                     return nullptr;
+                                 }
+                                 return as.kind == s3d::Asset::File ? &k_file_info : ed.arc_info(*ctx_, as, &why);
+                             },
+                             orep);
+            bool required = false;
+            for (int q = 0; q < set.nreq; q++) {
+                required = required || o.mod == set.needs[q];
+            }
+            for (const auto& mine : r.placement) {
+                for (const auto& theirs : orep.placement) {
+                    if (mine.second >= 0 && mine.second == theirs.second) {
+                        pissues.emplace_back(1, pl.key() + ": group " + std::to_string(mine.first) + " and group " + std::to_string(theirs.first) +
+                                                    " of \"" + o.mod + "\"" + (required ? " (required)" : "") + " both fill placement " +
+                                                    std::to_string(mine.second) + "; with both installed the group of the mod later in the load "
+                                                    "order takes the next free placement, with a conflict line in the Mods tab");
+                    }
+                }
+            }
+        }
         free(tmp.edit);
     }
     return pissues;

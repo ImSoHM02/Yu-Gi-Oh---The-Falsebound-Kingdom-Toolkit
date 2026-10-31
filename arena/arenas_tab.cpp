@@ -121,6 +121,7 @@ public:
         pe.doc.clear();
         req.clear();
         others.clear();
+        other_props.clear();
         sel = -1;
         version++;
     }
@@ -179,6 +180,12 @@ private:
     std::map<std::pair<int, int>, std::string> file_from;
     std::vector<Req> req;      /* the mods this one requires (read from their folders) */
     std::vector<Req> others;   /* other mod folders beside the last one opened (for the hints) */
+    struct OtherProps {
+        std::string mod;       /* the folder's name */
+        s3d::PropsDoc doc;     /* its [props.*] (their own files are not read) */
+    };
+    std::vector<OtherProps> other_props; /* the props of the mods beside it and of the mods it requires (placement conflicts) */
+    void read_other_props(const std::string& dir);
     int sel = -1;
     uint64_t version = 1;
     uint64_t view_version = 0;
@@ -639,10 +646,32 @@ void ArenasTab::open_mod(Context& ctx, const std::string& dir)
         fa.file = f;
         ed.forget_model(fa);
     }
+    /* the props of the folders beside it (and so of the mods it requires that sit there): placement conflicts */
+    other_props.clear();
+    for (const Req& r : others) {
+        read_other_props(r.dir);
+    }
+    for (const Req& r : req) {
+        read_other_props(r.dir);
+    }
     sel = set.n > 0 ? 0 : -1;
     bump();
     ctx.log(Level::Info, "New arenas: read %d arena%s and the props of %d place%s from %s%s.", n, n == 1 ? "" : "s", np, np == 1 ? "" : "s",
             file_name_of(dir).c_str(), set.nreq > 0 ? " (with the mods it requires)" : "");
+}
+
+/* Another mod folder's props (by its folder name; read again when it is read again). */
+void ArenasTab::read_other_props(const std::string& dir)
+{
+    std::string name = file_name_of(dir);
+    other_props.erase(std::remove_if(other_props.begin(), other_props.end(), [&](const OtherProps& o) { return o.mod == name; }), other_props.end());
+    OtherProps o;
+    o.mod = name;
+    std::vector<std::string> problems;
+    if (o.doc.read_mod(dir, problems) > 0 && !o.doc.empty()) {
+        other_props.push_back(std::move(o));
+    }
+    bump();
 }
 
 bool ArenasTab::add_required(Context& ctx, const std::string& dir)
@@ -658,6 +687,7 @@ bool ArenasTab::add_required(Context& ctx, const std::string& dir)
         ctx.log(Level::Error, "New arenas: a mod requires at most %d mods.", FKA_REQUIRES_MAX);
         return false;
     }
+    read_other_props(dir);
     for (int q = 0; q < set.nreq; q++) {
         if (name == set.needs[q]) {
             req.erase(std::remove_if(req.begin(), req.end(), [&](const Req& o) { return name == o.s.mod; }), req.end());
@@ -1495,6 +1525,16 @@ bool ArenasTab::test_action(Context& ctx, const std::string& verb, const std::st
     }
     if (verb == "expectcount") {
         return set.n == std::atoi(arg.c_str()) || fail(std::to_string(set.n));
+    }
+    if (verb == "expectissue") { /* a line under Checks holds the text */
+        std::string seen;
+        for (const auto& i : issues()) {
+            if (i.second.find(arg) != std::string::npos) {
+                return true;
+            }
+            seen = i.second;
+        }
+        return fail(seen.empty() ? std::string("no lines") : "not found; last line: " + seen);
     }
     if (verb == "expectvalue") { /* expectvalue:<member>=<shown value> */
         FkaArena* c = cur();

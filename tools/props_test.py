@@ -14,7 +14,8 @@ In a temporary folder (deleted afterwards; TK_KEEP=1 keeps it):
      arena 6), a group renamed and props moved into it; the free placements each group fills; placement 19, an occupied placement
      without and with replace; seventeen monsters (the seventeenth left out) and undo of them; a removal undone and redone;
   3. the game's arena 6: its own pieces locked, its free placements 5-18, three props in two groups;
-  4. the mod folder written (data/props.toml with stable prop numbers, the group names, props/<file>) and read back into the tab;
+  4. the mod folder written (data/props.toml with stable prop numbers, the group names, props/<file>) and read back into the tab, with
+     a mod folder beside it whose group takes the same placement of arena 20 (a warning naming it);
   5. a mod folder with props on the game's arena 6 only (no new arena): data/props.toml without data/arena.toml.
 Exits non-zero when a check fails.
 """
@@ -272,10 +273,18 @@ def main():
               open(os.path.join(mod, 'props', 'rock.dat'), 'rb').read() == open(piece, 'rb').read(), 'the own model file is written as props/rock.dat')
         check(os.path.exists(os.path.join(mod, 'data', 'arena.toml')), 'the new arena is written beside them (data/arena.toml)')
 
-        # read back: the same props and groups
+        # read back: the same props and groups; a mod folder beside it with a group on the same placement of arena 20 (a warning)
+        other = os.path.join(tmp, 'mods', 'Other')
+        os.makedirs(os.path.join(other, 'data'), exist_ok=True)
+        with open(os.path.join(other, 'mod.ini'), 'w', encoding='utf-8') as f:
+            f.write('name = Other\n')
+        with open(os.path.join(other, 'data', 'props.toml'), 'w', encoding='utf-8') as f:
+            f.write('[props.arena.20]\nprop.0.asset = "local:0:10"\nprop.0.pos = [0, 0, 200]\n')
         acts2 = [
             'tab:arenas',
             'arenas.openmod:' + P(mod),
+            'arenas.expectissue:group 0 and group 0 of "Other" both fill placement 5',
+            'arenas.expectissue:takes the next free placement, with a conflict line in the Mods tab',
             'arenas.select:20',
             'arenas.props.expectcount:10',
             'arenas.props.expectgroups:3',
