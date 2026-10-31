@@ -45,6 +45,12 @@ A cell's id is the arena a battle in the open on that cell is fought in; the wal
 on it: arena 19 has no camera positions, so the battle hangs, and there is no arena 20 or above, so the battle crashes. Checks shows
 those cells as errors, and the stage is not written while they are there. Water does not stop units; only the wall does.
 
+**The mod's own arenas.** Arenas made in the New arenas tab (19 taken over, new ones 20 to 49) and those of the mods it requires are
+listed under the kinds, each with the arena it behaves like ("Arena 20 (like 1)", "Arena 21 (like 3, ArenaPack)"), and can be painted;
+Checks then accepts their cells. An arena another mod folder beside it defines is listed greyed, with the hint: add that mod as
+required in the New arenas tab (its folder name goes into `mod.ini`'s `requires`). Any other id stays an error, as the game would refuse
+the whole terrain file.
+
 ### Bases
 
 | Type | Battle at the base in arena | Defenders |
@@ -154,13 +160,15 @@ The entry in `data/stage27.toml`:
 ## fk_stage
 
     fk_stage new <file.fkstage> [--id 27] [--sample] [--seed N] [--mission y01] [--name NAME]
-    fk_stage check <file.fkstage>
+    fk_stage check <file.fkstage> [--arenas <mod folder> [--iso <iso>]]
     fk_stage mod <file.fkstage> --mod-dir <folder> [--name NAME]
     fk_stage export <file.fkstage> --out <folder>
 
 `new` writes a blank stage project, or with `--sample` the generated landscape. `check` prints every check and ends with status 1 when
 there are errors. `mod` writes the mod folder (the same files as the tab, and `mod.ini` when the folder has none); `export` writes the
-files without `mod.ini`. No disc is needed.
+files without `mod.ini`. No disc is needed. `--arenas` judges the terrain's ids by a mod folder's arenas (its `data/*.toml`
+`[new_arena]` entries and those of the mods its `mod.ini` requires, found beside it); `--iso` reads the donors' camera masks from the
+disc (without it a donor's masks count as passing). `mod` judges by the folder it writes into.
 
 ## Test hooks
 

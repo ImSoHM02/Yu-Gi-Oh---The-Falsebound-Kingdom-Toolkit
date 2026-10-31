@@ -125,6 +125,8 @@ patched image refuse those with the reason.
 | A card picture replaced | Patch, **Replace record…** on `Texture/PICTURE.MRG` with a PNG or a TPL | `files/Texture/PICTURE.MRG/042.tpl` |
 | A new monster | New monsters (its own model from Import's **New monster**) | `data/new_monsters.toml`, `monsters/<key>/` |
 | Another basic-attack effect, an effect skin | Effect skins | `data/effect_skins.toml`, `skins/<name>/` |
+| A new battle arena (20 to 49), the empty arena 19 taken over | New arenas | `data/arena.toml`, `arena/<id>/`; `mod.ini` `requires` for another mod's arenas |
+| A unit with a new monster, a duel in a mod's arena | Text & Data | `data/mod_units.toml` |
 | Any other file or fixed-size record (a sound cue slot, a movie, a memory card icon) | Patch, **Replace file…** / **Replace record…** | `files/...` |
 
 **A worked example: a new monster.** New monsters, **New monster…**, pick Red-Eyes B. Dragon as the donor. Type a key that starts with
@@ -352,6 +354,8 @@ at the right is **Update all (N)** while entries are out of date, else **Write .
           data/stage27.toml, files/map027_map_027.dat, stage27/...  a new map stage (Stages; STAGES.md "The mod folder")
           data/new_monsters.toml, monsters/<key>/model.dat, picture.tpl  new monsters (New monsters)
           data/effect_skins.toml, skins/<name>/texture45.png  effect skins and monsters' basic-attack modules (Effect skins)
+          data/arena.toml, arena/<id>/piece<n>.dat  new arenas (New arenas); mod.ini gets requires = <mods> for the mods whose arenas it uses
+          data/mod_units.toml            unit members with a new monster's id, duels in a mod's arena (Text & Data)
 
     `main.dol` itself never goes into the folder: the folder takes its changes as edits. Every table member is written by its key
     (`DATA.md`, "The edits file"); every changed message as its glyph codes, with the text in a comment, so it reads back exactly;
@@ -649,6 +653,37 @@ The layout is the Scripts tab's: the list on the left behind a divider, the edit
 
 Edits live until the disc is closed (save the text to keep them).
 
+## New arenas tab
+
+Battle arenas a mod adds next to the game's 20: new ones with ids 20 to 49, or the game's own arena 19 (which has no battle camera and
+hangs a battle) taken over. Mod folder only.
+
+* **New arenas** (the list on the left): each arena with its donor and the arena it behaves like; **Remove**. The toolbar has **New
+  arena…** (pick a free id, then the retail arena it starts as, or Empty), **Duplicate** and **Open mod folder…** (reads the
+  `[new_arena.<id>]` sections of a folder's `data/*.toml` files, the piece files they name and `mod.ini`'s `requires`; the mods it
+  requires are read from the folders beside it). The primary slot adds the list as one entry, "New arenas", which only **Mod folder…**
+  writes.
+* **Requires** (under the list): the mods whose arenas this mod uses. **Add required mod…** reads a mod folder's arenas; the mod folder
+  output then writes `requires = <folder names>` into `mod.ini`. Arenas of other mod folders beside the one opened that are not
+  required are listed with the hint to require them.
+* **Checks** (live): an id outside 19 to 49 or twice in the list, a donor past 18, a bad piece reference, a piece file that is not a
+  scene archive, cursor masks that would hang the battle for the arena's **like** (row 1 needs a position 0 to 9, some row the start
+  column, masks B and C a position 0 to 4; the start column is 2 when **like** is 14, 17 or 18, else 3), an empty arena without a
+  camera. Warnings: no scenery piece, no camera position, another mod (required or beside it) that defines the same id.
+* **Arena**: the **id** (the list shows ids other mods use), the **donor** (picking one sets every placement to the donor's own piece
+  by reference) and **like** (what it changes is in the tooltip: the trait terrain and base defence bonus, the map's sparks and water
+  rings, the shore sounds of 2, the God-summon tint and camera of 14, 17 and 18), and whether a battle can use it.
+* **Members**: every `[arena.N]` member by group (**Camera**, **Fog**, **Lights**, **Placements**), the value (click to edit) and the
+  value it starts with; edited ones are tinted teal. **Camera** shows the cursor mask rule's verdict as you edit.
+* **Scenery**: the twenty placements, each with its piece (`battle:<arena>:<piece>`, `local:<stage>:<piece>`, read from the player's
+  disc, nothing copied; **File…** for a scene archive of your own; **Clear** for none), its size, and the total against the 0x1D0000-byte
+  scene buffer (pieces past it are left out by the game).
+
+In the mod folder: `data/arena.toml` (one `[new_arena.<id>]` section per arena: `donor`, `like` when set, `scenery.<n>`, and every
+member that differs from the start) and `arena/<id>/piece<n>.dat` for the pieces of your own. The arena view (the game's arenas 0 to 18,
+this mod's own, those of the mods it requires) is what the Stages painter offers and checks, what the Scripts tab's checker takes in
+an engagement's `arena`, and what a debug duel's `scene_arg` in Text & Data may name.
+
 ## Stages tab
 
 A painter for new map stages (`STAGES.md` is the guide; `fk_stage` is the command-line twin). The map view (left) shows the stage's
@@ -657,7 +692,8 @@ vertex heights, **Bases** drags the eight bases (each with a name and a descript
 cut off, ground no unit reaches, wall corners units can slip through), the tool, the bases, the twenty scenery placements (generated,
 your own model file, or a reference to a piece on your disc) and the stage (id 27 or 28, or 23-26; the donor stage of the lights and fog;
 an optional mission to try it with; the minimap). **3D preview** draws the generated scenery with the donor's lights. **Reference** shows a
-retail stage on the map, read only. **New** (blank or a generated landscape), **Open…**, **Save**, **Save as…** (`.fkstage`, text),
+retail stage on the map, read only. The terrain kinds also list the mod's own arenas and those of the mods it requires (New arenas
+tab); another mod's arenas are shown unavailable with the hint to require it. **New** (blank or a generated landscape), **Open…**, **Save**, **Save as…** (`.fkstage`, text),
 Undo and Redo. The primary slot adds the stage as one entry, "New stage 27 (mod folder only)": the Patch tab's **Mod folder…** writes
 its files; the patched image and the `.fkp` refuse it (a patched disc has no room for a new map stage: its stage, base and minimap tables are full).
 
@@ -883,7 +919,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `expectaddrefused`, `finder:<id>:<text>` (a message of the text bank contains the text). The Map view: `view:map`, `mapdrop:<unit>,<x>,<z>`
     (a drop at that world point: into a base when it is inside one), `mapnode:<base>,owner|kind,<value>`, `mapselect:place:<n>|base:<n>`,
     `mapzoom:<pixels per unit>[,<x>,<z>]` (0 fits), `mapbases` (logs the stage's bases), and the check `expectplace:<unit>,base:<b>` or
-    `expectplace:<unit>,map:<x>:<z>`. New missions: `newmission:yugi|seto|joey`, `openmission:<mod folder>`, `nmset:<member>=<value>`
+    `expectplace:<unit>,map:<x>:<z>`. New missions: `newmission:yugi|seto|joey`, `openmission:<mod folder>`, `nmset:<member>=<value>` (and `nmsetbad:`, which must be refused)
     (`title`, `key`, `stage`, `deploy_max`, `allowed`, `required`, `enemy.<u>.marshal`, `.marshal_level`, `.monster.<k>.id|level|skill.<s>`,
     `icon.<20..31>.x|y|image`), `nmline:<id>=<text>` (`\n` a line break; empty removes the line), `view:mission`; `select:newmission/y23`
     picks one. The Bytes view: `view:text|bytes|both`,
@@ -959,6 +995,10 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `donor`, `basic_effect`, `effect_skin`, a member or a text, as typed; `\n` in a text is a line break) and `setbad:` (the same, which
     must be refused), `model:<file>`, `picture:<file>`, `remove`, `openmod:<folder>`, `addpatch`, and the checks `expectcount:<n>`,
     `expecterrors:<n>`, `expectwarnings:<n>`, `expectvalue:<entry>=<value>` (`id` is the planned id);
+  * New arenas (`arenas.`): `new:<id>,<donor or -1>`, `select:<id>`, `set:<entry>=<value>` (`id`, `donor` (`none`), `like` (`donor`),
+    `scenery.<n>` (a reference or `none`), a member as typed, or `<member>=revert`) and `setbad:` (must be refused), `piecefile:<n>=<file>`,
+    `require:<mod folder>`, `openmod:<folder>`, `group:<0-3>` (Camera, Fog, Lights, Placements), `addpatch`, and the checks
+    `expectcount:<n>`, `expecterrors:<n>`, `expectwarnings:<n>`, `expectusable:<id>=0|1` (the arena view), `expectvalue:<member>=<shown>`;
   * Effect skins (`skins.`): `new[:<name>]`, `select:<name>`, `texture:<n>=<png>` and `texturebad:` (must be refused),
     `saveoriginal:<n>=<png>`, `tint:r,g,b[,a]`, `hue:<degrees>`, `flag:<tint_screen|tint_models|basic|special>=0|1`,
     `monster:<id>=<module or -1>|<skin>`, `openmod:<folder>`, `addpatch`, `expectcount:<n>`, `expecterrors:<n>`, `expectwarnings:<n>`;
