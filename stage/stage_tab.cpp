@@ -1244,7 +1244,11 @@ void StagesTab::frame_tool(Context& ctx)
                 }
             }
             ui::prop_label("Painting");
-            ui::text_fit(std::string(sel->name) + ": " + sel->what);
+            if (kind >= 19 && kind <= 49 && a_have && a_ok[(size_t)kind]) {
+                ui::text_fit(a_label[(size_t)kind] + ": battles in the open here are fought in this arena of the mod");
+            } else {
+                ui::text_fit(std::string(sel->name) + ": " + sel->what);
+            }
             ui::end_props();
         }
     } else if (mode == MODE_HEIGHT) {

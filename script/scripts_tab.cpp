@@ -2996,23 +2996,21 @@ void ScriptsTab::draw_list(Context& ctx)
 
                         ui::text_fit("New: " + d, 0, 0, false);
                         ui::tooltip("A new mission after the story's last one. Only the mod-folder output carries it.");
-                    } else if (s.desc.empty() && s.stage < 0) {
+                    } else if (s.stage < 0 && std::any_of(scripts.begin(), scripts.end(), [&](const Script& o) { return o.nm && o.story == s.story; })) {
                         int nnew = 0;
                         for (const Script& o : scripts) {
                             nnew += o.nm && o.story == s.story ? 1 : 0;
                         }
-                        if (nnew > 0) {
+                        {
                             ui::text_fit("Story ending, after the " + std::to_string(nnew) + " new mission" + (nnew == 1 ? "" : "s"), 0, ui::pal().dim, false);
                             ui::tooltip(("The game plays the story's ending after its last mission. With new missions it comes after the last new one: "
                                          "this file stays the ending (now mission " +
                                          std::to_string(nm_retail_count(s.story == 'y' ? 0 : s.story == 's' ? 1 : 2) + nnew + 1) +
                                          "), while a new mission of the same number is a new script.")
                                             .c_str());
-                        } else {
-                            ui::text_dim("Story ending");
                         }
                     } else if (s.desc.empty()) {
-                        ui::text_dim("%s", "");
+                        ui::text_dim("%s", s.stage < 0 ? "Story ending" : "");
                     } else {
                         /* the short form, cut to the column; the briefing's whole sentence on hover either way */
                         ui::text_fit(s.win_short.empty() ? s.desc : s.win_short, 0, 0, false);
