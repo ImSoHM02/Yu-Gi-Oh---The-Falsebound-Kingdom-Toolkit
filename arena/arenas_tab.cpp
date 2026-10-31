@@ -27,6 +27,7 @@
 #include "fka.h"
 #include "fkd.h"
 #include "mv_core.h"
+#include "s3d_editor.h"
 
 using namespace tk;
 namespace fs = std::filesystem;
@@ -89,8 +90,13 @@ const char* const k_like_what =
     "defence bonus (0 road, 1 forest, 2 and 3 water...), the map's sparks and water rings on its cells, the shore sounds of 2, and the "
     "God-summon tint and camera of 14, 17 and 18 (which also start the battle camera's cursor at column 2). 19: none of these.";
 
-class ArenasTab : public Tab {
+class ArenasTab : public Tab, public s3d::Host {
 public:
+    ArenasTab()
+    {
+        ed.set_host(this);
+        ed.set_name("arenas");
+    }
     ~ArenasTab() override { close(); }
     const char* id() const override { return "arenas"; }
     const char* title() const override { return "New arenas"; }
@@ -98,6 +104,8 @@ public:
     void on_disc_opened(Context& ctx) override;
     void on_disc_closing(Context&) override
     {
+        ed.disc_closing();
+        ref_arena = -1;
         close();
         fka_set_free(&set);
         files.clear();
@@ -109,6 +117,22 @@ public:
     void toolbar(Context& ctx) override;
     void status(Context& ctx, std::vector<std::string>& parts) override;
     void draw_panel(Context& ctx) override;
+    bool wants_viewport() const override { return true; }
+    void draw_viewport_ui(Context& ctx) override { ed.viewport_ui(ctx); }
+    void render(Context& ctx, int x, int y, int w, int h) override { ed.render(ctx, x, y, w, h); }
+    void frame(Context& ctx) override { ed.frame(ctx); }
+    bool idle() const override { return ed.idle(); }
+    void edit_menu(Context& ctx) override;
+    /* s3d::Host: the 3D view's edits go into the arena's members */
+    bool asset_bytes(const s3d::Asset& a, std::vector<uint8_t>& out) override;
+    void edited(s3d::Editor& e, bool done) override;
+    std::string snapshot() override;
+    void restore(s3d::Editor& e, const std::string& s) override;
+    void marker_moved(s3d::Editor& e, int index, const float pos[3], bool done) override;
+    bool place_asset(s3d::Editor& e, const s3d::Asset& a, int part, const float* at, std::string& why) override;
+    bool duplicate(s3d::Editor& e, const std::vector<int>& sel, std::string& why) override;
+    bool remove(s3d::Editor& e, const std::vector<int>& sel, std::string& why) override;
+    std::string refuse_asset(const s3d::Asset& a, int part) override;
     bool patch_version(Context&, const std::string& p, int, uint64_t& v) override
     {
         if (p != ARENAS_PATH) {
@@ -157,6 +181,37 @@ private:
     std::string edit_id;
     char edit_buf[512] = "";
 
+    /* the 3D view (arena3d.inc) */
+    s3d::Editor ed;
+    int ref_arena = -1;        /* a retail arena shown read only (0-18), -1: the selected new arena */
+    FkaArena ref_tmp{};        /* that arena as an arena entry with it as the donor and no edits */
+    uint64_t synced = ~0ull;   /* what the view was last built from */
+    bool show_monsters = true, show_camera = true, show_lights = true;
+    int cam_kind = 0;          /* 0 the grid of positions (cursor 0), 1 positions B, 2 positions C */
+    int cam_col = 3, cam_row = 1, cam_bc = 0;
+    bool look = false;         /* look through the battle camera */
+    bool frame_after_sync = true;
+    Context* ctx_ = nullptr; /* frame the arena once its view is built (a new arena or reference shown) */
+    int mon_ids[2][3] = { { -1, -1, -1 }, { -1, -1, -1 } };
+    float right_w = 0, view_frac = 0.62f;
+    bool fold_sel = true, fold_cam = true, fold_lights = true, fold_fog = true, fold_mon = false, fold_scen = false, fold_mem = false;
+    const FkaArena* view_arena();
+    void sync_editor(Context& ctx);
+    std::string mtext(const FkaArena* a, const std::string& key);
+    int32_t mget(const FkaArena* a, const std::string& key) { return fka_get(db, a, key.c_str()); }
+    float mgetf(const FkaArena* a, const std::string& key);
+    bool mset_raw(const std::string& key, int32_t raw);
+    void mon_place(int side, int slot, float out[3]) const;
+    void cam_center(int like, float out[3]) const;
+    void battle_eye(const FkaArena* a, float eye[3]);
+    void frame_selected(Context& ctx);
+    void frame_camera(Context& ctx);
+    void frame_lights(Context& ctx);
+    void frame_fog(Context& ctx);
+    void frame_monsters(Context& ctx);
+    void draw_right(Context& ctx, float w, float h);
+    bool test_3d(Context& ctx, const std::string& verb, const std::string& arg);
+
     void close()
     {
         if (db != nullptr) {
@@ -201,6 +256,7 @@ void ArenasTab::on_disc_opened(Context& ctx)
         db = fkd_db_open(dol.data(), dol.size(), err, sizeof err);
     }
     list_w = (float)std::atoi(ctx.setting("arenas_list_w", "300").c_str());
+    ed.disc_opened(ctx);
     bump();
 }
 
@@ -336,6 +392,7 @@ void ArenasTab::new_arena(int id, int donor)
     FkaArena* a = fka_add(&set, id);
     fka_set_donor(db, a, donor);
     sel = set.n - 1;
+    ref_arena = -1;
     bump();
 }
 
@@ -356,6 +413,10 @@ bool ArenasTab::set_piece_file(Context& ctx, int k, const std::string& path)
     std::snprintf(a->piece[k].path, sizeof a->piece[k].path, "arena/%d/piece%d.dat", a->id, k);
     files[{ a->id, k }] = b;
     file_from[{ a->id, k }] = file_name_of(path);
+    s3d::Asset fa;
+    fa.kind = s3d::Asset::File;
+    fa.file = a->piece[k].path;
+    ed.forget_model(fa);
     bump();
     ctx.log(Level::Info, "New arenas: arena %d placement %d shows %s (%zu bytes).", a->id, k, file_name_of(path).c_str(), b.size());
     return true;
@@ -698,6 +759,18 @@ void ArenasTab::toolbar(Context& ctx)
             open_mod(c, p);
         });
     }
+    ed.toolbar(ctx);
+    ui::toolbar_cluster("View");
+    if (ui::checkbox("Battle camera##arlook", &look, "Look through the battle camera position chosen under Battle camera (the game's field of view, its "
+                                                      "4:3 picture framed)")) {
+        synced = ~0ull;
+    }
+    ImGui::SameLine();
+    if (ui::button("Frame all", 0, "F", "Fit the arena in the view", view_arena() != nullptr)) {
+        look = false;
+        ed.look_through = false;
+        ed.frame_all();
+    }
     ui::toolbar_right();
     PatchState ps = ctx.patch_state(this, ARENAS_PATH, -1);
     ui::PatchSlot slot = ps == PatchState::InPatch ? ui::PatchSlot::InPatch : ps == PatchState::OutOfDate ? ui::PatchSlot::Update : ui::PatchSlot::Add;
@@ -709,8 +782,23 @@ void ArenasTab::toolbar(Context& ctx)
     }
 }
 
+void ArenasTab::edit_menu(Context& ctx)
+{
+    if (ImGui::MenuItem("Undo", "Ctrl+Z", false, ed.can_undo() && ref_arena < 0)) {
+        ed.undo();
+    }
+    if (ImGui::MenuItem("Redo", "Ctrl+Y", false, ed.can_redo() && ref_arena < 0)) {
+        ed.redo();
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, !ed.sel.empty() && ref_arena < 0)) {
+        ed.duplicate_selected(ctx);
+    }
+}
+
 void ArenasTab::status(Context&, std::vector<std::string>& parts)
 {
+    ed.status(parts);
     if (FkaArena* a = cur()) {
         parts.push_back("**Arena " + std::to_string(a->id) + "**");
         parts.push_back(a->donor >= 0 ? "a copy of arena " + std::to_string(a->donor) : std::string("empty"));
@@ -1034,7 +1122,8 @@ void ArenasTab::draw_left(Context& ctx, float w, float h)
     std::string sub = std::to_string(set.n) + " of 31";
     fo.sub = sub.c_str();
     fo.width = w;
-    fo.height = h * 0.6f;
+    fo.height = std::round(h * 0.34f);
+    fo.scroll = true;
     if (ui::begin_frame("New arenas", fo)) {
         if (set.n == 0) {
             ui::empty_state("No new arenas yet", "**New arena…** makes one from a retail arena; **Open mod folder…** reads the arenas of a mod folder "
@@ -1044,8 +1133,9 @@ void ArenasTab::draw_left(Context& ctx, float w, float h)
             const FkaArena& a = set.v[i];
             std::string l = "Arena " + std::to_string(a.id) + "  " + (a.donor >= 0 ? "from " + std::to_string(a.donor) : std::string("empty")) +
                             ", like " + std::to_string(fka_like(&a));
-            if (ui::selectable_row(("##a" + std::to_string(i)).c_str(), i == sel)) {
+            if (ui::selectable_row(("##a" + std::to_string(i)).c_str(), i == sel && ref_arena < 0)) {
                 sel = i;
+                ref_arena = -1;
             }
             ImGui::SameLine();
             ui::text_fit(l);
@@ -1059,13 +1149,38 @@ void ArenasTab::draw_left(Context& ctx, float w, float h)
             sel = std::min(sel, set.n - 1);
             bump();
         }
+        /* the game's own arenas, shown read only in the view */
+        if (ui::begin_props("##arref", 70)) {
+            ui::prop_label("The game's");
+            std::string rv = ref_arena >= 0 ? std::string(view->label[ref_arena]) : std::string("None (show the selected new arena)");
+            if (ui::begin_combo("##arrefc", rv.c_str(), ImGui::GetContentRegionAvail().x)) {
+                if (ImGui::Selectable("None (show the selected new arena)", ref_arena < 0)) {
+                    ref_arena = -1;
+                }
+                for (int d = 0; d <= FKA_DONOR_LAST; d++) {
+                    if (ImGui::Selectable((std::string(view->label[d]) + "##rf" + std::to_string(d)).c_str(), d == ref_arena)) {
+                        ref_arena = d;
+                        ed.sel.clear();
+                        ed.marker_sel = -1;
+                        synced = ~0ull;
+                        frame_after_sync = true;
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered()) {
+                ui::tooltip("Show one of the game's arenas 0 to 18 in the view, read only, for reference");
+            }
+            ui::end_props();
+        }
     }
     ui::end_frame();
     ui::FrameOpts fr;
     std::string rs = std::to_string(set.nreq);
     fr.sub = rs.c_str();
     fr.width = w;
-    fr.height = -1;
+    fr.height = std::round(h * 0.2f);
+    fr.scroll = true;
     if (ui::begin_frame("Requires", fr)) {
         ui::rich("~~Mods whose arenas this mod may use (mod.ini's requires).~~");
         static int rsel = -1;
@@ -1107,22 +1222,36 @@ void ArenasTab::draw_left(Context& ctx, float w, float h)
         }
     }
     ui::end_frame();
+    ui::FrameOpts fl;
+    std::string os = view_arena() != nullptr ? "20 placements" : "";
+    fl.sub = os.c_str();
+    fl.width = w;
+    fl.height = -1;
+    if (ui::begin_frame("Outliner", fl)) {
+        ed.outliner(ctx, ImVec2(0, ImGui::GetContentRegionAvail().y));
+    }
+    ui::end_frame();
 }
-
 void ArenasTab::draw_panel(Context& ctx)
 {
     ImVec2 avail = ImGui::GetContentRegionAvail();
+    ctx_ = &ctx;
     draw_new_popup(ctx);
     if (db == nullptr) {
         ui::empty_state("New arenas cannot open this disc", "Open a plain disc image of the game.");
         return;
     }
+    if (!ctx.engine_busy()) {
+        sync_editor(ctx);
+    }
+    float split_w = std::round(ui::px(8)), gap = ui::px(12);
+    right_w = std::round(std::min(ui::px(400), std::max(ui::px(320), avail.x * 0.3f)));
     if (list_w <= 0) {
         list_w = ui::px(300);
     }
-    float max_left = std::max(ui::px(220), avail.x * 0.45f);
-    list_w = std::min(std::max(list_w, ui::px(220)), max_left);
-    ImGui::BeginChild("##arleft", ImVec2(list_w, avail.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
+    float max_left = std::max(ui::px(220), avail.x - right_w - ui::px(320) - split_w - gap);
+    list_w = std::round(std::min(std::max(list_w, ui::px(220)), max_left));
+    ImGui::BeginChild("##arleft", ImVec2(list_w, avail.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     draw_left(ctx, list_w, avail.y);
     ImGui::EndChild();
     ImGui::SameLine(0, ui::px(2));
@@ -1134,15 +1263,62 @@ void ArenasTab::draw_panel(Context& ctx)
         ctx.set_setting("arenas_list_w", std::to_string((int)list_w));
     }
     ImGui::SameLine(0, ui::px(2));
-    ImGui::BeginChild("##arright", ImVec2(std::max(ui::px(200), avail.x - list_w - ui::px(12)), avail.y), ImGuiChildFlags_NavFlattened);
-    frame_checks();
-    if (FkaArena* a = cur()) {
-        frame_arena(ctx, *a);
-        frame_members(ctx, *a);
-        frame_scenery(ctx, *a);
+    /* the middle: the view, the scenery meter and the asset browser */
+    float top = std::round(ui::font(ui::Font::FrameTitle)->FontSize * 0.5f);
+    ImVec2 c = ImGui::GetCursorScreenPos();
+    float vw = std::max(ui::px(160), avail.x - list_w - split_w - ui::px(4) - gap - right_w);
+    float vh = std::round(std::max(ui::px(120), (avail.y - top) * view_frac));
+    ImGui::SetCursorScreenPos(ImVec2(c.x, c.y));
+    ImGui::BeginChild("##arbar", ImVec2(vw, ImGui::GetFrameHeight() + ui::px(2)), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ed.view_bar(ctx);
+    ImGui::EndChild();
+    top = ImGui::GetFrameHeight() + ui::px(6);
+    vh = std::round(std::max(ui::px(120), (avail.y - top) * view_frac));
+    ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + top));
+    ed.view(ctx, "##arview", ImVec2(vw, vh));
+    ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + top + vh + ui::px(4)));
+    ImGui::BeginChild("##armid", ImVec2(vw, avail.y - top - vh - ui::px(4)), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
+    ed.budget_meter(vw);
+    ImGui::Dummy(ImVec2(1, ui::px(2)));
+    ui::FrameOpts fo;
+    fo.height = -1;
+    std::string sub = std::to_string(ed.items(0).size() + ed.items(1).size()) + " pieces on the disc";
+    fo.sub = sub.c_str();
+    if (ui::begin_frame("Assets", fo)) {
+        ed.browser(ctx, ImVec2(0, 0));
     }
+    ui::end_frame();
+    ImGui::EndChild();
+    ImGui::SetCursorScreenPos(ImVec2(c.x + vw + gap, c.y));
+    ImGui::BeginChild("##arright", ImVec2(right_w, avail.y), ImGuiChildFlags_NavFlattened);
+    draw_right(ctx, right_w, avail.y);
     ImGui::EndChild();
 }
+
+void ArenasTab::draw_right(Context& ctx, float, float)
+{
+    frame_checks();
+    FkaArena* a = cur();
+    if (ref_arena >= 0) {
+        ui::banner(ui::Status::Info, "Read only", "The game's arena " + std::to_string(ref_arena) + " is shown for reference: **New arena…** starts one from it.");
+    } else if (a != nullptr) {
+        frame_arena(ctx, *a);
+    }
+    if (view_arena() == nullptr) {
+        return;
+    }
+    frame_selected(ctx);
+    frame_camera(ctx);
+    frame_lights(ctx);
+    frame_fog(ctx);
+    frame_monsters(ctx);
+    if (ref_arena < 0 && a != nullptr) {
+        frame_scenery(ctx, *a);
+        frame_members(ctx, *a);
+    }
+}
+
+#include "arena3d.inc" /* the 3D view: the host side of the shared editor, the overlays and their panels */
 
 bool ArenasTab::test_action(Context& ctx, const std::string& verb, const std::string& arg)
 {
@@ -1150,6 +1326,16 @@ bool ArenasTab::test_action(Context& ctx, const std::string& verb, const std::st
         ctx.test_fail("arenas." + verb + ": " + why);
         return true;
     };
+    ctx_ = &ctx;
+    if (verb.rfind("3d.", 0) == 0) {
+        sync_editor(ctx);
+        bool r = ed.test_action(ctx, verb.substr(3), arg);
+        synced = ~0ull;
+        return r;
+    }
+    if (test_3d(ctx, verb, arg)) {
+        return true;
+    }
     size_t eq = arg.find('=');
     std::string a = arg.substr(0, eq), b = eq == std::string::npos ? std::string() : arg.substr(eq + 1);
     if (verb == "new") { /* new:<id>,<donor or -1> */
@@ -1164,6 +1350,7 @@ bool ArenasTab::test_action(Context& ctx, const std::string& verb, const std::st
         for (int i = 0; i < set.n; i++) {
             if (set.v[i].id == std::atoi(arg.c_str())) {
                 sel = i;
+                ref_arena = -1;
                 return true;
             }
         }

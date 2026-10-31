@@ -1,0 +1,339 @@
+/*
+ * The 3D scene editor the place tabs share (New arenas now; the Stages tab and props later). It knows nothing about arenas or stages:
+ * a tab (the host) gives it objects (an asset, an optional single mesh, a free transform), markers (points it may drag: lights, camera
+ * positions), models to stand in the view (decor), the place's lights and fog for the time of day and the scenery bytes against the
+ * budget; the editor draws them with the game's model library, picks, moves, turns and scales with handles, snaps, keeps an undo list,
+ * lists the objects (outliner) and offers the disc's assets in a browser with thumbnails. Every edit goes back to the host through
+ * Host::edited, which writes it into the tab's own data.
+ *
+ * Main thread only; everything that draws or loads calls HSD, so nothing runs while Context::engine_busy().
+ *
+ * Mouse in the view: left click selects (Ctrl or Shift adds or removes), a drag on a handle moves, turns or scales; right drag looks
+ * around (Fly) or orbits round the target (Orbit), with W A S D (Q and E down and up, Shift faster) while the right button is held;
+ * middle drag pans; the wheel moves in and out. Keys over the view: Q select, W move, E turn, R scale, F frame the selection,
+ * Delete, Ctrl+D duplicate, Ctrl+Z / Ctrl+Y undo and redo.
+ */
+#ifndef S3D_EDITOR_H
+#define S3D_EDITOR_H
+
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <imgui.h>
+
+#include "mv_stage.h"
+#include "s3d_gfx.h"
+#include "s3d_math.h"
+#include "tk_modelpane.h"
+#include "tk_tab.h"
+
+namespace tk::s3d {
+
+/* ---- assets -------------------------------------------------------------------------------------------------------------------- */
+
+/* What an object shows: a model of the disc by reference, or a file of the mod (the host keeps its bytes). */
+struct Asset {
+    enum Kind { None = 0, Battle, Local, Scene, Monster, File };
+    int kind = None;
+    int a = 0, p = 0;          /* Battle: arena, piece; Local: stage, piece; Scene: model number (a); Monster: id (a) */
+    std::string file;          /* File: its path in the mod folder ("arena/20/piece5.dat") */
+
+    /* "battle:6:2", "local:0:10", "scene:4", "monster:24", or the file's path */
+    std::string key() const;
+    static bool parse(const std::string& s, Asset& out);
+    bool operator==(const Asset& o) const { return kind == o.kind && a == o.a && p == o.p && file == o.file; }
+    bool operator!=(const Asset& o) const { return !(*this == o); }
+    bool scenery() const { return kind == Battle || kind == Local || kind == File; }
+};
+
+/* The asset browser's groups. */
+enum Category { CatArena = 0, CatStage, CatBuildings, CatScene, CatMonsters, CatMod, CatCount };
+
+struct AssetItem {
+    Asset asset;
+    std::string label;
+    std::string short_label;   /* under the thumbnail */
+    uint32_t size = 0;         /* bytes in the scene buffer (the archive's size) */
+};
+
+/* ---- the scene ----------------------------------------------------------------------------------------------------------------- */
+
+struct Object {
+    Asset asset;
+    int part = -1;             /* one mesh (DObj) of the asset, -1 the whole model */
+    float pos[3] = { 0, 0, 0 };
+    float rot[3] = { 0, 0, 0 };    /* degrees */
+    float scale[3] = { 1, 1, 1 };
+    int tag = -1;              /* the host's own number (a placement) */
+    int group = -1;            /* a group of objects (props) */
+    std::string name;          /* the outliner's label */
+    bool shown = true;         /* drawn at the current time of day */
+    bool fog = false;          /* takes the place's fog */
+    uint32_t pobj_mask = 0;    /* hidden polygon objects at the current time of day */
+    bool selectable = true;
+    int anim_set = 0;          /* the animation set it plays (the scenery's water and scrolls), -1 the rest pose */
+};
+
+/* A point the host shows and may let the user drag (a light, a camera position, where a monster stands). */
+struct Marker {
+    enum Shape { Dot = 0, Diamond, Camera, Disc, Sun };
+    int kind = 0, id = 0;      /* the host's */
+    float pos[3] = { 0, 0, 0 };
+    float to[3] = { 0, 0, 0 };
+    bool has_to = false;       /* a line to `to` (where a camera or spot light looks) */
+    ImU32 color = IM_COL32(255, 255, 255, 255);
+    int shape = Dot;
+    float radius = 0;          /* Disc: radius in world units */
+    std::string label;
+    bool movable = true;
+};
+
+/* What the host allows. */
+struct Rules {
+    bool whole_units = false;  /* positions are whole units */
+    bool whole_degrees = false;/* turns are whole degrees */
+    bool scale = true;         /* objects can be scaled */
+    bool read_only = false;    /* nothing can be edited (a retail place shown for reference) */
+    bool reverse_order = false;/* the last object is drawn first (the battle's scenery order) */
+};
+
+class Editor;
+
+class Host {
+public:
+    virtual ~Host() = default;
+    /* the bytes of a File asset */
+    virtual bool asset_bytes(const Asset&, std::vector<uint8_t>&) { return false; }
+    /* the editor moved, turned or scaled objects (done: the drag or the typed edit is over) */
+    virtual void edited(Editor&, bool done) {}
+    /* undo: the host's whole state as text, and back */
+    virtual std::string snapshot() { return std::string(); }
+    virtual void restore(Editor&, const std::string&) {}
+    /* a marker was dragged to `pos` */
+    virtual void marker_moved(Editor&, int index, const float pos[3], bool done) {}
+    /* put an asset into the scene (the browser's Place, a double click or a drop at `at`, a ground point or null). False and `why`
+     * when it cannot. */
+    virtual bool place_asset(Editor&, const Asset&, int part, const float* at, std::string& why) { return false; }
+    virtual bool duplicate(Editor&, const std::vector<int>& sel, std::string& why) { return false; }
+    virtual bool remove(Editor&, const std::vector<int>& sel, std::string& why) { return false; }
+    /* whether the browser may place this asset ("" when it may) */
+    virtual std::string refuse_asset(const Asset&, int part) { return std::string(); }
+};
+
+/* ---- the editor ---------------------------------------------------------------------------------------------------------------- */
+
+enum Tool { ToolSelect = 0, ToolMove, ToolTurn, ToolScale };
+
+class Editor {
+public:
+    Editor();
+    ~Editor();
+    Editor(const Editor&) = delete;
+    Editor& operator=(const Editor&) = delete;
+
+    void set_host(Host* h) { host = h; }
+    /* `name` keys the editor's settings ("arenas" -> arenas_3d_*) */
+    void set_name(const std::string& n) { name = n; }
+    void disc_opened(Context& ctx);
+    void disc_closing();
+
+    /* ---- what the host fills in (every frame or when its data changes) ---- */
+    std::vector<Object> objs;
+    std::vector<Object> decor;      /* drawn after the objects, far to near; never selected */
+    std::vector<Marker> markers;
+    std::vector<AssetItem> mod_assets; /* the mod's own files (the Mod category) */
+    Rules rules;
+    MvEnv env{};                    /* the place's lights and fog at `time` */
+    bool has_env = false;
+    int time = 1;                   /* 0 morning, 1 day, 2 night (the toolbar's switch; the host reads it) */
+    uint64_t budget_used = 0, budget_limit = 0; /* the scenery bytes and the host's budget (0: no meter); the arena host passes FKA_SCENE_MAX */
+    std::string place_label;        /* "Arena 20" (the status line) */
+
+    /* ---- view settings ---- */
+    bool env_lights = true, env_fog = true, show_grid = true, animate = true;
+    Camera cam;
+    int cam_mode = 0;               /* 0 orbit, 1 fly */
+    /* look through a fixed camera (the battle camera): the view becomes that camera, with a frame of `look_aspect` */
+    bool look_through = false;
+    float look_eye[3] = { 0, 0, 0 }, look_at[3] = { 0, 0, 0 };
+    float look_fov = 41.53f, look_aspect = 4.0f / 3.0f;
+
+    /* ---- selection and tools ---- */
+    std::vector<int> sel;           /* objects, the first is the main one */
+    int marker_sel = -1;
+    int tool = ToolMove;
+    bool snap_grid = true, snap_ground = false, snap_angle = true;
+    float grid = 10.0f, angle_step = 15.0f;
+
+    /* ---- the panels (call from the tab's draw_panel) ---- */
+    /* the view's hole: input and the place the picture goes */
+    void view(Context& ctx, const char* id, ImVec2 size);
+    /* the Edit cluster (undo, redo) for the tab's toolbar row (call from Tab::toolbar) */
+    void toolbar(Context& ctx);
+    /* the view's own row above it: Tool, Snap, Time, Camera (call right before view()) */
+    void view_bar(Context& ctx);
+    /* the objects as a list (multi-select with Ctrl and Shift) */
+    void outliner(Context& ctx, ImVec2 size);
+    /* the asset browser: categories, filter, thumbnails, the selected asset's meshes and a preview */
+    void browser(Context& ctx, ImVec2 size);
+    /* the selected object's place, turn and scale as fields (in a property sheet) */
+    bool transform_fields(Context& ctx);
+    /* the scenery memory meter (one line) */
+    void budget_meter(float width = 0);
+
+    /* ---- the tab's hooks ---- */
+    void viewport_ui(Context& ctx);   /* Tab::draw_viewport_ui */
+    void render(Context& ctx, int x, int y, int w, int h); /* Tab::render */
+    void frame(Context& ctx);         /* Tab::frame */
+    bool idle() const;
+    /* "3d.<verb>" test actions (the tab passes the verb without "3d."); false for an unknown verb */
+    bool test_action(Context& ctx, const std::string& verb, const std::string& arg);
+    void status(std::vector<std::string>& parts) const;
+
+    /* ---- operations ---- */
+    void push_undo();
+    bool undo();
+    bool redo();
+    bool can_undo() const { return !undo_stack.empty(); }
+    bool can_redo() const { return !redo_stack.empty(); }
+    void select_only(int i);
+    void frame_all();
+    void frame_selection();
+    void frame_box(const V3& lo, const V3& hi);
+    bool duplicate_selected(Context& ctx);
+    bool delete_selected(Context& ctx);
+
+    /* models and their triangles (loaded once per asset and kept until the disc closes); NULL when it cannot be loaded */
+    MvModel* model(Context& ctx, const Asset& a);
+    const S3dMesh* mesh(Context& ctx, const Asset& a);
+    /* the catalogue entry of a disc asset (nullptr for files and unknown ones) */
+    const MvEntry* entry(Context& ctx, const Asset& a) const;
+    /* drops a loaded model (a file of the mod that changed) */
+    void forget_model(const Asset& a);
+    /* the bytes an asset takes in the scenery buffer (32-byte boundaries not added) */
+    uint32_t asset_size(Context& ctx, const Asset& a);
+    /* the model-space box of an object's model (or of its part) */
+    bool object_box(Context& ctx, const Object& o, V3& lo, V3& hi);
+    /* the ground point under a window pixel (the nearest object triangle, else the plane y = 0) */
+    bool ground_at(Context& ctx, float sx, float sy, V3& out);
+    /* the picture's camera (look-through or the free camera) */
+    ViewProj viewproj() const { return vp; }
+    void current_camera(V3& eye, V3& at, float& fov) const;
+
+    /* the browser's lists (built when the disc opens) */
+    const std::vector<AssetItem>& items(int cat) const;
+    void set_category(int c) { browse_cat = c; }
+    int browser_selection_count() const;
+
+private:
+    struct ModelSlot {
+        MvModel* m = nullptr;
+        S3dMesh* mesh = nullptr;
+        bool failed = false;
+        std::string err;
+        int lens0 = 0;
+    };
+    struct Snap {
+        std::vector<Object> objs;
+        std::string host;
+    };
+
+    Host* host = nullptr;
+    std::string name = "s3d";
+    Context* ctx_ = nullptr;
+    std::map<std::string, ModelSlot> models;
+    std::vector<AssetItem> cats[CatCount];
+    std::vector<Snap> undo_stack, redo_stack;
+
+    ViewHole hole;
+    ViewProj vp;
+    int vp_fb[4] = { 0, 0, 0, 0 };
+    float anim_time = 0;
+    double last_time = 0;
+
+    /* dragging */
+    int drag = 0;               /* 0 none, 1 move axis, 2 move plane, 3 turn ring, 4 scale axis, 5 scale uniform, 6 marker */
+    int drag_axis = -1;
+    V3 drag_origin, drag_hit0;
+    float drag_t0 = 0, drag_a0 = 0, drag_sign = 1, drag_cx = 0, drag_cy = 0;
+    std::vector<Object> drag_start;
+    float drag_marker0[3] = { 0, 0, 0 };
+    float last_value = 0;       /* the drag's readout */
+    bool cam_drag = false;
+    int cam_button = -1;
+    int hover_handle = -1;
+    /* a test's stand-in mouse (the platform layer puts the real pointer into ImGui every frame while the window has the focus) */
+    bool tm_on = false, tm_down = false, tm_prev = false, tm_clicked = false;
+    ImVec2 tm_pos;
+    MouseScript mouse;
+    std::deque<std::function<void()>> tq; /* test steps, one per frame (stand-in mouse drags) */
+    bool wait_thumbs = false;  /* test: idle() waits for the thumbnail queue */
+    /* a picture of the view (3d.capture): 1 asked, 2 read in flight */
+    std::string cap_path;
+    int cap_state = 0, cap_w = 0, cap_h = 0, cap_done = 0;
+    bool cap_ok = false;
+    bool fly_keys[6] = { false, false, false, false, false, false }; /* test: W A S D Q E held */
+
+    /* the browser */
+    int browse_cat = CatArena;
+    char filter[64] = "";
+    int browse_sel = -1;        /* index in the current category */
+    int browse_part = -1;       /* a mesh of the selected asset, -1 the whole */
+    bool browse_scroll = false; /* scroll the grid to the selected entry */
+    std::string msg;            /* the last refusal or note (shown under the browser) */
+
+    /* thumbnails */
+    struct Thumb {
+        ImTextureID tex = (ImTextureID)0;
+        int state = 0;          /* 0 not asked, 1 queued, 2 ready, 3 failed */
+        float cam[7] = { 0, 0, 0, 0, 0, 0, 0 }; /* eye, target, fov of the picture (to mark a mesh on it) */
+    };
+    std::map<std::string, Thumb> thumbs;
+    std::vector<std::string> thumb_queue;
+    std::map<std::string, std::pair<Asset, int>> thumb_req; /* key -> the asset and mesh it shows */
+    std::string thumb_busy;     /* the key being read back */
+    std::string thumb_free_after; /* a model loaded only for the thumbnail in flight */
+    std::map<std::string, int> thumb_retry; /* blank pictures drawn again */
+    int thumb_wait = 0;
+    int thumb_size = 128;
+    int thumbs_made = 0;
+
+    /* helpers */
+    void sync_models(Context& ctx);
+    void draw_objects(Context& ctx, const V3& eye, const V3& at, bool for_thumb);
+    void input(Context& ctx);
+    void camera_input(Context& ctx, bool inside);
+    bool handle_input(Context& ctx, bool inside);
+    int pick(Context& ctx, float sx, float sy, float* dist_out = nullptr);
+    int pick_marker(float sx, float sy) const;
+    int pick_handle(float sx, float sy, float& param) const;
+    V3 pivot() const;
+    float handle_len() const;
+    void apply_snap_pos(Object& o) const;
+    void apply_rules(Object& o) const;
+    void drop_to_ground(Context& ctx, Object& o);
+    void draw_handles(ImDrawList* dl) const;
+    void draw_markers(ImDrawList* dl) const;
+    void draw_selection(Context& ctx, ImDrawList* dl);
+    ImVec2 mpos() const { return tm_on ? tm_pos : ImGui::GetIO().MousePos; }
+    bool mdown() const { return tm_on ? tm_down : ImGui::IsMouseDown(ImGuiMouseButton_Left); }
+    bool mclicked() const { return tm_on ? tm_clicked : ImGui::IsMouseClicked(ImGuiMouseButton_Left); }
+    std::string thumb_key(const Asset& a, int part) const;
+    std::string thumb_path(Context& ctx, const std::string& key) const;
+    Thumb& thumb(Context& ctx, const Asset& a, int part);
+    void thumb_render(Context& ctx);
+    void thumb_poll(Context& ctx);
+    void thumb_camera(Context& ctx, const Asset& a, int part, float out[7]);
+    void build_items(Context& ctx);
+    void set_status(const std::string& s) { msg = s; }
+    friend struct EditorTest;
+};
+
+} // namespace tk::s3d
+
+#endif
