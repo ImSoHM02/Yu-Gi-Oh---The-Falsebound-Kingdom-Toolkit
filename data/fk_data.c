@@ -629,10 +629,34 @@ int main(int argc, char** argv)
         } else {
             FkdBudget bud;
 
+            int arenas = 0, k;
+
             print_changes(db);
             print_budget(db);
             fkd_text_budget(db, &bud);
-            if (bud.fits == 0) {
+            /* a duel in a mod's arena (19 to 49): the disc's table has no such arena (19 hangs a battle, 20 and up crash it) */
+            for (k = 0; k < fkd_wide_count(db); k++) {
+                const FkdTable* t;
+                const FkdField* f;
+                int row;
+                int32_t v;
+                char sec[64];
+
+                fkd_wide_at(db, k, &t, &row, &f, &v);
+                if (strcmp(f->key, "scene_arg") == 0) {
+                    fkd_row_section(t, row, sec, sizeof(sec));
+                    fprintf(stderr, "error: [%s] scene_arg = %d: %s; only a mod folder that defines arena %d can use it (the New arenas tab)\n", sec, v,
+                            v == 19 ? "the game's arena 19 has no battle camera, so the duel would hang as it starts"
+                                    : "the game has no such arena, so the duel would crash as it starts",
+                            v);
+                    arenas++;
+                }
+            }
+            if (bud.fits == 0 || arenas > 0) {
+                rc = 1;
+            } else if (strcmp(cmd, "apply") == 0 && fkd_wide_count(db) > 0) {
+                fprintf(stderr, "error: %d unit monster(s) name a new monster's id (187 to 9999): only a mod folder carries those (the disc's "
+                                "tables hold a byte); apply writes disc outputs\n", fkd_wide_count(db));
                 rc = 1;
             } else if (strcmp(cmd, "apply") == 0) {
                 size_t n = 0;

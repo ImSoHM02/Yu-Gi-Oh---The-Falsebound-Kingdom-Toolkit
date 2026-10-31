@@ -18,6 +18,7 @@ namespace tk {
 
 #define NM_DEF_SIZE 0x8E    /* a mission table entry: stage, teams, allowed, required, eight enemy units of 0x11 bytes */
 #define NM_UNIT_SIZE 0x11
+#define NM_KEY_MAX 47       /* a save key: 1 to 47 letters, digits, '_' and '-' */
 #define NM_MAX_PER_STORY 16 /* the game reads up to 16 new missions a story */
 
 struct NewMission {
@@ -25,6 +26,9 @@ struct NewMission {
     int index = 0;          /* 0-based mission index in the story: the retail count + the new missions before it */
     std::string title;
     uint8_t def[NM_DEF_SIZE] = {}; /* the table entry as the game stores it (big-endian) */
+    /* enemy monsters whose id is above 255 (new monsters): unit * 3 + slot -> id. The table's byte cannot hold them (it holds 0xFF);
+     * the mod folder writes the id. Read and set them through nm_enemy_monster / nm_set_enemy_monster. */
+    std::map<int, int> mon_wide;
     std::map<int, std::string> lines; /* the mission's own text: message id -> text (printable ASCII, \n line breaks) */
     std::string key;        /* what a save remembers the mission by (empty: the game uses "<mod folder>/<script path>") */
     struct Icon {
@@ -82,6 +86,14 @@ uint64_t nm_hash(const NewMission& m);
  * `stage_note(stage)` names a stage for its menu; `used_by(id)` says how many script lines name a message id. */
 bool nm_draw_entry(NewMission& m, const FksNames* names, float width, float height, const std::vector<std::string>& stage_names,
                    const std::vector<int>& line_uses, int* goto_line_of_id);
+
+/* An enemy unit's monster (unit 0..7, slot 0..2): a roster monster 0..176, a new monster's id, or 0xFF for none. */
+int nm_enemy_monster(const NewMission& m, int u, int k);
+void nm_set_enemy_monster(NewMission& m, int u, int k, int id);
+/* Whether a monster id can go into an enemy unit: 0..176, 255 (none) or a new monster's id (187..9999, not reserved); the reason. */
+bool nm_monster_id_ok(int id, std::string& why);
+/* The enemy monsters with a new monster's id that the names do not know (no fixed id in the New monsters tab), one line each. */
+std::vector<std::string> nm_undefined_monsters(const NewMission& m, const FksNames* names);
 
 /* Edits from test actions: "title=...", "stage=3", "deploy_max=6", "allowed=0x00FF", "required=0x0001", "enemy.0.marshal=20",
  * "enemy.0.monster.1.id=27"... Returns false and the reason when the key or the value is refused. */

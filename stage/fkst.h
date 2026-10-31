@@ -46,6 +46,8 @@ extern "C" {
 #define FKST_WALK_LIMIT 1408.0f  /* units stay inside +-(1408 - their radius) */
 #define FKST_HEIGHT_MIN (-400.0f)
 #define FKST_HEIGHT_MAX (800.0f)
+#define FKST_HIGH_WARN 150.0f      /* above this the map camera ends up inside the hill (a walk check warning) */
+#define FKST_TOUCH_ACROSS 220.0f   /* two teams touch within this distance (their radii reach 110 units each) */
 
 /* terrain ids (the grid stores the arena an engagement in the open is fought in) */
 enum {
@@ -142,7 +144,7 @@ typedef struct FkstIssue {
     int level;
     int base;          /* -1 or the base it is about */
     int cx, cz;        /* -1 or a cell to show */
-    char text[200];
+    char text[400];
 } FkstIssue;
 
 typedef struct FkstCheck {
@@ -156,6 +158,14 @@ typedef struct FkstCheck {
 
 /* Runs every check (cheap: run it after every stroke). */
 void fkst_check(const FkstStage* s, FkstCheck* out);
+/* The same with the arena view of the mod the stage goes into: `usable` (256 flags) says which cell ids a battle can use as its arena
+ * (the disc's 0..18, the mod's own arenas, those of the mods it requires), `why` (256 reasons, may be NULL) why not. NULL usable: the
+ * disc's rule (0 to 18). */
+void fkst_check_arenas(const FkstStage* s, const unsigned char* usable, const char* const* why, FkstCheck* out);
+/* The same with the console's walk check too (`console`): open ground on the two sides of a wall within FKST_TOUCH_ACROSS units (a fight
+ * there crashes the original game on the console; the PC game is safe). The other walk checks (a wall on the straight line between
+ * two bases, heights above FKST_HIGH_WARN) always run. */
+void fkst_check_full(const FkstStage* s, const unsigned char* usable, const char* const* why, int console, FkstCheck* out);
 void fkst_check_free(FkstCheck* c);
 
 /* ---- output ---------------------------------------------------------------------------------------------------------------- */

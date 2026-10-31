@@ -125,6 +125,8 @@ patched image refuse those with the reason.
 | A card picture replaced | Patch, **Replace record…** on `Texture/PICTURE.MRG` with a PNG or a TPL | `files/Texture/PICTURE.MRG/042.tpl` |
 | A new monster | New monsters (its own model from Import's **New monster**) | `data/new_monsters.toml`, `monsters/<key>/` |
 | Another basic-attack effect, an effect skin | Effect skins | `data/effect_skins.toml`, `skins/<name>/` |
+| A new battle arena (20 to 49), the empty arena 19 taken over | New arenas | `data/arena.toml`, `arena/<id>/`; `mod.ini` `requires` for another mod's arenas |
+| A unit with a new monster, a duel in a mod's arena | Text & Data | `data/mod_units.toml` |
 | Any other file or fixed-size record (a sound cue slot, a movie, a memory card icon) | Patch, **Replace file…** / **Replace record…** | `files/...` |
 
 **A worked example: a new monster.** New monsters, **New monster…**, pick Red-Eyes B. Dragon as the donor. Type a key that starts with
@@ -352,6 +354,8 @@ at the right is **Update all (N)** while entries are out of date, else **Write .
           data/stage27.toml, files/map027_map_027.dat, stage27/...  a new map stage (Stages; STAGES.md "The mod folder")
           data/new_monsters.toml, monsters/<key>/model.dat, picture.tpl  new monsters (New monsters)
           data/effect_skins.toml, skins/<name>/texture45.png  effect skins and monsters' basic-attack modules (Effect skins)
+          data/arena.toml, arena/<id>/piece<n>.dat  new arenas (New arenas); mod.ini gets requires = <mods> for the mods whose arenas it uses
+          data/mod_units.toml            unit members with a new monster's id, duels in a mod's arena (Text & Data)
 
     `main.dol` itself never goes into the folder: the folder takes its changes as edits. Every table member is written by its key
     (`DATA.md`, "The edits file"); every changed message as its glyph codes, with the text in a comment, so it reads back exactly;
@@ -455,14 +459,19 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
   characters, of Backspaces or of Deletes is one step; the caret and selection come back with it).
 * **Add to patch** builds the script and puts it in the Patch tab's pending list as the replacement of the disc's file (`y01.lsc`...). The
   Patch tab then writes a patched image or an `.fkp` patch file, as for any other replacement.
-* **Map** (the fourth view): the script's sixteen units and eight bases on a top-down picture of the mission's stage, read from the
-  stage's terrain file on the disc: each of its 90 x 90 cells coloured by terrain (road, field, wasteland, forest, mountains, water,
+* **Map** (the fourth view): the script's sixteen units and eight bases on a top-down picture of the mission's stage: the Stages
+  tab's stage when it has that number (with its bases, as you paint them), else the stage of the mod folder the new missions were
+  read from (its `files/mapNNN_map_NNN.dat` and the bases of `data/stageNN.toml`), else the stage's terrain file on the disc; the
+  line under it names the source. Each of its 90 x 90 cells is coloured by terrain (road, field, wasteland, forest, mountains, water,
   castles and towns, walls) and shaded by height, the edge of the map and, dashed, the line no unit crosses, the stage's bases (a
   ring of the base's size, its number, its owner's colour, "HQ" for a headquarters) and the units: player units as blue circles
   (`P0`..`P7`), enemy units as red diamonds (`E0`..`E7`), units in a base gathered around it. **Drag** a unit into a base (the base
   it would land in is outlined) or onto the ground; the wheel zooms about the pointer, a right or middle drag pans, `+`, `-` and `0`
   zoom and fit. A click selects a unit or a base: beside the map a unit's start (in a base or on the map), its base or its x and z,
-  and a base's owner and headquarters flag can be set; the stage's own base positions are shown, not edited. The list under it
+  and a base's owner, headquarters flag, attitude (0 subjugated to 5 rebellious; a garrison's healing depends on it) and gold (`value`,
+  paid when the base is taken) can be set; a base that gets an owner where its line had none also gets attitude 2 and kind 0, as
+  retail bases in play have (the check warns about a base in play whose attitude is outside 0 to 5). The stage's own base positions
+  are shown, not edited. The list under it
   names where every unit starts. Every change is a change of the `.place` and `.node` lines of the text (one Undo step each), so
   the text, the bytes and the check follow at once. The line under the map names the cell under the pointer (its position, cell,
   terrain and battle arena, height) and the hovered base's type.
@@ -471,14 +480,16 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
   line), the map's set-up (camera, fade in, the briefing), the main loop with the four conditions every mission has (the hero's
   team beaten, the player's base lost and the time limit lose; taking the enemy's base wins), a win and a loss block, a base and
   eight units each side. It becomes the story's next mission (Yugi's first is mission 23, `y23`; the story's ending then comes after
-  it; 16 at most a story) and is listed after the story's scripts as "New: <title>". **Open from a mod folder…** in the same popup
+  it; 16 at most a story) and is listed after the story's scripts as "New: <title>"; the ending's own row then says "Story ending,
+  after the N new missions" (the disc's `Y23.lsc` stays Yugi's ending, now played as mission 24, next to the new `y23`). **Open from a mod folder…** in the same popup
   reads new missions back from a folder this toolkit wrote. A new mission is checked like any script, with two differences: message
   ids 0x4000 to 0x7FFF are its own lines (an id without a line is a warning), and its own hub icons 20 to 31 may be shown. The Names
   panel edits the line of the caret's `msg=` in place. A new mission lives only in a mod folder: the Patch tab lists it as "Mod
   folder only", and the `.fkp` and patched-image outputs refuse a list that has one (the game on a disc has no room for more
   missions); the mod folder gets its script, its entry in `data/mission.toml` and its lines in `data/text.toml`.
 * **Mission** (the fifth view, a new mission only): its title (what the story's map shows when it starts), its key (what a save
-  remembers it by: start it with your mod's name and keep it), the stage (0 to 28; the list names the game's missions on each stage,
+  remembers it by; a new mission starts with the Patch tab's mod name and the mission, `Riverlands-y23`, which you may change; keep it
+  once the mod is out), the stage (0 to 28; the list names the game's missions on each stage,
   27 and 28 are a stage mod's), how many teams go, which start units may and must go, its own hub icons (number 20 to 31, x and y on
   the 640 x 480 picture, the picture of one of the game's icons 1 to 19), the enemy army (eight units: marshal and level, three
   monsters with levels and skill cards; a unit without a marshal is not in the army, and the Map view draws its placement faint) and
@@ -649,15 +660,48 @@ The layout is the Scripts tab's: the list on the left behind a divider, the edit
 
 Edits live until the disc is closed (save the text to keep them).
 
+## New arenas tab
+
+Battle arenas a mod adds next to the game's 20: new ones with ids 20 to 49, or the game's own arena 19 (which has no battle camera and
+hangs a battle) taken over. Mod folder only.
+
+* **New arenas** (the list on the left): each arena with its donor and the arena it behaves like; **Remove**. The toolbar has **New
+  arena…** (pick a free id, then the retail arena it starts as, or Empty), **Duplicate** and **Open mod folder…** (reads the
+  `[new_arena.<id>]` sections of a folder's `data/*.toml` files, the piece files they name and `mod.ini`'s `requires`; the mods it
+  requires are read from the folders beside it). The primary slot adds the list as one entry, "New arenas", which only **Mod folder…**
+  writes.
+* **Requires** (under the list): the mods whose arenas this mod uses. **Add required mod…** reads a mod folder's arenas; the mod folder
+  output then writes `requires = <folder names>` into `mod.ini`. Arenas of other mod folders beside the one opened that are not
+  required are listed with the hint to require them.
+* **Checks** (live): an id outside 19 to 49 or twice in the list, a donor past 18, a bad piece reference, a piece file that is not a
+  scene archive, cursor masks that would hang the battle for the arena's **like** (row 1 needs a position 0 to 9, some row the start
+  column, masks B and C a position 0 to 4; the start column is 2 when **like** is 14, 17 or 18, else 3), an empty arena without a
+  camera. Warnings: no scenery piece, no camera position, another mod (required or beside it) that defines the same id.
+* **Arena**: the **id** (the list shows ids other mods use), the **donor** (picking one sets every placement to the donor's own piece
+  by reference) and **like** (what it changes is in the tooltip: the trait terrain and base defence bonus, the map's sparks and water
+  rings, the shore sounds of 2, the God-summon tint and camera of 14, 17 and 18), and whether a battle can use it.
+* **Members**: every `[arena.N]` member by group (**Camera**, **Fog**, **Lights**, **Placements**), the value (click to edit) and the
+  value it starts with; edited ones are tinted teal. **Camera** shows the cursor mask rule's verdict as you edit.
+* **Scenery**: the twenty placements, each with its piece (`battle:<arena>:<piece>`, `local:<stage>:<piece>`, read from the player's
+  disc, nothing copied; **File…** for a scene archive of your own; **Clear** for none), its size, and the total against the 0x1D0000-byte
+  scene buffer (pieces past it are left out by the game).
+
+In the mod folder: `data/arena.toml` (one `[new_arena.<id>]` section per arena: `donor`, `like` when set, `scenery.<n>`, and every
+member that differs from the start) and `arena/<id>/piece<n>.dat` for the pieces of your own. The arena view (the game's arenas 0 to 18,
+this mod's own, those of the mods it requires) is what the Stages painter offers and checks, what the Scripts tab's checker takes in
+an engagement's `arena`, and what a debug duel's `scene_arg` in Text & Data may name.
+
 ## Stages tab
 
 A painter for new map stages (`STAGES.md` is the guide; `fk_stage` is the command-line twin). The map view (left) shows the stage's
 terrain by kind and height; **Terrain** paints kinds with a brush, a line or a fill, **Height** raises, lowers, smooths and flattens the
 vertex heights, **Bases** drags the eight bases (each with a name and a description). On the right: **Checks** (live: a base on a wall or outside the walkable area, bases walls
-cut off, ground no unit reaches, wall corners units can slip through), the tool, the bases, the twenty scenery placements (generated,
+cut off, ground no unit reaches, wall corners units can slip through; the walk check: a wall on the straight line between two bases,
+ground higher than 150 units), the tool, the bases, the twenty scenery placements (generated,
 your own model file, or a reference to a piece on your disc) and the stage (id 27 or 28, or 23-26; the donor stage of the lights and fog;
 an optional mission to try it with; the minimap). **3D preview** draws the generated scenery with the donor's lights. **Reference** shows a
-retail stage on the map, read only. **New** (blank or a generated landscape), **Open…**, **Save**, **Save as…** (`.fkstage`, text),
+retail stage on the map, read only. The terrain kinds also list the mod's own arenas and those of the mods it requires (New arenas
+tab); another mod's arenas are shown unavailable with the hint to require it. **New** (blank or a generated landscape), **Open…**, **Save**, **Save as…** (`.fkstage`, text),
 Undo and Redo. The primary slot adds the stage as one entry, "New stage 27 (mod folder only)": the Patch tab's **Mod folder…** writes
 its files; the patched image and the `.fkp` refuse it (a patched disc has no room for a new map stage: its stage, base and minimap tables are full).
 
@@ -672,13 +716,16 @@ You change what you want; the rest stays the donor's.
   `[new_monster.<key>]` sections of a folder's `data/*.toml` files back, with the model and picture files they name; a key already in
   the list is replaced). The primary slot adds the whole list as one entry, "New monsters", which only **Mod folder…** writes.
 * **Checks** (live): a key that is not 1 to 47 letters, digits, `_` and `-`, or that two monsters share; a fixed id that two monsters
-  share; more monsters than ids; a member outside its range; a special module (`fx_module`) that names no effect module; a text with a
-  character outside the font or longer than 250 characters; a model or picture the game would refuse. Warnings: the donor's name kept
-  (two monsters of one name in the card menu), a basic-attack module past 182 (no effect), a skin name (it must come from a skin of the
-  mod), an own model with a card number of its own.
+  share, or a reserved one; more monsters than ids; a member outside its range; a special module (`fx_module`) that names no effect
+  module; a text with a character outside the font or longer than 250 characters; a model or picture the game would refuse; a monster
+  with its own model whose `card_number` is outside 0 to 9998 or belongs to another monster (retail or new: the game finds the model
+  through it). Warnings: the donor's name kept (two monsters of one name in the card menu), a basic-attack module past 182 (no effect), a
+  skin name (it must come from a skin of the mod).
 * **Monster**: the **key** (what a save remembers the monster by: start it with your mod's name and keep it), the **id** (**Automatic**:
-  the game gives the lowest free id when it loads the mods, so a script cannot name it; **Fixed**: 0xBB to 0xFE, for a script that gives
-  the monster) and the **donor**.
+  the game gives the lowest free id when it loads the mods, so a script cannot name it; **Fixed**: 187 to 9999, for a script that gives
+  the monster; type it, or **Pick** from the list, where the reserved ids 255, 439, 530 and 531 and the ids other monsters of the list
+  hold are shown as unavailable) and the **donor**. Up to 9,809 new monsters; take fixed ids from a range of your own (5000 to 5099, say)
+  so two mods rarely clash.
 * **Texts**: name, the two special attacks' names and texts, the three traits' names; an edited text has a teal bar and **Revert**
   (back to the donor's).
 * **Model and picture**: the picture the monster shows (its own or the donor's); **Choose model…** (a monster model archive of at most
@@ -689,14 +736,17 @@ You change what you want; the rest stays the donor's.
 * **Effects**: the basic attack's module (**donor** or `0` to `182`) and an effect skin's name (the Effect skins tab makes skins).
 * **Members**: every member of the monster record by group (stats, size, animation windows, passive ability, special attack, traits),
   the value (click to edit; enum names work as in Text & Data), the donor's value beside it; edited ones are tinted teal. The tooltip
-  names the member, its range and its key in the file.
+  names the member, its range and its key in the file. `book_order` and `alpha_order` (the card menu's sort numbers) take 0 to 9999.
 
 In the mod folder: `data/new_monsters.toml` (one `[new_monster.<key>]` section per monster: `donor`, `id` when fixed, `model` and
 `picture` when it has them, and every text and member that differs from the donor's) and `monsters/<key>/model.dat`,
 `monsters/<key>/picture.tpl`. The game decides the ids of the automatic ones when it loads the mods (first the fixed ids, then the lowest
 free one in load order), so a monster's id can change when other mods are added; saves find it by its key. The Scripts tab knows every
 new monster with a fixed id: its name in listings and completion, and the checker takes `give mode=monster id=0xC0` (a note says only a
-mod folder adds it). `fk_script check --new-monster 0xC0="Fire Drake"` does the same on the command line.
+mod folder adds it). `fk_script check --new-monster 0xC0="Fire Drake"` does the same on the command line. Ids above 255 in `remove` and
+`enemy_squad` are written in their extended form (SCRIPTS.md, "Monster ids above 255"). A new mission's enemy units (Scripts tab,
+Mission view) and the unit tables of Text & Data (start units, mission enemies, debug duels) can name a new monster with a fixed id too
+(Text & Data: "Units with new monsters").
 
 ## Effect skins tab
 
@@ -841,7 +891,9 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
   `stage_open`, `stage_save`, `stage_piece`, `monsters_open_mod`, `monsters_model`, `monsters_picture`, `skins_open_mod`, `skins_texture`,
   `skins_save_original`.
 * **Actions** (`verb:arg`):
-  * app: `open` (the Open disc image dialog) or `open:<path>`, `recent:<n>`, `close`, `tab:<id>`, `wait:<frames>`, `shot:<png>` (the
+  * app: `open` (the Open disc image dialog) or `open:<path>`, `recent:<n>`, `close`, `tab:<id>`, `wait:<frames>`,
+    `scroll:<part of a panel's name>,<pixels|top|end>` (scrolls the first scrollable panel whose ImGui name contains the part, such as
+    `##arright` or `##placeside`; the next frames show it, so a `shot:` can follow), `shot:<png>` (the
     toolkit's own window capture), `expect:<text>` (a log line since the last expect contains the text; consecutive expects match in
     order), `expectnot:<text>`, `mark`, `cancelsoon:<frames>` (cancel the jobs of the next action after that many frames), `log:1|0` (the
     log strip), `about:1|0`, `exit`, `theme:dark|light`, `textsize:<percent>` (75 to 200; both saved like the View menu's),
@@ -875,9 +927,9 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `expectwarnings:<n>`, `expectdiag:<text>`, `expecttext:<text>`, `expectnotext:<text>`, `expectlines:<n>`, `expectmodified:1|0`,
     `expectchanges:<n>`, `expectsel:<line>`, `expectslot:<line>:<slot>`, `expectidentical` (the built file is the disc's file byte for byte),
     `expectaddrefused`, `finder:<id>:<text>` (a message of the text bank contains the text). The Map view: `view:map`, `mapdrop:<unit>,<x>,<z>`
-    (a drop at that world point: into a base when it is inside one), `mapnode:<base>,owner|kind,<value>`, `mapselect:place:<n>|base:<n>`,
+    (a drop at that world point: into a base when it is inside one), `mapnode:<base>,owner|kind|attitude|value,<value>`, `mapselect:place:<n>|base:<n>`,
     `mapzoom:<pixels per unit>[,<x>,<z>]` (0 fits), `mapbases` (logs the stage's bases), and the check `expectplace:<unit>,base:<b>` or
-    `expectplace:<unit>,map:<x>:<z>`. New missions: `newmission:yugi|seto|joey`, `openmission:<mod folder>`, `nmset:<member>=<value>`
+    `expectplace:<unit>,map:<x>:<z>`. New missions: `newmission:yugi|seto|joey`, `openmission:<mod folder>`, `nmset:<member>=<value>` (and `nmsetbad:`, which must be refused)
     (`title`, `key`, `stage`, `deploy_max`, `allowed`, `required`, `enemy.<u>.marshal`, `.marshal_level`, `.monster.<k>.id|level|skill.<s>`,
     `icon.<20..31>.x|y|image`), `nmline:<id>=<text>` (`\n` a line break; empty removes the line), `view:mission`; `select:newmission/y23`
     picks one. The Bytes view: `view:text|bytes|both`,
@@ -953,6 +1005,10 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `donor`, `basic_effect`, `effect_skin`, a member or a text, as typed; `\n` in a text is a line break) and `setbad:` (the same, which
     must be refused), `model:<file>`, `picture:<file>`, `remove`, `openmod:<folder>`, `addpatch`, and the checks `expectcount:<n>`,
     `expecterrors:<n>`, `expectwarnings:<n>`, `expectvalue:<entry>=<value>` (`id` is the planned id);
+  * New arenas (`arenas.`): `new:<id>,<donor or -1>`, `select:<id>`, `set:<entry>=<value>` (`id`, `donor` (`none`), `like` (`donor`),
+    `scenery.<n>` (a reference or `none`), a member as typed, or `<member>=revert`) and `setbad:` (must be refused), `piecefile:<n>=<file>`,
+    `require:<mod folder>`, `openmod:<folder>`, `group:<0-3>` (Camera, Fog, Lights, Placements), `addpatch`, and the checks
+    `expectcount:<n>`, `expecterrors:<n>`, `expectwarnings:<n>`, `expectusable:<id>=0|1` (the arena view), `expectvalue:<member>=<shown>`;
   * Effect skins (`skins.`): `new[:<name>]`, `select:<name>`, `texture:<n>=<png>` and `texturebad:` (must be refused),
     `saveoriginal:<n>=<png>`, `tint:r,g,b[,a]`, `hue:<degrees>`, `flag:<tint_screen|tint_models|basic|special>=0|1`,
     `monster:<id>=<module or -1>|<skin>`, `openmod:<folder>`, `addpatch`, `expectcount:<n>`, `expecterrors:<n>`, `expectwarnings:<n>`;

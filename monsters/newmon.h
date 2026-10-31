@@ -11,8 +11,8 @@
  *     monsters/<key>/picture.tpl       its own card picture (a 96 x 96 texture of 4,672 bytes), when it has one
  *
  * The game gives the new monsters their ids when it loads the mods: first those with a fixed id, then the others at the lowest free id,
- * in load order. A script can name a new monster only by a fixed id. The id range is in one place (NMON_ID_FIRST, NMON_ID_LAST), so a wider
- * range only changes these constants.
+ * in load order. A script can name a new monster only by a fixed id. The id range is in one place (NMON_ID_FIRST, NMON_ID_LAST,
+ * nmon_id_reserved): 187 to 9999 without the four reserved ids, 9,809 monsters.
  */
 #ifndef TK_NEWMON_H
 #define TK_NEWMON_H
@@ -27,8 +27,16 @@
 namespace tk {
 
 #define NMON_ID_FIRST 0xBB        /* the first id of a new monster (the retail table ends at 0xBA) */
-#define NMON_ID_LAST 0xFE         /* the last one (0xFF is "no monster") */
-#define NMON_MAX (NMON_ID_LAST - NMON_ID_FIRST + 1)
+#define NMON_ID_LAST 9999         /* the last one (the game's cap is 10,000 monsters) */
+#define NMON_MAX (NMON_ID_LAST - NMON_ID_FIRST + 1 - 4) /* without the reserved ids */
+#define NMON_ORDER_LAST 9999      /* book_order and alpha_order of a new monster: 0 to 9999 */
+#define NMON_CARD_LAST 9998       /* card_number of a monster with its own model: 0 to 9998, unique (9999 is the blank card) */
+/* 255 (the byte-wide "none" of the game's tables and scripts) and 439, 530, 531 (their trait-name text would be a description's):
+ * the game never defines a monster at these ids. */
+inline bool nmon_id_reserved(int id)
+{
+    return id == 0xFF || id == 439 || id == 530 || id == 531;
+}
 #define NMON_DONOR_LAST 0xB0      /* donors are roster monsters, 0 to 176 */
 #define NMON_BASIC_EFFECT_LAST 186 /* basic-attack modules b000..b182 (183..186 hold none) */
 #define NMON_MODEL_MAX 0x80000    /* a record of Model/MONSTER.MRG */
@@ -47,7 +55,7 @@ struct NmText {
 
 struct NewMonster {
     std::string key;
-    int id = 0;        /* 0 = automatic, else a fixed id NMON_ID_FIRST..NMON_ID_LAST */
+    int id = 0;        /* 0 = automatic, else a fixed id NMON_ID_FIRST..NMON_ID_LAST, not reserved */
     int donor = 0;
     std::map<std::string, int32_t> vals; /* member key -> value; a member not in the map has the donor's value */
     std::map<std::string, NmText> texts; /* text key (name, trait.0.name, special1_name...) */
@@ -74,6 +82,8 @@ bool nmon_key_ok(const std::string& key, std::string& why);
 /* The donor's value of a member (the disc's), and the monster's. */
 int32_t nmon_donor_value(const FkdDb* db, const NewMonster& m, const FkdField* f);
 int32_t nmon_value(const FkdDb* db, const NewMonster& m, const FkdField* f);
+/* Whether a member's value is one the game takes for a new monster (the table's range; book_order and alpha_order 0..9999). */
+bool nmon_member_check(const FkdField* f, int64_t v, std::string& why);
 /* Sets a member (checked; a value equal to the donor's clears the edit). */
 bool nmon_set_value(const FkdDb* db, NewMonster& m, const FkdField* f, int64_t v, std::string& why);
 /* The donor's text and the monster's (notation). */

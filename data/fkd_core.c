@@ -176,7 +176,70 @@ struct FkdDb {
                                            area of the "More cut-scene numbers" patch (fke_patch.h) */
     uint16_t nl, half_base, full_base; /* the newline glyph, the half-width (with 0x2000) and full-width ASCII bases */
     int arena_batch;                   /* fkd_arena_batch: the camera mask check waits for the end of an edits file */
+    /* unit-table monsters set to a new monster's id (fkd_is_wide_id): main.dol's byte cannot hold them, so they are kept here (the
+     * byte keeps the disc's value) and only a mod folder carries them (fkd_wide_*) */
+    struct FkdWide {
+        uint32_t addr;
+        const FkdTable* t;
+        int row;
+        const FkdField* f;
+        int32_t v;
+    } * wide;
+    int nwide, capwide;
 };
+
+/* the unit tables' monsters and a debug duel's arena: members whose mod-folder values do not fit the disc */
+static int wide_field(const FkdField* f)
+{
+    return f != NULL && ((f->en == FKD_EN_MONSTER && f->width == 1) || strcmp(f->key, "scene_arg") == 0);
+}
+
+int fkd_is_wide_id(const FkdField* f, int64_t v)
+{
+    if (f != NULL && strcmp(f->key, "scene_arg") == 0) {
+        return v >= FKD_ARENA_MOD_FIRST && v <= FKD_ARENA_MOD_LAST; /* a mod's arena */
+    }
+    return f != NULL && f->en == FKD_EN_MONSTER && f->width == 1 && v >= FKD_NEWMON_FIRST && v <= FKD_NEWMON_LAST && v != 0xFF && v != 439 &&
+           v != 530 && v != 531;
+}
+
+static int wide_find(const FkdDb* db, uint32_t addr)
+{
+    int i;
+
+    for (i = 0; i < db->nwide; i++) {
+        if (db->wide[i].addr == addr) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void wide_drop(FkdDb* db, uint32_t addr)
+{
+    int i = wide_find(db, addr);
+
+    if (i >= 0) {
+        db->wide[i] = db->wide[--db->nwide];
+    }
+}
+
+int fkd_wide_count(const FkdDb* db)
+{
+    return db != NULL ? db->nwide : 0;
+}
+
+int fkd_wide_at(const FkdDb* db, int i, const FkdTable** t, int* row, const FkdField** f, int32_t* v)
+{
+    if (db == NULL || i < 0 || i >= db->nwide) {
+        return 0;
+    }
+    *t = db->wide[i].t;
+    *row = db->wide[i].row;
+    *f = db->wide[i].f;
+    *v = db->wide[i].v;
+    return 1;
+}
 
 static int layout_ok(const uint8_t* dol, size_t size)
 {
@@ -338,6 +401,7 @@ void fkd_db_free(FkdDb* db)
     free_msgs(db->nmsg);
     free(db->orig);
     free(db->cur);
+    free(db->wide);
     free(db);
 }
 
@@ -412,6 +476,13 @@ int32_t fkd_get(const FkdDb* db, const FkdTable* t, int row, const FkdField* f, 
     if (f->width == 0 || !fkd_row_exists(t, row)) {
         return 0;
     }
+    if (!orig && db->nwide > 0 && wide_field(f)) {
+        int i = wide_find(db, fkd_field_addr(t, row, f));
+
+        if (i >= 0) {
+            return db->wide[i].v;
+        }
+    }
     p = field_ptr(db, orig ? db->orig : db->cur, t, row, f);
     return p != NULL ? read_value(p, f) : 0;
 }
@@ -464,6 +535,9 @@ int fkd_check(const FkdTable* t, const FkdField* f, int64_t value, char* why, si
     if ((value >= f->min && value <= f->max) || (f->special >= 0 && value == f->special)) {
         return 1;
     }
+    if (fkd_is_wide_id(f, value)) {
+        return 1; /* a new monster (a mod folder only) */
+    }
     fkd_field_range(f, r, sizeof(r));
     if (f->type == FKD_T_HEX) {
         snprintf(why, n, "%s = 0x%llX is out of range (%s)", f->key, (unsigned long long)value, r);
@@ -491,6 +565,25 @@ int fkd_set(FkdDb* db, const FkdTable* t, int row, const FkdField* f, int64_t va
         return 0;
     }
     old = fkd_get(db, t, row, f, 0);
+    if (wide_field(f)) {
+        uint32_t a = fkd_field_addr(t, row, f);
+
+        wide_drop(db, a);
+        if (fkd_is_wide_id(f, value)) {
+            if (db->nwide == db->capwide) {
+                db->capwide = db->capwide ? db->capwide * 2 : 16;
+                db->wide = (struct FkdWide*)realloc(db->wide, sizeof(*db->wide) * (size_t)db->capwide);
+            }
+            db->wide[db->nwide].addr = a;
+            db->wide[db->nwide].t = t;
+            db->wide[db->nwide].row = row;
+            db->wide[db->nwide].f = f;
+            db->wide[db->nwide].v = (int32_t)value;
+            db->nwide++;
+            write_value(p, f, fkd_get(db, t, row, f, 1)); /* the byte keeps the disc's value */
+            return 1;
+        }
+    }
     write_value(p, f, (int32_t)value);
     if (fkd_is_arena_mask(t, f) && !db->arena_batch && !fkd_arena_masks_check(db, row, why, n)) {
         write_value(p, f, old);
@@ -586,6 +679,9 @@ void fkd_revert(FkdDb* db, const FkdTable* t, int row, const FkdField* f)
             fkd_text_revert(db, m);
         }
         return;
+    }
+    if (wide_field(f)) {
+        wide_drop(db, fkd_field_addr(t, row, f));
     }
     {
         uint8_t* p = field_ptr(db, db->cur, t, row, f);
@@ -2009,6 +2105,7 @@ void fkd_revert_all(FkdDb* db)
 {
     memcpy(db->cur, db->orig, db->size);
     free_msgs(db->nmsg);
+    db->nwide = 0;
 }
 
 int fkd_load_dol_edits(FkdDb* db, const uint8_t* other, size_t size, char* why, size_t why_size)

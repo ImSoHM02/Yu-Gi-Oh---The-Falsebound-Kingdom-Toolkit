@@ -318,7 +318,7 @@ Errors stop the build (the game would hang, crash or read outside its data); war
 | base number above 7, flag above 15, unit above 7, side above 2; message id past the text bank; skill card (give) out of range; start unit above 9; formation above 9 | error |
 | a path from the hub part reaches an opcode the hub does not know, or one from the map part reaches `icon_show`/`icon_hide`; a path reaches an empty slot, an unknown record or runs off the end of the file | error |
 | `fade_*` with a `dir` other than 0 and 1 (the fade never ends) | error |
-| `battle_point` with an `arena` of 19 (no camera positions: the battle hangs as it starts) or 20 and above (no such arena: it crashes); 0 to 18 and `terrain` are fine | error |
+| `battle_point` with an `arena` of 19 (no camera positions: the battle hangs as it starts) or 20 and above (no such arena: it crashes); 0 to 18 and `terrain` are fine, and so are the mod's own arenas and those of the mods it requires (the New arenas tab; `fk_script check --arenas <mod folder> --iso <iso>`) | error |
 | a fifth nested call (the stack holds four) | error |
 | entry point not a command, or the map entry in the first three slots | error |
 | monster, marshal or skill id outside its table; percent above 100; hour or minute out of range; end time not after the start time; `give` with level 0 or above 99, or of a monster without a roster entry (0xB1-0xB3, 0xB7 and up give nothing; 0xB4-0xB6 give 0xA1-0xA3) | warning |
@@ -334,7 +334,9 @@ Errors stop the build (the game would hang, crash or read outside its data); war
 | a dialogue of the story hub's part whose portrait no `load_picture` loads before it (the map scene has the portraits of both armies' marshals already, the hub none), and a `load_picture` followed by its dialogue with nothing that waits in between | warning |
 | `icon_show`/`icon_hide` with an icon above 31; 20 to 31 outside a new mission, or one the new mission does not have | warning |
 | a new mission (`--new-mission`, `--text`): message ids 0x4000 to 0x7FFF are its own lines; with `--text`, an id the file has no line for | warning |
-| a monster id past the game's table (0xBB to 0xFE): a warning, unless it is a new monster with a fixed id (the New monsters tab, or `--new-monster <id>=<name>`, repeatable): then a note that only a mod folder adds it (none in a new mission) | warning or note |
+| a base in play (`owner` other than `none`) whose `attitude` is outside 0 to 5 (retail bases in play have 1 to 5; the Map view gives a base that gets an owner attitude 2) | warning |
+| a monster id past the game's table (187 to 9999): a warning, unless it is a new monster with a fixed id (the New monsters tab, or `--new-monster <id>=<name>`, repeatable): then a note that only a mod folder adds it (none in a new mission). A reserved id (255 as a monster, 439, 530, 531) or an id past 9999 is an error | warning, note or error |
+| `remove` or `enemy_squad` with 0xBA in a monster byte but no id above 255 in its halfword (see "Monster ids above 255") | error |
 | `--strict`: command ranges that no entry point reaches (the originals have a few leftovers) | note |
 
 The 56 original scripts pass with 0 errors; the one warning is real (`S07` command 43, below).
@@ -354,6 +356,23 @@ ones are `yugi.22` (`y23`), `seto.21` (`s22`) and `joey.10` (`j11`); each furthe
 names its own lines by their ids (0x4000 to 0x7FFF): `dialogue msg=0x4004`, `.messages win=0x4000,none,none lose=0x4001,0x4002,0x4003`.
 Its own hub location icons are numbered 20 to 31 (`icon_show icon=20`). `fk_script check --new-mission` (or `--text <text.toml>`,
 which also checks that every id has a line) takes both.
+
+## Monster ids above 255
+
+New monsters take ids 187 to 9999 (a mod folder only). `give` and `load_picture` hold the id in a halfword already. `remove` and
+`enemy_squad` hold a monster in one byte, so an id above 255 takes the **extended form**: the byte holds 0xBA and the id is a
+big-endian halfword in bytes the game reads for nothing else:
+
+| Command | Byte | The id's halfword |
+|---|---|---|
+| `remove` (`id`, kind monster) | 3 | bytes 4..5 |
+| `enemy_squad` `mon0` / `mon1` / `mon2` | 7 / 12 / 17 | bytes 22..23 / 24..25 / 26..27 of the two slots |
+
+Write the id as a number (`remove kind=monster id=5000`, `enemy_squad ... mon0=5000`) or by the monster's name: the assembler writes the
+extended form, the listing reads it back (ids above 255 are shown in decimal), and the Bytes view and `hexdump --annotate` show the
+halfword as part of the argument. 0xBA itself is a title model, not a monster: 0xBA in such a byte always means the extended form, so a
+plain 0xBA (a halfword below 256) is refused. Ids 187 to 254 fit the byte and are written as they are. Only the game on the PC reads
+the extended form (no retail script uses 0xBA there); the ids exist only in mod folders.
 
 ## Conditions that misbehave
 
@@ -613,7 +632,7 @@ take a marshal slot out of the army (it leaves the map's army and is locked; its
 | Argument | Byte | Meaning |
 |---|---|---|
 | `kind` | 2 | 0 a marshal slot, other a monster; names: marshal=0, monster=1 |
-| `id` | 3 | marshal slot 0..9 of the current story (kind 0) or monster id |
+| `id` | 3 | marshal slot 0..9 of the current story (kind 0) or monster id (above 255: the byte holds 0xBA and the id is the halfword at bytes 4..5) |
 
 ### 37 `icon_show` (story hub only)
 
@@ -656,17 +675,17 @@ build enemy unit `unit` from the command: a marshal and up to three monsters wit
 | `unit` | 3 | enemy unit (formation and army slot) 0..7 |
 | `marshal` | 5 | marshal id (0x39 = no marshal); names: none=57, none=255 |
 | `marshal_level` | 4 |  |
-| `mon0` | 7 | first monster (0xFF none); names: none=255 |
+| `mon0` | 7 | first monster (0xFF none; above 255: the byte holds 0xBA and the id is the halfword at bytes 22..23); names: none=255 |
 | `lv0` | 6 | its level |
 | `sk0a` | 8 | names: none=255 |
 | `sk0b` | 9 | names: none=255 |
 | `sk0c` | 10 | names: none=255 |
-| `mon1` | 12 | second monster; names: none=255 |
+| `mon1` | 12 | second monster (above 255: the halfword at bytes 24..25); names: none=255 |
 | `lv1` | 11 |  |
 | `sk1a` | 13 | names: none=255 |
 | `sk1b` | 14 | names: none=255 |
 | `sk1c` | 15 | names: none=255 |
-| `mon2` | 17 | third monster; names: none=255 |
+| `mon2` | 17 | third monster (above 255: the halfword at bytes 26..27); names: none=255 |
 | `lv2` | 16 | (first byte of the second slot) |
 | `sk2a` | 18 | names: none=255 |
 | `sk2b` | 19 | names: none=255 |

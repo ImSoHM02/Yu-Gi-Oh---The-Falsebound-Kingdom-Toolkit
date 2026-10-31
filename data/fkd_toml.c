@@ -132,6 +132,11 @@ static void file_value(const FkdDb* db, const FkdTable* t, int row, const FkdFie
     }
 }
 
+void fkd_file_value(const FkdDb* db, const FkdTable* t, int row, const FkdField* f, int32_t v, FkdBuf* out)
+{
+    file_value(db, t, row, f, v, out);
+}
+
 static void export_value(const FkdDb* db, const FkdTable* t, int r, const FkdField* f, int comments, FkdBuf* out)
 {
     char key[96], en[200], was[64];

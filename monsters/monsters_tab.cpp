@@ -60,11 +60,9 @@ std::string folder_of(const std::string& p)
     return s == std::string::npos ? std::string() : p.substr(0, s);
 }
 
-std::string hex2(int v)
+std::string id_text(int v)
 {
-    char b[16];
-    std::snprintf(b, sizeof b, "0x%02X", v);
-    return b;
+    return std::to_string(v); /* new monster ids as a mod folder writes them (187 to 9999) */
 }
 
 std::string lower(std::string s)
@@ -140,6 +138,7 @@ private:
     ImTextureID picture_texture(const std::vector<uint8_t>& tpl);
     std::vector<uint8_t> donor_picture(Context& ctx, int donor);
     bool edit_text(const std::string& id, const std::string& value, std::string& out, bool multiline, float w, float h);
+    void pick_id(NewMonster& m);
 
     void draw_list(Context& ctx, ImVec2 size);
     void draw_new_popup(Context& ctx);
@@ -461,7 +460,7 @@ void MonstersTab::status(Context&, std::vector<std::string>& parts)
     }
     std::vector<int> plan = nmon_plan_ids(set);
     parts.push_back("**" + mon_name(*m) + "** `" + m->key + "`");
-    parts.push_back(m->id != 0 ? "id `" + hex2(m->id) + "` (fixed)" : plan[(size_t)sel] != 0 ? "id `" + hex2(plan[(size_t)sel]) + "` (automatic)" : "no id");
+    parts.push_back(m->id != 0 ? "id `" + id_text(m->id) + "` (fixed)" : plan[(size_t)sel] != 0 ? "id `" + id_text(plan[(size_t)sel]) + "` (automatic)" : "no id");
 }
 
 void MonstersTab::draw_new_popup(Context& ctx)
@@ -529,6 +528,52 @@ bool MonstersTab::edit_text(const std::string& id, const std::string& value, std
     return done;
 }
 
+/* The id picker: every id 187 to 9999, the reserved ones and those another monster of the list holds shown as unavailable. */
+void MonstersTab::pick_id(NewMonster& m)
+{
+    if (!ui::begin_combo("##idpick", "Pick", ui::px(70))) {
+        return;
+    }
+    std::vector<int> plan = nmon_plan_ids(set);
+    std::map<int, std::string> taken;
+    for (size_t i = 0; i < set.size(); i++) {
+        if (&set[i] != &m && plan[i] != 0) {
+            taken[plan[i]] = set[i].key + (set[i].id != 0 ? "" : " (automatic)");
+        }
+    }
+    const int n = NMON_ID_LAST - NMON_ID_FIRST + 1;
+    ImGuiListClipper clip;
+    clip.Begin(n);
+    if (ImGui::IsWindowAppearing()) {
+        clip.IncludeItemByIndex(m.id - NMON_ID_FIRST);
+    }
+    while (clip.Step()) {
+        for (int r = clip.DisplayStart; r < clip.DisplayEnd; r++) {
+            int id = NMON_ID_FIRST + r;
+            auto t = taken.find(id);
+            bool reserved = nmon_id_reserved(id);
+            std::string l = std::to_string(id);
+            if (reserved) {
+                l += "  reserved";
+            } else if (t != taken.end()) {
+                l += "  " + t->second;
+            }
+            ImGuiSelectableFlags fl = reserved || t != taken.end() ? ImGuiSelectableFlags_Disabled : 0;
+            if (ImGui::Selectable((l + "##id" + std::to_string(id)).c_str(), id == m.id, fl)) {
+                m.id = id;
+                bump();
+            }
+            if (id == m.id && ImGui::IsWindowAppearing()) {
+                ImGui::SetScrollHereY(0.3f);
+            }
+            if (reserved && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ui::tooltip("The game never defines a monster at 255, 439, 530 or 531");
+            }
+        }
+    }
+    ImGui::EndCombo();
+}
+
 void MonstersTab::draw_list(Context& ctx, ImVec2 size)
 {
     ui::FrameOpts fo;
@@ -559,7 +604,7 @@ void MonstersTab::draw_list(Context& ctx, ImVec2 size)
                     ImGui::SameLine();
                     {
                         ui::FontScope fs_(ui::Font::Mono);
-                        ImGui::TextUnformatted(plan[i] != 0 ? hex2(plan[i]).c_str() : "-");
+                        ImGui::TextUnformatted(plan[i] != 0 ? id_text(plan[i]).c_str() : "-");
                     }
                     if (ImGui::IsItemHovered()) {
                         ui::tooltip(set[i].id != 0 ? "A fixed id" : "Automatic: the id the game gives it when this list is installed alone");
@@ -652,7 +697,7 @@ void MonstersTab::frame_monster(Context& ctx, NewMonster& m)
             }
             if (m.id != 0) {
                 ImGui::SameLine();
-                if (edit_text("##idv", hex2(m.id), out, false, ui::px(70), 0)) {
+                if (edit_text("##idv", id_text(m.id), out, false, ui::px(70), 0)) {
                     std::string why;
                     if (nmon_set(db, m, "id", out, why)) {
                         bump();
@@ -661,6 +706,8 @@ void MonstersTab::frame_monster(Context& ctx, NewMonster& m)
                         last_error = why;
                     }
                 }
+                ImGui::SameLine();
+                pick_id(m);
             }
             ImGui::SameLine();
             ui::text_dim(m.id != 0 ? "a script can give it by this id" : "the game picks the lowest free id; a script cannot name it");
@@ -888,6 +935,11 @@ void MonstersTab::frame_members(Context& ctx, NewMonster& m)
                 if (ImGui::IsItemHovered()) {
                     char r[80];
                     fkd_field_range(f, r, sizeof r);
+                    if (std::strcmp(f->key, "book_order") == 0 || std::strcmp(f->key, "alpha_order") == 0) {
+                        std::snprintf(r, sizeof r, "0 to %d", NMON_ORDER_LAST);
+                    } else if (std::strcmp(f->key, "card_number") == 0 && !m.model.empty()) {
+                        std::snprintf(r, sizeof r, "0 to %d, a number no other monster has", NMON_CARD_LAST);
+                    }
                     ui::tooltip((std::string(f->doc != nullptr ? f->doc : "") + "\nRange: " + r + ". Key: " + f->key + ".").c_str());
                 }
                 ImGui::TableNextColumn();
@@ -1063,7 +1115,7 @@ bool MonstersTab::test_action(Context& ctx, const std::string& verb, const std::
             got = cur()->key;
         } else if (k == "id") {
             std::vector<int> plan = nmon_plan_ids(set);
-            got = hex2(plan[(size_t)sel]);
+            got = id_text(plan[(size_t)sel]);
         } else if (k == "model" || k == "picture") {
             got = std::to_string(k == "model" ? cur()->model.size() : cur()->picture.size());
         } else if (fi >= 0 && t->f[fi].width == 0) {

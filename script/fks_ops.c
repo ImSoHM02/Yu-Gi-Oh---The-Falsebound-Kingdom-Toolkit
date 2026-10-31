@@ -35,6 +35,7 @@ static const FksSym S_BRIEF[] = { { 0, "conditions" }, { 1, "results" }, SYM_END
 
 #define B(n, o, sem, syms, doc) { n, o, 1, 0, SEM_##sem, ROLE_NONE, syms, doc, NULL }
 #define BA(n, o, sem, syms, doc, alias) { n, o, 1, 0, SEM_##sem, ROLE_NONE, syms, doc, alias }
+#define BX(n, o, sem, syms, doc, ext) { n, o, 1, 0, SEM_##sem, ROLE_NONE, syms, doc, NULL, ext }
 #define W(n, o, sem, syms, doc) { n, o, 2, 0, SEM_##sem, ROLE_NONE, syms, doc, NULL }
 #define SW(n, o, sem, syms, doc) { n, o, 2, 1, SEM_##sem, ROLE_NONE, syms, doc, NULL }
 #define JUMP(o) { "target", o, 2, 0, SEM_TARGET, ROLE_JUMP, NULL, "where the script continues (a jump, nothing is pushed)", NULL }
@@ -123,7 +124,7 @@ static FksOp ops[] = {
       "start a battle when a player unit out on the map comes within `radius` (plus its own radius) of a point: enemy unit `enemy` is moved "
       "there and fights it; then `win` or `lose` is called as for battle_marshal",
       { SW("x", 2, COORD, NULL, ""), SW("z", 4, COORD, NULL, ""), W("radius", 6, NUM, NULL, "reach added to the unit's own radius"),
-        B("enemy", 10, UNIT, NULL, "enemy unit 0..7"), B("arena", 11, ARENA, S_ARENA, "battle arena 0..18; terrain (0xFF) takes it from the ground under the player unit"),
+        B("enemy", 10, UNIT, NULL, "enemy unit 0..7"), B("arena", 11, ARENA, S_ARENA, "battle arena 0..18, or 19..49 when the mod defines that arena (or a mod it requires); terrain (0xFF) takes it from the ground under the player unit"),
         WIN(12), LOSE(14) } },
     { 34, FLOW_COND, NO, 1, 0, "battle_base",
       "start a battle at a base between the first unit of its garrison (taken as a player unit) and enemy unit `enemy`; the arena comes "
@@ -139,7 +140,8 @@ static FksOp ops[] = {
     { 36, FLOW_NEXT, YES, 1, 0, "remove",
       "take a marshal slot out of the army (it leaves the map's army and is locked; its formation stays), or take a monster out of all ten "
       "formations (it is no longer owned; it stays seen)",
-      { B("kind", 2, NUM, S_MM, "0 a marshal slot, other a monster"), B("id", 3, NUM, NULL, "marshal slot 0..9 of the current story (kind 0) or monster id") } },
+      { B("kind", 2, NUM, S_MM, "0 a marshal slot, other a monster"), BX("id", 3, NUM, NULL, "marshal slot 0..9 of the current story (kind 0) or monster id (above 255: the byte holds 0xBA and the id "
+                                    "is the halfword at bytes 4..5)", 4) } },
     { 37, FLOW_NEXT, ONLY, 1, 0, "icon_show", "show location icon `icon` on the story hub's map (the map scene does not know this command and waits there forever)",
       { B("icon", 2, NUM, NULL, "0..19") } },
     { 38, FLOW_NEXT, ONLY, 1, 0, "icon_hide", "hide location icon `icon` on the story hub's map (story hub only, as icon_show)", { B("icon", 2, NUM, NULL, "0..19") } },
@@ -157,11 +159,11 @@ static FksOp ops[] = {
       "pictures and its first monster's model (the command waits for the loads). The unit stays off the map until unit_on and unit_place. "
       "The levels are used as written (no bonus for cleared stories). Spans two command slots",
       { B("unit", 3, UNIT, NULL, "enemy unit (formation and army slot) 0..7"), B("marshal", 5, MARSHAL, S_NOMARSHAL, "marshal id (0x39 = no marshal)"), B("marshal_level", 4, NUM, NULL, ""),
-        B("mon0", 7, MONSTER, S_NONE8, "first monster (0xFF none)"), B("lv0", 6, NUM, NULL, "its level"),
+        BX("mon0", 7, MONSTER, S_NONE8, "first monster (0xFF none; above 255: the byte holds 0xBA and the id is the halfword at bytes 22..23)", 22), B("lv0", 6, NUM, NULL, "its level"),
         B("sk0a", 8, SKILL, S_NONE8, ""), B("sk0b", 9, SKILL, S_NONE8, ""), B("sk0c", 10, SKILL, S_NONE8, ""),
-        B("mon1", 12, MONSTER, S_NONE8, "second monster"), B("lv1", 11, NUM, NULL, ""),
+        BX("mon1", 12, MONSTER, S_NONE8, "second monster (above 255: the halfword at bytes 24..25)", 24), B("lv1", 11, NUM, NULL, ""),
         B("sk1a", 13, SKILL, S_NONE8, ""), B("sk1b", 14, SKILL, S_NONE8, ""), B("sk1c", 15, SKILL, S_NONE8, ""),
-        B("mon2", 17, MONSTER, S_NONE8, "third monster"), B("lv2", 16, NUM, NULL, "(first byte of the second slot)"),
+        BX("mon2", 17, MONSTER, S_NONE8, "third monster (above 255: the halfword at bytes 26..27)", 26), B("lv2", 16, NUM, NULL, "(first byte of the second slot)"),
         B("sk2a", 18, SKILL, S_NONE8, ""), B("sk2b", 19, SKILL, S_NONE8, ""), B("sk2c", 20, SKILL, S_NONE8, "") } },
     { 42, FLOW_NEXT, NO, 1, 0, "unit_from_formation",
       "a player unit from a start unit: the story's start unit `formation` is given first (that formation set up, its marshal unlocked), "
@@ -306,6 +308,9 @@ const FksOp* fks_op_by_name(const char* name)
 int fks_field_get(const FksField* f, const uint8_t* rec)
 {
     if (f->width == 1) {
+        if (f->ext != 0 && rec[f->off] == FKS_MON_EXT) {
+            return rec[f->ext] << 8 | rec[f->ext + 1];
+        }
         return rec[f->off];
     }
     {
@@ -317,7 +322,11 @@ int fks_field_get(const FksField* f, const uint8_t* rec)
 
 void fks_field_put(const FksField* f, uint8_t* rec, int value)
 {
-    if (f->width == 1) {
+    if (f->width == 1 && f->ext != 0 && value > 0xFF) {
+        rec[f->off] = FKS_MON_EXT;
+        rec[f->ext] = (uint8_t)(value >> 8);
+        rec[f->ext + 1] = (uint8_t)value;
+    } else if (f->width == 1) {
         rec[f->off] = (uint8_t)value;
     } else {
         rec[f->off] = (uint8_t)(value >> 8);
@@ -339,6 +348,26 @@ uint32_t fks_op_used_mask(const FksOp* op)
         }
     }
     return m;
+}
+
+uint32_t fks_cmd_used_mask(const FksOp* op, const uint8_t* rec)
+{
+    uint32_t m = fks_op_used_mask(op);
+    int k;
+
+    for (k = 0; k < op->nf; k++) {
+        const FksField* f = &op->f[k];
+
+        if (f->ext != 0 && rec[f->off] == FKS_MON_EXT) {
+            m |= 3u << f->ext;
+        }
+    }
+    return m;
+}
+
+int fks_monster_reserved(int id)
+{
+    return id == 0xFF || id == 0x1B7 || id == 0x212 || id == 0x213;
 }
 
 const char* fks_sym_name(const FksSym* s, int value)

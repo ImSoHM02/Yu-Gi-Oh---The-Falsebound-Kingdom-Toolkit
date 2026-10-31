@@ -175,6 +175,7 @@ void PlacementView::parse(const std::vector<sted::Line>& lines, PlaceRow place[F
             }
             num(value_of(w, "attitude"), r.attitude);
             num(value_of(w, "kind"), r.kind);
+            num(value_of(w, "value"), r.value);
         }
     }
 }
@@ -271,6 +272,16 @@ void PlacementView::set_node(const std::vector<sted::Line>& lines, int base, con
         v = std::to_string(value);
     }
     std::string body = set_key(lines[(size_t)node[base].line].body, key, v);
+
+    /* a base that comes into play gets the usual defaults where the line has none (retail bases in play: attitude 1..5) */
+    if (std::strcmp(key, "owner") == 0 && value != 0xFF) {
+        if (node[base].attitude > 5) {
+            body = set_key(body, "attitude", "2");
+        }
+        if (node[base].kind == 0xFF) {
+            body = set_key(body, "kind", "0");
+        }
+    }
 
     if (body != lines[(size_t)node[base].line].body) {
         PlaceEdit e;
@@ -450,6 +461,37 @@ void PlacementView::draw(const std::vector<sted::Line>& lines, const FkmStage* s
 
                 if (ui::checkbox("Headquarters", &hq, "kind=1: the side's headquarters")) {
                     set_node(lines, sel_base, "kind", hq ? 1 : 0, out);
+                }
+                ui::prop_label("Attitude");
+                {
+                    static const char* const att[] = { "0 (subjugated)", "1", "2", "3", "4", "5 (rebellious)" };
+                    std::string pv = n.attitude >= 0 && n.attitude <= 5 ? att[n.attitude] : std::to_string(n.attitude) + " (not 0 to 5)";
+
+                    if (ui::begin_combo("##att", pv.c_str(), ImGui::GetContentRegionAvail().x)) {
+                        for (int k = 0; k <= 5; k++) {
+                            if (ImGui::Selectable(att[k], k == n.attitude)) {
+                                set_node(lines, sel_base, "attitude", k, out);
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                    if (ImGui::IsItemHovered()) {
+                        ui::tooltip("The base window's scale, 0 (subjugated) to 5 (rebellious): a player garrison heals twice a minute at 0 and every "
+                                    "second minute at 5, an enemy garrison the other way round");
+                    }
+                }
+                ui::prop_label("Gold");
+                {
+                    int g = n.value;
+
+                    ImGui::SetNextItemWidth(ui::px(90));
+                    ImGui::InputInt("##gold", &g, 0);
+                    if (ImGui::IsItemDeactivatedAfterEdit() && g >= 0 && g <= 65535 && g != n.value) {
+                        set_node(lines, sel_base, "value", g, out);
+                    }
+                    if (ImGui::IsItemHovered()) {
+                        ui::tooltip("value: the gold the player receives for taking the base (\"... G Received\")");
+                    }
                 }
                 if (stage != nullptr && stage->has_bases && sel_base < FKM_BASES) {
                     const FkmBase& b = stage->base[sel_base];

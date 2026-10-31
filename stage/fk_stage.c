@@ -2,11 +2,14 @@
  * fk_stage: the Stages tab's command-line twin (STAGES.md). Makes, checks and writes new map stages without a window or a disc.
  *
  *   fk_stage new <file.fkstage> [--id 27] [--sample] [--seed N] [--mission y01] [--name NAME]
- *   fk_stage check <file.fkstage>
+ *   fk_stage check <file.fkstage> [--arenas <mod folder> [--iso <iso>]] [--console]
+ *     --arenas: judge the terrain's arena ids by that mod folder's arena view (its data/*.toml [new_arena] entries, the mods its
+ *     mod.ini requires among the folders beside it); --iso reads the donors' camera masks from the disc
  *   fk_stage mod <file.fkstage> --mod-dir <folder> [--name NAME]
  *   fk_stage export <file.fkstage> --out <folder>    the same files without mod.ini (to look at them)
  */
 #define _CRT_SECURE_NO_WARNINGS
+#include "fka.h"
 #include "fkst.h"
 
 #include <stdio.h>
@@ -55,7 +58,7 @@ static int usage(void)
 {
     fprintf(stderr, "usage:\n"
                     "  fk_stage new <file.fkstage> [--id 27] [--sample] [--seed N] [--mission y01] [--name NAME]\n"
-                    "  fk_stage check <file.fkstage>\n"
+                    "  fk_stage check <file.fkstage> [--arenas <mod folder> [--iso <iso>]] [--console]\n"
                     "  fk_stage mod <file.fkstage> --mod-dir <folder> [--name NAME]\n"
                     "  fk_stage export <file.fkstage> --out <folder>\n");
     return 2;
@@ -80,14 +83,25 @@ static int load(const char* path, FkstStage* s)
     return 1;
 }
 
+static FkaView* g_view;
+static int g_console; /* --console: the console's walk check too (fights across thin walls crash the original game) */
+
 static int report(const FkstStage* s)
 {
     FkstCheck c;
     int i;
     static const char* lv[3] = { "info", "warning", "error" };
+    static const char* why[256];
 
     memset(&c, 0, sizeof(c));
-    fkst_check(s, &c);
+    if (g_view != NULL) {
+        for (i = 0; i < 256; i++) {
+            why[i] = g_view->why[i];
+        }
+        fkst_check_full(s, g_view->usable, why, g_console, &c);
+    } else {
+        fkst_check_full(s, NULL, NULL, g_console, &c);
+    }
     for (i = 0; i < c.n; i++) {
         printf("%s: %s\n", lv[c.v[i].level], c.v[i].text);
     }
@@ -99,7 +113,7 @@ static int report(const FkstStage* s)
 
 int main(int argc, char** argv)
 {
-    const char *cmd, *file, *mod_dir = NULL, *out = NULL, *name = NULL, *mission = NULL;
+    const char *cmd, *file, *mod_dir = NULL, *out = NULL, *name = NULL, *mission = NULL, *arenas = NULL, *iso = NULL;
     int id = 27, sample = 0, seed = 1, i;
     static FkstStage s;
 
@@ -123,6 +137,12 @@ int main(int argc, char** argv)
             mod_dir = argv[++i];
         } else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) {
             out = argv[++i];
+        } else if (strcmp(argv[i], "--arenas") == 0 && i + 1 < argc) {
+            arenas = argv[++i];
+        } else if (strcmp(argv[i], "--iso") == 0 && i + 1 < argc) {
+            iso = argv[++i];
+        } else if (strcmp(argv[i], "--console") == 0) {
+            g_console = 1;
         } else {
             return usage();
         }
@@ -160,6 +180,30 @@ int main(int argc, char** argv)
     }
     if (!load(file, &s)) {
         return 1;
+    }
+    if (arenas == NULL && mod_dir != NULL) {
+        arenas = mod_dir; /* the folder the stage goes into */
+    }
+    if (arenas != NULL) {
+        char why[300];
+        FkdDb* db = NULL;
+        FkdDiag d = { 0 };
+        int k;
+
+        if (iso != NULL && (db = fka_open_disc_db(iso, why, sizeof(why))) == NULL) {
+            fprintf(stderr, "fk_stage: %s\n", why);
+            return 1;
+        }
+        g_view = (FkaView*)calloc(1, sizeof(FkaView));
+        if (!fka_view_of_folder(db, arenas, g_view, &d, why, sizeof(why))) {
+            fprintf(stderr, "fk_stage: %s\n", why);
+            return 1;
+        }
+        for (k = 0; k < d.n; k++) {
+            printf("%s: %s (arenas)\n", d.v[k].level == 2 ? "error" : d.v[k].level == 1 ? "warning" : "info", d.v[k].text);
+        }
+        fkd_diag_free(&d);
+        fkd_db_free(db);
     }
     if (name != NULL) {
         snprintf(s.name, sizeof(s.name), "%s", name);

@@ -203,6 +203,19 @@ int fkd_check(const FkdTable* t, const FkdField* f, int64_t value, char* why, si
  * (fkd_arena_masks_check) unless an edits file is being applied (fkd_arena_batch). */
 int fkd_set(FkdDb* db, const FkdTable* t, int row, const FkdField* f, int64_t value, char* why, size_t n);
 
+/* New monsters in the unit tables (start units, mission enemies, debug duels): a monster member may hold a new monster's id (187 to
+ * 9999 without the reserved 255, 439, 530 and 531), which only a mod folder carries. main.dol's byte cannot hold it, so fkd_set keeps
+ * such a value apart (the byte keeps the disc's value; fkd_get, fkd_changed and the edits files see the id) and fkd_build leaves it
+ * out: a caller that builds a disc output refuses when fkd_wide_count is not 0, and the mod folder writes the values of fkd_wide_at. */
+#define FKD_NEWMON_FIRST 187
+#define FKD_NEWMON_LAST 9999
+/* A debug duel's arena (scene_arg) may be a mod's arena (19 to 49) the same way: a disc battle there would hang or crash. */
+#define FKD_ARENA_MOD_FIRST 19
+#define FKD_ARENA_MOD_LAST 49
+int fkd_is_wide_id(const FkdField* f, int64_t v);
+int fkd_wide_count(const FkdDb* db);
+int fkd_wide_at(const FkdDb* db, int i, const FkdTable** t, int* row, const FkdField** f, int32_t* v);
+
 /* The battle camera's cursor masks of an arena (the arena_camera table: Mask row 0-2, Mask B, Mask C). The game hangs at the start of
  * every battle in an arena whose masks let its cursor search run for ever: row 1 must allow a position 0 to 9, some row the start
  * position (2 in arenas 14, 17 and 18, else 3), masks B and C a position 0 to 4. fkd_arena_masks_ok checks five masks;
@@ -307,6 +320,8 @@ int fkd_load_dol_edits(FkdDb* db, const uint8_t* other, size_t size, char* why, 
 #define FKD_EXPORT_NO_TABLES 4u
 #define FKD_EXPORT_NO_COMMENTS 8u
 
+/* A value as an edits file writes it ("370.0", "[236, 248, 255, 255]", "0x2B"), without a comment. */
+void fkd_file_value(const FkdDb* db, const FkdTable* t, int row, const FkdField* f, int32_t v, FkdBuf* out);
 /* The edits (or everything) as a TOML file: [monster.42] base_atk = 1500, [text] 183 = "...", [text.wide] for full-width text. */
 void fkd_export(const FkdDb* db, unsigned flags, const char* only_table, FkdBuf* out);
 /* Reads such a file and applies it. All or nothing: with an error nothing changes. Values equal to the original clear an edit.

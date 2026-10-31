@@ -118,6 +118,13 @@ marshal with a level and three monsters with a level and up to three skill cards
 and 255) leaves the slot empty, and a monster id of 255 an empty place. Enemy levels get +30 for every story the player has already
 finished. The start units (`[start_unit.<story>.<n>]`) are the same records: unit n is the player's formation n.
 
+**Units with new monsters or arenas.** A debug duel's `scene_arg` can name a mod's arena (New arenas tab), and a monster of a start unit, a mission's enemy army or a debug duel can be a new monster of the New monsters
+tab with a fixed id (187 to 9999; typing an id that tab does not define is refused). The disc's tables hold a monster in one byte, so
+such a value lives beside main.dol: **Add to patch** adds main.dol and a second entry, "Units with new monsters", which only **Mod
+folder…** writes (as `data/mod_units.toml`, the `[start_unit.<story>.<n>]` / `[mission...]` / `[debug_duel...]` sections with
+those members); the patched image and the `.fkp` refuse it. The game uses such an id when an installed mod defines the monster (else
+the slot keeps its disc value, with a line in its log). `fk_data apply` refuses edits files with such ids (its outputs are disc outputs).
+
 **Read-only: the mission counts.** The three counts (22, 21, 10) are shown but cannot be edited: the mission arrays have exactly that
 many records one after the other, and each story has that many mission scripts on the disc, so a larger count would read the next
 story's missions and a smaller one would cut the story short. Missions cannot be added for the same reason.
@@ -732,7 +739,7 @@ The duels of the debug menu (set 0 offers entries 0 to 6, set 1 entries 0 to 9):
 
 | Member | Column | Bytes | Range | What it is |
 |---|---|---|---|---|
-| `scene_arg` | Scene value | +0x00 | 0 to 18 | The duel's battle arena (written to debug variable 3 of the scene state before the duel). Arena 19 has no camera positions and hangs the battle; there is no arena 20 or above. |
+| `scene_arg` | Scene value | +0x00 | 0 to 18 | The duel's battle arena (written to debug variable 3 of the scene state before the duel). Arena 19 has no camera positions and hangs the battle; there is no arena 20 or above. A mod's own arena (19 taken over, 20 to 49, New arenas tab, or one of a mod it requires) is taken too, for a mod folder only ("Units with new monsters"). |
 | `variant` | Variant | +0x01 | 0 to 2 | Written as the battle variant (0 to 2; the time of day). |
 | `foe.marshal_level` | Marshal level | +0x02 | 0 to 99 | The opponent marshal's level. |
 | `foe.marshal` | Marshal | +0x03 | 0 to 255 | Marshal (0 to 0x38); 0x39 and up (the game uses 99 and 255) = no unit in this slot: its monsters are not read. |

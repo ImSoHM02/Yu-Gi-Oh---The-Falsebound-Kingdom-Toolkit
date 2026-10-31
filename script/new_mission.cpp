@@ -83,9 +83,61 @@ std::string monster_label(const FksNames* names, int id)
     if (id == 0xFF) {
         return "none";
     }
-    std::snprintf(b, sizeof b, "0x%02X", id);
+    std::snprintf(b, sizeof b, id > 0xFF ? "%d" : "0x%02X", id);
     return n != nullptr && n[0] != '\0' ? std::string(n) : std::string("monster ") + b;
 }
+
+} // namespace
+
+int nm_enemy_monster(const NewMission& m, int u, int k)
+{
+    auto it = m.mon_wide.find(u * 3 + k);
+    return it != m.mon_wide.end() ? it->second : unit_of(m, u)[2 + 5 * k + 1];
+}
+
+void nm_set_enemy_monster(NewMission& m, int u, int k, int id)
+{
+    if (id > 0xFF) {
+        m.mon_wide[u * 3 + k] = id;
+        unit_of(m, u)[2 + 5 * k + 1] = 0xFF; /* the byte cannot hold it; the mod folder writes the id */
+    } else {
+        m.mon_wide.erase(u * 3 + k);
+        unit_of(m, u)[2 + 5 * k + 1] = (uint8_t)id;
+    }
+}
+
+bool nm_monster_id_ok(int id, std::string& why)
+{
+    if (id == 0xFF || (id >= 0 && id <= 0xB0)) {
+        return true;
+    }
+    if (id >= FKS_NEWMON_FIRST && id <= FKS_NEWMON_LAST && !fks_monster_reserved(id)) {
+        return true; /* a new monster: the mod must define it (nm_undefined_monsters) */
+    }
+    why = id >= FKS_NEWMON_FIRST && id <= FKS_NEWMON_LAST ? std::to_string(id) + " is a reserved id: the game never defines a monster there"
+                                                           : "a monster is a roster monster (0 to 176), a new monster (187 to 9999) or 255 (none)";
+    return false;
+}
+
+std::vector<std::string> nm_undefined_monsters(const NewMission& m, const FksNames* names)
+{
+    std::vector<std::string> v;
+    for (int u = 0; u < 8; u++) {
+        if (!has_marshal(unit_of(m, u))) {
+            continue;
+        }
+        for (int k = 0; k < 3; k++) {
+            int id = nm_enemy_monster(m, u, k);
+            if (id >= FKS_NEWMON_FIRST && id != 0xFF && !fks_is_new_monster(names, id)) {
+                v.push_back("E" + std::to_string(u) + " monster " + std::to_string(k + 1) + ": " + std::to_string(id) +
+                            " is no new monster with a fixed id in the New monsters tab: the game leaves the slot empty unless an installed mod defines it");
+            }
+        }
+    }
+    return v;
+}
+
+namespace {
 
 std::string skill_label(const FksNames* names, int id)
 {
@@ -98,7 +150,8 @@ std::string skill_label(const FksNames* names, int id)
 }
 
 /* a combo over ids [0, count) plus "none" (none_value), filtered by a typed text */
-bool id_combo(const char* id, int* value, int count, int none_value, const std::function<std::string(int)>& label, float width)
+bool id_combo(const char* id, int* value, int count, int none_value, const std::function<std::string(int)>& label, float width,
+              const std::vector<int>* extra = nullptr)
 {
     bool changed = false;
     std::string pv = label(*value);
@@ -119,7 +172,7 @@ bool id_combo(const char* id, int* value, int count, int none_value, const std::
             char hex[12];
 
             std::transform(ll.begin(), ll.end(), ll.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-            std::snprintf(hex, sizeof hex, "0x%02x", v);
+            std::snprintf(hex, sizeof hex, v > 0xFF ? "%d" : "0x%02x", v);
             if (!f.empty() && ll.find(f) == std::string::npos && std::string(hex).find(f) == std::string::npos) {
                 return;
             }
@@ -133,6 +186,11 @@ bool id_combo(const char* id, int* value, int count, int none_value, const std::
         item(none_value);
         for (int v = 0; v < count; v++) {
             item(v);
+        }
+        if (extra != nullptr) {
+            for (int v : *extra) {
+                item(v);
+            }
         }
         ImGui::EndCombo();
     }
@@ -375,7 +433,7 @@ std::string nm_members_toml(const NewMission& m)
         for (int k = 0; k < 3; k++) {
             const uint8_t* q = p + 2 + 5 * k;
 
-            std::snprintf(b, sizeof b, "enemy.%d.monster.%d.id = %d\nenemy.%d.monster.%d.level = %d\n", u, k, q[1], u, k, q[0]);
+            std::snprintf(b, sizeof b, "enemy.%d.monster.%d.id = %d\nenemy.%d.monster.%d.level = %d\n", u, k, nm_enemy_monster(m, u, k), u, k, q[0]);
             t += b;
             for (int s = 0; s < 3; s++) {
                 std::snprintf(b, sizeof b, "enemy.%d.monster.%d.skill.%d = %d\n", u, k, s, q[2 + s]);
@@ -415,6 +473,10 @@ uint64_t nm_hash(const NewMission& m)
         mix(v4, sizeof v4);
     }
     mix(m.def, sizeof m.def);
+    for (const auto& kv : m.mon_wide) {
+        int v2[2] = { kv.first, kv.second };
+        mix(v2, sizeof v2);
+    }
     for (const auto& kv : m.lines) {
         mix(&kv.first, sizeof kv.first);
         mix(kv.second.data(), kv.second.size() + 1);
@@ -510,10 +572,11 @@ bool nm_set_member(NewMission& m, const std::string& key, const std::string& val
         uint8_t* q = unit_of(m, u) + 2 + 5 * k;
 
         if (key.size() > 3 && key.compare(key.size() - 3, 3, ".id") == 0) {
-            if (v != 0xFF && !range(0, 0xB0)) {
+            if (!nm_monster_id_ok((int)v, why)) {
                 return false;
             }
-            q[1] = (uint8_t)v;
+            nm_set_enemy_monster(m, u, k, (int)v);
+            (void)q;
         } else if (key.size() > 6 && key.compare(key.size() - 6, 6, ".level") == 0) {
             if (!range(0, 99)) {
                 return false;
@@ -740,6 +803,9 @@ bool nm_draw_entry(NewMission& m, const FksNames* names, float width, float heig
             if (count == 0) {
                 ui::status(ui::Status::Warn, "No enemy units: the enemy's bases start empty. Give unit 0 a marshal.");
             }
+            for (const std::string& w : nm_undefined_monsters(m, names)) {
+                ui::status(ui::Status::Warn, w.c_str());
+            }
             if (ui::begin_table("##nmenemy", 3, ImGuiTableFlags_SizingStretchProp)) {
                 ImGui::TableSetupColumn("Unit", ImGuiTableColumnFlags_WidthFixed, ui::px(40));
                 ImGui::TableSetupColumn("Marshal");
@@ -751,7 +817,7 @@ bool nm_draw_entry(NewMission& m, const FksNames* names, float width, float heig
                     std::string mons;
 
                     for (int k = 0; k < 3 && has_marshal(p); k++) {
-                        int id = p[2 + 5 * k + 1];
+                        int id = nm_enemy_monster(m, u, k);
 
                         if (id != 0xFF) {
                             mons += (mons.empty() ? "" : ", ") + monster_label(names, id) + " " + std::to_string(p[2 + 5 * k]);
@@ -802,11 +868,16 @@ bool nm_draw_entry(NewMission& m, const FksNames* names, float width, float heig
                 for (int k = 0; k < 3 && has_marshal(p); k++) {
                     uint8_t* q = p + 2 + 5 * k;
                     std::string lab = "Monster " + std::to_string(k + 1);
-                    int id = q[1];
+                    int id = nm_enemy_monster(m, u, k);
+                    std::vector<int> extra; /* the new monsters with a fixed id (the New monsters tab) */
+                    for (int i = 0; i < fks_new_monster_count(names); i++) {
+                        extra.push_back(fks_new_monster_at(names, i));
+                    }
 
                     ui::prop_label(lab.c_str());
-                    if (id_combo(("##nmmon" + std::to_string(k)).c_str(), &id, 0xB1, 0xFF, [&](int v) { return monster_label(names, v); }, -ui::px(78))) {
-                        q[1] = (uint8_t)id;
+                    if (id_combo(("##nmmon" + std::to_string(k)).c_str(), &id, 0xB1, 0xFF, [&](int v) { return monster_label(names, v); }, -ui::px(78),
+                                 &extra)) {
+                        nm_set_enemy_monster(m, u, k, id);
                         changed = true;
                     }
                     ImGui::SameLine();

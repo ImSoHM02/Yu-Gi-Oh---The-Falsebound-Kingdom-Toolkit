@@ -3,8 +3,8 @@
  *
  *   fk_script list      <iso>
  *   fk_script dump      <iso|file.lsc> [--script y01|all] [-o <file|dir>] [--iso <iso>] [--no-raw] [--no-comments]
- *   fk_script build     <file.txt> -o <file.lsc> [--iso <iso>] [--strict] [--no-check] [--new-mission] [--text <text.toml>] [--new-monster <id>=<name>]
- *   fk_script check     <file.lsc|file.txt> [--iso <iso>] [--strict] [--new-mission] [--text <text.toml>] [--new-monster <id>=<name>]
+ *   fk_script build     <file.txt> -o <file.lsc> [--iso <iso>] [--strict] [--no-check] [--new-mission] [--text <text.toml>] [--new-monster <id>=<name>] [--arenas <mod folder>]
+ *   fk_script check     <file.lsc|file.txt> [--iso <iso>] [--strict] [--new-mission] [--text <text.toml>] [--new-monster <id>=<name>] [--arenas <mod folder>]
  *   fk_script roundtrip <iso> [--script y01]
  *   fk_script ops       [--markdown]
  *   fk_script hexdump   <iso|file.lsc|file.txt> [--script y01] [--annotate] [--iso-offsets] [--iso <iso>] [-o <file.txt>]
@@ -15,6 +15,7 @@
  * See SCRIPTS.md.
  */
 #define _CRT_SECURE_NO_WARNINGS
+#include "fka.h"
 #include "fks.h"
 
 #include <ctype.h>
@@ -158,6 +159,9 @@ static void check_opts(const Opts* o, FksCheckOpts* co)
     }
 }
 
+/* --arenas <mod folder>: engagements are judged by that mod folder's arena view (fka.h) */
+static const char* g_arenas;
+
 static int parse_opts(int argc, char** argv, int first, Opts* o, const char** positional, int max_pos)
 {
     int i, np = 0;
@@ -178,6 +182,7 @@ static int parse_opts(int argc, char** argv, int first, Opts* o, const char** po
         else if (strcmp(a, "--iso-offsets") == 0) o->iso_offsets = 1;
         else if (strcmp(a, "--new-mission") == 0) o->new_mission = 1;
         else if (strcmp(a, "--text") == 0 && i + 1 < argc) o->text = argv[++i];
+        else if (strcmp(a, "--arenas") == 0 && i + 1 < argc) g_arenas = argv[++i];
         else if (strcmp(a, "--new-monster") == 0 && i + 1 < argc) {
             if (!add_new_monster(argv[++i])) {
                 return 0;
@@ -208,7 +213,11 @@ static int add_new_monster(const char* arg)
     long id = strtol(arg, &end, 0);
 
     if (eq == NULL || end != eq || id < FKS_NEWMON_FIRST || id > FKS_NEWMON_LAST || g_newmon_n >= FKS_NEWMON_LAST - FKS_NEWMON_FIRST + 1) {
-        fprintf(stderr, "--new-monster takes <id>=<name> with an id from 0x%02X to 0x%02X\n", FKS_NEWMON_FIRST, FKS_NEWMON_LAST);
+        fprintf(stderr, "--new-monster takes <id>=<name> with an id from %d to %d\n", FKS_NEWMON_FIRST, FKS_NEWMON_LAST);
+        return 0;
+    }
+    if (fks_monster_reserved((int)id)) {
+        fprintf(stderr, "--new-monster: %ld is a reserved id (255, 439, 530 and 531 are never defined)\n", id);
         return 0;
     }
     snprintf(g_newmon_buf[g_newmon_n], sizeof(g_newmon_buf[0]), "%s", eq + 1);
@@ -228,6 +237,28 @@ static FksNames* names_from_disc(FksDisc* d)
 
     if (n == NULL) {
         fprintf(stderr, "the text bank was not found in main.dol\n");
+    } else if (g_arenas != NULL) {
+        char why[300];
+        FkdDb* db = fkd_db_open(dol, sz, why, sizeof(why));
+        FkaView* v = (FkaView*)calloc(1, sizeof(FkaView));
+        FkdDiag dg = { 0 };
+        static const char* w[256];
+        int i;
+
+        if (db == NULL || !fka_view_of_folder(db, g_arenas, v, &dg, why, sizeof(why))) {
+            fprintf(stderr, "--arenas %s: %s\n", g_arenas, why);
+        } else {
+            for (i = 0; i < 256; i++) {
+                w[i] = v->why[i];
+            }
+            fks_names_set_arenas(n, v->usable, w);
+            for (i = 0; i < dg.n; i++) {
+                fprintf(stderr, "%s: %s: %s\n", g_arenas, dg.v[i].level == 2 ? "error" : "warning", dg.v[i].text);
+            }
+        }
+        fkd_diag_free(&dg);
+        fkd_db_free(db);
+        free(v);
     }
     return n;
 }
@@ -467,7 +498,7 @@ static int cmd_build(int argc, char** argv)
     int errs;
 
     if (!parse_opts(argc, argv, 2, &o, pos, 1) || pos[0] == NULL || o.out == NULL) {
-        fprintf(stderr, "usage: fk_script build <file.txt> -o <file.lsc> [--iso <iso>] [--strict] [--no-check] [--new-mission] [--text <text.toml>] [--new-monster <id>=<name>]\n");
+        fprintf(stderr, "usage: fk_script build <file.txt> -o <file.lsc> [--iso <iso>] [--strict] [--no-check] [--new-mission] [--text <text.toml>] [--new-monster <id>=<name>] [--arenas <mod folder>]\n");
         return 2;
     }
     if (o.text != NULL && load_text_ids(o.text) < 0) {
@@ -505,7 +536,7 @@ static int cmd_check(int argc, char** argv)
     uint8_t* data;
 
     if (!parse_opts(argc, argv, 2, &o, pos, 1) || pos[0] == NULL) {
-        fprintf(stderr, "usage: fk_script check <file.lsc|file.txt> [--iso <iso>] [--strict] [--new-mission] [--text <text.toml>] [--new-monster <id>=<name>]\n");
+        fprintf(stderr, "usage: fk_script check <file.lsc|file.txt> [--iso <iso>] [--strict] [--new-mission] [--text <text.toml>] [--new-monster <id>=<name>] [--arenas <mod folder>]\n");
         return 2;
     }
     if (o.text != NULL && load_text_ids(o.text) < 0) {
@@ -909,8 +940,8 @@ int main(int argc, char** argv)
                 "fk_script: mission script disassembler / assembler / validator (Yu-Gi-Oh! The Falsebound Kingdom, USA)\n"
                 "  fk_script list      <iso>\n"
                 "  fk_script dump      <iso|file.lsc> [--script y01|all] [-o <file|dir>] [--iso <iso>] [--no-raw] [--no-comments]\n"
-                "  fk_script build     <file.txt> -o <file.lsc> [--iso <iso>] [--strict] [--no-check] [--new-mission] [--text <text.toml>] [--new-monster <id>=<name>]\n"
-                "  fk_script check     <file.lsc|file.txt> [--iso <iso>] [--strict] [--new-mission] [--text <text.toml>] [--new-monster <id>=<name>]\n"
+                "  fk_script build     <file.txt> -o <file.lsc> [--iso <iso>] [--strict] [--no-check] [--new-mission] [--text <text.toml>] [--new-monster <id>=<name>] [--arenas <mod folder>]\n"
+                "  fk_script check     <file.lsc|file.txt> [--iso <iso>] [--strict] [--new-mission] [--text <text.toml>] [--new-monster <id>=<name>] [--arenas <mod folder>]\n"
                 "  fk_script roundtrip <iso> [--script y01]\n"
                 "  fk_script ops       [--markdown]\n"
                 "  fk_script hexdump   <iso|file.lsc|file.txt> [--script y01] [--annotate] [--iso-offsets] [--iso <iso>] [-o <file.txt>]\n"

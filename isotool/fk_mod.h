@@ -71,6 +71,9 @@ int fk_mod_plan(FkDisc* d, const FkJob* j, FkModEntry** out, const FkLog* log);
 /* Writes the mod folder (the folder is created when missing). Nothing is written when an entry is refused. Files of the folder that
  * this write does not produce are kept; a data file left from an earlier write is named in a warning. */
 int fk_mod_write(FkDisc* d, const FkJob* j, const char* mod_dir, const char* name, const FkLog* log);
+/* The same with mod.ini's requires line ("ArenaPack, OtherMod": the mods whose new arenas this one uses; NULL or "": none). A new
+ * mod.ini gets the line; an existing one keeps everything else and its requires lines become this one. */
+int fk_mod_write_ex(FkDisc* d, const FkJob* j, const char* mod_dir, const char* name, const char* req_line, const FkLog* log);
 
 #ifdef __cplusplus
 }
