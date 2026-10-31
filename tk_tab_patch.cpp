@@ -1474,7 +1474,7 @@ void PatchTab::draw_outputs(Context& ctx)
             /* the game on a disc has no room for more missions: these outputs refuse the list (the reason is on the row) */
             fkp_text = iso_text = "Not with a new mission in the list: the game on a disc has no room for more missions. Only the mod folder carries one.";
         } else if (modonly) {
-            fkp_text = iso_text = "Not with a new map stage, new monsters, new arenas, effect skins or units for a mod folder in the list: the game on a disc has no room for them. Only the mod folder carries them.";
+            fkp_text = iso_text = "Not with a new map stage, new monsters, new arenas, effect skins, enemy routes or units for a mod folder in the list: the game on a disc has no room for them. Only the mod folder carries them.";
         }
         if (row("Write .fkp patch" TK_ELLIPSIS, plain && any && !dlg && !blocked, fkp_text, blocked, false)) {
             write_fkp(ctx);
@@ -1485,9 +1485,10 @@ void PatchTab::draw_outputs(Context& ctx)
         if (FK_MOD_FOLDER_ENABLED &&
             row("Mod folder" TK_ELLIPSIS, plain && any && !dlg,
                 "The same changes as a mod folder: mod.ini, files/ for files and archive records, data/ for the tables, text and cut-scenes "
-                "of the game code, missions/ and data/mission.toml for new missions, and the folders of new stages, new monsters and effect "
-                "skins. It holds whole files (an edited script, for one): keep it for yourself; share the .fkp where the list allows one, "
-                "or only the files you made yourself (new missions, stages, monsters and skins exist only in a mod folder).",
+                "of the game code, missions/ and data/mission.toml for new missions, data/routes.toml for enemy routes, and the folders of new "
+                "stages, new monsters and effect skins. It holds whole files (an edited script, for one): keep it for yourself; share the .fkp "
+                "where the list allows one, or only the files you made yourself (new missions, stages, monsters, skins and routes exist only in "
+                "a mod folder).",
                 false, true)) {
             write_mod(ctx);
         }
