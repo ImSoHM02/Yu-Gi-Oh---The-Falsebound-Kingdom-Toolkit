@@ -634,6 +634,10 @@ int main(int argc, char** argv)
             fkd_text_budget(db, &bud);
             if (bud.fits == 0) {
                 rc = 1;
+            } else if (strcmp(cmd, "apply") == 0 && fkd_wide_count(db) > 0) {
+                fprintf(stderr, "error: %d unit monster(s) name a new monster's id (187 to 9999): only a mod folder carries those (the disc's "
+                                "tables hold a byte); apply writes disc outputs\n", fkd_wide_count(db));
+                rc = 1;
             } else if (strcmp(cmd, "apply") == 0) {
                 size_t n = 0;
                 char why[400];

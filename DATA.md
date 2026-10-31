@@ -118,6 +118,13 @@ marshal with a level and three monsters with a level and up to three skill cards
 and 255) leaves the slot empty, and a monster id of 255 an empty place. Enemy levels get +30 for every story the player has already
 finished. The start units (`[start_unit.<story>.<n>]`) are the same records: unit n is the player's formation n.
 
+**Units with new monsters.** A monster of a start unit, a mission's enemy army or a debug duel can be a new monster of the New monsters
+tab with a fixed id (187 to 9999; typing an id that tab does not define is refused). The disc's tables hold a monster in one byte, so
+such a value lives beside main.dol: **Add to patch** adds main.dol and a second entry, "Units with new monsters", which only **Mod
+folder…** writes (as `data/new_monster_units.toml`, the `[start_unit.<story>.<n>]` / `[mission...]` / `[debug_duel...]` sections with
+those members); the patched image and the `.fkp` refuse it. The game uses such an id when an installed mod defines the monster (else
+the slot keeps its disc value, with a line in its log). `fk_data apply` refuses edits files with such ids (its outputs are disc outputs).
+
 **Read-only: the mission counts.** The three counts (22, 21, 10) are shown but cannot be edited: the mission arrays have exactly that
 many records one after the other, and each story has that many mission scripts on the disc, so a larger count would read the next
 story's missions and a smaller one would cut the story short. Missions cannot be added for the same reason.

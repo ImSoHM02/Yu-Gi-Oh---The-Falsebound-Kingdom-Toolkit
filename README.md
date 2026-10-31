@@ -672,13 +672,16 @@ You change what you want; the rest stays the donor's.
   `[new_monster.<key>]` sections of a folder's `data/*.toml` files back, with the model and picture files they name; a key already in
   the list is replaced). The primary slot adds the whole list as one entry, "New monsters", which only **Mod folder…** writes.
 * **Checks** (live): a key that is not 1 to 47 letters, digits, `_` and `-`, or that two monsters share; a fixed id that two monsters
-  share; more monsters than ids; a member outside its range; a special module (`fx_module`) that names no effect module; a text with a
-  character outside the font or longer than 250 characters; a model or picture the game would refuse. Warnings: the donor's name kept
-  (two monsters of one name in the card menu), a basic-attack module past 182 (no effect), a skin name (it must come from a skin of the
-  mod), an own model with a card number of its own.
+  share, or a reserved one; more monsters than ids; a member outside its range; a special module (`fx_module`) that names no effect
+  module; a text with a character outside the font or longer than 250 characters; a model or picture the game would refuse; a monster
+  with its own model whose `card_number` is outside 0 to 9998 or belongs to another monster (retail or new: the game finds the model
+  through it). Warnings: the donor's name kept (two monsters of one name in the card menu), a basic-attack module past 182 (no effect), a
+  skin name (it must come from a skin of the mod).
 * **Monster**: the **key** (what a save remembers the monster by: start it with your mod's name and keep it), the **id** (**Automatic**:
-  the game gives the lowest free id when it loads the mods, so a script cannot name it; **Fixed**: 0xBB to 0xFE, for a script that gives
-  the monster) and the **donor**.
+  the game gives the lowest free id when it loads the mods, so a script cannot name it; **Fixed**: 187 to 9999, for a script that gives
+  the monster; type it, or **Pick** from the list, where the reserved ids 255, 439, 530 and 531 and the ids other monsters of the list
+  hold are shown as unavailable) and the **donor**. Up to 9,809 new monsters; take fixed ids from a range of your own (5000 to 5099, say)
+  so two mods rarely clash.
 * **Texts**: name, the two special attacks' names and texts, the three traits' names; an edited text has a teal bar and **Revert**
   (back to the donor's).
 * **Model and picture**: the picture the monster shows (its own or the donor's); **Choose model…** (a monster model archive of at most
@@ -689,14 +692,17 @@ You change what you want; the rest stays the donor's.
 * **Effects**: the basic attack's module (**donor** or `0` to `182`) and an effect skin's name (the Effect skins tab makes skins).
 * **Members**: every member of the monster record by group (stats, size, animation windows, passive ability, special attack, traits),
   the value (click to edit; enum names work as in Text & Data), the donor's value beside it; edited ones are tinted teal. The tooltip
-  names the member, its range and its key in the file.
+  names the member, its range and its key in the file. `book_order` and `alpha_order` (the card menu's sort numbers) take 0 to 9999.
 
 In the mod folder: `data/new_monsters.toml` (one `[new_monster.<key>]` section per monster: `donor`, `id` when fixed, `model` and
 `picture` when it has them, and every text and member that differs from the donor's) and `monsters/<key>/model.dat`,
 `monsters/<key>/picture.tpl`. The game decides the ids of the automatic ones when it loads the mods (first the fixed ids, then the lowest
 free one in load order), so a monster's id can change when other mods are added; saves find it by its key. The Scripts tab knows every
 new monster with a fixed id: its name in listings and completion, and the checker takes `give mode=monster id=0xC0` (a note says only a
-mod folder adds it). `fk_script check --new-monster 0xC0="Fire Drake"` does the same on the command line.
+mod folder adds it). `fk_script check --new-monster 0xC0="Fire Drake"` does the same on the command line. Ids above 255 in `remove` and
+`enemy_squad` are written in their extended form (SCRIPTS.md, "Monster ids above 255"). A new mission's enemy units (Scripts tab,
+Mission view) and the unit tables of Text & Data (start units, mission enemies, debug duels) can name a new monster with a fixed id too
+(Text & Data: "Units with new monsters").
 
 ## Effect skins tab
 

@@ -138,13 +138,21 @@ def main():
                                           'monsters.set:alpha_order=9999', 'monsters.setbad:book_order=10000', 'monsters.expecterrors:0',
                                           'monsters.model:' + model, 'monsters.set:card_number=357', 'monsters.expecterrors:1',
                                           'monsters.set:card_number=9999', 'monsters.expecterrors:1', 'monsters.set:card_number=4321',
-                                          'monsters.expecterrors:0', 'monsters.addpatch', 'tab:patch', 'patch.name:BigMod', 'patch.writemod',
+                                          'monsters.expecterrors:0', 'monsters.addpatch',
+                                          'tab:data', 'data.set:start_unit.0.0:monster.1.id=5000', 'data.expectvalue:start_unit.0.0:monster.1.id=5000',
+                                          'data.set:start_unit.0.0:monster.2.id=6000', 'data.expectvalue:start_unit.0.0:monster.2.id=84',
+                                          'data.addpatch', 'expect:added as a mod-folder entry',
+                                          'tab:patch', 'patch.name:BigMod', 'patch.writefkp', 'expect:can only go into a mod folder', 'patch.writemod',
                                           'expect:wrote the mod folder'],
-                          {'TK_TEST_PICK_PATCH_EXTRACT': model, 'TK_TEST_PICK_PATCH_MOD_DIR': mod3})
+                          {'TK_TEST_PICK_PATCH_EXTRACT': model, 'TK_TEST_PICK_PATCH_MOD_DIR': mod3, 'TK_TEST_PICK_PATCH_FKP_SAVE': os.path.join(tmp, 'y.fkp')})
         nm3 = read(os.path.join(mod3, 'data', 'new_monsters.toml'))
         check(rc == 0 and '0 failures' in out and 'id = 5000' in nm3 and 'book_order = 5000' in nm3 and 'alpha_order = 9999' in nm3
               and 'card_number = 4321' in nm3,
               'ids up to 9999: id 5000, book_order 5000; reserved ids, 10000 and a card number another monster has are refused', out + nm3)
+        un = read(os.path.join(mod3, 'data', 'new_monster_units.toml'))
+        check('[start_unit.0.0]' in un and 'monster.1.id = 5000' in un and '6000' not in un,
+              'Text & Data: a start unit takes new monster 5000 (an id the New monsters tab defines; 6000 refused); the mod folder has '
+              'data/new_monster_units.toml and the .fkp is refused', un)
 
         txt = os.path.join(tmp, 'y01.txt')
         fks(fs, 'dump', iso, '--script', 'y01', '-o', txt)

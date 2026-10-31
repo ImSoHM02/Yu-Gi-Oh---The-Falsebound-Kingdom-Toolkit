@@ -26,6 +26,7 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -143,6 +144,10 @@ struct TableView {
     int scroll_field = -1;   /* and horizontally to this column */
 };
 
+/* Units with new monsters (fkd.h "New monsters in the unit tables"): a mod-only entry of the pending list with one file */
+#define DATA_UNITS_PATH "mod:units"
+#define DATA_UNITS_FILE "data/new_monster_units.toml"
+
 class DataTab : public Tab {
 public:
     const char* id() const override { return "data"; }
@@ -161,7 +166,7 @@ public:
     /* patch freshness (tk_tab.h): main.dol follows every change of the tables and the text */
     bool patch_version(Context&, const std::string& disc_path, int record, uint64_t& version) override
     {
-        if (record >= 0 || db == nullptr || disc_display_name(disc_path, -1).rfind("Game code", 0) != 0) {
+        if (record >= 0 || db == nullptr || (disc_display_name(disc_path, -1).rfind("Game code", 0) != 0 && disc_path != DATA_UNITS_PATH)) {
             return false;
         }
         version = gen;
@@ -228,6 +233,56 @@ private:
     void refresh_budget();
     std::string cell_text(const FkdTable* t, int row, const FkdField* f, bool for_list) const;
     bool parse_value(const FkdTable* t, int row, const FkdField* f, const std::string& in, int64_t& out, std::string& why) const;
+    /* Whether the New monsters tab defines a new monster with this fixed id. */
+    bool new_monster_defined(Context& ctx, int id) const
+    {
+        std::vector<std::pair<std::string, std::string>> nv;
+        if (Tab* t = ctx.find_tab("monsters")) {
+            t->link_values(ctx, "new_monsters", nv);
+        }
+        for (const auto& kv : nv) {
+            if (std::atoi(kv.first.c_str()) == id) {
+                return true;
+            }
+        }
+        return false;
+    }
+    /* The units with new monsters as a mod-folder bundle (fk_iso.h FK_MODONLY_PREFIX): DATA_UNITS_FILE. */
+    std::vector<uint8_t> wide_bundle() const
+    {
+        std::string toml = "# Unit monsters that are new monsters (written by the Falsebound Kingdom Toolkit): main.dol's tables hold a byte, so\n"
+                           "# these ids live in this file. The game uses an id when an installed mod defines that monster.\n";
+        std::map<std::string, std::map<std::string, int32_t>> secs; /* one section each, in a stable order */
+        for (int i = 0; i < fkd_wide_count(db); i++) {
+            const FkdTable* t;
+            const FkdField* f;
+            int row;
+            int32_t v;
+            char sec[64], key[96];
+            fkd_wide_at(db, i, &t, &row, &f, &v);
+            fkd_row_section(t, row, sec, sizeof(sec));
+            fkd_field_key(t, row, f, key, sizeof(key));
+            secs[sec][key] = v;
+        }
+        for (const auto& s : secs) {
+            toml += "\n[" + s.first + "]\n";
+            for (const auto& kv : s.second) {
+                toml += kv.first + " = " + std::to_string(kv.second) + "\n";
+            }
+        }
+        std::vector<uint8_t> b = { 'F', 'K', 'M', 'B', 0, 0, 0, 1 };
+        const std::string path = DATA_UNITS_FILE;
+        b.push_back((uint8_t)(path.size() >> 8));
+        b.push_back((uint8_t)path.size());
+        b.insert(b.end(), path.begin(), path.end());
+        uint32_t n = (uint32_t)toml.size();
+        b.push_back((uint8_t)(n >> 24));
+        b.push_back((uint8_t)(n >> 16));
+        b.push_back((uint8_t)(n >> 8));
+        b.push_back((uint8_t)n);
+        b.insert(b.end(), toml.begin(), toml.end());
+        return b;
+    }
     std::string fmt_value(const FkdTable* t, int row, const FkdField* f, int32_t v) const;
     bool set_cell(Context& ctx, const FkdTable* t, int row, const FkdField* f, const std::string& value, bool log_it);
     void begin_edit(const FkdTable* t, int row, int field);
@@ -573,6 +628,12 @@ bool DataTab::set_cell(Context& ctx, const FkdTable* t, int row, const FkdField*
     if (f->width == 4 ? (uint32_t)old == (uint32_t)v : old == v) {
         return true;
     }
+    if (fkd_is_wide_id(f, v) && !new_monster_defined(ctx, (int)v)) {
+        last_refusal = std::string(key) + ": " + std::to_string(v) +
+                       " is no new monster with a fixed id in the New monsters tab (a unit can name a new monster the mod folder defines)";
+        ctx.log(Level::Error, "Text & Data: [%s] %s", sec, last_refusal.c_str());
+        return false;
+    }
     push_undo();
     if (!fkd_set(db, t, row, f, v, why, sizeof(why))) {
         undo_stack.pop_back();
@@ -765,6 +826,29 @@ bool DataTab::add_to_patch(Context& ctx)
     if (!ok) {
         last_refusal = "the Patch tab refused main.dol";
         return false;
+    }
+    if (fkd_wide_count(db) > 0) {
+        /* units with new monsters: main.dol's byte cannot hold the id, so they go into a mod folder of their own entry */
+        std::vector<uint8_t> b = wide_bundle();
+        if (!ctx.add_pending(DATA_UNITS_PATH, -1, b.data(), b.size(), "Text & Data: units with new monsters")) {
+            last_refusal = "the Patch tab refused the units with new monsters";
+            return false;
+        }
+        int undefined = 0;
+        for (int i = 0; i < fkd_wide_count(db); i++) {
+            const FkdTable* wt;
+            const FkdField* wf;
+            int wr;
+            int32_t wv;
+            fkd_wide_at(db, i, &wt, &wr, &wf, &wv);
+            undefined += new_monster_defined(ctx, wv) ? 0 : 1;
+        }
+        ctx.log(undefined > 0 ? Level::Warn : Level::Info,
+                "Text & Data: %d unit monster%s with a new monster's id added as a mod-folder entry (%s)%s", fkd_wide_count(db),
+                fkd_wide_count(db) == 1 ? "" : "s", DATA_UNITS_FILE,
+                undefined > 0 ? "; some name a new monster the New monsters tab does not define with a fixed id: the game leaves those slots as "
+                                "they are unless an installed mod defines the monster"
+                              : "");
     }
     ctx.log(Level::Info, "Text & Data: main.dol with %d change(s) added to the patch (Patch tab: write the patched image or an .fkp file)", changes_n);
     return true;

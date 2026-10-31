@@ -203,6 +203,16 @@ int fkd_check(const FkdTable* t, const FkdField* f, int64_t value, char* why, si
  * (fkd_arena_masks_check) unless an edits file is being applied (fkd_arena_batch). */
 int fkd_set(FkdDb* db, const FkdTable* t, int row, const FkdField* f, int64_t value, char* why, size_t n);
 
+/* New monsters in the unit tables (start units, mission enemies, debug duels): a monster member may hold a new monster's id (187 to
+ * 9999 without the reserved 255, 439, 530 and 531), which only a mod folder carries. main.dol's byte cannot hold it, so fkd_set keeps
+ * such a value apart (the byte keeps the disc's value; fkd_get, fkd_changed and the edits files see the id) and fkd_build leaves it
+ * out: a caller that builds a disc output refuses when fkd_wide_count is not 0, and the mod folder writes the values of fkd_wide_at. */
+#define FKD_NEWMON_FIRST 187
+#define FKD_NEWMON_LAST 9999
+int fkd_is_wide_id(const FkdField* f, int64_t v);
+int fkd_wide_count(const FkdDb* db);
+int fkd_wide_at(const FkdDb* db, int i, const FkdTable** t, int* row, const FkdField** f, int32_t* v);
+
 /* The battle camera's cursor masks of an arena (the arena_camera table: Mask row 0-2, Mask B, Mask C). The game hangs at the start of
  * every battle in an arena whose masks let its cursor search run for ever: row 1 must allow a position 0 to 9, some row the start
  * position (2 in arenas 14, 17 and 18, else 3), masks B and C a position 0 to 4. fkd_arena_masks_ok checks five masks;
