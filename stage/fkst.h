@@ -26,6 +26,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../tk_limits.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -42,7 +44,7 @@ extern "C" {
 /* Base names and descriptions in the stage entry (base.<n>.name / .desc). Without them the game names a new stage's base "Base <n + 1>"
  * with an empty description. */
 #define FKST_BASE_TEXTS 1
-#define FKST_SCENE_MAX 0x1D0000u /* the stage's scenery archive is read whole into this many bytes */
+#define FKST_SCENE_MAX FK_SCENE_ROOM /* the stage's scenery archive is read whole into this many bytes */
 #define FKST_WALK_LIMIT 1408.0f  /* units stay inside +-(1408 - their radius) */
 #define FKST_HEIGHT_MIN (-400.0f)
 #define FKST_HEIGHT_MAX (800.0f)

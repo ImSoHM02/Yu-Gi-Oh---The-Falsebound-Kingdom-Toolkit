@@ -81,7 +81,7 @@ The radius is in tens of world units. The mission script decides who owns each b
 Every piece can be **Generated** (the ground from your terrain, the sky, a fort sized by the base's radius), **Your file** (an HSD
 model archive, such as one the Import tab saved) or **From the disc** (`local:<stage>:<piece>` or `battle:<arena>:<piece>`, read by
 the game from your disc). The scenery is drawn at scale 2: one model unit is two world units. All the pieces of a stage together may
-take at most 0x1D0000 bytes.
+take at most 32 MB (0x2000000 bytes; each rounded up to 32).
 
 The generated ground is one quad per cell over your heights, split along the same diagonal the game walks on, coloured by terrain kind,
 with blocks for walls and trees on most forest cells.

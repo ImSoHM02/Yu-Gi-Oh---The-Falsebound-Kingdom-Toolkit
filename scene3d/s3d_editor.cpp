@@ -114,6 +114,7 @@ void Editor::disc_closing()
         }
     }
     models.clear();
+    infos.clear();
     for (int c = 0; c < CatCount; c++) {
         cats[c].clear();
     }
@@ -214,6 +215,7 @@ MvModel* Editor::model(Context& ctx, const Asset& a)
 
 void Editor::forget_model(const Asset& a)
 {
+    infos.erase(a.key());
     auto it = models.find(a.key());
     if (it == models.end()) {
         return;
@@ -247,7 +249,87 @@ uint32_t Editor::asset_size(Context& ctx, const Asset& a)
         return host != nullptr && host->asset_bytes(a, b) ? (uint32_t)b.size() : 0;
     }
     const MvEntry* e = entry(ctx, a);
+    if (e != nullptr && a.kind == Asset::Monster) {
+        const ArcInfo* in = arc_info(ctx, a); /* a monster record is a 0x80000 slot; the archive's own size is its header's */
+        return in != nullptr ? in->size : e->size;
+    }
     return e != nullptr ? e->size : 0;
+}
+
+bool Editor::asset_raw(Context& ctx, const Asset& a, std::vector<uint8_t>& out)
+{
+    out.clear();
+    if (a.kind == Asset::File) {
+        return host != nullptr && host->asset_bytes(a, out) && !out.empty();
+    }
+    const MvEntry* e = entry(ctx, a);
+    if (e == nullptr || ctx.engine_busy() || e->size == 0) {
+        return false;
+    }
+    out.resize(e->size);
+    int64_t got = mv_disc_read(ctx.disc().mv, e->path, e->offset, out.data(), out.size());
+    if (got <= 0) {
+        out.clear();
+        return false;
+    }
+    out.resize((size_t)got);
+    return true;
+}
+
+const ArcInfo* Editor::arc_info(Context& ctx, const Asset& a, std::string* why)
+{
+    if (a.kind == Asset::None || !ctx.has_disc()) {
+        if (why != nullptr) {
+            *why = "no asset";
+        }
+        return nullptr;
+    }
+    std::string k = a.key();
+    auto it = infos.find(k);
+    if (it == infos.end()) {
+        if (ctx.engine_busy()) {
+            if (why != nullptr) {
+                *why = "busy";
+            }
+            return nullptr;
+        }
+        InfoSlot& s = infos[k];
+        std::vector<uint8_t> b;
+        if (!asset_raw(ctx, a, b)) {
+            s.err = a.kind == Asset::File ? "the file is not read" : entry(ctx, a) == nullptr ? "not on this disc" : "cannot be read from the disc";
+        } else {
+            s.read = true;
+            tk::s3d::arc_info(b.data(), b.size(), s.info);
+        }
+        it = infos.find(k);
+    }
+    if (!it->second.read) {
+        if (why != nullptr) {
+            *why = it->second.err;
+        }
+        return nullptr;
+    }
+    if (why != nullptr) {
+        *why = it->second.info.why;
+    }
+    return &it->second.info;
+}
+
+V3 Editor::world_point(const Object& o, const float local[3])
+{
+    float r[9];
+    mv_euler_to_mtx(o.rot, r);
+    V3 p(local[0] * o.scale[0], local[1] * o.scale[1], local[2] * o.scale[2]);
+    return mul3(r, p) + V3(o.pos);
+}
+
+bool Editor::ground_at_center(Context& ctx, V3& out)
+{
+    if (vp.vw <= 0 || vp.vh <= 0) {
+        out = V3(cam.target.x, 0, cam.target.z);
+        return false;
+    }
+    return ground_at(ctx, vp.vx + vp.vw * 0.5f, vp.vy + vp.vh * 0.5f, out);
 }
 
 void Editor::sync_models(Context& ctx)
@@ -411,6 +493,9 @@ void Editor::frame(Context& ctx)
         anim_time += dt * 30.0f;
     }
     mouse.step();
+    if (!sel.empty() && sel[0] >= 0 && sel[0] < (int)objs.size() && objs[(size_t)sel[0]].group >= 0) {
+        active_group = objs[(size_t)sel[0]].group;
+    }
     if (!tq.empty()) {
         tq.front()();
         tq.pop_front();
@@ -629,11 +714,13 @@ bool Editor::delete_selected(Context& ctx)
 void Editor::apply_rules(Object& o) const
 {
     for (int k = 0; k < 3; k++) {
-        if (rules.whole_units) {
+        if (rules.whole_units && o.whole) {
             o.pos[k] = std::round(o.pos[k]);
             o.pos[k] = std::clamp(o.pos[k], -32768.0f, 32767.0f);
+        } else if (!o.whole) {
+            o.pos[k] = std::clamp(o.pos[k], -100000.0f, 100000.0f);
         }
-        if (rules.whole_degrees) {
+        if (rules.whole_degrees && o.whole) {
             o.rot[k] = std::round(o.rot[k]);
         }
         /* turns kept in -180..180 (an s16 holds any of them) */
@@ -646,10 +733,12 @@ void Editor::apply_rules(Object& o) const
         if (o.rot[k] == 0.0f) {
             o.rot[k] = 0.0f; /* no "-0" */
         }
-        if (!rules.scale) {
+        if (!rules.scale || !o.scalable) {
             o.scale[k] = 1.0f;
         } else {
-            o.scale[k] = std::clamp(o.scale[k], 0.01f, 100.0f);
+            /* a minus sign mirrors; the size stays within what the game takes (0.001 to 1000) */
+            float m = std::clamp(std::fabs(o.scale[k]), 0.001f, 1000.0f);
+            o.scale[k] = o.scale[k] < 0 ? -m : m;
         }
     }
 }
@@ -700,9 +789,11 @@ void Editor::drop_to_ground(Context& ctx, Object& o)
     /* the highest surface under the object's place, its own model left out: first below a point a little above it (a room's floor,
      * not its roof), and only when nothing is there, below a point high up */
     const V3 dn(0, -1, 0);
+    V3 foot = world_point(o, o.foot); /* the point that stands on the ground (a placement: its origin) */
+    float below = foot.y - o.pos[1];
     for (float lift : { 60.0f, 2000.0f }) {
         float best = -FLT_MAX;
-        V3 oo(o.pos[0], o.pos[1] + lift, o.pos[2]);
+        V3 oo(foot.x, foot.y + lift, foot.z);
         for (const Object& ob : objs) {
             if (&ob == &o || !ob.shown) {
                 continue;
@@ -723,7 +814,7 @@ void Editor::drop_to_ground(Context& ctx, Object& o)
             }
         }
         if (best > -FLT_MAX) {
-            o.pos[1] = best;
+            o.pos[1] = best - below;
             return;
         }
     }
@@ -800,7 +891,7 @@ V3 Editor::pivot() const
         return V3(markers[(size_t)marker_sel].pos);
     }
     if (!sel.empty() && sel[0] >= 0 && sel[0] < (int)objs.size()) {
-        return V3(objs[(size_t)sel[0]].pos);
+        return world_pivot(objs[(size_t)sel[0]]);
     }
     return V3();
 }
@@ -820,7 +911,8 @@ static float seg_dist(ImVec2 p, ImVec2 a, ImVec2 b)
 /* the handles as screen geometry; returns the handle under (sx, sy): 0-2 axis, 3 plane / uniform, -1 none */
 int Editor::pick_handle(float sx, float sy, float& param) const
 {
-    bool have = marker_sel >= 0 ? markers[(size_t)marker_sel].movable && !rules.read_only : !sel.empty() && !rules.read_only;
+    bool have = marker_sel >= 0 ? markers[(size_t)marker_sel].movable && !rules.read_only
+                                : !sel.empty() && !rules.read_only && editable(sel[0]) && (tool != ToolScale || (rules.scale && objs[(size_t)sel[0]].scalable));
     int t = marker_sel >= 0 ? ToolMove : tool;
     if (!have || t == ToolSelect) {
         return -1;
@@ -865,6 +957,9 @@ int Editor::pick_handle(float sx, float sy, float& param) const
             }
         }
         return best;
+    }
+    if (t == ToolScale && std::fabs(sx - cx) < 7 && std::fabs(sy - cy) < 7) {
+        return 3; /* the middle box (every axis starts there, so it is tested first) */
     }
     int best = -1;
     float bd = 7.0f;
@@ -1051,22 +1146,22 @@ bool Editor::handle_input(Context& ctx, bool inside)
                     delta.y = 0;
                 }
             }
-            /* the main object snaps; the others keep their offsets */
-            Object mo = m0;
-            for (int k = 0; k < 3; k++) {
-                mo.pos[k] += delta[k];
-            }
+            /* the main object's pivot snaps; the others keep their offsets */
+            V3 p0 = world_pivot(m0), p1 = p0 + delta;
             if (snap_grid && grid > 0) {
                 for (int k = 0; k < 3; k++) {
                     if (delta[k] != 0) {
-                        mo.pos[k] = std::round(mo.pos[k] / grid) * grid;
+                        p1[k] = std::round(p1[k] / grid) * grid;
                     }
                 }
             }
             for (int k = 0; k < 3; k++) {
-                delta[k] = mo.pos[k] - m0.pos[k];
+                delta[k] = p1[k] - p0[k];
             }
             for (int i : sel) {
+                if (!editable(i)) {
+                    continue;
+                }
                 Object& ob = objs[(size_t)i];
                 for (int k = 0; k < 3; k++) {
                     ob.pos[k] = drag_start[(size_t)i].pos[k] + delta[k];
@@ -1076,7 +1171,7 @@ bool Editor::handle_input(Context& ctx, bool inside)
                 }
                 apply_rules(ob);
             }
-            last_value = drag == 1 ? objs[(size_t)sel[0]].pos[drag_axis] : 0;
+            last_value = drag == 1 ? world_pivot(objs[(size_t)sel[0]])[drag_axis] : 0;
         } else if (drag == 3) {
             float a = std::atan2(m.y - drag_cy, m.x - drag_cx);
             float dd = a - drag_a0;
@@ -1094,8 +1189,11 @@ bool Editor::handle_input(Context& ctx, bool inside)
             V3 ax(drag_axis == 0 ? 1.0f : 0.0f, drag_axis == 1 ? 1.0f : 0.0f, drag_axis == 2 ? 1.0f : 0.0f);
             float rr[9], ax3[3] = { ax.x, ax.y, ax.z };
             mv_axis_angle_mtx(ax3, deg, rr);
-            V3 P(m0.pos);
+            V3 P = world_pivot(m0); /* everything turns round the main object's pivot */
             for (int i : sel) {
+                if (!editable(i)) {
+                    continue;
+                }
                 Object& ob = objs[(size_t)i];
                 const Object& st = drag_start[(size_t)i];
                 float r0[9], r1[9];
@@ -1116,7 +1214,7 @@ bool Editor::handle_input(Context& ctx, bool inside)
                 V3 ax(r0[drag_axis], r0[3 + drag_axis], r0[6 + drag_axis]);
                 float x1, y1, x0, y0;
                 f = 1;
-                if (vp.project(V3(m0.pos), x0, y0) && vp.project(V3(m0.pos) + ax * handle_len(), x1, y1)) {
+                if (vp.project(world_pivot(m0), x0, y0) && vp.project(world_pivot(m0) + ax * handle_len(), x1, y1)) {
                     float lx = x1 - x0, ly = y1 - y0, l = std::max(4.0f, std::hypot(lx, ly));
                     f = 1.0f + ((m.x - drag_cx) * lx + (m.y - drag_cy) * ly) / (l * l);
                 }
@@ -1127,13 +1225,22 @@ bool Editor::handle_input(Context& ctx, bool inside)
             }
             last_value = f;
             for (int i : sel) {
+                if (!editable(i) || !objs[(size_t)i].scalable) {
+                    continue;
+                }
                 Object& ob = objs[(size_t)i];
+                const Object& st = drag_start[(size_t)i];
                 for (int k = 0; k < 3; k++) {
                     if (drag == 5 || k == drag_axis) {
-                        ob.scale[k] = drag_start[(size_t)i].scale[k] * f;
+                        ob.scale[k] = st.scale[k] * f;
                     }
                 }
                 apply_rules(ob);
+                /* each object grows round its own pivot */
+                V3 piv = world_pivot(st), now = world_pivot(ob);
+                for (int k = 0; k < 3; k++) {
+                    ob.pos[k] += piv[k] - now[k];
+                }
             }
         }
         if (host != nullptr) {
@@ -1357,7 +1464,8 @@ void Editor::draw_markers(ImDrawList* dl) const
 
 void Editor::draw_handles(ImDrawList* dl) const
 {
-    bool have = marker_sel >= 0 ? markers[(size_t)marker_sel].movable && !rules.read_only : !sel.empty() && !rules.read_only;
+    bool have = marker_sel >= 0 ? markers[(size_t)marker_sel].movable && !rules.read_only
+                                : !sel.empty() && !rules.read_only && editable(sel[0]) && (tool != ToolScale || (rules.scale && objs[(size_t)sel[0]].scalable));
     int t = marker_sel >= 0 ? ToolMove : tool;
     if (!have || t == ToolSelect) {
         return;
@@ -1573,11 +1681,13 @@ bool Editor::transform_fields(Context& ctx)
     std::memcpy(pos, o.pos, sizeof pos);
     std::memcpy(rot, o.rot, sizeof rot);
     std::memcpy(sc, o.scale, sizeof sc);
-    ImGui::BeginDisabled(rules.read_only);
+    ImGui::BeginDisabled(rules.read_only || o.locked);
+    bool whole = o.whole;
+    float lim = whole && rules.whole_units ? 32767.0f : 100000.0f;
     auto field = [&](const char* label, const char* id, float* v, float speed, const char* fmt, bool enabled) {
         ui::prop_label(label);
         ImGui::BeginDisabled(!enabled);
-        if (ui::drag_floatn(id, v, 3, speed, -32768.0f, 32767.0f, fmt, ImGui::GetContentRegionAvail().x)) {
+        if (ui::drag_floatn(id, v, 3, speed, -lim, lim, fmt, ImGui::GetContentRegionAvail().x)) {
             changed = true;
         }
         if (ImGui::IsItemActivated()) {
@@ -1588,29 +1698,39 @@ bool Editor::transform_fields(Context& ctx)
         }
         ImGui::EndDisabled();
     };
-    field("Position", "##s3dpos", pos, 1.0f, rules.whole_units ? "%.0f" : "%.1f", true);
-    field("Turn", "##s3drot", rot, 1.0f, rules.whole_degrees ? "%.0f" : "%.1f", true);
-    if (rules.scale) {
-        field("Scale", "##s3dscale", sc, 0.01f, "%.2f", true);
+    field("Position", "##s3dpos", pos, 1.0f, whole && rules.whole_units ? "%.0f" : "%.1f", true);
+    field("Turn", "##s3drot", rot, 1.0f, whole && rules.whole_degrees ? "%.0f" : "%.1f", true);
+    if (rules.scale && o.scalable) {
+        field("Scale", "##s3dscale", sc, 0.01f, "%.3f", true);
     } else {
         ui::prop_label("Scale");
         ui::text_dim("1 (the game draws this at its own size)");
     }
     ImGui::EndDisabled();
-    if (changed) {
+    if (changed && !o.locked) {
         float d[3];
         for (int k = 0; k < 3; k++) {
             d[k] = pos[k] - o.pos[k];
         }
         for (int i : sel) { /* the position moves every selected object by the same amount */
+            if (!editable(i)) {
+                continue;
+            }
             Object& ob = objs[(size_t)i];
             for (int k = 0; k < 3; k++) {
                 ob.pos[k] += d[k];
             }
             apply_rules(ob);
         }
+        /* a typed turn or scale keeps the pivot where it stands (a placement's pivot is its origin) */
+        V3 piv = world_pivot(o);
         std::memcpy(o.rot, rot, sizeof rot);
         std::memcpy(o.scale, sc, sizeof sc);
+        apply_rules(o);
+        V3 now = world_pivot(o);
+        for (int k = 0; k < 3; k++) {
+            o.pos[k] += piv[k] - now[k];
+        }
         apply_rules(o);
         if (host != nullptr) {
             host->edited(*this, false);
@@ -1626,13 +1746,58 @@ bool Editor::transform_fields(Context& ctx)
 void Editor::outliner(Context& ctx, ImVec2 size)
 {
     if (ui::begin_well("##s3doutl", size)) {
-        if (objs.empty()) {
+        if (objs.empty() && groups.empty()) {
             ui::text_dim("Nothing placed.");
         }
+        /* the ungrouped objects first, then each heading with its objects (indented) */
+        std::vector<std::pair<int, int>> rows; /* (object, -1) or (-1 - heading, 0) */
         for (int i = 0; i < (int)objs.size(); i++) {
+            if (objs[(size_t)i].group < 0) {
+                rows.push_back({ i, -1 });
+            }
+        }
+        for (int g = 0; g < (int)groups.size(); g++) {
+            rows.push_back({ -1 - g, 0 });
+            for (int i = 0; i < (int)objs.size(); i++) {
+                if (objs[(size_t)i].group == groups[(size_t)g].id) {
+                    rows.push_back({ i, groups[(size_t)g].id });
+                }
+            }
+        }
+        for (const auto& row : rows) {
+            if (row.first < 0) {
+                const OutlinerGroup& g = groups[(size_t)(-1 - row.first)];
+                ImGui::PushID(100000 + g.id);
+                bool on = active_group == g.id;
+                if (ui::selectable_row("##g", on && sel.empty())) {
+                    select_group(g.id, ImGui::GetIO().KeyCtrl);
+                }
+                if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    select_group(g.id);
+                    frame_selection();
+                }
+                ImGui::SameLine();
+                ui::draw_icon(ImGui::GetWindowDrawList(), ui::Icon::ChevronDown, ImGui::GetCursorScreenPos(), ImGui::GetTextLineHeight(), ui::pal().dim);
+                ImGui::Dummy(ImVec2(ImGui::GetTextLineHeight(), ImGui::GetTextLineHeight()));
+                ImGui::SameLine(0, ui::px(4));
+                {
+                    ui::FontScope fs(ui::Font::BodyBold);
+                    ui::text_fit(g.label, ImGui::GetContentRegionAvail().x * 0.55f, g.dim ? ui::pal().dim : 0);
+                }
+                if (!g.note.empty()) {
+                    ImGui::SameLine(0, ui::px(8));
+                    ui::text_fit(g.note, ImGui::GetContentRegionAvail().x, ui::pal().dim);
+                }
+                ImGui::PopID();
+                continue;
+            }
+            int i = row.first;
             const Object& o = objs[(size_t)i];
             bool is_sel = std::find(sel.begin(), sel.end(), i) != sel.end();
             ImGui::PushID(i);
+            if (row.second >= 0) {
+                ImGui::Indent(ui::px(18));
+            }
             if (ui::selectable_row("##o", is_sel)) {
                 ImGuiIO& io = ImGui::GetIO();
                 marker_sel = -1;
@@ -1673,11 +1838,28 @@ void Editor::outliner(Context& ctx, ImVec2 size)
                 ui::FontScope fs(ui::Font::MonoCaption);
                 ui::text_fit(k.empty() ? std::string("(empty)") : k, ImGui::GetContentRegionAvail().x, ui::pal().dim);
             }
+            if (row.second >= 0) {
+                ImGui::Unindent(ui::px(18));
+            }
             ImGui::PopID();
         }
     }
     ui::end_well();
     (void)ctx;
+}
+
+void Editor::select_group(int group, bool add)
+{
+    if (!add) {
+        sel.clear();
+    }
+    marker_sel = -1;
+    active_group = group;
+    for (int i = 0; i < (int)objs.size(); i++) {
+        if (objs[(size_t)i].group == group && std::find(sel.begin(), sel.end(), i) == sel.end()) {
+            sel.push_back(i);
+        }
+    }
 }
 
 void Editor::budget_meter(float width)

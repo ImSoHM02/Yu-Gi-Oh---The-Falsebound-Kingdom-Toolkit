@@ -663,20 +663,21 @@ Edits live until the disc is closed (save the text to keep them).
 ## New arenas tab
 
 Battle arenas a mod adds next to the game's 20: new ones with ids 20 to 49, or the game's own arena 19 (which has no battle camera and
-hangs a battle) taken over. Mod folder only. The arena is edited in a 3D view (the shared editor, "The 3D editor" below) with its lists,
+hangs a battle) taken over; and **props** on any arena, the game's 0 to 18 included (models placed with a position, a turn and a scale
+per axis, "Props" below). Mod folder only. The arena is edited in a 3D view (the shared editor, "The 3D editor" below) with its lists,
 members and live checks beside it.
 
 The layout: on the left the **New arenas** list, **Requires** and the **Outliner**; in the middle the view's own row of tools, the 3D view,
-the scenery meter and the **Assets** browser; on the right **Checks**, **Arena**, **Selected**, **Battle camera**, **Lights**, **Fog**,
-**Monsters**, **Scenery** and **Members** (the 3D frames fold away with the chevron on their border). The toolbar has Arenas (New arena…,
+the scenery meter, the props meters and the **Assets** browser; on the right **Checks**, **Arena**, **Selected**, **Props**, **Battle
+camera**, **Lights**, **Fog**, **Monsters**, **Scenery** and **Members** (the 3D frames fold away with the chevron on their border). The toolbar has Arenas (New arena…,
 Duplicate, Open mod folder…), Edit (undo, redo), View (**Battle camera**: look through it; **Frame all**) and the primary slot.
 
 * **New arenas** (the list on the left): each arena with its donor and the arena it behaves like; **Remove**. **New arena…** picks a free
   id, then the retail arena it starts as, or Empty; **Duplicate**; **Open mod folder…** reads the `[new_arena.<id>]` sections of a
   folder's `data/*.toml` files, the piece files they name and `mod.ini`'s `requires` (the mods it requires are read from the folders
-  beside it). The primary slot adds the list as one entry, "New arenas", which only **Mod folder…** writes. **The game's** (under the
-  list) shows one of the game's arenas 0 to 18 in the view, read only, for reference: its pieces, lights, fog, battle camera and where
-  the monsters stand, as the game has them.
+  beside it). The primary slot adds the list and every arena's props as one entry, "New arenas", which only **Mod folder…** writes.
+  **The game's** (under the list) shows one of the game's arenas 0 to 18 in the view: its pieces, lights, fog, battle camera and where
+  the monsters stand, as the game has them, all read only (its pieces are locked in the view); props can be placed on it.
 * **Requires** (under the list): the mods whose arenas this mod uses. **Add required mod…** reads a mod folder's arenas; the mod folder
   output then writes `requires = <folder names>` into `mod.ini`. Arenas of other mod folders beside the one opened that are not
   required are listed with the hint to require them.
@@ -703,10 +704,11 @@ Duplicate, Open mod folder…), Edit (undo, redo), View (**Battle camera**: look
     shines from, a spot light with a line to its target; the ambient light has no marker). Drag a marker to move the light; **Lights**
     sets each light's type and colour, and the selected light's position and target;
   * **the fog** of the time of day, live: **Fog** sets its type, colour, start and end.
-* **Assets**: the shared browser. A placement takes a whole piece: an arena piece, a stage piece or base building (`local:<stage>:<piece>`),
-  or a file of the mod; double-click, **Place** or drag into the view (a drop puts it on the ground there, in the first empty placement;
-  with one placement selected, Place gives that placement the piece). Single meshes, cut-scene models and monsters are refused with
-  the reason (props come later).
+* **Assets**: the shared browser, with **Placements** or **Props** on its border (what a placed asset becomes; the game's arenas take
+  props only). A placement takes a whole piece: an arena piece, a stage piece or base building (`local:<stage>:<piece>`), or a file of
+  the mod; double-click, **Place** or drag into the view (a drop puts it on the ground there, in the first empty placement; with one
+  placement selected, Place gives that placement the piece). Single meshes, cut-scene models and monsters are refused with the reason
+  (switch to Props). In Props anything becomes a prop: whole pieces, single meshes, monsters, cut-scene models and the mod's own files.
 * **Checks** (live): an id outside 19 to 49 or twice in the list, a donor past 18, a bad piece reference, a piece file that is not a
   scene archive, cursor masks that would hang the battle for the arena's **like** (row 1 needs a position 0 to 9, some row the start
   column, masks B and C a position 0 to 4; the start column is 2 when **like** is 14, 17 or 18, else 3), an empty arena without a
@@ -719,11 +721,48 @@ Duplicate, Open mod folder…), Edit (undo, redo), View (**Battle camera**: look
 * **Members**: every `[arena.N]` member by group (**Camera**, **Fog**, **Lights**, **Placements**), the value (click to edit) and the
   value it starts with; edited ones are tinted teal. **Camera** shows the cursor mask rule's verdict as you edit.
 * **Scenery**: the twenty placements, each with its piece (`battle:<arena>:<piece>`, `local:<stage>:<piece>`, read from the player's
-  disc, nothing copied; **File…** for a scene archive of your own; **Clear** for none), its size, and the total against the 0x1D0000-byte
-  scene buffer (pieces past it are left out by the game). The same total is the meter under the view.
+  disc, nothing copied; **File…** for a scene archive of your own; **Clear** for none), its size, and the total against the scene buffer
+  of a mod folder's place (32 MB, 0x2000000 bytes; pieces past it are left out by the game). The same total is the meter under the view.
+
+### Props
+
+A prop is any model the game can read, placed on an arena with a position, a turn and a scale per axis: an arena or stage piece
+(`battle:<arena 0-18>:<piece>`, `local:<stage 0-26>:<piece>`), one mesh of one (**part**), a cut-scene model (`scene:<0-23>`), a monster
+(`monster:<id 0-186>`, playing its idle) or a model archive of your own. Props go into **groups**; the game builds each group into one
+model that fills one free scenery placement of the arena, so a group's props share their models (twenty copies of a building cost one
+building).
+
+* **Placing.** Switch Assets to **Props**, then double-click, **Place** (under the middle of the view) or drag into the view: the bottom
+  middle of the model's box (or of the chosen mesh's box) stands on the ground where it drops, and the handles stand on the box's
+  middle. Arena pieces are modelled where they stand in their own arena, far from their origin, buildings and monsters round their own
+  middle; either way the prop lands where you put it and turns and scales round its visible middle, and the offset goes into its
+  position. Meshes that cannot stand alone are greyed in the browser's mesh list with the reason in the tooltip (a mesh skinned to other
+  joints, a mesh under an IK joint, a mesh on an instance joint): most of a monster's meshes. **Add file…** (Props) takes a model archive
+  of your own (an HSD archive with `scene_data`, no external symbols), copies it into the mod folder as `props/<name>` and places it.
+* **Editing.** Move, turn and scale with the handles or the fields under **Selected** (free values; the scale per axis from 0.001 to 1000,
+  a minus sign mirrors); several props move together and turn round the first one. Snapping, Ctrl+D (40 units beside), Delete and undo
+  work as for everything in the view. The game's own pieces of a retail arena stay locked.
+* **Groups** (the **Props** frame): the arena's free placements, each group with its props and the placement it fills (or "left out"),
+  **New group**, **Move selected here**, and the selected group's **Name** (the toolkit's own, kept as a comment in the file),
+  **Placement** (the first free one, or a placement you choose; one that holds a piece needs **Replace**), **Shown** per time of day,
+  **Fog** and **Shadow**; **Select its props**, **Remove group** (its props go to another group). In the **Outliner** the props are listed
+  under their group's heading (dim when hidden at the view's time of day); a click on a heading selects the group's props.
+* **Checks** (live, as the game makes them when it loads the mod): an unknown asset or mesh, a mesh that cannot stand alone, a group on
+  placement 19 (never drawn in battles), on arena 10's screens or on the God-summon tint placements 0 and 1 (arenas like 14, 17, 18), on
+  an occupied placement without Replace, no free placement left; the limits per arena, all mods together: 512 props, 16 monster props,
+  2,048 meshes and 8,192 joints (a single mesh counts one mesh and eight joints; the props past a limit are left out); and the scene
+  buffer: the arena's pieces and its groups (each group about its distinct models' archives plus a little per prop) against 32 MB. Each
+  limit has a meter under the view; the scenery meter counts the groups too. A warning when a mod folder beside the one opened, or a mod
+  it requires, has a group that fills the same placement of the same arena: with both installed, the group of the mod later in the load
+  order takes the next free placement (the game lists the conflict in its Mods tab).
+* **Times of day.** A group's **Shown** has the game's three environments, day, evening and night (`show = [day, evening, night]` in
+  the file).
 
 In the mod folder: `data/arena.toml` (one `[new_arena.<id>]` section per arena: `donor`, `like` when set, `scenery.<n>`, and every
-member that differs from the start) and `arena/<id>/piece<n>.dat` for the pieces of your own. The arena view (the game's arenas 0 to 18,
+member that differs from the start) and `arena/<id>/piece<n>.dat` for the pieces of your own; `data/props.toml` (one
+`[props.arena.<id>]` section per arena with props, the game's 0 to 18 included: `group.<g>.place`, `replace`, `show`, `fog`, `shadow`
+where they differ from the defaults, a `# group.<g> = "name"` comment, and `prop.<n>.asset`, `part`, `pos`, `rot`, `scale`, `group`;
+prop numbers stay as they were made) and `props/<name>` for model files of your own. **Open mod folder…** reads the props back too. The arena view (the game's arenas 0 to 18,
 this mod's own, those of the mods it requires) is what the Stages painter offers and checks, what the Scripts tab's checker takes in
 an engagement's `arena`, and what a debug duel's `scene_arg` in Text & Data may name.
 
@@ -739,9 +778,11 @@ model library, its lights and fog, and edits what the tab gives it.
   (so a click through the empty part of a piece's box reaches what is behind). Ctrl or Shift adds or removes; a click on nothing clears.
   The selection is outlined in its box (the first one brighter).
 * **Handles.** **Move** (W): three arrows along the world axes and a square for the ground plane; **Turn** (E): three rings about the
-  world axes (the readout shows the angle); **Scale** (R): the object's own axes and a middle box for all three (only where the tab
-  allows a scale). Several selected objects move together and turn round the first one. Markers the tab lets you drag (lights, camera
-  positions) get the move handles.
+  world axes (the readout shows the angle); **Scale** (R): the object's own axes and a middle box for all three (only for objects the
+  tab lets you scale: props, not placements). The handles stand on the object's pivot (a placement's origin, a prop's visible middle);
+  several selected objects move together and turn round the first one's pivot, and each grows round its own. Objects a tab locks (the
+  game's own pieces of a retail arena) can be selected but get no handles. Markers the tab lets you drag (lights, camera positions) get
+  the move handles.
 * **Snapping** (the view's row): **Grid** (moves on a 10-unit grid, scales in steps of 0.05), **Ground** (a moved object stands on the
   surface under it: the highest triangle of the other objects below a point a little above it), **Angle** (turns in 15-degree steps).
   The tab can ask for whole units and whole degrees (the arenas do).
@@ -754,8 +795,12 @@ model library, its lights and fog, and edits what the tab gives it.
   thumbnail, rendered once with the game's model library and kept in the user folder (`thumbs/<game id>/`; never in a mod or a patch).
   A click shows the entry beside the grid with its single meshes (DObjs: numbered depth first through the joint tree, as the game numbers
   a model's parts; with the joint they hang on and their polygon objects); picking a mesh marks it on the preview with its box and its
-  own thumbnail in the corner.
-* **The scenery meter** under the view: the pieces' bytes (each rounded up to 32) against the place's scenery buffer, red when past it.
+  own thumbnail in the corner. A mesh that cannot stand alone as a prop is greyed, with the reason in its tooltip. The numbering is the
+  one a prop's `part` uses: model set 0 first, from its root joint depth first, a joint's own meshes before its children, no descent
+  below an instance joint (the archive walk `scene3d/s3d_arcinfo.cpp` and the drawn tree agree on every mesh of the disc).
+* **Outliner groups.** A tab may list objects under headings (props in their groups); a click on a heading selects its objects.
+* **The scenery meter** under the view: the pieces' bytes (each rounded up to 32, prop groups included) against the place's scenery
+  buffer (32 MB for a mod folder's place), red when past it.
 
 ## Stages tab
 
@@ -1090,16 +1135,31 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     the model library draws, which must agree), `expectitems:<n>`, `expectitem:<i>=<text>`, `expectthumbs:<n>`, `expectgroupthumbs:<n>`
     (entries of the group with a thumbnail), `expectthumbsnew:<n>` (rendered this run; the rest came from the cache), `expectundo:<n>`,
     `expectredo:<n>`, `expectbudget:<bytes>`, `expectover:1|0`, `expectlook:1|0`, `expecttool:<tool>`, `expecttime:<t>`,
-    `expecteye:x,y,z` (the picture's eye, 1 unit), `expectreadonly:1|0`, `expectcapture:ok|fail`, `camlog`;
+    `expecteye:x,y,z` (the picture's eye, 1 unit), `expectreadonly:1|0`, `expectcapture:ok|fail`, `camlog`; for props
+    `selectgroup:<g>` (every object of an outliner group), `expectpivot:x,y,z` (where the main object's handles stand),
+    `expectlocked:<i>=0|1`, `checkparts:<reference>` and `checkpartsall:<group>` (every mesh of the asset, or of every asset of a browser
+    group, numbered alike by the archive walk, which is how a prop's `part` is numbered, and by the drawn tree; logs the meshes that cannot
+    stand alone), `expectpartok:<reference>,<mesh>=0|1`, `saverawall:<group>=<folder>` (every asset of a group as its archive bytes and a
+    line per asset with the walk's counts; disc content, for a scratch folder only);
   * New arenas (`arenas.`): `new:<id>,<donor or -1>`, `select:<id>`, `set:<entry>=<value>` (`id`, `donor` (`none`), `like` (`donor`),
     `scenery.<n>` (a reference or `none`), a member as typed, or `<member>=revert`) and `setbad:` (must be refused), `piecefile:<n>=<file>`,
     `require:<mod folder>`, `openmod:<folder>`, `group:<0-3>` (Camera, Fog, Lights, Placements), `addpatch`, and the checks
-    `expectcount:<n>`, `expecterrors:<n>`, `expectwarnings:<n>`, `expectusable:<id>=0|1` (the arena view), `expectvalue:<member>=<shown>`;
+    `expectcount:<n>`, `expecterrors:<n>`, `expectwarnings:<n>`, `expectissue:<text>` (a line under Checks holds it),
+    `expectusable:<id>=0|1` (the arena view), `expectvalue:<member>=<shown>`;
     the 3D view's overlays `ref:<0-18>|none` (a retail arena shown read only), `overlay:monsters|camera|lights=1|0`,
     `camcell:a,<col>,<row>|b,<i>|c,<i>`, `look:1|0`, `monster:<side>,<slot>=<id|-1>`, `logmember:<member>` (logs its value), and the checks
     `expectmonsterpos:<side>,<slot>=x,y,z`, `expectmarker:<kind>,<id>=x,y,z` (1 light, 2 grid camera position with id column * 3 + row,
     3 B, 4 C, 5 monster, 6 the camera centre), `expectshown:<placement>=0|1`, `expectfog:<type>,#RRGGBBAA,<start>,<end>`,
-    `expectlight:<l>=<type>,#RRGGBBAA` (the view's time of day);
+    `expectlight:<l>=<type>,#RRGGBBAA` (the view's time of day); props: `propmode:prop|placement` (what the browser places on a new
+    arena), and `props.<verb>` on the shown arena (a new one or `ref:<0-18>`): `place:<reference or file>[,<mesh>][=x,y,z]` (a prop whose
+    box's bottom middle stands at the point, else under the middle of the view) and `placebad:` (must be refused), `addfile:<.dat>`,
+    `newgroup:<name>`, `group:<g>,name|place|replace|show|fog|shadow=<value>` (`place=-1` the first free one, `show=1,1,0`),
+    `removegroup:<g>`, `selectgroup:<g>`, `selectprop:<n>[,<n>...]`, `togroup:<g>` (the selected props), `markmiddle:<n>`, `log` (the
+    place's checks, meters, placements and every prop with its middle), and the checks `expectcount:<n>`, `expectgroups:<n>`,
+    `expectprop:<n>=<asset>[,<mesh>][,g<group>]`, `expectpos|expectrot|expectscale:<n>=x,y,z`, `expectfoot|expectmiddle:<n>=x,y,z`,
+    `expectsamemiddle:<n>`, `expectplacement:<g>=<placement or -1>`, `expectmeters:<props>,<monsters>,<meshes>,<joints>`,
+    `expecterrors:<n>`, `expectwarnings:<n>`, `expectline:<text>`, `expectfree:<text>` (the free placements as listed),
+    `expectshown:<n>=0|1`, `expectfile:<path in the mod>`;
   * Effect skins (`skins.`): `new[:<name>]`, `select:<name>`, `texture:<n>=<png>` and `texturebad:` (must be refused),
     `saveoriginal:<n>=<png>`, `tint:r,g,b[,a]`, `hue:<degrees>`, `flag:<tint_screen|tint_models|basic|special>=0|1`,
     `monster:<id>=<module or -1>|<skin>`, `openmod:<folder>`, `addpatch`, `expectcount:<n>`, `expecterrors:<n>`, `expectwarnings:<n>`;
@@ -1171,7 +1231,17 @@ What a tab gets through `tk::Context`:
   it fills the editor's objects (an asset by reference or a file of the mod, an optional single mesh, a free transform, whether it is drawn
   and takes fog at the time of day), markers, decor models, the place's lights and fog and the scenery bytes, places `view_bar` and `view`
   in its body and passes `draw_viewport_ui`, `render`, `frame`, `idle` and the `3d.` test actions on; the editor calls `Host::edited`,
-  `marker_moved`, `place_asset`, `duplicate`, `remove`, `snapshot` and `restore`, so every edit lands in the tab's own data;
+  `marker_moved`, `place_asset`, `duplicate`, `remove`, `snapshot` and `restore`, so every edit lands in the tab's own data. Objects
+  carry their own rules next to the tab's (`whole`, `scalable`, `locked`, a `pivot` and a `foot` in model space), and `groups` gives the
+  outliner its headings;
+* props on any place (`scene3d/s3d_props.h`): keep an `s3d::PropsEdit` (its `PropsDoc` holds every place's props, groups and own files,
+  writes `data/props.toml` and reads it back); set its `changing` (push the editor's undo) and `changed` (your version, then rebuild the
+  objects); in the sync that fills the editor, call `check` with the place's `PropsBase` (which placements hold a piece, their bytes, the
+  arena it behaves like) and then `fill` (the props become objects after your own, tagged `kPropTag + n`); route `edited` through
+  `take_edits`, and `place_asset`, `duplicate`, `remove`, `refuse_asset` and `asset_bytes` to it when props are what the browser places;
+  append `doc.snapshot()` to your undo text; draw `frame` (the Props frame), `selected` (inside your Selected frame) and `meters` (under
+  the view), and pass `props.<verb>` test actions to `test_action`. On a map stage set `world_scale = 2` (the game draws scenery at
+  scale 2; positions stay world units);
 * the design system (`tk_ui.h`: tokens, fonts, icons, frames, wells, tables, property sheets, buttons, checkboxes, segmented controls,
   split buttons, banners, empty states, edited markers, the divider, sliders and drag fields, and `text_fit` for every list or table
   cell whose text can be longer than the cell);
@@ -1210,6 +1280,10 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `stage/fkst*.c/.h` | the stage engine: terrain, painting, checks, generated scenery and minimap, the stage entry, the mod folder's files, the `.fkstage` project file (`fkst_core`, plain C, no disc); `stage/fk_stage.c` is the command-line tool; `STAGES.md` |
 | `scene/scene_tab.cpp`, `scene/tk_tab.cmake` | Scene tab (models, posing, backgrounds, captures, scene files, presets) |
 | `scene3d/s3d_editor.cpp/.h`, `scene3d/s3d_browser.cpp`, `scene3d/s3d_test.cpp`, `scene3d/s3d_math.h`, `scene3d/tk_tab.cmake` | the shared 3D editor: the picture, camera, picking, handles, snapping, undo, outliner, fields, scenery meter; the asset browser and its cached thumbnails; its `3d.` test hooks |
+| `scene3d/s3d_arcinfo.cpp/.h` | a model archive read as a prop's asset (header, model sets, joints, meshes numbered as a prop's `part`, which meshes can stand alone) |
+| `scene3d/s3d_props.cpp/.h`, `scene3d/s3d_props_ui.cpp` | props: the document and `data/props.toml`, the game's checks and the meters; props in the 3D editor, the Props frame, the selected prop, the `props.` test hooks |
+| `tk_limits.h` | what the game allows a mod folder's place: the 32 MB scene buffer and the props limits (one place for the arena and stage engines and the editor) |
+| `tools/props_test.py` | test of props (numbering, refusals, placing, handles, groups, checks, limits, undo, the game's arena 6, the mod folder and its read-back) |
 | `scene3d/s3d_gfx.c/.h` | its C side: a model's triangles in model space and its single meshes (DObjs) numbered with their boxes, a ray against them, drawing one mesh alone (`s3d_gfx`, on `mv_core`) |
 | `arena/arenas_tab.cpp`, `arena/arena3d.inc` | New arenas tab; `arena3d.inc` is its 3D view (the host of the shared editor, the overlays and their frames) |
 | `tools/arena3d_test.py` | test of the 3D editor and the New arenas tab in 3D (edits, overlays, browser, thumbnails, the mod folder and its read-back) |
@@ -1294,6 +1368,27 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### Props in the New arenas tab (2026-11-01)
+
+* `tools/props_test.py`: 172 actions plus the checks of the written and read-back files, all pass: every mesh of the disc's 485 model
+  assets (3,246 meshes) numbered alike by the archive walk and the drawn tree; a monster's skinned mesh, a mesh an asset lacks and an
+  arena past 18 refused; a building dropped from the browser and placed at a point (its box's bottom middle on that point), duplicated
+  twice 40 units apart; the move handle (the middle on the 10-unit grid), the turn ring (30 degrees in 15-degree steps, the middle kept),
+  the scale handle's middle box (x1.8 evenly, the middle kept), a scale of 1.5, 2, 1.5 by the fields; a single mesh of arena 6's castle
+  (`battle:6:2` part 12) from the browser, a monster, a cut-scene model and a file of the mod's own; a night-only group, a renamed group
+  and props moved into it, the placements 5, 6 and 7 they fill; placement 19 and an occupied placement refused, the occupied one taken
+  with Replace; a seventeenth monster left out, sixteen undos; a removal undone and redone; the game's arena 6 (its pieces locked, free
+  placements 5-18, three props in two groups); the mod folder with `data/props.toml`, `props/rock.dat` and `data/arena.toml`, read back
+  with the same props, groups, names and values; a mod folder with props on arena 6 only (no `data/arena.toml`).
+  `arena3d_test.py` (with the game's arena 6 now showing its pieces locked rather than the whole view read only), `new_arena_test.py`,
+  `arena_check_test.py` and `mod_folder_test.py` still pass.
+* In the game: arena 20 from arena 1 with nine props in two groups (four copies of a base building, part 12 of arena 6's castle, a
+  building scaled 0.6, 1.4, 0.6, a Dark Magician, two windmill villages shown only at night) and the game's arena 6 with five (two
+  buildings, a Dark Magician, two night-only villages), written to a mod folder and played as the challenge duel (arena 20, and arena 6
+  through `scene_arg = 6`) and as the debug menu's night battle in arena 6: the game loads the mod with no refusal (Mods tab), builds
+  the groups (its sizes within 0.1% of the toolkit's estimate), and the toolkit's view through the battle camera (the duel's camera
+  cell and monsters) and the game's battle agree in where every prop stands; the night-only group shows at night only, in both.
 
 ### The 3D editor and the New arenas tab in 3D (2026-11-01)
 

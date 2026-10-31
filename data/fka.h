@@ -24,6 +24,7 @@
 #include <stdint.h>
 
 #include "fkd.h"
+#include "../tk_limits.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -34,7 +35,7 @@ extern "C" {
 #define FKA_DISC_ARENAS 20  /* the game's 0..19 */
 #define FKA_DONOR_LAST 18
 #define FKA_PLACES 20
-#define FKA_SCENE_MAX 0x1D0000u /* every piece of an arena is laid out in this many bytes (32-byte boundaries) */
+#define FKA_SCENE_MAX FK_SCENE_ROOM /* every piece of an arena (and its prop groups) is laid out in this many bytes (32-byte boundaries) */
 #define FKA_REQUIRES_MAX 16
 #define FKA_TOML_FILE "data/arena.toml"
 

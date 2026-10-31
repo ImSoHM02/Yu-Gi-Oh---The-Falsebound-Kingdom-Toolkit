@@ -27,7 +27,7 @@
 #include "fka.h"
 #include "fkd.h"
 #include "mv_core.h"
-#include "s3d_editor.h"
+#include "s3d_props.h"
 
 using namespace tk;
 namespace fs = std::filesystem;
@@ -79,7 +79,9 @@ bool piece_file_ok(const std::vector<uint8_t>& b, std::string& why)
         return false;
     }
     if (b.size() > FKA_SCENE_MAX) {
-        why = "larger than the arena's scenery room (0x1D0000 bytes)";
+        char b[96];
+        std::snprintf(b, sizeof b, "larger than the arena's scenery room (0x%X bytes)", FKA_SCENE_MAX);
+        why = b;
         return false;
     }
     return true;
@@ -96,6 +98,13 @@ public:
     {
         ed.set_host(this);
         ed.set_name("arenas");
+        pe.changing = [this]() { ed.push_undo(); };
+        pe.changed = [this]() {
+            bump();
+            if (ctx_ != nullptr && !ctx_->engine_busy()) {
+                sync_editor(*ctx_);
+            }
+        };
     }
     ~ArenasTab() override { close(); }
     const char* id() const override { return "arenas"; }
@@ -109,8 +118,10 @@ public:
         close();
         fka_set_free(&set);
         files.clear();
+        pe.doc.clear();
         req.clear();
         others.clear();
+        other_props.clear();
         sel = -1;
         version++;
     }
@@ -169,6 +180,12 @@ private:
     std::map<std::pair<int, int>, std::string> file_from;
     std::vector<Req> req;      /* the mods this one requires (read from their folders) */
     std::vector<Req> others;   /* other mod folders beside the last one opened (for the hints) */
+    struct OtherProps {
+        std::string mod;       /* the folder's name */
+        s3d::PropsDoc doc;     /* its [props.*] (their own files are not read) */
+    };
+    std::vector<OtherProps> other_props; /* the props of the mods beside it and of the mods it requires (placement conflicts) */
+    void read_other_props(const std::string& dir);
     int sel = -1;
     uint64_t version = 1;
     uint64_t view_version = 0;
@@ -195,6 +212,23 @@ private:
     int mon_ids[2][3] = { { -1, -1, -1 }, { -1, -1, -1 } };
     float right_w = 0, view_frac = 0.62f;
     bool fold_sel = true, fold_cam = true, fold_lights = true, fold_fog = true, fold_mon = false, fold_scen = false, fold_mem = false;
+    /* props (scene3d/s3d_props.h): [props.arena.<id>] of the mod, on its new arenas and on the game's 0-18 */
+    s3d::PropsEdit pe;
+    int prop_mode = 0;         /* what the browser places on a new arena: 0 placements, 1 props (the game's arenas: props only) */
+    bool fold_props = true;
+    s3d::PropsReport prep;     /* the shown place's props, checked (at the last sync) */
+    s3d::PropsBase pbase;
+    uint64_t pissues_version = 0;
+    std::vector<std::pair<int, std::string>> pissues; /* every place's props, checked */
+    int view_id() const { return ref_arena >= 0 ? ref_arena : (sel >= 0 && sel < set.n ? set.v[sel].id : -1); }
+    s3d::PropsPlace* props_place(bool make)
+    {
+        int id = view_id();
+        return id < 0 ? nullptr : make ? &pe.doc.get(true, id) : pe.doc.find(true, id);
+    }
+    bool props_mode() const { return ref_arena >= 0 || prop_mode == 1; }
+    void props_base(Context& ctx, const FkaArena* a, s3d::PropsBase& b);
+    const std::vector<std::pair<int, std::string>>& props_issues();
     const FkaArena* view_arena();
     void sync_editor(Context& ctx);
     std::string mtext(const FkaArena* a, const std::string& key);
@@ -365,6 +399,9 @@ std::vector<std::pair<int, std::string>> ArenasTab::issues()
             v.emplace_back(1, "arena " + std::to_string(a.id) + ": " + note + "; with both installed the later mod in the load order wins");
         }
     }
+    for (const auto& pi : props_issues()) {
+        v.push_back(pi);
+    }
     for (int r = 0; r < set.nreq; r++) {
         bool found = false;
         for (const Req& q : req) {
@@ -456,6 +493,7 @@ bool ArenasTab::set_entry(const std::string& key, const std::string& value, std:
                 std::snprintf(a->piece[k].path, sizeof a->piece[k].path, "arena/%d/piece%d.dat", id, k);
             }
         }
+        pe.doc.move_place(true, a->id, id); /* its props go with it */
         a->id = id;
         bump();
         return true;
@@ -596,10 +634,44 @@ void ArenasTab::open_mod(Context& ctx, const std::string& dir)
             }
         }
     }
+    /* the props of the folder ([props.*] of its data/*.toml) and the model files they name */
+    std::vector<std::string> problems;
+    int np = pe.doc.read_mod(dir, problems);
+    for (const std::string& p : problems) {
+        ctx.log(Level::Warn, "New arenas: %s: %s.", file_name_of(dir).c_str(), p.c_str());
+    }
+    for (const std::string& f : pe.doc.used_files()) {
+        s3d::Asset fa;
+        fa.kind = s3d::Asset::File;
+        fa.file = f;
+        ed.forget_model(fa);
+    }
+    /* the props of the folders beside it (and so of the mods it requires that sit there): placement conflicts */
+    other_props.clear();
+    for (const Req& r : others) {
+        read_other_props(r.dir);
+    }
+    for (const Req& r : req) {
+        read_other_props(r.dir);
+    }
     sel = set.n > 0 ? 0 : -1;
     bump();
-    ctx.log(Level::Info, "New arenas: read %d arena%s from %s%s.", n, n == 1 ? "" : "s", file_name_of(dir).c_str(),
-            set.nreq > 0 ? " (with the mods it requires)" : "");
+    ctx.log(Level::Info, "New arenas: read %d arena%s and the props of %d place%s from %s%s.", n, n == 1 ? "" : "s", np, np == 1 ? "" : "s",
+            file_name_of(dir).c_str(), set.nreq > 0 ? " (with the mods it requires)" : "");
+}
+
+/* Another mod folder's props (by its folder name; read again when it is read again). */
+void ArenasTab::read_other_props(const std::string& dir)
+{
+    std::string name = file_name_of(dir);
+    other_props.erase(std::remove_if(other_props.begin(), other_props.end(), [&](const OtherProps& o) { return o.mod == name; }), other_props.end());
+    OtherProps o;
+    o.mod = name;
+    std::vector<std::string> problems;
+    if (o.doc.read_mod(dir, problems) > 0 && !o.doc.empty()) {
+        other_props.push_back(std::move(o));
+    }
+    bump();
 }
 
 bool ArenasTab::add_required(Context& ctx, const std::string& dir)
@@ -615,6 +687,7 @@ bool ArenasTab::add_required(Context& ctx, const std::string& dir)
         ctx.log(Level::Error, "New arenas: a mod requires at most %d mods.", FKA_REQUIRES_MAX);
         return false;
     }
+    read_other_props(dir);
     for (int q = 0; q < set.nreq; q++) {
         if (name == set.needs[q]) {
             req.erase(std::remove_if(req.begin(), req.end(), [&](const Req& o) { return name == o.s.mod; }), req.end());
@@ -643,7 +716,18 @@ std::vector<uint8_t> ArenasTab::bundle()
     std::string toml(tb.p != nullptr ? tb.p : "", tb.n);
     fkd_buf_free(&tb);
     std::vector<F> fl;
-    fl.push_back({ FKA_TOML_FILE, (const uint8_t*)toml.data(), toml.size() });
+    if (set.n > 0) {
+        fl.push_back({ FKA_TOML_FILE, (const uint8_t*)toml.data(), toml.size() });
+    }
+    /* the props: data/props.toml and the model files of the mod's own they name (props/<name>) */
+    std::string ptoml = pe.doc.toml();
+    if (!ptoml.empty()) {
+        fl.push_back({ "data/props.toml", (const uint8_t*)ptoml.data(), ptoml.size() });
+        for (const std::string& f : pe.doc.used_files()) {
+            const std::vector<uint8_t>& b = pe.doc.files[f];
+            fl.push_back({ f, b.data(), b.size() });
+        }
+    }
     for (int i = 0; i < set.n; i++) {
         const FkaArena& a = set.v[i];
         for (int k = 0; k < FKA_PLACES; k++) {
@@ -667,8 +751,9 @@ std::vector<uint8_t> ArenasTab::bundle()
 
 bool ArenasTab::add_to_patch(Context& ctx)
 {
-    if (set.n == 0) {
-        ctx.log(Level::Error, "New arenas: the list is empty.");
+    int np = pe.doc.count();
+    if (set.n == 0 && np == 0) {
+        ctx.log(Level::Error, "New arenas: the list is empty and no arena has props.");
         return false;
     }
     int e = errors();
@@ -677,12 +762,12 @@ bool ArenasTab::add_to_patch(Context& ctx)
         return false;
     }
     std::vector<uint8_t> b = bundle();
-    char src[120];
-    std::snprintf(src, sizeof src, "New arenas: %d arena%s", set.n, set.n == 1 ? "" : "s");
+    char src[160];
+    std::snprintf(src, sizeof src, "New arenas: %d arena%s, %d prop%s", set.n, set.n == 1 ? "" : "s", np, np == 1 ? "" : "s");
     bool ok = ctx.add_pending(ARENAS_PATH, -1, b.data(), b.size(), src);
     if (ok) {
-        ctx.log(Level::Info, "New arenas: %d arena%s in the patch: write them with the Patch tab's Mod folder output.", set.n,
-                set.n == 1 ? " is" : "s are");
+        ctx.log(Level::Info, "New arenas: %d arena%s and %d prop%s in the patch: write them with the Patch tab's Mod folder output.", set.n,
+                set.n == 1 ? "" : "s", np, np == 1 ? "" : "s");
     }
     return ok;
 }
@@ -746,6 +831,11 @@ void ArenasTab::toolbar(Context& ctx)
                 std::snprintf(d->piece[k].path, sizeof d->piece[k].path, "arena/%d/piece%d.dat", id, k);
             }
         }
+        if (const s3d::PropsPlace* pp = pe.doc.find(true, cur()->id)) {
+            s3d::PropsPlace copy = *pp; /* its props too */
+            copy.id = id;
+            pe.doc.get(true, id) = copy;
+        }
         d->id = id;
         sel = set.n - 1;
         bump();
@@ -775,23 +865,24 @@ void ArenasTab::toolbar(Context& ctx)
     PatchState ps = ctx.patch_state(this, ARENAS_PATH, -1);
     ui::PatchSlot slot = ps == PatchState::InPatch ? ui::PatchSlot::InPatch : ps == PatchState::OutOfDate ? ui::PatchSlot::Update : ui::PatchSlot::Add;
     int e = errors();
-    std::string tip = set.n == 0 ? "Make an arena first" : e > 0 ? "Fix the errors under Checks first"
-                                                                  : "Put the arenas in the Patch tab's list (Mod folder output only)";
-    if (ui::primary_slot(slot, tip.c_str(), set.n > 0 && e == 0 && ctx.disc().iso != nullptr)) {
+    bool any = set.n > 0 || pe.doc.count() > 0;
+    std::string tip = !any ? "Make an arena or place props first" : e > 0 ? "Fix the errors under Checks first"
+                                                                         : "Put the arenas and props in the Patch tab's list (Mod folder output only)";
+    if (ui::primary_slot(slot, tip.c_str(), any && e == 0 && ctx.disc().iso != nullptr)) {
         add_to_patch(ctx);
     }
 }
 
 void ArenasTab::edit_menu(Context& ctx)
 {
-    if (ImGui::MenuItem("Undo", "Ctrl+Z", false, ed.can_undo() && ref_arena < 0)) {
+    if (ImGui::MenuItem("Undo", "Ctrl+Z", false, ed.can_undo())) {
         ed.undo();
     }
-    if (ImGui::MenuItem("Redo", "Ctrl+Y", false, ed.can_redo() && ref_arena < 0)) {
+    if (ImGui::MenuItem("Redo", "Ctrl+Y", false, ed.can_redo())) {
         ed.redo();
     }
     ImGui::Separator();
-    if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, !ed.sel.empty() && ref_arena < 0)) {
+    if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, !ed.sel.empty())) {
         ed.duplicate_selected(ctx);
     }
 }
@@ -799,7 +890,9 @@ void ArenasTab::edit_menu(Context& ctx)
 void ArenasTab::status(Context&, std::vector<std::string>& parts)
 {
     ed.status(parts);
-    if (FkaArena* a = cur()) {
+    if (ref_arena >= 0) {
+        parts.push_back("**Arena " + std::to_string(ref_arena) + "** (the game's)");
+    } else if (FkaArena* a = cur()) {
         parts.push_back("**Arena " + std::to_string(a->id) + "**");
         parts.push_back(a->donor >= 0 ? "a copy of arena " + std::to_string(a->donor) : std::string("empty"));
         parts.push_back("like " + std::to_string(fka_like(a)));
@@ -1145,6 +1238,7 @@ void ArenasTab::draw_left(Context& ctx, float w, float h)
             for (int k = 0; k < FKA_PLACES; k++) {
                 files.erase({ id, k });
             }
+            pe.doc.remove_place(true, id);
             fka_remove(&set, sel);
             sel = std::min(sel, set.n - 1);
             bump();
@@ -1223,7 +1317,9 @@ void ArenasTab::draw_left(Context& ctx, float w, float h)
     }
     ui::end_frame();
     ui::FrameOpts fl;
-    std::string os = view_arena() != nullptr ? "20 placements" : "";
+    const s3d::PropsPlace* opl = props_place(false);
+    std::string os = view_arena() != nullptr ? "20 placements" + (opl != nullptr && !opl->props.empty() ? ", " + std::to_string(opl->props.size()) + " props" : std::string())
+                                             : "";
     fl.sub = os.c_str();
     fl.width = w;
     fl.height = -1;
@@ -1279,11 +1375,28 @@ void ArenasTab::draw_panel(Context& ctx)
     ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + top + vh + ui::px(4)));
     ImGui::BeginChild("##armid", ImVec2(vw, avail.y - top - vh - ui::px(4)), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
     ed.budget_meter(vw);
+    if (view_arena() != nullptr) {
+        pe.meters(prep, vw);
+    }
     ImGui::Dummy(ImVec2(1, ui::px(2)));
     ui::FrameOpts fo;
     fo.height = -1;
     std::string sub = std::to_string(ed.items(0).size() + ed.items(1).size()) + " pieces on the disc";
     fo.sub = sub.c_str();
+    /* what a placed asset becomes: a placement's piece, or a prop (the game's arenas take props only) */
+    static const char* const modes[] = { "Placements", "Props" };
+    fo.header = [&]() {
+        int m = props_mode() ? 1 : 0;
+        ImGui::BeginDisabled(ref_arena >= 0);
+        if (ui::segmented("##armode", &m, modes, 2) && ref_arena < 0) {
+            prop_mode = m;
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("What a placed asset becomes: the piece of a placement (whole scenery pieces), or a prop (any model, a single mesh, scaled; "
+                        "the game's arenas take props only)");
+        }
+    };
     if (ui::begin_frame("Assets", fo)) {
         ed.browser(ctx, ImVec2(0, 0));
     }
@@ -1300,7 +1413,9 @@ void ArenasTab::draw_right(Context& ctx, float, float)
     frame_checks();
     FkaArena* a = cur();
     if (ref_arena >= 0) {
-        ui::banner(ui::Status::Info, "Read only", "The game's arena " + std::to_string(ref_arena) + " is shown for reference: **New arena…** starts one from it.");
+        ui::banner(ui::Status::Info, "The game's arena",
+                   "Arena " + std::to_string(ref_arena) + "'s own pieces, lights, fog and camera are read only (**New arena…** starts one from it). Props "
+                   "placed on it go into the mod folder's `[props.arena." + std::to_string(ref_arena) + "]`.");
     } else if (a != nullptr) {
         frame_arena(ctx, *a);
     }
@@ -1308,6 +1423,9 @@ void ArenasTab::draw_right(Context& ctx, float, float)
         return;
     }
     frame_selected(ctx);
+    if (s3d::PropsPlace* pl = props_place(true)) {
+        pe.frame(ctx, ed, *pl, pbase, prep, &fold_props, true);
+    }
     frame_camera(ctx);
     frame_lights(ctx);
     frame_fog(ctx);
@@ -1331,6 +1449,21 @@ bool ArenasTab::test_action(Context& ctx, const std::string& verb, const std::st
         sync_editor(ctx);
         bool r = ed.test_action(ctx, verb.substr(3), arg);
         synced = ~0ull;
+        return r;
+    }
+    if (verb == "propmode") { /* propmode:prop|placement (what the browser places on a new arena) */
+        prop_mode = arg == "prop" ? 1 : 0;
+        return true;
+    }
+    if (verb.rfind("props.", 0) == 0) {
+        sync_editor(ctx);
+        s3d::PropsPlace* pl = props_place(true);
+        if (pl == nullptr) {
+            return fail("no arena shown");
+        }
+        bool r = pe.test_action(ctx, ed, *pl, pbase, verb.substr(6), arg);
+        synced = ~0ull;
+        sync_editor(ctx);
         return r;
     }
     if (test_3d(ctx, verb, arg)) {
@@ -1392,6 +1525,16 @@ bool ArenasTab::test_action(Context& ctx, const std::string& verb, const std::st
     }
     if (verb == "expectcount") {
         return set.n == std::atoi(arg.c_str()) || fail(std::to_string(set.n));
+    }
+    if (verb == "expectissue") { /* a line under Checks holds the text */
+        std::string seen;
+        for (const auto& i : issues()) {
+            if (i.second.find(arg) != std::string::npos) {
+                return true;
+            }
+            seen = i.second;
+        }
+        return fail(seen.empty() ? std::string("no lines") : "not found; last line: " + seen);
     }
     if (verb == "expectvalue") { /* expectvalue:<member>=<shown value> */
         FkaArena* c = cur();
