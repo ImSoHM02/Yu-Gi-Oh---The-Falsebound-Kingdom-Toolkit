@@ -4196,8 +4196,14 @@ bool ScriptsTab::route_test_action(Context& ctx, Script& s, const std::string& v
         v.sel_point = -1;
         return true;
     }
+    if (verb == "rtexpectsection") { /* <name> | none: the mission's section name in the file (none: it cannot have routes) */
+        if ((arg == "none" ? std::string() : arg) != rc.section) {
+            return fail("the section is \"" + rc.section + "\"" + (rc.section.empty() ? " (" + rc.no_routes_why + ")" : ""));
+        }
+        return true;
+    }
     if (u < 0 && verb != "rtexpect" && verb != "rtexpectnot" && verb != "rtdump" && verb != "rtundo" && verb != "rtredo" && verb != "rtaddpatch" &&
-        verb != "rtsetkey" && verb != "rtexpectcount") {
+        verb != "rtaddpatchbad" && verb != "rtsetkey" && verb != "rtexpectcount") {
         return fail("select a unit first (rtunit)");
     }
     if (verb == "rtroute") { /* <r> */
