@@ -149,10 +149,10 @@ def main():
         check(rc == 0 and '0 failures' in out and 'id = 5000' in nm3 and 'book_order = 5000' in nm3 and 'alpha_order = 9999' in nm3
               and 'card_number = 4321' in nm3,
               'ids up to 9999: id 5000, book_order 5000; reserved ids, 10000 and a card number another monster has are refused', out + nm3)
-        un = read(os.path.join(mod3, 'data', 'new_monster_units.toml'))
+        un = read(os.path.join(mod3, 'data', 'mod_units.toml'))
         check('[start_unit.0.0]' in un and 'monster.1.id = 5000' in un and '6000' not in un,
               'Text & Data: a start unit takes new monster 5000 (an id the New monsters tab defines; 6000 refused); the mod folder has '
-              'data/new_monster_units.toml and the .fkp is refused', un)
+              'data/mod_units.toml and the .fkp is refused', un)
 
         txt = os.path.join(tmp, 'y01.txt')
         fks(fs, 'dump', iso, '--script', 'y01', '-o', txt)

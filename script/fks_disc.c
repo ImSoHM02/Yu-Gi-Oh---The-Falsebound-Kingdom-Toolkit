@@ -334,7 +334,57 @@ struct FksNames {
     int* newmon_id;
     char (*newmon)[NAME_LEN];
     int newmon_n;
+    /* the arena view given to fks_names_set_arenas (NULL: the disc's rule, 0..18) */
+    unsigned char* arena_ok;
+    char (*arena_why)[240];
 };
+
+void fks_names_set_arenas(FksNames* n, const unsigned char* usable, const char* const* why)
+{
+    int i;
+
+    if (n == NULL) {
+        return;
+    }
+    free(n->arena_ok);
+    free(n->arena_why);
+    n->arena_ok = NULL;
+    n->arena_why = NULL;
+    if (usable == NULL) {
+        return;
+    }
+    n->arena_ok = (unsigned char*)malloc(256);
+    n->arena_why = (char (*)[240])calloc(256, 240);
+    memcpy(n->arena_ok, usable, 256);
+    for (i = 0; i < 256; i++) {
+        snprintf(n->arena_why[i], 240, "%s", why != NULL && why[i] != NULL ? why[i] : "");
+    }
+}
+
+int fks_arena_usable(const FksNames* n, int arena, const char** why)
+{
+    static char w[240];
+
+    if (n != NULL && n->arena_ok != NULL && arena >= 0 && arena < 256) {
+        if (why != NULL) {
+            *why = n->arena_why[arena];
+        }
+        return n->arena_ok[arena];
+    }
+    if (arena >= 0 && arena <= 18) {
+        return 1;
+    }
+    if (why != NULL) {
+        if (arena == 19) {
+            snprintf(w, sizeof(w), "arena 19 has no battle camera, so a battle in it would hang as it starts (a mod can take it over with a "
+                                   "[new_arena.19] entry)");
+        } else {
+            snprintf(w, sizeof(w), "arena %d is not defined (0 to 18 are the game's; a mod folder defines 19 to 49), so a battle in it would crash", arena);
+        }
+        *why = w;
+    }
+    return 0;
+}
 
 static const uint8_t* dol_at(const FksNames* n, uint32_t addr, size_t len)
 {
@@ -469,6 +519,8 @@ void fks_names_free(FksNames* n)
         free(n->dol);
         free(n->newmon_id);
         free(n->newmon);
+        free(n->arena_ok);
+        free(n->arena_why);
         free(n);
     }
 }

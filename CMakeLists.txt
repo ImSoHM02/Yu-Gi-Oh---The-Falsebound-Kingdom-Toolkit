@@ -23,7 +23,7 @@ add_library(fks_core STATIC
 target_include_directories(fks_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/script")
 set_target_properties(fks_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_executable(fk_script script/fk_script.c)
-target_link_libraries(fk_script PRIVATE fks_core)
+target_link_libraries(fk_script PRIVATE fks_core fkd_core)
 set_target_properties(fk_script PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 # ---- end fk_script ----
 
@@ -36,7 +36,7 @@ set_target_properties(fke_patch PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # ---- fk_data: the game's tables and text bank in main.dol (data/, DATA.md). Plain C, no Aurora. ----
 # fkd_core is the engine (the Text & Data tab, data/data_tab.cpp, links it); fk_data is the command-line tool on top of it.
-add_library(fkd_core STATIC data/fkd_core.c data/fkd_tables.c data/fkd_toml.c)
+add_library(fkd_core STATIC data/fkd_core.c data/fkd_tables.c data/fkd_toml.c data/fka.c)
 target_include_directories(fkd_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/data")
 target_link_libraries(fkd_core PUBLIC fk_iso fke_patch)
 set_target_properties(fkd_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -72,7 +72,7 @@ add_library(fkst_core STATIC stage/fkst_core.c stage/fkst_gen.c)
 target_include_directories(fkst_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/stage")
 set_target_properties(fkst_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_executable(fk_stage stage/fk_stage.c)
-target_link_libraries(fk_stage PRIVATE fkst_core)
+target_link_libraries(fk_stage PRIVATE fkst_core fkd_core)
 set_target_properties(fk_stage PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 # ---- end fk_stage ----
 

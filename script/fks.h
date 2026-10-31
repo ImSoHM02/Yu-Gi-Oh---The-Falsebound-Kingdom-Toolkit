@@ -49,7 +49,7 @@ int fks_monster_reserved(int id);
 typedef struct FksMsg {
     int line;     /* 1-based source line, 0 when not tied to a line */
     int level;    /* 0 note, 1 warning, 2 error */
-    char text[220];
+    char text[400];
 } FksMsg;
 
 typedef struct FksDiag {
@@ -105,6 +105,12 @@ const char* fks_monster_name(const FksNames* n, int id); /* NULL when out of ran
 void fks_names_set_new_monsters(FksNames* n, const int* ids, const char* const* names, int count);
 /* Whether `id` is one of those new monsters. */
 int fks_is_new_monster(const FksNames* n, int id);
+/* The arenas a battle can use (SEM_ARENA: an engagement's arena byte): `usable` 256 flags and `why` 256 reasons (sentence parts;
+ * NULL entries allowed), as the toolkit's arena view gives them (the disc's 0..18, the mod's own arenas, those of the mods it
+ * requires). NULL usable: the disc's rule (0..18). The arrays are copied. */
+void fks_names_set_arenas(FksNames* n, const unsigned char* usable, const char* const* why);
+/* Whether arena `arena` can hold a battle, and the reason when not (valid until the next call). */
+int fks_arena_usable(const FksNames* n, int arena, const char** why);
 /* The new monsters given, in id order: how many, and the i-th one's id (its name through fks_monster_name). */
 int fks_new_monster_count(const FksNames* n);
 int fks_new_monster_at(const FksNames* n, int i);

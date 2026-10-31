@@ -239,6 +239,19 @@ private:
         std::string d = ctx.setting("patch_out_dir");
         return d.empty() ? folder_of(ctx.disc().path) : d;
     }
+    /* mod.ini's requires: the mods whose arenas the New arenas tab says this one uses */
+    std::string mod_requires(Context& ctx)
+    {
+        std::vector<std::pair<std::string, std::string>> v;
+        std::string r;
+        if (Tab* t = ctx.find_tab("arenas")) {
+            t->link_values(ctx, "requires", v);
+        }
+        for (const auto& kv : v) {
+            r += (r.empty() ? "" : ", ") + kv.first;
+        }
+        return r;
+    }
     std::string mod_label() const { return mod_name[0] != '\0' ? std::string(mod_name) : std::string("imported model"); }
 
     /* drawing */
@@ -497,16 +510,17 @@ void PatchTab::write_mod(Context& ctx, const std::string& fkp)
     ctx.folder_dialog("patch_mod_dir", "Mod folder", ctx.setting("patch_mod_dir"), [this, fkp](Context& c, const std::string& dir) {
         auto job = make_fkjob();
         std::string name = mod_label();
+        std::string req_line = mod_requires(c);
 
         c.set_setting("patch_mod_dir", folder_of(dir));
         if (fkp.empty()) {
             fk_job_copy(job.get(), &c.pending());
         }
-        start(c, "Writing mod folder " + file_name_of(dir), [job, fkp, dir, name](Job& j, FkDisc& d) {
+        start(c, "Writing mod folder " + file_name_of(dir), [job, fkp, dir, name, req_line](Job& j, FkDisc& d) {
             if (!fkp.empty() && !fk_load_patch(&d, job.get(), fkp.c_str(), j.fk_log())) {
                 return false;
             }
-            bool ok = fk_mod_write(&d, job.get(), dir.c_str(), name.c_str(), j.fk_log()) != 0;
+            bool ok = fk_mod_write_ex(&d, job.get(), dir.c_str(), name.c_str(), req_line.c_str(), j.fk_log()) != 0;
             fk_job_clear(job.get());
             return ok;
         });

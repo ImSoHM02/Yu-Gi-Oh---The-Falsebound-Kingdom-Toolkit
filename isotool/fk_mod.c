@@ -663,7 +663,7 @@ static void plan_one(FkDisc* d, const FkRepl* r, const uint8_t* orig_dol, size_t
         } else if (strcmp(r->path + strlen(FK_MODONLY_PREFIX), "skins") == 0) {
             snprintf(e->dest, sizeof(e->dest), "%d files (data/effect_skins.toml and the skins' pictures)", n);
         } else if (strcmp(r->path + strlen(FK_MODONLY_PREFIX), "units") == 0) {
-            snprintf(e->dest, sizeof(e->dest), "data/new_monster_units.toml");
+            snprintf(e->dest, sizeof(e->dest), "data/mod_units.toml");
         } else {
             snprintf(e->dest, sizeof(e->dest), "%d files (data/, files/ and the stage's own folder)", n);
         }
@@ -843,6 +843,11 @@ static int bundle_write_one(void* u, const char* path, const uint8_t* data, size
 
 int fk_mod_write(FkDisc* d, const FkJob* j, const char* mod_dir, const char* name, const FkLog* log)
 {
+    return fk_mod_write_ex(d, j, mod_dir, name, NULL, log);
+}
+
+int fk_mod_write_ex(FkDisc* d, const FkJob* j, const char* mod_dir, const char* name, const char* req_line, const FkLog* log)
+{
     uint8_t* orig = NULL;
     size_t on = 0;
     FkModEntry* plan;
@@ -997,11 +1002,48 @@ int fk_mod_write(FkDisc* d, const FkJob* j, const char* mod_dir, const char* nam
     }
     snprintf(p, sizeof(p), "%s/mod.ini", mod_dir);
     if (!file_exists(p)) {
-        char ini[600];
+        char ini[1600];
 
-        snprintf(ini, sizeof(ini), "name = %s\ndescription = made with the Falsebound Kingdom Toolkit\n",
-                 name != NULL && name[0] != '\0' ? name : base);
+        snprintf(ini, sizeof(ini), "name = %s\ndescription = made with the Falsebound Kingdom Toolkit\n%s%s%s",
+                 name != NULL && name[0] != '\0' ? name : base, req_line != NULL && req_line[0] != '\0' ? "requires = " : "",
+                 req_line != NULL ? req_line : "", req_line != NULL && req_line[0] != '\0' ? "\n" : "");
         ok = write_file(p, ini, strlen(ini), log);
+    } else if (req_line != NULL && req_line[0] != '\0') {
+        /* the folder's own mod.ini stays; its requires lines become this write's */
+        size_t n = 0;
+        uint8_t* old = fk_read_local(p, &n);
+        FkdBuf nb = { 0 };
+        const char* q = old != NULL ? (const char*)old : "";
+        const char* end = q + (old != NULL ? n : 0);
+
+        while (q < end) {
+            const char* e = memchr(q, '\n', (size_t)(end - q));
+            size_t l = e != NULL ? (size_t)(e - q) + 1 : (size_t)(end - q);
+            const char* s = q;
+
+            while (s < q + l && (*s == ' ' || *s == '\t')) {
+                s++;
+            }
+            if (!(strncmp(s, "requires", 8) == 0 && (s[8] == ' ' || s[8] == '=' || s[8] == '\t'))) {
+                char line[1024];
+                size_t c = l < sizeof(line) - 1 ? l : sizeof(line) - 1;
+
+                memcpy(line, q, c);
+                line[c] = '\0';
+                fkd_buf_puts(&nb, line);
+            }
+            q += l;
+        }
+        if (nb.n > 0 && nb.p[nb.n - 1] != '\n') {
+            fkd_buf_puts(&nb, "\n");
+        }
+        fkd_buf_printf(&nb, "requires = %s\n", req_line);
+        ok = write_file(p, nb.p, nb.n, log);
+        fkd_buf_free(&nb);
+        free(old);
+    }
+    if (ok && req_line != NULL && req_line[0] != '\0') {
+        logf_(log, FK_INFO, "mod.ini: requires = %s (the mods whose arenas this one uses)", req_line);
     }
     if (ok) {
         logf_(log, FK_INFO, "wrote the mod folder %s (%d entr%s)", mod_dir, j->n, j->n == 1 ? "y" : "ies");

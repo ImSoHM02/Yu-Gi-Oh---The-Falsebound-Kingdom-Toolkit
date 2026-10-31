@@ -32,7 +32,7 @@ static int be16(const uint8_t* p)
 
 static void slot_msg(Chk* c, int level, int slot, const char* fmt, ...)
 {
-    char buf[200];
+    char buf[360];
     va_list ap;
     int n;
 
@@ -168,10 +168,12 @@ static void check_value(Chk* c, int slot, const FksOp* op, const FksField* f, in
         }
         break;
     case SEM_ARENA:
-        if (!sentinel && v == 19) {
-            slot_msg(c, 2, slot, "%s: arena 19 has no camera positions: the battle would hang as it starts (arenas 0..18, or terrain)", f->name);
-        } else if (!sentinel && v > 19) {
-            slot_msg(c, 2, slot, "%s: arena %d does not exist (0..18, or terrain): the battle would crash as it starts", f->name, v);
+        if (!sentinel) {
+            const char* why = "";
+
+            if (!fks_arena_usable(n, v, &why)) {
+                slot_msg(c, 2, slot, "%s: %s", f->name, why);
+            }
         }
         break;
     case SEM_PERCENT:

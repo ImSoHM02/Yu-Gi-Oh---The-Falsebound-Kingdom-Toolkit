@@ -146,7 +146,7 @@ struct TableView {
 
 /* Units with new monsters (fkd.h "New monsters in the unit tables"): a mod-only entry of the pending list with one file */
 #define DATA_UNITS_PATH "mod:units"
-#define DATA_UNITS_FILE "data/new_monster_units.toml"
+#define DATA_UNITS_FILE "data/mod_units.toml"
 
 class DataTab : public Tab {
 public:
@@ -233,6 +233,23 @@ private:
     void refresh_budget();
     std::string cell_text(const FkdTable* t, int row, const FkdField* f, bool for_list) const;
     bool parse_value(const FkdTable* t, int row, const FkdField* f, const std::string& in, int64_t& out, std::string& why) const;
+    /* Whether a battle of the mod can use arena `id` (the New arenas tab's view: the mod's own arenas, those of the mods it requires). */
+    bool mod_arena_usable(Context& ctx, int id, std::string& why) const
+    {
+        std::vector<std::pair<std::string, std::string>> v;
+        if (Tab* t = ctx.find_tab("arenas")) {
+            t->link_values(ctx, "arena_view", v);
+        }
+        for (const auto& kv : v) {
+            if (std::atoi(kv.first.c_str()) == id) {
+                size_t b = kv.second.find('|', kv.second.find('|') + 1);
+                why = b == std::string::npos ? std::string() : kv.second.substr(b + 1);
+                return kv.second[0] == '1';
+            }
+        }
+        why = "arena " + std::to_string(id) + " is not an arena of this mod (New arenas tab)";
+        return false;
+    }
     /* Whether the New monsters tab defines a new monster with this fixed id. */
     bool new_monster_defined(Context& ctx, int id) const
     {
@@ -628,7 +645,14 @@ bool DataTab::set_cell(Context& ctx, const FkdTable* t, int row, const FkdField*
     if (f->width == 4 ? (uint32_t)old == (uint32_t)v : old == v) {
         return true;
     }
-    if (fkd_is_wide_id(f, v) && !new_monster_defined(ctx, (int)v)) {
+    if (fkd_is_wide_id(f, v) && std::strcmp(f->key, "scene_arg") == 0) {
+        std::string why;
+        if (!mod_arena_usable(ctx, (int)v, why)) {
+            last_refusal = std::string(key) + ": " + why;
+            ctx.log(Level::Error, "Text & Data: [%s] %s", sec, last_refusal.c_str());
+            return false;
+        }
+    } else if (fkd_is_wide_id(f, v) && !new_monster_defined(ctx, (int)v)) {
         last_refusal = std::string(key) + ": " + std::to_string(v) +
                        " is no new monster with a fixed id in the New monsters tab (a unit can name a new monster the mod folder defines)";
         ctx.log(Level::Error, "Text & Data: [%s] %s", sec, last_refusal.c_str());
@@ -830,7 +854,7 @@ bool DataTab::add_to_patch(Context& ctx)
     if (fkd_wide_count(db) > 0) {
         /* units with new monsters: main.dol's byte cannot hold the id, so they go into a mod folder of their own entry */
         std::vector<uint8_t> b = wide_bundle();
-        if (!ctx.add_pending(DATA_UNITS_PATH, -1, b.data(), b.size(), "Text & Data: units with new monsters")) {
+        if (!ctx.add_pending(DATA_UNITS_PATH, -1, b.data(), b.size(), "Text & Data: units with new monsters or arenas")) {
             last_refusal = "the Patch tab refused the units with new monsters";
             return false;
         }
@@ -841,13 +865,14 @@ bool DataTab::add_to_patch(Context& ctx)
             int wr;
             int32_t wv;
             fkd_wide_at(db, i, &wt, &wr, &wf, &wv);
-            undefined += new_monster_defined(ctx, wv) ? 0 : 1;
+            std::string why;
+            undefined += std::strcmp(wf->key, "scene_arg") == 0 ? (mod_arena_usable(ctx, wv, why) ? 0 : 1) : new_monster_defined(ctx, wv) ? 0 : 1;
         }
         ctx.log(undefined > 0 ? Level::Warn : Level::Info,
-                "Text & Data: %d unit monster%s with a new monster's id added as a mod-folder entry (%s)%s", fkd_wide_count(db),
+                "Text & Data: %d unit value%s with a new monster or a mod's arena added as a mod-folder entry (%s)%s", fkd_wide_count(db),
                 fkd_wide_count(db) == 1 ? "" : "s", DATA_UNITS_FILE,
-                undefined > 0 ? "; some name a new monster the New monsters tab does not define with a fixed id: the game leaves those slots as "
-                                "they are unless an installed mod defines the monster"
+                undefined > 0 ? "; some name a new monster or arena the New monsters or New arenas tab does not define: the game leaves those "
+                                "values as they are unless an installed mod defines them"
                               : "");
     }
     ctx.log(Level::Info, "Text & Data: main.dol with %d change(s) added to the patch (Patch tab: write the patched image or an .fkp file)", changes_n);

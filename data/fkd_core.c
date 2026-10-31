@@ -188,8 +188,17 @@ struct FkdDb {
     int nwide, capwide;
 };
 
+/* the unit tables' monsters and a debug duel's arena: members whose mod-folder values do not fit the disc */
+static int wide_field(const FkdField* f)
+{
+    return f != NULL && ((f->en == FKD_EN_MONSTER && f->width == 1) || strcmp(f->key, "scene_arg") == 0);
+}
+
 int fkd_is_wide_id(const FkdField* f, int64_t v)
 {
+    if (f != NULL && strcmp(f->key, "scene_arg") == 0) {
+        return v >= FKD_ARENA_MOD_FIRST && v <= FKD_ARENA_MOD_LAST; /* a mod's arena */
+    }
     return f != NULL && f->en == FKD_EN_MONSTER && f->width == 1 && v >= FKD_NEWMON_FIRST && v <= FKD_NEWMON_LAST && v != 0xFF && v != 439 &&
            v != 530 && v != 531;
 }
@@ -467,7 +476,7 @@ int32_t fkd_get(const FkdDb* db, const FkdTable* t, int row, const FkdField* f, 
     if (f->width == 0 || !fkd_row_exists(t, row)) {
         return 0;
     }
-    if (!orig && db->nwide > 0 && f->en == FKD_EN_MONSTER) {
+    if (!orig && db->nwide > 0 && wide_field(f)) {
         int i = wide_find(db, fkd_field_addr(t, row, f));
 
         if (i >= 0) {
@@ -556,7 +565,7 @@ int fkd_set(FkdDb* db, const FkdTable* t, int row, const FkdField* f, int64_t va
         return 0;
     }
     old = fkd_get(db, t, row, f, 0);
-    if (f->en == FKD_EN_MONSTER) {
+    if (wide_field(f)) {
         uint32_t a = fkd_field_addr(t, row, f);
 
         wide_drop(db, a);
@@ -671,7 +680,7 @@ void fkd_revert(FkdDb* db, const FkdTable* t, int row, const FkdField* f)
         }
         return;
     }
-    if (f->en == FKD_EN_MONSTER) {
+    if (wide_field(f)) {
         wide_drop(db, fkd_field_addr(t, row, f));
     }
     {

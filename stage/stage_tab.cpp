@@ -150,6 +150,12 @@ private:
     int view_mode = 0; /* 0 the map, 1 the 3D preview */
     bool base_drag = false;
     char other_id[8] = "10";
+    /* the New arenas tab's arena view (link_values "arena_view"): which ids a battle can use, their labels, why not */
+    std::string arena_ver;
+    bool a_have = false;
+    std::vector<unsigned char> a_ok = std::vector<unsigned char>(256, 0);
+    std::vector<std::string> a_why = std::vector<std::string>(256), a_label = std::vector<std::string>(256);
+    bool arena_paintable(int id, std::string& why) const;
     char mission_buf[8] = "";
     char ref_buf[32] = "";
 
@@ -314,7 +320,15 @@ void StagesTab::sync_checks()
         return;
     }
     check_version = version;
-    fkst_check(st.get(), &chk);
+    if (a_have) {
+        const char* why[256];
+        for (int i = 0; i < 256; i++) {
+            why[i] = a_why[(size_t)i].c_str();
+        }
+        fkst_check_arenas(st.get(), a_ok.data(), why, &chk);
+    } else {
+        fkst_check(st.get(), &chk);
+    }
     if (sel_issue >= chk.n) {
         sel_issue = -1;
     }
@@ -850,9 +864,46 @@ void StagesTab::status(Context&, std::vector<std::string>& parts)
 
 /* ---- the body ---------------------------------------------------------------------------------------------------------------- */
 
-void StagesTab::frame(Context&)
+void StagesTab::frame(Context& ctx)
 {
     mouse.step();
+    /* the arena view of the New arenas tab (the mod's own arenas, those of the mods it requires): the painter's ids and the checks */
+    std::vector<std::pair<std::string, std::string>> v;
+    Tab* t = ctx.find_tab("arenas");
+    if (t == nullptr) {
+        return;
+    }
+    t->link_values(ctx, "arena_version", v);
+    if (v.empty() || v[0].first == arena_ver) {
+        return;
+    }
+    arena_ver = v[0].first;
+    v.clear();
+    t->link_values(ctx, "arena_view", v);
+    for (const auto& kv : v) {
+        int id = std::atoi(kv.first.c_str());
+        size_t a = kv.second.find('|'), b = a == std::string::npos ? a : kv.second.find('|', a + 1);
+        if (id < 0 || id > 255 || b == std::string::npos) {
+            continue;
+        }
+        a_ok[(size_t)id] = kv.second[0] == '1';
+        a_label[(size_t)id] = kv.second.substr(a + 1, b - a - 1);
+        a_why[(size_t)id] = kv.second.substr(b + 1);
+    }
+    a_have = true;
+    check_version = 0;
+}
+
+bool StagesTab::arena_paintable(int id, std::string& why) const
+{
+    if (id == FKST_WALL || id <= 18 || !a_have) {
+        return true; /* the retail ids; without the New arenas tab the checks say what a battle would do */
+    }
+    if (a_ok[(size_t)id]) {
+        return true;
+    }
+    why = a_why[(size_t)id];
+    return false;
 }
 
 void StagesTab::draw_map(Context& ctx, ImVec2 size)
@@ -1072,7 +1123,7 @@ void StagesTab::frame_stage(Context& ctx)
     ui::end_frame();
 }
 
-void StagesTab::frame_tool(Context&)
+void StagesTab::frame_tool(Context& ctx)
 {
     ui::FrameOpts fo;
     if (!ui::begin_frame("Tool", fo)) {
@@ -1109,15 +1160,51 @@ void StagesTab::frame_tool(Context&)
             }
         }
         ui::end_well();
+        /* the mod's arenas (New arenas tab): its own 19-49 and those of the mods it requires; another mod's are shown unavailable */
+        bool any = false;
+        for (int id = 19; a_have && id <= 49; id++) {
+            any = any || a_ok[(size_t)id] || a_why[(size_t)id].find("add requires") != std::string::npos;
+        }
+        if (any && ui::begin_well("##arenaids", ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 3.3f))) {
+            for (int id = 19; id <= 49; id++) {
+                bool ok = a_ok[(size_t)id];
+                if (!ok && a_why[(size_t)id].find("add requires") == std::string::npos) {
+                    continue;
+                }
+                ImGui::PushID(1000 + id);
+                if (!ok) {
+                    ImGui::BeginDisabled();
+                }
+                if (ui::selectable_row("##a", kind == id)) {
+                    kind = id;
+                }
+                if (!ok) {
+                    ImGui::EndDisabled();
+                }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    ui::tooltip(ok ? "A battle on these cells is fought in this arena of the mod" : a_why[(size_t)id].c_str());
+                }
+                ImGui::SameLine(ui::px(26));
+                ui::text_fit(a_label[(size_t)id], 0, ok ? 0 : ui::pal().dim);
+                ImGui::PopID();
+            }
+        }
+        if (any) {
+            ui::end_well();
+        }
         if (ui::begin_props("##otherid", 80)) {
             ui::prop_label("Other id");
             ImGui::SetNextItemWidth(ui::px(54));
             ImGui::InputText("##oid", other_id, sizeof(other_id), ImGuiInputTextFlags_CharsDecimal);
             ImGui::SameLine();
-            if (ui::button("Use", ui::Button_Small, nullptr, "Paint any terrain id (the arena a battle on the cell is fought in, 0 to 19; 99 is the wall)")) {
+            if (ui::button("Use", ui::Button_Small, nullptr,
+                           "Paint any terrain id (the arena a battle on the cell is fought in: 0 to 18, the mod's own arenas 19 to 49; 99 is the wall)")) {
                 int v = std::atoi(other_id);
-                if (v >= 0 && v <= 255) {
+                std::string why;
+                if (v >= 0 && v <= 255 && arena_paintable(v, why)) {
                     kind = v;
+                } else if (v >= 0 && v <= 255) {
+                    ctx.log(Level::Warn, "Stages: id %d cannot be painted: %s.", v, why.c_str());
                 }
             }
             ui::prop_label("Painting");

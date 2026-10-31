@@ -320,6 +320,11 @@ static int border_cell(int x, int z)
 
 void fkst_check(const FkstStage* s, FkstCheck* c)
 {
+    fkst_check_arenas(s, NULL, NULL, c);
+}
+
+void fkst_check_arenas(const FkstStage* s, const unsigned char* usable, const char* const* why, FkstCheck* c)
+{
     int* q;
     int qh = 0, qt = 0, i, j, x, z, used = 0;
     int comp[FKST_BASES];
@@ -396,7 +401,8 @@ void fkst_check(const FkstStage* s, FkstCheck* c)
     }
     {
         /* a battle in the open is fought in the arena the cell's id names: arenas 0 to 18 (17 is read as 3) and the wall; arena 19
-         * has no camera positions (the battle hangs as it starts) and there is no arena 20 or above (the battle crashes) */
+         * has no camera positions (the battle hangs as it starts) and there is no arena 20 or above (the battle crashes), unless the
+         * mod's arena view (usable) says the mod defines it */
         int count[256] = { 0 }, first[256], id;
 
         for (z = 0; z < FKST_CELLS; z++) {
@@ -411,7 +417,13 @@ void fkst_check(const FkstStage* s, FkstCheck* c)
             if (count[id] == 0 || id == FKST_WALL) {
                 continue;
             }
-            if (id == 19) {
+            if (usable != NULL && usable[id]) {
+                continue;
+            }
+            if (usable != NULL) {
+                issue(c, FKST_ISSUE_ERROR, -1, first[id] % FKST_CELLS, first[id] / FKST_CELLS, "%d cell%s of id %d: %s.", count[id],
+                      count[id] == 1 ? "" : "s", id, why != NULL && why[id] != NULL ? why[id] : "no battle can use it as its arena");
+            } else if (id == 19) {
                 issue(c, FKST_ISSUE_ERROR, -1, first[id] % FKST_CELLS, first[id] / FKST_CELLS,
                       "%d cell%s of id 19: a battle there would hang as it starts (arena 19 has no camera positions).", count[id],
                       count[id] == 1 ? "" : "s");

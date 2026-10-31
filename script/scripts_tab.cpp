@@ -441,6 +441,7 @@ private:
     /* disc */
     FksNames* names = nullptr;
     std::string newmon_sig;             /* the New monsters tab's monsters with fixed ids, as last given to `names` */
+    std::string arena_sig;              /* the New arenas tab's view version, as last given to `names` */
     std::vector<uint8_t> dol_bytes;     /* main.dol (the stages' base table) */
     /* the Map view (placement_view.h): the stages read so far, by id */
     std::map<int, std::unique_ptr<FkmStage>> stages;
@@ -675,6 +676,7 @@ void ScriptsTab::on_disc_opened(Context& ctx)
 {
     free_names();
     newmon_sig.clear();
+    arena_sig.clear();
     editor.bind(nullptr, nullptr);
     scripts.clear();
     cur = -1;
@@ -2349,6 +2351,15 @@ bool ScriptsTab::ed_complete(const std::vector<Line>& lines, Pos caret, bool exp
                         offer(g, g, kv.second, 2, prefix, false);
                     } else if (key == "number" && (line_group.empty() || std::strtoul(line_group.c_str(), nullptr, 0) == std::strtoul(g.c_str(), nullptr, 10))) {
                         offer(n, n, kv.first + " " + kv.second, 2, prefix, false);
+                    }
+                }
+            }
+            if (sem == SEM_ARENA && names != nullptr) {
+                /* the arenas a battle can use: the game's 0..18, the mod's own and those of the mods it requires (New arenas tab) */
+                for (int id = 0; id <= 49; id++) {
+                    if (fks_arena_usable(names, id, nullptr)) {
+                        std::string s = std::to_string(id);
+                        offer(s, s, id <= 18 ? "arena " + s : "arena " + s + " (the mod's)", 2, prefix, false);
                     }
                 }
             }
@@ -6570,6 +6581,32 @@ void ScriptsTab::frame(Context& ctx)
             fks_names_set_new_monsters(names, ids.data(), nms.data(), (int)ids.size());
             newmon_sig = sig;
             refresh(ctx, false);
+        }
+        /* the New arenas tab's arena view: engagements may name the mod's own arenas and those of the mods it requires */
+        if (Tab* t = ctx.find_tab("arenas")) {
+            std::vector<std::pair<std::string, std::string>> av;
+            t->link_values(ctx, "arena_version", av);
+            if (!av.empty() && av[0].first != arena_sig) {
+                arena_sig = av[0].first;
+                av.clear();
+                t->link_values(ctx, "arena_view", av);
+                std::vector<unsigned char> ok(256, 0);
+                std::vector<std::string> why(256);
+                std::vector<const char*> wp(256, "");
+                for (const auto& kv : av) {
+                    int id = std::atoi(kv.first.c_str());
+                    size_t a = kv.second.find('|'), b = a == std::string::npos ? a : kv.second.find('|', a + 1);
+                    if (id >= 0 && id < 256 && b != std::string::npos) {
+                        ok[(size_t)id] = kv.second[0] == '1';
+                        why[(size_t)id] = kv.second.substr(b + 1);
+                    }
+                }
+                for (int i = 0; i < 256; i++) {
+                    wp[(size_t)i] = why[(size_t)i].c_str();
+                }
+                fks_names_set_arenas(names, ok.data(), wp.data());
+                refresh(ctx, false);
+            }
         }
     }
     if (inject.empty()) {

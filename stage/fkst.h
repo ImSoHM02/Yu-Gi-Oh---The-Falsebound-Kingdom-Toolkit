@@ -142,7 +142,7 @@ typedef struct FkstIssue {
     int level;
     int base;          /* -1 or the base it is about */
     int cx, cz;        /* -1 or a cell to show */
-    char text[200];
+    char text[400];
 } FkstIssue;
 
 typedef struct FkstCheck {
@@ -156,6 +156,10 @@ typedef struct FkstCheck {
 
 /* Runs every check (cheap: run it after every stroke). */
 void fkst_check(const FkstStage* s, FkstCheck* out);
+/* The same with the arena view of the mod the stage goes into: `usable` (256 flags) says which cell ids a battle can use as its arena
+ * (the disc's 0..18, the mod's own arenas, those of the mods it requires), `why` (256 reasons, may be NULL) why not. NULL usable: the
+ * disc's rule (0 to 18). */
+void fkst_check_arenas(const FkstStage* s, const unsigned char* usable, const char* const* why, FkstCheck* out);
 void fkst_check_free(FkstCheck* c);
 
 /* ---- output ---------------------------------------------------------------------------------------------------------------- */

@@ -121,7 +121,7 @@ finished. The start units (`[start_unit.<story>.<n>]`) are the same records: uni
 **Units with new monsters.** A monster of a start unit, a mission's enemy army or a debug duel can be a new monster of the New monsters
 tab with a fixed id (187 to 9999; typing an id that tab does not define is refused). The disc's tables hold a monster in one byte, so
 such a value lives beside main.dol: **Add to patch** adds main.dol and a second entry, "Units with new monsters", which only **Mod
-folder…** writes (as `data/new_monster_units.toml`, the `[start_unit.<story>.<n>]` / `[mission...]` / `[debug_duel...]` sections with
+folder…** writes (as `data/mod_units.toml`, the `[start_unit.<story>.<n>]` / `[mission...]` / `[debug_duel...]` sections with
 those members); the patched image and the `.fkp` refuse it. The game uses such an id when an installed mod defines the monster (else
 the slot keeps its disc value, with a line in its log). `fk_data apply` refuses edits files with such ids (its outputs are disc outputs).
 

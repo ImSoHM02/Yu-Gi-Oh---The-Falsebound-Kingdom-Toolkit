@@ -209,6 +209,9 @@ int fkd_set(FkdDb* db, const FkdTable* t, int row, const FkdField* f, int64_t va
  * out: a caller that builds a disc output refuses when fkd_wide_count is not 0, and the mod folder writes the values of fkd_wide_at. */
 #define FKD_NEWMON_FIRST 187
 #define FKD_NEWMON_LAST 9999
+/* A debug duel's arena (scene_arg) may be a mod's arena (19 to 49) the same way: a disc battle there would hang or crash. */
+#define FKD_ARENA_MOD_FIRST 19
+#define FKD_ARENA_MOD_LAST 49
 int fkd_is_wide_id(const FkdField* f, int64_t v);
 int fkd_wide_count(const FkdDb* db);
 int fkd_wide_at(const FkdDb* db, int i, const FkdTable** t, int* row, const FkdField** f, int32_t* v);
@@ -317,6 +320,8 @@ int fkd_load_dol_edits(FkdDb* db, const uint8_t* other, size_t size, char* why, 
 #define FKD_EXPORT_NO_TABLES 4u
 #define FKD_EXPORT_NO_COMMENTS 8u
 
+/* A value as an edits file writes it ("370.0", "[236, 248, 255, 255]", "0x2B"), without a comment. */
+void fkd_file_value(const FkdDb* db, const FkdTable* t, int row, const FkdField* f, int32_t v, FkdBuf* out);
 /* The edits (or everything) as a TOML file: [monster.42] base_atk = 1500, [text] 183 = "...", [text.wide] for full-width text. */
 void fkd_export(const FkdDb* db, unsigned flags, const char* only_table, FkdBuf* out);
 /* Reads such a file and applies it. All or nothing: with an error nothing changes. Values equal to the original clear an edit.

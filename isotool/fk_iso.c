@@ -634,7 +634,9 @@ void fk_modonly_name(const char* path, char* out, size_t n)
     } else if (strcmp(p, "skins") == 0) {
         snprintf(out, n, "Effect skins");
     } else if (strcmp(p, "units") == 0) {
-        snprintf(out, n, "Units with new monsters");
+        snprintf(out, n, "Units with new monsters or arenas");
+    } else if (strcmp(p, "arenas") == 0) {
+        snprintf(out, n, "New arenas");
     } else {
         snprintf(out, n, "%s", p);
     }
@@ -657,9 +659,15 @@ void fk_modonly_refusal(const char* path, char* out, size_t n)
                  nm);
         return;
     }
+    if (strcmp(path + strlen(FK_MODONLY_PREFIX), "arenas") == 0) {
+        snprintf(out, n, "%s can only go into a mod folder: a patched disc has no room for a new arena (its arena table and scenery archives "
+                         "are fixed), so a patched image or an .fkp file cannot carry them. Write a mod folder, or remove the entry.",
+                 nm);
+        return;
+    }
     if (strcmp(path + strlen(FK_MODONLY_PREFIX), "units") == 0) {
         snprintf(out, n, "%s can only go into a mod folder: the disc's unit tables hold a monster in one byte and the game on a disc has no "
-                         "new monsters, so a patched image or an .fkp file cannot carry them. Write a mod folder, or remove the entry.",
+                         "new monsters or arenas, so a patched image or an .fkp file cannot carry them. Write a mod folder, or remove the entry.",
                  nm);
         return;
     }
