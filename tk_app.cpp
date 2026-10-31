@@ -1487,6 +1487,8 @@ const char* tab_blurb(const char* id)
         { "events", "Edit the story cut-scenes and add new ones." },
         { "data", "Edit names, messages, stats, missions and armies." },
         { "stages", "Paint a new map stage: terrain, heights, bases and scenery, for a mod folder." },
+        { "monsters", "Add monsters from a donor, with their own stats, texts, model and picture, for a mod folder." },
+        { "skins", "Recolour attack effects and give them pictures of your own, for a mod folder." },
         { "patch", "Collect your changes and write a .fkp patch to share, or a patched copy to play." },
     };
     for (const auto& e : t) {

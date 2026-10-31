@@ -1,7 +1,9 @@
 # Falsebound Kingdom Toolkit
 
 An all-in-one tool for Yu-Gi-Oh! The Falsebound Kingdom (GameCube, USA, `GYFEA4`): a model viewer and extractor, a model importer, a
-disc patcher, a mission script editor, a cut-scene editor, an editor of the game's tables and text and a map stage painter in one window, with more tools to come as tabs. The models are drawn by the game's own model library (HSD) through
+disc patcher, a mission script editor, a cut-scene editor, an editor of the game's tables and text, a map stage painter, a new-monster
+maker and an attack-effect skin editor in one window, with more tools to come as tabs. "Making a mod" below walks through every kind of
+change a mod folder can carry. The models are drawn by the game's own model library (HSD) through
 Aurora.
 
 * `fk_toolkit.exe`: the GUI (formerly `fk_modelview.exe`; every command-line option of the viewer still works, see below).
@@ -93,6 +95,51 @@ the recent images (and when they were opened) and the last one, the export folde
 folders of each dialog. On the first start the
 former viewer's `fk_modelview.ini` (`%APPDATA%\fk_modelview\`, or the same `--user-dir`) is taken over (its export folder); the old file
 is left alone. Tools > Open the settings folder shows it.
+
+## Making a mod
+
+A mod folder holds your changes as loose files and data edits, for a game that loads mods from a folder next to the unchanged disc
+(the layout is in "Patch tab", **Mod folder…**). Every tab ends in the Patch tab's list, and **Mod folder…** writes the whole list as one
+folder. Some changes exist only in a mod folder (new missions, new map stages, new monsters, effect skins); the `.fkp` patch and the
+patched image refuse those with the reason.
+
+1. Open your disc image.
+2. Make the changes in their tabs (below) and press **Add to patch** in each. A tab's checks say at the point of editing whether the
+   game takes a value; **Add to patch** is off while a tab has errors.
+3. In the Patch tab, type the mod's name under **Outputs** and press **Mod folder…**; choose a new folder named after your mod. The
+   **Report** names every file written, or why nothing was written (one entry the folder cannot carry stops the whole write).
+4. Put the folder into the game's mods folder and start the game: its mod list shows the mod with its counts and any refusal, with the
+   file, the line and the reason.
+5. To change the mod later, open its parts back (Scripts: **New mission…**, **Open from a mod folder…**; New monsters and Effect skins: **Open mod
+   folder…**; Stages: **Open…** of the `.fkstage` project; Text & Data: **Import edits…** of `data/toolkit_edits.toml`), change them and
+   write into the same folder again: the files it writes are replaced, the others kept.
+
+| What you want | Tab | In the mod folder |
+|---|---|---|
+| Stats, names and texts of monsters, marshals and skill cards; growth and experience; arenas and stages (scenery, fog, lights, battle camera); missions' armies, start units, debug duels; any message | Text & Data | `data/toolkit_edits.toml` |
+| A mission script changed | Scripts | `files/y01.lsc` |
+| A mission after a story's last one | Scripts, **New mission** | `missions/y23.lsc`, `data/mission.toml`, `data/text.toml` |
+| A new map stage | Stages | `data/stage27.toml`, `files/map027_map_027.dat`, `stage27/...` |
+| Cut-scenes changed or added | Cut-scenes | `data/events.bin` |
+| A monster's model replaced | Import | `files/Model/MONSTER.MRG/042.dat` |
+| A card picture replaced | Patch, **Replace record…** on `Texture/PICTURE.MRG` with a PNG or a TPL | `files/Texture/PICTURE.MRG/042.tpl` |
+| A new monster | New monsters (its own model from Import's **New monster**) | `data/new_monsters.toml`, `monsters/<key>/` |
+| Another basic-attack effect, an effect skin | Effect skins | `data/effect_skins.toml`, `skins/<name>/` |
+| Any other file or fixed-size record (a sound cue slot, a movie, a memory card icon) | Patch, **Replace file…** / **Replace record…** | `files/...` |
+
+**A worked example: a new monster.** New monsters, **New monster…**, pick Red-Eyes B. Dragon as the donor. Type a key that starts with
+your mod's name (`mymod_fire_drake`), the name "Fire Drake", HP 4321 and ATK 3210 under Members, and choose a PNG under **Model and
+picture**. Leave the id on **Automatic** unless a script gives the monster (then **Fixed**, and the Scripts tab names the monster by that
+id: `give mode=monster id=0xC0 level=1 popup=0`). Press **Add to patch**, then Patch, **Mod folder…**. The folder has
+`data/new_monsters.toml` with the differences from the donor and `monsters/mymod_fire_drake/picture.tpl`. In the game the monster sits in
+the card menu's grid by its book order, with the donor's model, sounds and attack effect and its own picture, stats and name.
+
+**What a mod folder cannot carry** (the Report says which entry, and nothing is written): program code (the effect module archives),
+bytes of the game code outside its tables, text bank and cut-scenes, files of a size the game's buffers do not take, and cut-scenes
+that jump backwards. Write a patched image or an `.fkp` for those instead. `mod.ini` gets the mod's name and a description; add
+`author = ...` and `version = ...` lines to it by hand (a later write keeps an existing `mod.ini`).
+
+**Coming:** new arenas, and more new monsters than the 68 the game takes today.
 
 ## Model Viewer tab
 
@@ -252,7 +299,8 @@ import, **In the patch** when the list holds this result.
    the animation sets and the same view options as the Model Viewer.
 6. **Save .dat...** writes the archive (a save dialog; default `monster_NNN.dat`), **Add to patch** puts it in the Patch tab's pending
    list as `Model/MONSTER.MRG` record NNN, **Show in Model Viewer** shows it in the viewer in place of the disc's (the `--override`
-   path; "Remove the viewer override" undoes it).
+   path; "Remove the viewer override" undoes it). **New monster** gives the result to a new monster with this donor instead (the New
+   monsters tab opens with it as the monster's own model; the donor keeps its model).
 
 ## Patch tab
 
@@ -265,12 +313,14 @@ at the right is **Update all (N)** while entries are out of date, else **Write .
 * **Files on the disc**: the 179 files and the game code, filterable by path and by folder, with sizes, offsets and what the pending list
   replaces in each ("Replaced", "1 record"). Select a file to **Replace file…** or **Save original…**; for the archives with fixed-size
   records (`Model/MONSTER.MRG` 0x80000, `Texture/PICTURE.MRG` and `MINIMAP.MRG` 0x1240, `GENERAL.MRG` and `BASE.MRG` 0x1840,
-  `sd_intr/SECTL.MRG` 0x100) **Replace record…** picks a record and replaces it or saves the original record. The game code is listed as
+  `sd_intr/SECTL.MRG` 0x100) **Replace record…** picks a record and replaces it or saves the original record. A card picture
+  (`Texture/PICTURE.MRG`) also takes a PNG of any size: it is scaled to 96 x 96 and converted to the game's picture format, with the
+  record's own header. The game code is listed as
   "Game code (main.dol)" (its disc path `&&systemdata/main.dol` is the tooltip): it is written in place and never grows.
 * **Pending replacements**: what the outputs will contain, in order: scripts from the Scripts tab, the game code from Text & Data or
   Cut-scenes, records from the Import tab, files or records replaced here by hand and entries of applied `.fkp` files. Each row says
   where it came from and when it was built, how it fits ("16,688 to 16,864 bytes, fits in place", "401 KB of its 512 KB slot", "moves to
-  free space") and its state: **Fits in place**, **Fits its slot**, **Moves to free space**, **Mod folder only** (a new map stage from the Stages tab: only
+  free space") and its state: **Fits in place**, **Fits its slot**, **Moves to free space**, **Mod folder only** (a new map stage from the Stages tab, the new monsters or the effect skins: only
   **Mod folder…** writes it, and it is then the primary action; the patched image and the `.fkp` refuse the whole list with the reason), or **Out of date** when the tab it was built
   from has changed since ("Scripts has 2 newer changed lines"); **Update** on the row, or Update all, builds it again from the tab. A later
   replacement of the same target replaces the earlier one, which stays listed struck through as **Superseded** until the list is cleared.
@@ -300,6 +350,8 @@ at the right is **Update all (N)** while entries are out of date, else **Write .
           data/mission.toml              the new missions' table entries: [mission.yugi.22] script, title, key, icon.*, stage, ...
           data/text.toml                 the new missions' own lines: [text] 0x4000 = "Take the fort."
           data/stage27.toml, files/map027_map_027.dat, stage27/...  a new map stage (Stages; STAGES.md "The mod folder")
+          data/new_monsters.toml, monsters/<key>/model.dat, picture.tpl  new monsters (New monsters)
+          data/effect_skins.toml, skins/<name>/texture45.png  effect skins and monsters' basic-attack modules (Effect skins)
 
     `main.dol` itself never goes into the folder: the folder takes its changes as edits. Every table member is written by its key
     (`DATA.md`, "The edits file"); every changed message as its glyph codes, with the text in a comment, so it reads back exactly;
@@ -609,6 +661,67 @@ retail stage on the map, read only. **New** (blank or a generated landscape), **
 Undo and Redo. The primary slot adds the stage as one entry, "New stage 27 (mod folder only)": the Patch tab's **Mod folder…** writes
 its files; the patched image and the `.fkp` refuse it (a patched disc has no room for a new map stage: its stage, base and minimap tables are full).
 
+## New monsters tab
+
+Monsters added to the game without replacing one, for the mod folder only. A new monster starts as a copy of a roster monster, its
+**donor**: every member of the donor's monster record, its eight texts, its model and picture, its sounds and its basic-attack effect.
+You change what you want; the rest stays the donor's.
+
+* **New monsters** (the list on the left, behind a divider): the id the monster would get, its name and its key; **Remove**. The toolbar
+  has **New monster…** (a list of the 177 roster monsters to pick the donor from), **Duplicate** and **Open mod folder…** (reads the
+  `[new_monster.<key>]` sections of a folder's `data/*.toml` files back, with the model and picture files they name; a key already in
+  the list is replaced). The primary slot adds the whole list as one entry, "New monsters", which only **Mod folder…** writes.
+* **Checks** (live): a key that is not 1 to 47 letters, digits, `_` and `-`, or that two monsters share; a fixed id that two monsters
+  share; more monsters than ids; a member outside its range; a special module (`fx_module`) that names no effect module; a text with a
+  character outside the font or longer than 250 characters; a model or picture the game would refuse. Warnings: the donor's name kept
+  (two monsters of one name in the card menu), a basic-attack module past 182 (no effect), a skin name (it must come from a skin of the
+  mod), an own model with a card number of its own.
+* **Monster**: the **key** (what a save remembers the monster by: start it with your mod's name and keep it), the **id** (**Automatic**:
+  the game gives the lowest free id when it loads the mods, so a script cannot name it; **Fixed**: 0xBB to 0xFE, for a script that gives
+  the monster) and the **donor**.
+* **Texts**: name, the two special attacks' names and texts, the three traits' names; an edited text has a teal bar and **Revert**
+  (back to the donor's).
+* **Model and picture**: the picture the monster shows (its own or the donor's); **Choose model…** (a monster model archive of at most
+  512 KB, as the Import tab's **Save .dat…** writes it; a whole record saved from the disc is cut to its archive), **Choose picture…**
+  (a PNG, scaled to 96 x 96 and converted, or a 96 x 96 TPL), **Use the donor's**. The Import tab's **New monster** puts its result here
+  as the model of a new monster with the import's donor. A model of its own is still moved by the donor's attack effect: pick a donor
+  built the same way.
+* **Effects**: the basic attack's module (**donor** or `0` to `182`) and an effect skin's name (the Effect skins tab makes skins).
+* **Members**: every member of the monster record by group (stats, size, animation windows, passive ability, special attack, traits),
+  the value (click to edit; enum names work as in Text & Data), the donor's value beside it; edited ones are tinted teal. The tooltip
+  names the member, its range and its key in the file.
+
+In the mod folder: `data/new_monsters.toml` (one `[new_monster.<key>]` section per monster: `donor`, `id` when fixed, `model` and
+`picture` when it has them, and every text and member that differs from the donor's) and `monsters/<key>/model.dat`,
+`monsters/<key>/picture.tpl`. The game decides the ids of the automatic ones when it loads the mods (first the fixed ids, then the lowest
+free one in load order), so a monster's id can change when other mods are added; saves find it by its key. The Scripts tab knows every
+new monster with a fixed id: its name in listings and completion, and the checker takes `give mode=monster id=0xC0` (a note says only a
+mod folder adds it). `fk_script check --new-monster 0xC0="Fire Drake"` does the same on the command line.
+
+## Effect skins tab
+
+Pictures of their own for the textures the attack effects draw with, a colour tint and a hue turn, used while a monster's attack effects
+run; and which basic-attack effect a monster plays. Mod folder only.
+
+* **Effect skins** (the list on the left): **New skin**, **Open mod folder…** (reads `[effect_skin.<name>]` sections and the
+  `basic_effect` / `effect_skin` members of `[monster.<n>]` sections back, with the pictures), **Remove**. The primary slot adds every
+  skin and every monster choice as one entry, "Effect skins".
+* **Checks**: a name that is not a key or that two skins share, a texture number outside 0 to 65, a picture that is not a PNG, is over
+  8 MB, or whose sides are not powers of two from 4 to 1024, a hue outside -180 to 180, a monster listed twice. Warnings: a skin that
+  changes nothing, a skin name no skin here has (another mod must define it), a module past 182.
+* **Monsters**: a row per retail monster: its **basic attack** module (-1 its own, else `b000` to `b182`) and its **skin**. New monsters
+  take theirs in the New monsters tab.
+* **Skin**: its **name** (what monsters name it by), **Tint** (multiplies the colours the effect draws; the fourth value multiplies alpha),
+  **Hue** (degrees, before the tint), **Tint also** screen copies and model copies (the see-through copies of monster models some effects
+  draw), **Used for** the basic and the special attack.
+* **Battle effect textures**: the 66 pictures of the effect texture set, the disc's beside the skin's; **Choose PNG…** replaces one while
+  an effect of a monster with the skin runs, **Save original…** writes the disc's picture as a PNG to start from (keep it for yourself),
+  **Use the disc's** takes a replacement away.
+
+In the mod folder: `data/effect_skins.toml` (`[effect_skin.<name>]` with `texture.<n>`, `tint`, `hue` and the flags that are off;
+`[monster.<n>]` with `basic_effect` and `effect_skin`) and `skins/<name>/texture<n>.png`. An effect uses only some of the 66 pictures:
+the beam of Blue-Eyes White Dragon (module 172) uses 1, 2, 36, 37, 40, 45 and 49.
+
 ## Text & Data tab
 
 The editor of the game's tables and text (`DATA.md` is the reference: every table and member, the text notation, the edits file and the
@@ -725,7 +838,8 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
   run a dialog without an answer is cancelled and logged, never opened. `MV_TEST_PICK` still answers the export folder dialog.
   Dialog ids: `start_fkp`, `data_export`, `data_import`, `data_dump`, `scripts_save_txt`, `scripts_save_lsc`, `scripts_open_txt`, `scripts_open_mission`, `scripts_export_dir`, `events_save_txt`, `events_open_txt`, `events_save_block`, `open_iso`, `export_dir`, `import_gltf`, `import_save_dat`, `patch_repl_file`, `patch_extract`, `patch_out_iso`,
   `patch_mod_dir`, `patch_fkp_save`, `patch_fkp_open`, `patch_verify_iso`, `scene_open`, `scene_save`, `scene_capture`, `scene_bg_image`,
-  `stage_open`, `stage_save`, `stage_piece`.
+  `stage_open`, `stage_save`, `stage_piece`, `monsters_open_mod`, `monsters_model`, `monsters_picture`, `skins_open_mod`, `skins_texture`,
+  `skins_save_original`.
 * **Actions** (`verb:arg`):
   * app: `open` (the Open disc image dialog) or `open:<path>`, `recent:<n>`, `close`, `tab:<id>`, `wait:<frames>`, `shot:<png>` (the
     toolkit's own window capture), `expect:<text>` (a log line since the last expect contains the text; consecutive expects match in
@@ -747,7 +861,8 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     focus, the platform layer puts the real pointer into ImGui every frame, which the Scene's `ringdrag` and `ikdrag` avoid with a
     stand-in mouse);
   * Import (`import.`): `gltf[:<path>]`, `donor:<id>`, `texfmt:auto|cmpr|rgb5a3|rgba8`, `keepmatanim:1|0`, `run`,
-    `preview:original|imported`, `expectpreview:original|imported`, `save`, `addpatch`, `showviewer`, `unoverride`;
+    `preview:original|imported`, `expectpreview:original|imported`, `save`, `addpatch`, `showviewer`, `unoverride`, `newmonster` (the
+    result to a new monster);
   * Patch (`patch.`): `addfile:<disc path>`, `addrecord:<disc path>:<index>`, `extract:<disc path>[:<index>]`, `remove:<i>`, `up:<i>`,
     `down:<i>`, `clear`, `expectpending:<n>`, `name:<mod name>`, `writeiso`, `writemod`, `writefkp`, `applyfkp`, `applyfkpiso`,
     `applyfkpmod`, `verify[:<image>]`, `verifylast`, `expectok:1|0`, `updateall`, `update:<i>` (the row's Update), `select:<i>|old<k>` (a
@@ -834,6 +949,13 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     line opens its cut-scene).
   * Stages (`stages.`): painting, bases, pieces, the 3D preview, real mouse drags on the map and their checks; the list is in
     `STAGES.md`, "Test hooks";
+  * New monsters (`monsters.`): `new:<donor>`, `select:<key>|<index>`, `set:<entry>=<value>` (`key`, `id` (`auto` or a number),
+    `donor`, `basic_effect`, `effect_skin`, a member or a text, as typed; `\n` in a text is a line break) and `setbad:` (the same, which
+    must be refused), `model:<file>`, `picture:<file>`, `remove`, `openmod:<folder>`, `addpatch`, and the checks `expectcount:<n>`,
+    `expecterrors:<n>`, `expectwarnings:<n>`, `expectvalue:<entry>=<value>` (`id` is the planned id);
+  * Effect skins (`skins.`): `new[:<name>]`, `select:<name>`, `texture:<n>=<png>` and `texturebad:` (must be refused),
+    `saveoriginal:<n>=<png>`, `tint:r,g,b[,a]`, `hue:<degrees>`, `flag:<tint_screen|tint_models|basic|special>=0|1`,
+    `monster:<id>=<module or -1>|<skin>`, `openmod:<folder>`, `addpatch`, `expectcount:<n>`, `expecterrors:<n>`, `expectwarnings:<n>`;
   * Text & Data (`data.`): `view:<table>|text` (`arena_light`, `stage_fog`, `enemy`...), `set:<section>:<key>=<value>`
     (`set:monster.0:base_atk=3500`, `set:exp:level.2=60`, `set:monster.0:name=...`, `set:arena.4:env.2.light.6.color=#FF000080`,
     `set:mission.0.0:enemy.0.monster.1.id=Seiyaryu`; as typed into a cell), `edit:<row>:<key>=<value>` (through the cell editor of the
@@ -874,7 +996,8 @@ The tab framework is `tk_tab.h` (read its comments first). A tab is one file and
         }
     };
     }
-    TK_REGISTER_TAB(ScriptsTab, 40);   // order: Model Viewer 10, Scene 15, Import 20, Scripts 40, Cut-scenes 45, Stages 47, Text & Data 50, Patch 90
+    TK_REGISTER_TAB(ScriptsTab, 40);   // order: Model Viewer 10, Scene 15, Import 20, Scripts 40, Cut-scenes 45, Stages 47, New monsters 48,
+                                       // Effect skins 49, Text & Data 50, Patch 90
 
 A folder may add sources or libraries with a `tk_tab.cmake` file next to the tab (included by `CMakeLists.txt` after the `fk_toolkit`
 target exists, e.g. `target_sources(fk_toolkit PRIVATE ${CMAKE_CURRENT_LIST_DIR}/script_asm.c)`). Re-run CMake's configure (any build
@@ -928,6 +1051,9 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `event/fke_patch.c/.h` | the "More cut-scene numbers" code patch: its 15 instructions, the area at the end of the text region, reading and writing them (`fke_patch`, no dependencies; the data engine uses it to keep its text below the area) |
 | `data/fkd*.c/.h` | the data engine: table descriptors (`fkd_tables.c`), values, text bank, layouts and output (`fkd_core.c`), the edits file (`fkd_toml.c`) (`fkd_core`); `data/fk_data.c` is the command-line tool; `DATA.md` |
 | `script/fks_*.c/.h` | the script engine: opcode table, disassembler, assembler, validator, disc and text-bank reader, byte map, hex listing and byte changes (`fks_bytes.c`) (`fks_core`); `script/fk_script.c` is the command-line tool; `SCRIPTS.md` |
+| `monsters/monsters_tab.cpp`, `monsters/newmon.cpp/.h` | New monsters tab and its engine (the set, checks, the mod-folder files, reading a folder back) |
+| `monsters/skins_tab.cpp`, `monsters/fxskin.cpp/.h`, `monsters/tk_tab.cmake` | Effect skins tab and its engine |
+| `tools/new_monster_test.py` | test of both tabs, the picture from a PNG and `fk_script --new-monster` |
 | `stage/stage_tab.cpp`, `stage/tk_tab.cmake` | Stages tab (painter on the map view, bases, pieces, checks, 3D preview; links `fkst_core`) |
 | `stage/fkst*.c/.h` | the stage engine: terrain, painting, checks, generated scenery and minimap, the stage entry, the mod folder's files, the `.fkstage` project file (`fkst_core`, plain C, no disc); `stage/fk_stage.c` is the command-line tool; `STAGES.md` |
 | `scene/scene_tab.cpp`, `scene/tk_tab.cmake` | Scene tab (models, posing, backgrounds, captures, scene files, presets) |
@@ -1012,6 +1138,18 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### New monsters, effect skins and pictures from PNGs (2026-10-31)
+
+* `tools/new_monster_test.py`: 11 checks, 0 failed (two new monsters, one with a fixed id, its own stats, texts, model and picture; a
+  skin given to a retail monster and to the new monster; a card picture from a PNG; refused values; the `.fkp` refused; the folder read
+  back into both tabs and written again byte for byte; a fixed id or a key twice; `fk_script --new-monster`). `new_mission_test.py`,
+  `mod_folder_test.py`, `arena_check_test.py` and `script_mode_test.py` (roundtrip 56/56) unchanged: 0 failed.
+* Played from the written folder: the new monster (fixed id 0xC0, its own picture and a model of its own) is listed in the challenge's
+  monster grid, goes into a formation (its name, stats and picture in the detail window, its model in the preview) and fights the
+  challenge battle to its end; a story script edited in the Scripts tab gives it at the start of a new game, it goes into the first
+  formation, the game is saved, and a load in a new run restores the formation with it. The game's mod list shows the mod with no
+  refusal. The skin: the battle demo's attacker plays module 172 with the skin's texture 45 and the green tint.
 
 ### The Stages tab and fk_stage (2026-10-30)
 

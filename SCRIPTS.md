@@ -17,6 +17,7 @@ The engine is plain C (`script/`, no Aurora); `fk_script` is the command line to
     fk_script build y01.txt -o y01.lsc --iso <iso>          assemble and check; the file is only written when there are no errors
     fk_script check y01.lsc                                 check a built file (or a text file) again; --strict also lists unreachable code
     fk_script check y23.txt --text data/text.toml           a new mission (below): its own message ids, checked against its lines
+    fk_script check y01.lsc --new-monster 0xC0="Fire Drake"  a script that gives a new monster of a mod by its fixed id (New monsters tab)
     fk_isotool patch --disc <iso> --file y01.lsc=y01.lsc --out <new.iso>                    a patched disc copy (for an emulator or a console)
     fk_isotool make-patch --disc <iso> --file y01.lsc=y01.lsc --out y01.fkp                a small patch file that carries only what is new
     fk_script hexdump <iso> --script y01 --annotate -o y01_bytes.txt                       the file as a hex editor shows it, every byte explained
@@ -333,6 +334,7 @@ Errors stop the build (the game would hang, crash or read outside its data); war
 | a dialogue of the story hub's part whose portrait no `load_picture` loads before it (the map scene has the portraits of both armies' marshals already, the hub none), and a `load_picture` followed by its dialogue with nothing that waits in between | warning |
 | `icon_show`/`icon_hide` with an icon above 31; 20 to 31 outside a new mission, or one the new mission does not have | warning |
 | a new mission (`--new-mission`, `--text`): message ids 0x4000 to 0x7FFF are its own lines; with `--text`, an id the file has no line for | warning |
+| a monster id past the game's table (0xBB to 0xFE): a warning, unless it is a new monster with a fixed id (the New monsters tab, or `--new-monster <id>=<name>`, repeatable): then a note that only a mod folder adds it (none in a new mission) | warning or note |
 | `--strict`: command ranges that no entry point reaches (the originals have a few leftovers) | note |
 
 The 56 original scripts pass with 0 errors; the one warning is real (`S07` command 43, below).
