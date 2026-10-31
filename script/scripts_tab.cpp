@@ -2538,7 +2538,11 @@ bool ScriptsTab::add_to_patch(Context& ctx)
             b.push_back(l.body);
         }
     }
-    ctx.log(Level::Info, "Scripts: %s added to the patch (Patch tab: write the patched image or an .fkp file)", s->file.c_str());
+    if (s->nm) {
+        ctx.log(Level::Info, "Scripts: %s added to the patch (a new mission: only the Patch tab's Mod folder output carries it)", s->file.c_str());
+    } else {
+        ctx.log(Level::Info, "Scripts: %s added to the patch (Patch tab: write a mod folder, the patched image or an .fkp file)", s->file.c_str());
+    }
     return true;
 }
 
