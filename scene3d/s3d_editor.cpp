@@ -697,22 +697,22 @@ bool Editor::ground_at(Context& ctx, float sx, float sy, V3& out)
 
 void Editor::drop_to_ground(Context& ctx, Object& o)
 {
-    /* the highest surface under the object's place, its own model left out */
-    float best = -FLT_MAX;
-    V3 org(o.pos[0], o.pos[1] + 2000.0f, o.pos[2]), dn(0, -1, 0);
-    for (const Object& ob : objs) {
-        if (&ob == &o || !ob.shown) {
-            continue;
-        }
-        const S3dMesh* m = mesh(ctx, ob.asset);
-        if (m == nullptr) {
-            continue;
-        }
-        float r[9], t = 0;
-        mv_euler_to_mtx(ob.rot, r);
-        /* rays from a little above the object first (a room's floor, not its roof), then from high up */
-        for (float lift : { 60.0f, 2000.0f }) {
-            V3 oo(o.pos[0], o.pos[1] + lift, o.pos[2]);
+    /* the highest surface under the object's place, its own model left out: first below a point a little above it (a room's floor,
+     * not its roof), and only when nothing is there, below a point high up */
+    const V3 dn(0, -1, 0);
+    for (float lift : { 60.0f, 2000.0f }) {
+        float best = -FLT_MAX;
+        V3 oo(o.pos[0], o.pos[1] + lift, o.pos[2]);
+        for (const Object& ob : objs) {
+            if (&ob == &o || !ob.shown) {
+                continue;
+            }
+            const S3dMesh* m = mesh(ctx, ob.asset);
+            if (m == nullptr) {
+                continue;
+            }
+            float r[9], t = 0;
+            mv_euler_to_mtx(ob.rot, r);
             V3 lo = mul3t(r, oo - V3(ob.pos)), ld = mul3t(r, dn);
             for (int k = 0; k < 3; k++) {
                 lo[k] /= ob.scale[k];
@@ -720,13 +720,12 @@ void Editor::drop_to_ground(Context& ctx, Object& o)
             }
             if (s3d_mesh_ray(m, &lo.x, &ld.x, ob.part, &t, nullptr)) {
                 best = std::max(best, oo.y - t);
-                break;
             }
         }
-    }
-    (void)org;
-    if (best > -FLT_MAX) {
-        o.pos[1] = best;
+        if (best > -FLT_MAX) {
+            o.pos[1] = best;
+            return;
+        }
     }
 }
 

@@ -170,6 +170,20 @@ def main():
             'arenas.3d.expectsel:5',
             'arenas.expectvalue:place.5.pos.0=30',
             'arenas.3d.expectshown:5',
+            # ground snapping: lifted 300 units, it lands on the forest floor again
+            'arenas.3d.snap:ground=1',
+            'arenas.3d.setpos:30,300,-30',
+            'arenas.logmember:place.5.pos.1',
+            'arenas.3d.snap:ground=0',
+            # the fly camera: W held for 20 frames moves the camera forward
+            'arenas.3d.cammode:fly',
+            'arenas.3d.camlog',
+            'arenas.3d.fly:w,20',
+            'arenas.3d.camlog',
+            'arenas.3d.cammode:orbit',
+            'arenas.3d.cam:30,35,700',
+            'arenas.3d.target:0,20,0',
+            'wait:3',
             'arenas.3d.dropasset:0.5,0.75',
             'arenas.3d.expectsel:6',
             'arenas.3d.expectshown:6',
@@ -219,6 +233,10 @@ def main():
         check(r3 is not None and r3 != 0 and r3 % 15 == 0, 'the turn ring turned placement 3 in 15-degree steps (%s degrees)' % r3)
         p5 = num(member(out, 'place.5.pos.0'))
         check(p3 is not None and p5 == p3 + 40, 'the duplicate stands 40 units beside the original (%s, %s)' % (p3, p5))
+        y5 = num(member(out, 'place.5.pos.1'))
+        check(y5 is not None and abs(y5) < 20, 'ground snapping put the lifted building back on the floor (y %s)' % y5)
+        cams = re.findall(r'camera eye ([-0-9.]+) ([-0-9.]+) ([-0-9.]+), target', out)
+        check(len(cams) >= 2 and cams[-2] != cams[-1], 'W in the fly camera moved the eye (%s)' % (cams[-2:],))
         l2 = num(member(out, 'env.1.light.2.pos.0'))
         check(l2 is not None, 'the light marker drag wrote the light\'s position (x %s)' % l2)
         check(os.path.exists(look) and os.path.getsize(look) > 20000, 'the picture through the battle camera was written (%s bytes)'

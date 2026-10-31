@@ -1297,9 +1297,9 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
 
 ### The 3D editor and the New arenas tab in 3D (2026-11-01)
 
-* `tools/arena3d_test.py`: 114 actions plus 18 checks of the written files, then the read-back: all pass. The move handle moved a
+* `tools/arena3d_test.py`: 126 actions plus 21 checks of the results and the written files, then the read-back: all pass. The move handle moved a
   placement 90 units on the grid, the turn ring 45 degrees in 15-degree steps; undo and redo of a move of two placements; a light's
-  marker dragged; duplicate, remove and undo; pieces placed by a click, a drop on the ground and from the Mod group (the file copied
+  marker dragged; duplicate, remove and undo; a building lifted 300 units put back on the floor by ground snapping; W in the fly camera; pieces placed by a click, a drop on the ground and from the Mod group (the file copied
   to the new placement); single meshes and monsters refused; arena 6 read only; the castle piece of arena 6 (`battle:6:2`) has 25
   meshes counted both ways; the monsters' positions; the battle camera's eye for grid position 3, 1 of arena 1, (52.7, 38.9, 149.2);
   the thumbnails of all 135 arena pieces rendered, then read from the cache by the second run (none rendered again). `tools/new_arena_test.py` and `tools/arena_check_test.py` still pass.
