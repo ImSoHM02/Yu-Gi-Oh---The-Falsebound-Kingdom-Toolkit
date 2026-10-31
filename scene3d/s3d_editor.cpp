@@ -958,6 +958,9 @@ int Editor::pick_handle(float sx, float sy, float& param) const
         }
         return best;
     }
+    if (t == ToolScale && std::fabs(sx - cx) < 7 && std::fabs(sy - cy) < 7) {
+        return 3; /* the middle box (every axis starts there, so it is tested first) */
+    }
     int best = -1;
     float bd = 7.0f;
     for (int a = 0; a < 3; a++) {

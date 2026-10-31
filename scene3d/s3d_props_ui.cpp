@@ -830,9 +830,15 @@ bool PropsEdit::test_action(Context& ctx, Editor& ed, PropsPlace& pl, const Prop
                     (unsigned long long)rep.group_bytes[g.first]);
         }
         for (const Prop& p : pl.props) {
-            ctx.log(Level::Info, "Props: prop %d %s%s group %d pos %.2f %.2f %.2f rot %.1f %.1f %.1f scale %.3f %.3f %.3f.", p.id, p.asset.c_str(),
-                    p.part >= 0 ? (" part " + std::to_string(p.part)).c_str() : "", p.group, p.pos[0], p.pos[1], p.pos[2], p.rot[0], p.rot[1], p.rot[2],
-                    p.scale[0], p.scale[1], p.scale[2]);
+            V3 mid(p.pos);
+            for (const Object& o : ed.objs) {
+                if (o.tag == kPropTag + p.id) {
+                    mid = Editor::world_pivot(o);
+                }
+            }
+            ctx.log(Level::Info, "Props: prop %d %s%s group %d pos %.2f %.2f %.2f rot %.1f %.1f %.1f scale %.3f %.3f %.3f middle %.2f %.2f %.2f.", p.id,
+                    p.asset.c_str(), p.part >= 0 ? (" part " + std::to_string(p.part)).c_str() : "", p.group, p.pos[0], p.pos[1], p.pos[2], p.rot[0],
+                    p.rot[1], p.rot[2], p.scale[0], p.scale[1], p.scale[2], mid.x, mid.y, mid.z);
         }
         return true;
     }
@@ -913,6 +919,24 @@ bool PropsEdit::test_action(Context& ctx, Editor& ed, PropsPlace& pl, const Prop
             }
         }
         return fail("no prop " + a + " in the view");
+    }
+    if (verb == "markmiddle" || verb == "expectsamemiddle") { /* <n>: remember where the prop's middle stands / check it has not moved */
+        static std::map<int, V3> marks;
+        int id = std::atoi(arg.c_str());
+        for (const Object& o : ed.objs) {
+            if (o.tag == kPropTag + id) {
+                V3 w = Editor::world_pivot(o);
+                if (verb == "markmiddle") {
+                    marks[id] = w;
+                    return true;
+                }
+                char t[120];
+                V3 m = marks[id];
+                std::snprintf(t, sizeof t, "%.2f,%.2f,%.2f, was %.2f,%.2f,%.2f", w.x, w.y, w.z, m.x, m.y, m.z);
+                return len(w - m) <= 0.6f || fail(t);
+            }
+        }
+        return fail("no prop " + arg + " in the view");
     }
     if (verb == "expectfile") { /* a model file of the mod's own is held under this path */
         return doc.files.count(arg) != 0 || fail("not held");

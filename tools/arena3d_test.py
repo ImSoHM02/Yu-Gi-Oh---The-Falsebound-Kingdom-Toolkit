@@ -196,9 +196,9 @@ def main():
             'arenas.3d.place',
             'arenas.3d.expectsel:8',
             'arenas.3d.expectshown:8',
-            # the game's arena 6, read only
+            # the game's arena 6: its own pieces locked (props may be placed on it, tools/props_test.py)
             'arenas.ref:6',
-            'arenas.3d.expectreadonly:1',
+            'arenas.3d.expectlocked:2=1',
             'arenas.3d.expectobjects:20',
             'arenas.ref:none',
             'arenas.3d.expectreadonly:0',
