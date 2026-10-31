@@ -1,7 +1,7 @@
 /*
  * The Stages tab: makes a new map stage (STAGES.md). A terrain painter and height editor on the map view (map/map_view.h), the eight
- * bases, the scenery pieces, the donor stage the lights and fog come from, live checks, a 3D preview of the generated scenery through the
- * game's model library, and Add to patch: one mod-only entry ("mod:stageNN") with every file of the stage, written by the Patch tab's
+ * bases, the scenery pieces, the donor stage the lights and fog come from, live checks, the stage in 3D (stage3d.inc: the shared editor
+ * of scene3d/ with the terrain painted on its surface, the bases and scenery 1-8 moved and turned, the game's map camera), and Add to patch: one mod-only entry ("mod:stageNN") with every file of the stage, written by the Patch tab's
  * mod folder output (the patched image and the .fkp refuse it: a patched disc has no room for a new map stage).
  *
  * Nothing of a retail stage goes into a new one: a retail stage can be shown on the map for reference (read from the user's disc,
@@ -14,18 +14,21 @@
 #include "fkst.h"
 #include "map/map_view.h"
 #include "mv_stage.h"
+#include "s3d_editor.h"
 #include "tk_modelpane.h"
 #include "tk_ui.h"
 
 #include <imgui.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -35,7 +38,7 @@ namespace {
 using namespace tk;
 namespace fs = std::filesystem;
 
-enum Mode { MODE_PAINT = 0, MODE_HEIGHT, MODE_BASES };
+enum Mode { MODE_PAINT = 0, MODE_HEIGHT, MODE_BASES, MODE_SCENERY };
 enum Shape { SHAPE_BRUSH = 0, SHAPE_LINE, SHAPE_FILL };
 
 const char* const k_job[FKST_PIECES] = {
@@ -99,12 +102,7 @@ uint8_t* read_local(const char* path, size_t* n)
     return fk_read_local(path, n);
 }
 
-struct PreviewModel {
-    MvModel* m = nullptr;
-    bool fog = true;
-};
-
-class StagesTab : public Tab {
+class StagesTab : public Tab, public s3d::Host {
 public:
     StagesTab();
     ~StagesTab() override;
@@ -122,11 +120,25 @@ public:
     void draw_viewport_ui(Context& ctx) override;
     void render(Context& ctx, int x, int y, int w, int h) override;
     void frame(Context& ctx) override;
-    bool idle() const override { return !mouse.busy(); }
+    bool idle() const override { return !mouse.busy() && ed.idle(); }
     bool patch_version(Context& ctx, const std::string& disc_path, int record, uint64_t& version) override;
     bool patch_rebuild(Context& ctx, const std::string& disc_path, int record) override;
     std::string patch_stale_note(Context& ctx, const std::string& disc_path, int record) override;
     bool test_action(Context& ctx, const std::string& verb, const std::string& arg) override;
+    /* s3d::Host (stage3d.inc): the 3D view's edits go into the stage */
+    bool asset_bytes(const s3d::Asset& a, std::vector<uint8_t>& out) override;
+    void edited(s3d::Editor& e, bool done) override;
+    std::string snapshot() override;
+    void drop_snapshot() override;
+    void marker_moved(s3d::Editor& e, int index, const float pos[3], bool done) override;
+    bool place_asset(s3d::Editor& e, const s3d::Asset& a, int part, const float* at, std::string& why) override;
+    bool add_objects(s3d::Editor& e, const std::vector<s3d::Object>& v, std::string& why) override;
+    bool duplicate(s3d::Editor& e, const std::vector<int>& sel, std::string& why) override;
+    bool remove(s3d::Editor& e, const std::vector<int>& sel, std::string& why) override;
+    std::string refuse_asset(const s3d::Asset& a, int part) override;
+    bool tool_active(s3d::Editor& e) override;
+    void tool_input(s3d::Editor& e, int phase, float sx, float sy) override;
+    void overlay(s3d::Editor& e, ImDrawList* dl) override;
     /* "stage_version": the stage's id and version; "stage_map": the map view's form of the stage for other tabs (the Scripts tab's
      * Map view): id, version, terrain (the terrain file, hex) and base.<n> = "x y z radius type heading" */
     void link_values(Context&, const std::string& what, std::vector<std::pair<std::string, std::string>>& out) override
@@ -183,7 +195,7 @@ private:
     bool stroke = false;
     int line_x = -1, line_z = -1, line_x1 = -1, line_z1 = -1;
     int sel_base = 0, sel_piece = 0, sel_issue = -1;
-    int view_mode = 0; /* 0 the map, 1 the 3D preview */
+    int view_mode = 0; /* 0 the map, 1 the 3D view */
     bool base_drag = false;
     char other_id[8] = "10";
     /* the New arenas tab's arena view (link_values "arena_view"): which ids a battle can use, their labels, why not */
@@ -195,19 +207,24 @@ private:
     char mission_buf[8] = "";
     char ref_buf[32] = "";
 
-    /* 3D preview */
-    std::vector<PreviewModel> pv; /* placement order */
-    uint64_t pv_version = 0;
-    int pv_pieces = 0;
-    std::string pv_msg;
+    /* the 3D view (stage3d.inc) */
+    s3d::Editor ed;
+    Context* ctx_ = nullptr;
+    uint64_t synced = 0;
+    bool frame_after_sync = true, show_assets = false, snap_pushed = false;
     MvEnvDef envdef{};
     bool env_ok = false;
-    int env_donor = -2, tod = 1;
-    bool env_fog = true;
-    float yaw = 0.7f, pitch = 0.55f, dist = 2900.0f, target[3] = { 0, 0, 0 };
-    float cam_mark[6] = {};
-    ViewHole hole;
-    bool cam_drag = false;
+    int env_donor = -2;
+    std::map<std::string, std::vector<uint8_t>> gen_bytes; /* the generated pieces' archives, by their file name in the view */
+    uint64_t ground_hash = 0;
+    double ground_time = 0;
+    int ground_builds = 0, strokes3d = 0, hover_frame = -1;
+    float hover_pt[3] = { 0, 0, 0 }, stroke_pt[2] = { 0, 0 };
+    /* the game's map camera (map.c): the point it looks at, yaw, pitch (radians), distance */
+    bool mc_on = false, mc_show = true, mc_scan = false;
+    float mc_focus[2] = { 0, 0 }, mc_yaw = 3.1415927f, mc_pitch = -1.05f, mc_dist = 500.0f;
+    bool mc_ptr_set = false;      /* the pointer moved off the camera's point (test hook mappointer): its light goes with it */
+    float mc_ptr[2] = { 0, 0 };
 
     std::string patch_path() const { return std::string(FK_MODONLY_PREFIX) + "stage" + std::to_string(st->id); }
     void bump();
@@ -227,10 +244,19 @@ private:
     void open_dialog(Context& ctx);
     void new_stage(Context& ctx, bool sample, int seed);
     void load_ref(Context& ctx, int stage);
-    void free_preview();
-    void build_preview(Context& ctx);
-    MvModel* load_piece(Context& ctx, int piece, std::string& why);
-    void camera_input();
+    void sync_editor(Context& ctx);
+    void refresh_ground(bool force);
+    s3d::Asset piece_asset(int piece) const;
+    int free_placement() const;
+    bool terrain_hit(float sx, float sy, float out[3]) const;
+    void ground_ring(ImDrawList* dl, float x, float z, float r, ImU32 col, float th) const;
+    void map_cam_eye(float eye[3], float at[3], int* pushed) const;
+    std::string map_cam_note() const;
+    int map_cam_scan(std::vector<uint8_t>* flags) const;
+    int footprint_walls(Context& ctx, const s3d::Object& o, int id);
+    void draw_view3d(Context& ctx, ImVec2 size);
+    void frame_mapcam(Context& ctx);
+    bool test_3d(Context& ctx, const std::string& verb, const std::string& arg);
 
     void draw_map(Context& ctx, ImVec2 size);
     void draw_side(Context& ctx);
@@ -244,6 +270,11 @@ private:
 
 StagesTab::StagesTab()
 {
+    ed.set_host(this);
+    ed.set_name("stages");
+    ed.time = 0;           /* the map's day key */
+    ed.show_grid = false;  /* the terrain is the ground */
+    ed.snap_ground = true; /* moved scenery stands on the surface */
     st.reset(new FkstStage);
     fkst_init_blank(st.get(), 27);
     view.reset(new FkmStage);
@@ -254,15 +285,17 @@ StagesTab::~StagesTab()
     fkst_check_free(&chk);
 }
 
-void StagesTab::on_disc_opened(Context&)
+void StagesTab::on_disc_opened(Context& ctx)
 {
     env_donor = -2;
-    pv_version = 0;
+    synced = 0;
+    ed.disc_opened(ctx);
 }
 
 void StagesTab::on_disc_closing(Context&)
 {
-    free_preview();
+    ed.disc_closing();
+    synced = 0;
     ref.reset();
     ref_stage = -1;
     env_ok = false;
@@ -593,213 +626,20 @@ void StagesTab::load_ref(Context& ctx, int stage)
     mapview::fit(mv);
 }
 
-/* ---- 3D preview -------------------------------------------------------------------------------------------------------------- */
-
-void StagesTab::free_preview()
-{
-    for (PreviewModel& m : pv) {
-        if (m.m != nullptr) {
-            mv_model_free(m.m);
-        }
-    }
-    pv.clear();
-    pv_version = 0;
-}
-
-MvModel* StagesTab::load_piece(Context& ctx, int i, std::string& why)
-{
-    const FkstPiece& p = st->piece[i];
-    char err[200] = "";
-    MvEntry e{};
-    e.kind = MV_KIND_MODEL;
-    e.group = 3;
-    e.id = st->id * 100 + i;
-    std::snprintf(e.label, sizeof(e.label), "stage %d piece %d", st->id, i);
-    std::snprintf(e.path, sizeof(e.path), "Model/LOCAL%02d.MRG", st->id);
-    if (p.kind == FKST_PIECE_GEN) {
-        int g = p.gen == FKST_GEN_FORT_AUTO ? fkst_fort_for(st.get(), i - 10) : p.gen;
-        FkstBuf b{};
-        if (!fkst_gen_archive(st.get(), g, &b)) {
-            why = "not generated";
-            return nullptr;
-        }
-        e.size = (uint32_t)b.n;
-        MvModel* m = mv_model_load_bytes(&e, b.p, b.n, err, sizeof(err));
-        fkst_buf_free(&b);
-        if (m == nullptr) {
-            why = err;
-        }
-        return m;
-    }
-    if (p.kind == FKST_PIECE_FILE) {
-        size_t n = 0;
-        uint8_t* d = fk_read_local(p.path, &n);
-        if (d == nullptr) {
-            why = std::string("cannot read ") + p.path;
-            return nullptr;
-        }
-        e.size = (uint32_t)n;
-        MvModel* m = mv_model_load_bytes(&e, d, n, err, sizeof(err));
-        std::free(d);
-        if (m == nullptr) {
-            why = err;
-        }
-        return m;
-    }
-    if (p.kind == FKST_PIECE_REF) {
-        char kindw[12] = "";
-        int a = -1, b = -1;
-        if (std::sscanf(p.ref, "%11[a-z]:%d:%d", kindw, &a, &b) != 3) {
-            why = "not a reference";
-            return nullptr;
-        }
-        int group = std::strcmp(kindw, "local") == 0 ? 3 : std::strcmp(kindw, "battle") == 0 ? 2 : -1;
-        const MvCatalog* cat = ctx.disc().cat;
-        for (int k = 0; cat != nullptr && group >= 0 && k < cat->n; k++) {
-            if (cat->e[k].group == group && cat->e[k].id == a * 100 + b && cat->e[k].kind == MV_KIND_MODEL) {
-                MvModel* m = mv_model_load(ctx.disc().mv, &cat->e[k], err, sizeof(err));
-                if (m == nullptr) {
-                    why = err;
-                }
-                return m;
-            }
-        }
-        why = std::string("the disc has no piece ") + p.ref;
-        return nullptr;
-    }
-    return nullptr;
-}
-
-void StagesTab::build_preview(Context& ctx)
-{
-    if (pv_version == version || !ctx.has_disc() || ctx.engine_busy()) {
-        return;
-    }
-    free_preview();
-    pv_version = version;
-    pv.resize(FKST_PIECES);
-    pv_pieces = 0;
-    pv_msg.clear();
-    if (env_donor != st->donor) {
-        env_donor = st->donor;
-        env_ok = st->donor >= 0 && mv_env_read(ctx.disc().mv, 1, st->donor, &envdef) != 0;
-    }
-    for (int i = 0; i < FKST_PIECES; i++) {
-        if (i == 19 || i == 18 || st->piece[i].kind == FKST_PIECE_NONE || (i >= 10 && i <= 17 && !st->base[i - 10].used)) {
-            continue; /* the pointer follows the pointer on the map; a base model without its base is never shown */
-        }
-        std::string why;
-        MvModel* m = load_piece(ctx, i, why);
-        if (m == nullptr) {
-            if (pv_msg.empty()) {
-                pv_msg = std::string(k_job[i]) + ": " + why;
-            }
-            continue;
-        }
-        mv_model_build(m);
-        float t[3] = { 0, 0, 0 }, r[3] = { 0, 0, 0 }, s[3] = { 2, 2, 2 };
-        if (i < 10 && env_ok) {
-            std::memcpy(t, envdef.place[i].pos, sizeof(t));
-            std::memcpy(r, envdef.place[i].rot_deg, sizeof(r));
-        }
-        if (i == 9) {
-            s[1] = 3;
-        }
-        if (i >= 10 && i <= 17) {
-            const FkstBase& b = st->base[i - 10];
-            t[0] = b.x;
-            t[1] = fkst_height_at(st.get(), b.x, b.z);
-            t[2] = b.z;
-            r[1] = (float)b.heading;
-        }
-        mv_model_set_transform(m, t, r, s);
-        pv[(size_t)i].m = m;
-        pv[(size_t)i].fog = !(i == 9 && st->piece[9].kind == FKST_PIECE_GEN);
-        pv_pieces++;
-    }
-}
-
-void StagesTab::camera_input()
-{
-    ImGuiIO& io = ImGui::GetIO();
-    if (hole.mouse() && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
-        cam_drag = true;
-    }
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
-        cam_drag = false;
-    }
-    if (cam_drag && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        yaw -= io.MouseDelta.x * 0.006f;
-        pitch = std::clamp(pitch + io.MouseDelta.y * 0.006f, -0.2f, 1.5f);
-    } else if (cam_drag && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
-        float k = dist * 0.0012f;
-        float cx = std::cos(yaw), sx = std::sin(yaw);
-        target[0] += (-io.MouseDelta.x * cx - io.MouseDelta.y * sx) * k;
-        target[2] += (io.MouseDelta.x * sx - io.MouseDelta.y * cx) * k;
-    }
-    if (hole.mouse() && io.MouseWheel != 0) {
-        dist = std::clamp(dist * std::pow(0.88f, io.MouseWheel), 80.0f, 9000.0f);
-    }
-}
-
 void StagesTab::render(Context& ctx, int x, int y, int w, int h)
 {
-    if (view_mode != 1 || w <= 0 || h <= 0) {
-        return;
+    ctx_ = &ctx;
+    if (view_mode == 1) {
+        ed.render(ctx, x, y, w, h);
     }
-    build_preview(ctx);
-    camera_input();
-    MvStageCam c{};
-    c.eye[0] = target[0] + dist * std::cos(pitch) * std::sin(yaw);
-    c.eye[1] = target[1] + dist * std::sin(pitch);
-    c.eye[2] = target[2] + dist * std::cos(pitch) * std::cos(yaw);
-    std::memcpy(c.target, target, sizeof(target));
-    c.fov_deg = 40.0f;
-    c.near_z = 10.0f;
-    c.far_z = 40000.0f;
-    c.full_w = c.tile_w = w;
-    c.full_h = c.tile_h = h;
-    c.vp_x = x;
-    c.vp_y = y;
-    if (!mv_stage_begin(&c)) {
-        return;
-    }
-    const float top[3] = { 0.36f, 0.42f, 0.5f }, bottom[3] = { 0.16f, 0.17f, 0.19f };
-    mv_stage_bg_gradient(top, bottom);
-    const MvEnv* e = env_ok ? &envdef.env[tod] : nullptr;
-    bool lit = false;
-    for (int l = 0; e != nullptr && l < 8; l++) {
-        lit = lit || e->light[l].type != 0;
-    }
-    if (lit) {
-        mv_stage_lights_env(e);
-    } else {
-        mv_stage_lights_viewer(1, 0.45f, 0.8f, 0.6f, 0.9f);
-    }
-    for (size_t n = pv.size(); n-- > 0;) { /* the game's order: the last placement first, the ground last */
-        if (pv[n].m == nullptr) {
-            continue;
-        }
-        mv_stage_fog(env_fog && pv[n].fog && e != nullptr && e->fog_type > 0 ? e : nullptr);
-        mv_stage_draw(pv[n].m, 0);
-        mv_stage_draw(pv[n].m, 1);
-    }
-    mv_stage_end();
 }
 
 void StagesTab::draw_viewport_ui(Context& ctx)
 {
-    if (view_mode != 1) {
-        return;
+    ctx_ = &ctx;
+    if (view_mode == 1) {
+        ed.viewport_ui(ctx);
     }
-    float x, y, w, h;
-    ctx.viewport_rect(x, y, w, h);
-    std::string what = ctx.engine_busy() ? std::string("Preview paused while a job uses the model library")
-                                         : "Preview: " + std::to_string(pv_pieces) + " pieces" + (pv_msg.empty() ? "" : " (" + pv_msg + ")");
-    ImFont* f = ui::font(ui::Font::BodyBold);
-    ImVec2 at(std::round(x + ui::px(10)), std::round(y + ui::px(8)));
-    ImGui::GetBackgroundDrawList()->AddText(f, f->FontSize, ImVec2(at.x + 1, at.y + 1), IM_COL32(0, 0, 0, 160), what.c_str());
-    ImGui::GetBackgroundDrawList()->AddText(f, f->FontSize, at, IM_COL32(240, 240, 240, 255), what.c_str());
 }
 
 /* ---- toolbar, menus, status -------------------------------------------------------------------------------------------------- */
@@ -838,8 +678,11 @@ void StagesTab::toolbar(Context& ctx)
         do_redo(ctx);
     }
     ui::toolbar_cluster("View");
-    static const char* const views[] = { "Map", "3D preview" };
+    static const char* const views[] = { "Map", "3D" };
     ui::segmented("##viewmode", &view_mode, views, 2);
+    if (ImGui::IsItemHovered()) {
+        ui::tooltip("The map (precise painting) or the stage in 3D (the same tools on the surface, the bases and scenery moved by hand, the map camera)");
+    }
     ui::toolbar_right();
     PatchState ps = ctx.patch_state(this, patch_path(), -1);
     ui::PatchSlot slot = ps == PatchState::InPatch ? ui::PatchSlot::InPatch : ps == PatchState::OutOfDate ? ui::PatchSlot::Update : ui::PatchSlot::Add;
@@ -880,7 +723,11 @@ void StagesTab::view_menu(Context&)
     if (ImGui::MenuItem("Map", nullptr, view_mode == 0)) {
         view_mode = 0;
     }
-    if (ImGui::MenuItem("3D preview", nullptr, view_mode == 1)) {
+    if (ImGui::MenuItem("3D", nullptr, view_mode == 1)) {
+        view_mode = 1;
+    }
+    if (ImGui::MenuItem("Look through the map camera", nullptr, mc_on)) {
+        mc_on = !mc_on;
         view_mode = 1;
     }
     if (ImGui::MenuItem("Fit the map", "0")) {
@@ -902,7 +749,9 @@ void StagesTab::status(Context&, std::vector<std::string>& parts)
 
 void StagesTab::frame(Context& ctx)
 {
+    ctx_ = &ctx;
     mouse.step();
+    ed.frame(ctx);
     /* the arena view of the New arenas tab (the mod's own arenas, those of the mods it requires): the painter's ids and the checks */
     std::vector<std::pair<std::string, std::string>> v;
     Tab* t = ctx.find_tab("arenas");
@@ -1166,11 +1015,13 @@ void StagesTab::frame_tool(Context& ctx)
         ui::end_frame();
         return;
     }
-    static const char* const modes[] = { "Terrain", "Height", "Bases" };
-    ui::segmented("##mode", &mode, modes, 3);
+    static const char* const modes[] = { "Terrain", "Height", "Bases", "Scenery" };
+    ui::segmented("##mode", &mode, modes, 4);
+    if (ImGui::IsItemHovered()) {
+        ui::tooltip("Terrain and Height paint on the map or on the ground in 3D; Bases drags the bases; Scenery moves and turns placements 1-8 (in 3D)");
+    }
     if (mode == MODE_PAINT) {
         static const char* const shapes[] = { "Brush", "Line", "Fill" };
-        ImGui::SameLine();
         ui::segmented("##shape", &shape, shapes, 3);
         const FkstKind* sel = fkst_kind(kind);
         if (ui::begin_well("##kinds", ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 8.3f))) {
@@ -1253,10 +1104,9 @@ void StagesTab::frame_tool(Context& ctx)
         }
     } else if (mode == MODE_HEIGHT) {
         static const char* const tools[] = { "Raise", "Lower", "Smooth", "Flatten" };
-        ImGui::SameLine();
         ui::segmented("##htool", &htool, tools, 4);
     }
-    if (mode != MODE_BASES && ui::begin_props("##brush", 80)) {
+    if (mode != MODE_BASES && mode != MODE_SCENERY && ui::begin_props("##brush", 80)) {
         ui::prop_label("Brush");
         ui::slider_float("##brushr", &brush, 0.5f, 8.0f, "%.1f cells", ImGui::GetContentRegionAvail().x);
         if (mode == MODE_HEIGHT) {
@@ -1268,9 +1118,13 @@ void StagesTab::frame_tool(Context& ctx)
         }
         ui::end_props();
     }
-    if (mode == MODE_BASES) {
+    if (mode == MODE_BASES || mode == MODE_SCENERY) {
         ImGui::PushStyleColor(ImGuiCol_Text, ui::pal().dim);
-        ImGui::TextWrapped("Drag a base on the map. Select an unused slot below, then click the map to place it.");
+        ImGui::TextWrapped("%s", mode == MODE_SCENERY
+                                     ? "In 3D, click a piece of placements 1-8 and move or turn it with the handles (whole units and degrees; the map draws "
+                                       "it at scale 2). The ground (0) and the sky (9) stay where the donor has them; 10-17 follow the bases."
+                                 : view_mode == 1 ? "In 3D, click a base's model and drag it on the ground; Turn (E) turns its heading. The ring is its radius."
+                                                  : "Drag a base on the map. Select an unused slot below, then click the map to place it.");
         ImGui::PopStyleColor();
     }
     ui::end_frame();
@@ -1575,6 +1429,9 @@ void StagesTab::draw_side(Context& ctx)
     frame_tool(ctx);
     frame_bases(ctx);
     frame_pieces(ctx);
+    if (view_mode == 1) {
+        frame_mapcam(ctx);
+    }
     frame_stage(ctx);
 }
 
@@ -1604,17 +1461,11 @@ void StagesTab::draw_panel(Context& ctx)
             mapview::legend(ref_stage >= 0 && ref != nullptr ? ref.get() : view.get());
         }
     } else {
-        view_hole(ctx, "##stage3d", ImVec2(a.x, a.y - foot), hole);
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ui::px(2));
-        static const char* const tods[] = { "Morning", "Day", "Night" };
-        ui::segmented("##tod", &tod, tods, 3);
-        ImGui::SameLine();
-        ui::checkbox("Fog", &env_fog, "The donor stage's fog on the ground and the scenery");
-        ImGui::SameLine();
-        ui::text_dim("Left drag turns, right drag moves, the wheel zooms. The game's own camera looks down from above.");
+        draw_view3d(ctx, a);
     }
     ImGui::EndChild();
     ImGui::SameLine(0, gap);
+    ctx_ = &ctx;
     ImGui::BeginChild("##stageright", ImVec2(right_w, avail.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_None);
     {
         /* the reference picker sits at the top of the side column */
@@ -1663,9 +1514,21 @@ bool StagesTab::cell_arg(const std::string& a, float* v, int n)
     return k == n;
 }
 
+#include "stage3d.inc" /* the 3D view: the host side of the shared editor, the map camera, its panel and test verbs */
+
 bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::string& arg)
 {
     float v[6];
+    ctx_ = &ctx;
+    if (verb.rfind("3d.", 0) == 0) {
+        sync_editor(ctx);
+        bool r = ed.test_action(ctx, verb.substr(3), arg);
+        synced = 0;
+        return r;
+    }
+    if (test_3d(ctx, verb, arg)) {
+        return true;
+    }
     if (verb == "new") { /* blank | sample[:seed] */
         int seed = 1;
         if (arg.rfind("sample", 0) == 0) {
@@ -1699,7 +1562,7 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
     } else if (verb == "save") {
         save_to(ctx, arg);
     } else if (verb == "mode") {
-        mode = arg == "height" ? MODE_HEIGHT : arg == "bases" ? MODE_BASES : MODE_PAINT;
+        mode = arg == "height" ? MODE_HEIGHT : arg == "bases" ? MODE_BASES : arg == "scenery" ? MODE_SCENERY : MODE_PAINT;
     } else if (verb == "shape") {
         shape = arg == "line" ? SHAPE_LINE : arg == "fill" ? SHAPE_FILL : SHAPE_BRUSH;
     } else if (verb == "kind") {
@@ -1708,6 +1571,8 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
         htool = arg == "lower" ? FKST_LOWER : arg == "smooth" ? FKST_SMOOTH : arg == "flatten" ? FKST_FLATTEN : FKST_RAISE;
     } else if (verb == "brush") {
         brush = std::strtof(arg.c_str(), nullptr);
+    } else if (verb == "rate") { /* the height tools' strength (5 to 240) */
+        rate = std::clamp(std::strtof(arg.c_str(), nullptr), 5.0f, 240.0f);
     } else if (verb == "paint") { /* x,z cell coordinates: one dab of the brush with the current kind */
         if (!cell_arg(arg, v, 2)) {
             return false;
@@ -1840,19 +1705,22 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
     } else if (verb == "view") {
         view_mode = arg == "3d" ? 1 : 0;
     } else if (verb == "tod") {
-        tod = std::clamp(std::atoi(arg.c_str()), 0, 2);
-    } else if (verb == "cam") { /* yaw deg, pitch deg, distance */
+        ed.time = std::clamp(std::atoi(arg.c_str()), 0, 2);
+    } else if (verb == "cam") { /* yaw deg, pitch deg, distance: the 3D view's own camera */
         if (!cell_arg(arg, v, 3)) {
             return false;
         }
-        yaw = v[0] * 3.14159265f / 180.0f;
-        pitch = v[1] * 3.14159265f / 180.0f;
-        dist = v[2];
+        frame_after_sync = false;
+        ed.look_through = mc_on = false;
+        ed.cam.yaw = v[0] * 3.14159265f / 180.0f;
+        ed.cam.pitch = v[1] * 3.14159265f / 180.0f;
+        ed.cam.dist = v[2];
     } else if (verb == "camtarget") {
         if (!cell_arg(arg, v, 3)) {
             return false;
         }
-        std::memcpy(target, v, sizeof(target));
+        frame_after_sync = false;
+        ed.cam.target = s3d::V3(v);
     } else if (verb == "ref") {
         load_ref(ctx, arg == "none" ? -1 : std::atoi(arg.c_str()));
     } else if (verb == "fit") {
@@ -1924,9 +1792,22 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
         } else if (!cell_arg(arg.substr(c + 1), v, 2) || !b.used || std::fabs(b.x - v[0]) > 1.0f || std::fabs(b.z - v[1]) > 1.0f) {
             ctx.test_fail("expectbase " + arg + ": the base is at " + std::to_string(b.x) + ", " + std::to_string(b.z) + (b.used ? "" : " (not used)"));
         }
-    } else if (verb == "expectpreview") { /* the 3D preview's piece count (needs a frame in 3D first) */
-        if (pv_pieces != std::atoi(arg.c_str()) || !pv_msg.empty()) {
-            ctx.test_fail("expectpreview: " + std::to_string(pv_pieces) + " pieces, expected " + arg + (pv_msg.empty() ? "" : " (" + pv_msg + ")"));
+    } else if (verb == "expectpreview") { /* the 3D view's drawn pieces (loaded models of the shown placements) */
+        sync_editor(ctx);
+        int n = 0;
+        std::string why;
+        for (const s3d::Object& o : ed.objs) {
+            if (!o.shown) {
+                continue;
+            }
+            if (ed.model(ctx, o.asset) != nullptr) {
+                n++;
+            } else if (why.empty()) {
+                why = o.name + " does not load";
+            }
+        }
+        if (n != std::atoi(arg.c_str()) || !why.empty()) {
+            ctx.test_fail("expectpreview: " + std::to_string(n) + " pieces, expected " + arg + (why.empty() ? "" : " (" + why + ")"));
         }
     } else if (verb == "expectundo") {
         if ((int)undo_.size() != std::atoi(arg.c_str())) {

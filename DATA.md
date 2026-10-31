@@ -786,7 +786,7 @@ How many missions each story has (22, 21, 10). Not editable: the mission arrays 
   `.fkp` and image (the same edits imported) equal `fk_data`'s byte for byte.
 * In Dolphin: a patched image with all 187 monster names, 40 long special-attack texts (enough to need the shared layout), the title's
   PUSH START (full-width) and the battle words MISS, GUARD and CRITICAL!! changed: the title shows the new PUSH START text and the
-  attract battle the new GUARD word, read from a bank written with sharing. A patched image with the morning sun of arena 1
+  attract battle the new GUARD word, read from a bank written with sharing. A patched image with the day sun of arena 1
   (`[arena.1] env.0.light.1.color = [255, 0, 0, 255]`) and the attract battle steered to that arena and time: the battle is lit red,
   the unpatched image's normal.
 * The tab through its test hooks (no clicks): values, refusals, enums typed by name, names, undo and redo, find, filter, the changes

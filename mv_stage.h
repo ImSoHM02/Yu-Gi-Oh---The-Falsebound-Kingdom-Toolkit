@@ -147,7 +147,7 @@ typedef struct MvPlacement {
 
 typedef struct MvEnvDef {
     MvPlacement place[20];
-    MvEnv env[3];              /* morning, day, night */
+    MvEnv env[3];              /* day, evening, night */
 } MvEnvDef;
 
 /* Reads arena `i` (stage = 0) or stage `i` (stage = 1) from the disc's main.dol. 0 when out of range or unreadable. */

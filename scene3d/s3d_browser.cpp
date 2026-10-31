@@ -449,7 +449,7 @@ void Editor::browser(Context& ctx, ImVec2 size)
                         std::string why = host->refuse_asset(it.asset, -1);
                         push_undo();
                         if (!why.empty() || !host->place_asset(*this, it.asset, -1, nullptr, why)) {
-                            undo_stack.pop_back();
+                            cancel_undo();
                             set_status(why);
                         }
                     }
@@ -542,7 +542,7 @@ void Editor::browser(Context& ctx, ImVec2 size)
                        why.empty() ? "Put it into the scene (or drag it into the view, or double-click it)" : why.c_str(), why.empty() && !rules.read_only)) {
             push_undo();
             if (host == nullptr || !host->place_asset(*this, it.asset, browse_part, nullptr, why)) {
-                undo_stack.pop_back();
+                cancel_undo();
                 set_status(why);
             }
         }

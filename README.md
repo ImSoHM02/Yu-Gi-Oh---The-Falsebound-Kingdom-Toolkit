@@ -224,9 +224,9 @@ model and joint, the scene file and the number of models.
   census below), so the tab offers none. Pose a jaw or head joint where a model has one.
 * **Background.** A solid colour, a vertical gradient, an image (PNG, JPG, BMP, TGA or GIF; fill and crop, fit with borders, or stretch;
   any size: images larger than 1024 pixels are drawn as several textures), or one of the game's own places: a **battle arena** (20) or a
-  **map stage** (27), at morning, day or night, with the lights and fog the game uses there (read from the disc's `main.dol`): the arena's
+  **map stage** (27), by day, in the evening or at night, with the lights and fog the game uses there (read from the disc's `main.dol`): the arena's
   scenery pieces placed as in a battle (with the objects shown at that time of day, and the parts of a piece a battle hides at that time
-  hidden too (the sea of arena 2 has a sunset strip only by day); Rare objects adds the ones a battle shows one time in ten), all eight of
+  hidden too (the sea of arena 2 has a sunset strip only in the evening); Rare objects adds the ones a battle shows one time in ten), all eight of
   its lights by their type, and its fog on the pieces that take fog (the models take it when any piece does); a stage as the map shows it
   (its first three lights as ambient, infinite and point light). The pieces are drawn in the battle's order: the last placement first and
   the first one last, each piece whole, then the models from the farthest to the nearest. Glows, light pools, dust and reflections (arena
@@ -801,20 +801,49 @@ model library, its lights and fog, and edits what the tab gives it.
 * **Outliner groups.** A tab may list objects under headings (props in their groups); a click on a heading selects its objects.
 * **The scenery meter** under the view: the pieces' bytes (each rounded up to 32, prop groups included) against the place's scenery
   buffer (32 MB for a mod folder's place), red when past it.
+* **What a tab adds** (the Stages tab uses all of them): a tool of its own that takes the left button in the view (a terrain brush:
+  `Host::tool_active`, `tool_input`), lines of its own on the picture (`Host::overlay`, `draw_line3d`), the axes each object's handles
+  offer (`Object::move_axes`, `turn_axes`: a map base moves on the ground and turns about the vertical), a fixed scale the handles leave
+  alone (`Rules::keep_scale`), one undo list kept by the tab (`Rules::host_undo`), names for the time-of-day switch (`time_labels`),
+  and many objects at once: `Editor::scatter` spreads one asset over a disc (random turns and sizes, each standing on the surface) and
+  `Editor::add_many` hands a list to `Host::add_objects` as one undo step (the scatter brush of a later lane).
 
 ## Stages tab
 
-A painter for new map stages (`STAGES.md` is the guide; `fk_stage` is the command-line twin). The map view (left) shows the stage's
-terrain by kind and height; **Terrain** paints kinds with a brush, a line or a fill, **Height** raises, lowers, smooths and flattens the
-vertex heights, **Bases** drags the eight bases (each with a name and a description). On the right: **Checks** (live: a base on a wall or outside the walkable area, bases walls
+A painter for new map stages (`STAGES.md` is the guide; `fk_stage` is the command-line twin). The left side is the **Map** (the stage's
+terrain by kind and height, for precise painting) or the stage in **3D** (the toolbar's View; both edit the same stage): **Terrain** paints
+kinds with a brush, a line or a fill, **Height** raises, lowers, smooths and flattens the vertex heights, **Bases** drags the eight bases
+(each with a name and a description), **Scenery** moves and turns placements 1 to 8 (in 3D). On the right: **Checks** (live: a base on a wall or outside the walkable area, bases walls
 cut off, ground no unit reaches, wall corners units can slip through; the walk check: a wall on the straight line between two bases,
 ground higher than 150 units), the tool, the bases, the twenty scenery placements (generated,
-your own model file, or a reference to a piece on your disc) and the stage (id 27 or 28, or 23-26; the donor stage of the lights and fog;
-an optional mission to try it with; the minimap). **3D preview** draws the generated scenery with the donor's lights. **Reference** shows a
+your own model file, or a reference to a piece on your disc), the **Map camera** (in 3D) and the stage (id 27 or 28, or 23-26; the donor
+stage of the lights and fog; an optional mission to try it with; the minimap). **Reference** shows a
 retail stage on the map, read only. The terrain kinds also list the mod's own arenas and those of the mods it requires (New arenas
 tab); another mod's arenas are shown unavailable with the hint to require it. **New** (blank or a generated landscape), **Open…**, **Save**, **Save as…** (`.fkstage`, text),
 Undo and Redo. The primary slot adds the stage as one entry, "New stage 27 (mod folder only)": the Patch tab's **Mod folder…** writes
 its files; the patched image and the `.fkp` refuse it (a patched disc has no room for a new map stage: its stage, base and minimap tables are full).
+
+**The 3D view** is the shared editor ("The 3D editor" above) with the stage in it, drawn the way the map draws it:
+
+* the ground (generated from the terrain, rebuilt as you paint, or a file of yours or a piece of the disc), the scenery of placements
+  1 to 8, the sky and the base models, every piece at the map's scale 2 (the sky at 2, 3, 2); a base's model stands at the base on the
+  terrain, turned by the base's heading; placements 1 to 8 stand where the stage places them (the donor's place until moved), the ground
+  and the sky where the donor has them; the donor's lights and fog of the clock key (**Day**, **Evening**, **Night**: 07:00, 17:00,
+  19:00) as the map makes them (lights 0 to 2 as ambient, infinite and point);
+* **Terrain** and **Height** paint on the surface under the pointer (the terrain's own heights, where units walk) with a ring for the
+  brush drawn on the ground; every stroke is one undo step, as on the map; the Line tool shows its line on the ground;
+* **Bases**: a click on a base's model selects it; the move handle drags it on the ground (its height is the terrain's), the turn ring
+  (only the vertical one) turns its heading; the fields under Bases do the same. Every base's radius is a ring on the ground with a line
+  for its heading. A base without a model has a marker to drag;
+* **Scenery**: placements 1 to 8 are moved and turned with the handles or the fields (whole units and whole degrees; no scale: the map
+  draws every piece at 2); the ground (0) and the sky (9) are not movable, 10 to 17 follow the bases. **Assets** (under the view) is the
+  shared browser: a disc piece goes into the selected placement or the first empty one of 1 to 8 (double-click, Place, or drop it on
+  the ground); single meshes, cut-scene models and monsters wait for props. Ground snapping is on (a moved piece stands on the surface);
+* **Map camera**: the game's own map camera at a point you pick (drag its diamond, type it, or pick a base): turn, pitch and distance
+  as the game sets them (the start: turn 180, pitch -60.2 degrees, distance 500; the C stick's range -80.2 to -5.7, the triggers' 100 to
+  700), the eye kept inside the map and 1 unit above the ground under it. **Look through it** makes the view that camera (41.5 degrees
+  vertically, its 4:3 picture framed); the frame warns when the ground under the eye is above it (the game puts the eye inside the hill)
+  or a rise hides the point, and **Too near the ground** tints every place where this camera, looking there, would end inside the ground.
 
 ## New monsters tab
 
@@ -1110,7 +1139,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `expectnewrefused:<group>/<number>`, `removescript` (the selected new one, the last), `undopatch`, `expectscripts:<n>` (scripts with an
     id), `expectextended:1|0` (the build needs the code patch), `expectdiscpatched:1|0`. Scripts tab: `openevent` (the caret's `event`
     line opens its cut-scene).
-  * Stages (`stages.`): painting, bases, pieces, the 3D preview, real mouse drags on the map and their checks; the list is in
+  * Stages (`stages.`): painting, bases, pieces, the 3D view (strokes on the surface, bases and scenery with the handles, the map camera), real mouse drags on the map and their checks; the list is in
     `STAGES.md`, "Test hooks";
   * New monsters (`monsters.`): `new:<donor>`, `select:<key>|<index>`, `set:<entry>=<value>` (`key`, `id` (`auto` or a number),
     `donor`, `basic_effect`, `effect_skin`, a member or a text, as typed; `\n` in a text is a line break) and `setbad:` (the same, which
@@ -1125,7 +1154,9 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `fly:<keys of wasdqe>,<frames>` (the keys held as with the right button); the view's own input with a stand-in mouse (one step per
     frame): `pickobj:<i>` (a click on the object's triangle nearest the camera), `pickat:<fx>,<fy>` (a click at fractions of the view),
     `pickmarker:<i>`, `handledrag:<handle>,<dx>,<dy>` (a drag of the selected object's or marker's handle by pixels: 0 to 2 an axis or a
-    ring, 3 the ground square or the middle box), `dropasset:<fx>,<fy>` (the browser's entry dropped there); the browser
+    ring, 3 the ground square or the middle box), `dropasset:<fx>,<fy>` (the browser's entry dropped there), `clickworld:x,y,z` and `dragworld:x0,y0,z0,x1,y1,z1[,<steps>]` (the left button
+    at a world point, dragged to another: a host's own tool such as a terrain brush); many objects `scatter:<asset>,<x>,<z>,<radius>,<count>,<seed>`
+    (`Editor::scatter` handed to `add_many`) and `scatterbad:` (the same, which the host must refuse); the browser
     `browse:arena|stage|buildings|scene|monsters|mod`, `browsesel:<index>|<reference>`, `browsepart:<mesh>`, `filter:<text>`,
     `place[:x,y,z]`, `placebad` (must be refused), `thumbsall` (every entry of the group asks for its thumbnail), `waitthumbs` (the
     runner waits for the thumbnails); `capture:<png>` (the view's picture, looking through the battle camera its 4:3 part; the overlay
@@ -1231,7 +1262,8 @@ What a tab gets through `tk::Context`:
   it fills the editor's objects (an asset by reference or a file of the mod, an optional single mesh, a free transform, whether it is drawn
   and takes fog at the time of day), markers, decor models, the place's lights and fog and the scenery bytes, places `view_bar` and `view`
   in its body and passes `draw_viewport_ui`, `render`, `frame`, `idle` and the `3d.` test actions on; the editor calls `Host::edited`,
-  `marker_moved`, `place_asset`, `duplicate`, `remove`, `snapshot` and `restore`, so every edit lands in the tab's own data. Objects
+  `marker_moved`, `place_asset`, `duplicate`, `remove`, `add_objects`, `snapshot` and `restore`, so every edit lands in the tab's own data
+  (and, for a tab with tools of its own, `tool_active`, `tool_input`, `overlay` and `drop_snapshot`: `stage/stage3d.inc` is the example). Objects
   carry their own rules next to the tab's (`whole`, `scalable`, `locked`, a `pivot` and a `foot` in model space), and `groups` gives the
   outliner its headings;
 * props on any place (`scene3d/s3d_props.h`): keep an `s3d::PropsEdit` (its `PropsDoc` holds every place's props, groups and own files,
@@ -1276,7 +1308,8 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `monsters/monsters_tab.cpp`, `monsters/newmon.cpp/.h` | New monsters tab and its engine (the set, checks, the mod-folder files, reading a folder back) |
 | `monsters/skins_tab.cpp`, `monsters/fxskin.cpp/.h`, `monsters/tk_tab.cmake` | Effect skins tab and its engine |
 | `tools/new_monster_test.py` | test of both tabs, the picture from a PNG and `fk_script --new-monster` |
-| `stage/stage_tab.cpp`, `stage/tk_tab.cmake` | Stages tab (painter on the map view, bases, pieces, checks, 3D preview; links `fkst_core`) |
+| `stage/stage_tab.cpp`, `stage/stage3d.inc`, `stage/tk_tab.cmake` | Stages tab (painter on the map view, bases, pieces, checks; links `fkst_core`); `stage3d.inc` is its 3D view (the host of the shared editor: the terrain painted on the surface, bases and scenery moved, the map camera) |
+| `tools/stage3d_test.py` | test of the Stages tab in 3D (strokes on the surface, bases and placements with the handles, the map camera, the mod folder and the project read back) |
 | `stage/fkst*.c/.h` | the stage engine: terrain, painting, checks, generated scenery and minimap, the stage entry, the mod folder's files, the `.fkstage` project file (`fkst_core`, plain C, no disc); `stage/fk_stage.c` is the command-line tool; `STAGES.md` |
 | `scene/scene_tab.cpp`, `scene/tk_tab.cmake` | Scene tab (models, posing, backgrounds, captures, scene files, presets) |
 | `scene3d/s3d_editor.cpp/.h`, `scene3d/s3d_browser.cpp`, `scene3d/s3d_test.cpp`, `scene3d/s3d_math.h`, `scene3d/tk_tab.cmake` | the shared 3D editor: the picture, camera, picking, handles, snapping, undo, outliner, fields, scenery meter; the asset browser and its cached thumbnails; its `3d.` test hooks |
@@ -1389,6 +1422,29 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   through `scene_arg = 6`) and as the debug menu's night battle in arena 6: the game loads the mod with no refusal (Mods tab), builds
   the groups (its sizes within 0.1% of the toolkit's estimate), and the toolkit's view through the battle camera (the duel's camera
   cell and monsters) and the game's battle agree in where every prop stands; the night-only group shows at night only, in both.
+
+### The Stages tab in 3D (2026-11-01)
+
+* `tools/stage3d_test.py`: 154 actions through the view's own input plus 15 checks of the results, the written files and a read-back,
+  all pass: hills raised and smoothed with strokes on the surface, a river with the brush and the line tool (one undo step a stroke,
+  undo and redo), the generated ground rebuilt as the strokes paint (it takes about 1 ms to generate and 4 ms to load with its
+  triangles, so it is rebuilt at most 30 times a second while painting); the 2D map painting the same stage; base 0 moved with the
+  fields and turned past 180 degrees, then dragged with the move handle and turned with the vertical ring; two building pieces placed
+  from the browser, one moved and turned with the fields (340, 10, 180; 30 degrees), one with the handles; the ground and the sky not
+  selectable; scatter into the free placements and refused past them; a footprint written as wall cells and undone; the map camera's
+  eye at base 0 against the game's formula (900, 248.8, -466.3), its warning inside a tall hill and the cells where it ends in the
+  ground; pictures through it by day and by night; the stage entry with `place.<n>.pos.<k>` and `rot_deg`, read back by the tab and
+  written the same by `fk_stage export`. `arena3d_test.py`, `new_arena_test.py`, `arena_check_test.py`, `new_mission_test.py`,
+  `mod_folder_test.py` and `script_mode_test.py` still pass.
+* In the game: a stage edited only in 3D (hills, a river, both headquarters dragged and turned with the handles, two disc buildings in
+  placements 1 and 2 moved and turned), written to a mod folder and played as Yugi's first mission: the game loads it with no refusal
+  (Mods tab), its map opens with the camera on the player's base at turn 180, pitch -60.2 degrees, distance 500, the values the tab
+  starts with; the tab's view through its map camera at that base and the game's map agree in the framing, the base's model and
+  turn, the two placements, the river and the pointer's light, by day (08:05) and at night (19:45). The fort under the pointer looked
+  cream with orange roofs in the game and grey with red roofs in the tab: that is the game's highlight of whatever stands under the
+  pointer (a base or a unit pulses with an added colour, for a base 128, 96, 16 at full strength), not the lighting. With the pointer
+  moved off the base (the camera stays) and the tab's pointer light put at the same place (`stages.mappointer`), the two pictures
+  are the same pixel for pixel on the fort, its roofs and the ground by day (08:09), in the evening (17:39) and at night (19:49).
 
 ### The 3D editor and the New arenas tab in 3D (2026-11-01)
 
@@ -1510,17 +1566,17 @@ Not verified: real clicks and hover, the native dialogs, a system without Segoe 
 
 * **Draw order.** The arenas' torch and window glows (arena 6 at night) drew as flat grey discs and squares that came out see-through in a
   transparent capture, and with Rare objects on, arena 4's dust hid the sky or, depending on the frame of its animation, everything but a
-  few rocks (the "missing morning scenery"; it came and went because the dust pieces play an animation). Cause: those pieces write depth
+  few rocks (the "missing scenery" by day; it came and went because the dust pieces play an animation). Cause: those pieces write depth
   where they are clear, and the tab drew them before the walls and the ground behind them, which then failed the depth test and left the
   background showing. The battle puts the scenery into one bucket of its ordering table, which is drawn in the reverse order the pieces
   were put in (the last placement first), each piece whole, and the monsters after it, sorted far to near; the tab now does the same.
-  The game's own battle demo (screenshots of arena 6 at night, arenas 7 and 2 in the morning, arena 8) shows the same
+  The game's own battle demo (screenshots of arena 6 at night, arenas 7 and 2 by day, arena 8) shows the same
   pictures as the tab after the change: warm torch glows on the wall, glowing windows, coloured light pools and reflections on arena 7's
-  floor, the light shaft of arena 8. The morning arenas (4, 5, 7 to 10) draw their full scenery at all three times of day, before and after;
+  floor, the light shaft of arena 8. The arenas shown by day (4, 5, 7 to 10) draw their full scenery at all three times of day, before and after;
   arena 19 is empty in the game's data.
 * **Hidden parts.** One placement of all 20 arenas and 27 stages hides parts by time of day: arena 2's piece 1 hides its first, second and
-  fourth parts in the morning and at night and its third by day (the sunset strip on the sea). The tab hides them as the battle does
-  (counted as the game counts them); the morning and night sea now ends in blue as in the battle demo.
+  fourth parts by day and at night and its third in the evening (the sunset strip on the sea). The tab hides them as the battle does
+  (counted as the game counts them); the day and night sea now ends in blue as in the battle demo.
 * **Held items.** `--scene-joints 24 --set 1 --frame 30`: staff joint 88 is 19.0 units from the hand joint 87; with Keep held items in
   hand 1.196 (the staff's own place, as in sets 0, 2 to 4); frames 60, 106 and 110 the same; after the catch both states agree. Dark
   Magician has one held item; his root and hidden joints 127 to 129 are constrained in every set and are left alone. Flow s20.
@@ -1619,7 +1675,7 @@ the image on a console or in Dolphin were left to the user.
 See `DATA.md`, "Tested": `fk_data roundtrip` re-applies a dump of 54,832 entries to the original and to a `main.dol` with every table
 byte cleared, both rebuilt byte-identical; the 42,273 new members equal an independent typed copy of the tables; an edit of a stage's
 fog and light, an arena's camera, a mission, an enemy unit and a start unit passes `fk_isotool verify` and `fk_data diff` reads back
-exactly those six changes, with the tab's `.fkp` and image equal to `fk_data`'s; in Dolphin a red morning sun in arena 1 lights the
+exactly those six changes, with the tab's `.fkp` and image equal to `fk_data`'s; in Dolphin a red day sun in arena 1 lights the
 attract battle red. The tab through a new flow of 170 hook actions (every new view, typed values, refusals, colours, light words,
 read-only, undo, changes, export and import, the patch outputs), 0 failures; the three earlier Text & Data flows, the Scripts tab's
 flows and `fk_script roundtrip` (56/56) still pass. Real clicks (the colour picker especially) were left to the user.

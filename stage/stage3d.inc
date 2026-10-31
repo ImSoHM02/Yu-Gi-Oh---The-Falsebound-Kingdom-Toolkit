@@ -1,0 +1,1118 @@
+/*
+ * The Stages tab's 3D view (included by stage_tab.cpp inside its namespace: methods of StagesTab). The tab is the host of the shared
+ * editor (scene3d/s3d_editor.h); the view and the map edit the same stage, and every edit goes into the stage itself (one undo list:
+ * the tab's, Rules::host_undo).
+ *
+ * What the view shows, the way the map draws it:
+ *   - the twenty placements as objects 0-19 (object i is placement i): the ground (generated from the terrain, a file of your own or a
+ *     piece of the disc), scenery 1-8, the sky (placement 9), the base models (10-17) at their bases; every piece at scale 2, the sky at
+ *     2, 3, 2 (map.c: model_set_scale on slots 0x14-0x26, then 0x1D); placement 18 is never drawn, 19 (the pointer) is left out;
+ *   - a base model where map_spawn_units puts it: at the base (x, the terrain's height, z), turned by the base's heading about the
+ *     vertical; placements 1-8 where the stage places them (their own place, or the donor's), 0 and 9 at the donor's;
+ *   - the donor's lights and fog of the time of day as the map makes them: lights 0, 1 and 2 only, as ambient, infinite and point
+ *     (map_lights_init), the fog of that clock key; the fog on a piece as the placement's day bit says (the map reads only those);
+ *   - the terrain edited on the surface under the pointer (the brush tools of the map), a ring for the brush and for every base radius,
+ *     drawn on the ground; the bases dragged and turned with the editor's handles (on the ground, about the vertical);
+ *   - the game's map camera (map.c map_enter and map_cam_update): it looks at a point on the ground from `distance` units away, turned
+ *     by yaw about the vertical and pitch down; the eye stays inside +-1440 and 1 unit above the ground under it; the field of view is
+ *     the 3D camera's (41.5 degrees vertically, 4:3).
+ */
+
+namespace st3d {
+
+enum { MK_BASE = 1, MK_FOCUS, MK_MAPCAM };
+
+/* map.c map_enter: the camera every map starts with; map_cam_cycle: the C stick's and the triggers' limits */
+const float k_cam_pitch = -1.05f, k_cam_yaw = 3.1415927f, k_cam_dist = 500.0f;
+const float k_pitch_min = -1.4f, k_pitch_max = -0.1f, k_dist_min = 100.0f, k_dist_max = 700.0f;
+/* camera.c: the 3D camera's frustum, top 0.037914693 at near 0.1, a 4:3 picture */
+const float k_map_fov = 2.0f * std::atan(0.37914693f) * 180.0f / 3.14159265f;
+const char* const k_times[3] = { "Day", "Evening", "Night" };
+const char* const k_times_tip = "The donor's three clock keys: day from 07:00, evening at 17:00, night from 19:00 (the map blends between them)";
+
+/* overlay colours on the picture (fixed: the viewport exception) */
+const ImU32 k_ring = IM_COL32(255, 255, 255, 230);
+const ImU32 k_ring_sel = IM_COL32(255, 220, 60, 255);
+const ImU32 k_shadow = IM_COL32(0, 0, 0, 150);
+const ImU32 k_too_near = IM_COL32(255, 110, 40, 110);
+const ImU32 k_cam = IM_COL32(110, 210, 255, 255);
+
+const char* gen_file(int g)
+{
+    switch (g) {
+    case FKST_GEN_GROUND:
+        return "generated/ground.dat";
+    case FKST_GEN_SKY:
+        return "generated/sky.dat";
+    case FKST_GEN_FORT_LARGE:
+        return "generated/fort_large.dat";
+    default:
+        return "generated/fort_small.dat";
+    }
+}
+
+uint64_t fnv(const void* p, size_t n, uint64_t k = 1469598103934665603ull)
+{
+    const uint8_t* b = (const uint8_t*)p;
+    for (size_t i = 0; i < n; i++) {
+        k = (k ^ b[i]) * 1099511628211ull;
+    }
+    return k;
+}
+
+} // namespace st3d
+
+/* ---- the map camera ---------------------------------------------------------------------------------------------------------- */
+
+/* map_cam_update: dir (0, distance, 0) turned by math_mtx_euler(pitch, yaw, 0) (Rz Ry Rx), added to the point on the ground */
+void StagesTab::map_cam_eye(float eye[3], float at[3], int* pushed) const
+{
+    at[0] = mc_focus[0];
+    at[2] = mc_focus[1];
+    at[1] = fkst_height_at(st.get(), at[0], at[2]);
+    float sp = std::sin(mc_pitch), cp = std::cos(mc_pitch), sy = std::sin(mc_yaw), cy = std::cos(mc_yaw);
+    eye[0] = at[0] + mc_dist * sp * sy;
+    eye[1] = at[1] + mc_dist * cp;
+    eye[2] = at[2] + mc_dist * sp * cy;
+    eye[0] = std::clamp(eye[0], -1440.0f, 1440.0f);
+    eye[2] = std::clamp(eye[2], -1440.0f, 1440.0f);
+    float g = fkst_height_at(st.get(), eye[0], eye[2]);
+    if (pushed != nullptr) {
+        *pushed = eye[1] < 1.0f + g;
+    }
+    if (eye[1] < 1.0f + g) {
+        eye[1] = 1.0f + g;
+    }
+}
+
+/* What the camera at the chosen point runs into: the eye pushed up by the ground under it (the game lifts it to 1 unit above, inside
+ * the hill), or a rise between the eye and the point that hides the point. */
+std::string StagesTab::map_cam_note() const
+{
+    float eye[3], at[3];
+    int pushed = 0;
+    map_cam_eye(eye, at, &pushed);
+    if (pushed) {
+        char b[200];
+        std::snprintf(b, sizeof b, "The ground under the camera (%.0f) is above the eye: the game lifts the eye to 1 unit over it, inside the hill.",
+                      fkst_height_at(st.get(), eye[0], eye[2]));
+        return b;
+    }
+    for (int k = 1; k < 64; k++) {
+        float t = (float)k / 64.0f;
+        float x = eye[0] + (at[0] - eye[0]) * t, y = eye[1] + (at[1] - eye[1]) * t, z = eye[2] + (at[2] - eye[2]) * t;
+        if (fkst_height_at(st.get(), x, z) > y + 2.0f) {
+            char b[200];
+            std::snprintf(b, sizeof b, "A rise at %.0f, %.0f (height %.0f) stands between the camera and the point.", x, z, fkst_height_at(st.get(), x, z));
+            return b;
+        }
+    }
+    return std::string();
+}
+
+/* Cells where the camera, looking at the cell's middle with the chosen turn, pitch and distance, ends up pushed into the ground. */
+int StagesTab::map_cam_scan(std::vector<uint8_t>* flags) const
+{
+    int n = 0;
+    if (flags != nullptr) {
+        flags->assign(FKST_CELLS * FKST_CELLS, 0);
+    }
+    float sp = std::sin(mc_pitch), cp = std::cos(mc_pitch), sy = std::sin(mc_yaw), cy = std::cos(mc_yaw);
+    for (int cz = 1; cz < FKST_CELLS - 1; cz++) {
+        for (int cx = 1; cx < FKST_CELLS - 1; cx++) {
+            float x = fkst_world(cx) + 16.0f, z = fkst_world(cz) + 16.0f, y = fkst_height_at(st.get(), x, z);
+            float ex = std::clamp(x + mc_dist * sp * sy, -1440.0f, 1440.0f), ez = std::clamp(z + mc_dist * sp * cy, -1440.0f, 1440.0f);
+            if (y + mc_dist * cp < 1.0f + fkst_height_at(st.get(), ex, ez)) {
+                n++;
+                if (flags != nullptr) {
+                    (*flags)[(size_t)(cz * FKST_CELLS + cx)] = 1;
+                }
+            }
+        }
+    }
+    return n;
+}
+
+/* ---- the ground under the pointer -------------------------------------------------------------------------------------------- */
+
+/* The terrain's own surface (the heights units walk on) under a window pixel: marched along the picture's ray, then refined. */
+bool StagesTab::terrain_hit(float sx, float sy, float out[3]) const
+{
+    s3d::V3 o, d;
+    ed.viewproj().ray(sx, sy, o, d);
+    d = s3d::norm(d);
+    auto above = [&](float t) {
+        s3d::V3 p = o + d * t;
+        return p.y > fkst_height_at(st.get(), p.x, p.z);
+    };
+    auto inside = [&](float t) {
+        s3d::V3 p = o + d * t;
+        return std::fabs(p.x) <= 1440.0f && std::fabs(p.z) <= 1440.0f;
+    };
+    float step = 6.0f, prev = 0.0f;
+    bool was_above = above(0.0f);
+    for (float t = step; t < 24000.0f; t += step) {
+        s3d::V3 p = o + d * t;
+        if ((p.y < FKST_HEIGHT_MIN - 50.0f && d.y < 0) || (p.y > FKST_HEIGHT_MAX + 50.0f && d.y > 0 && t > 4000.0f)) {
+            break;
+        }
+        bool a = above(t);
+        if (was_above && !a && inside(t)) {
+            float lo = prev, hi = t;
+            for (int k = 0; k < 16; k++) {
+                float m = (lo + hi) * 0.5f;
+                (above(m) ? lo : hi) = m;
+            }
+            s3d::V3 hit = o + d * hi;
+            hit.y = fkst_height_at(st.get(), hit.x, hit.z);
+            hit.to(out);
+            return true;
+        }
+        was_above = a;
+        prev = t;
+        step = std::min(24.0f, 6.0f + t * 0.004f);
+    }
+    return false;
+}
+
+/* ---- the editor's scene from the stage --------------------------------------------------------------------------------------- */
+
+s3d::Asset StagesTab::piece_asset(int i) const
+{
+    s3d::Asset a;
+    const FkstPiece& p = st->piece[i];
+    if (p.kind == FKST_PIECE_GEN) {
+        int g = p.gen == FKST_GEN_FORT_AUTO ? (i >= 10 && i <= 17 ? fkst_fort_for(st.get(), i - 10) : FKST_GEN_FORT_SMALL) : p.gen;
+        a.kind = s3d::Asset::File;
+        a.file = st3d::gen_file(g);
+    } else if (p.kind == FKST_PIECE_FILE && p.path[0]) {
+        a.kind = s3d::Asset::File;
+        a.file = p.path;
+    } else if (p.kind == FKST_PIECE_REF) {
+        s3d::Asset::parse(p.ref, a);
+    }
+    return a;
+}
+
+/* The generated ground follows the terrain: rebuilt when the heights, the ids, the trees or the seed change (about 1 ms to generate and
+ * 4 ms to load with its triangles); while a stroke paints, at most at the game's 30 frames a second (the last one when it ends). */
+void StagesTab::refresh_ground(bool force)
+{
+    uint64_t k = st3d::fnv(st->h, sizeof st->h);
+    k = st3d::fnv(st->ids, sizeof st->ids, k);
+    k = st3d::fnv(&st->trees, sizeof st->trees, k);
+    k = st3d::fnv(&st->seed, sizeof st->seed, k);
+    if (k == ground_hash) {
+        return;
+    }
+    double now = ImGui::GetTime();
+    if (!force && stroke && now - ground_time < 1.0 / 30.0) {
+        return;
+    }
+    ground_hash = k;
+    ground_time = now;
+    FkstBuf b{};
+    if (fkst_gen_archive(st.get(), FKST_GEN_GROUND, &b)) {
+        gen_bytes[st3d::gen_file(FKST_GEN_GROUND)].assign(b.p, b.p + b.n);
+    }
+    fkst_buf_free(&b);
+    s3d::Asset a;
+    a.kind = s3d::Asset::File;
+    a.file = st3d::gen_file(FKST_GEN_GROUND);
+    ed.forget_model(a);
+    ground_builds++;
+}
+
+void StagesTab::sync_editor(Context& ctx)
+{
+    ed.rules.whole_units = true;
+    ed.rules.whole_degrees = true;
+    ed.rules.scale = false;
+    ed.rules.keep_scale = true;     /* the map draws every piece at 2 */
+    ed.rules.reverse_order = true;  /* the last placement first, as the scenery slots are drawn */
+    ed.rules.host_undo = true;
+    ed.rules.read_only = false;
+    ed.time_labels = st3d::k_times;
+    ed.time_tip = st3d::k_times_tip;
+    if (env_donor != st->donor && ctx.has_disc()) {
+        env_donor = st->donor;
+        env_ok = st->donor >= 0 && mv_env_read(ctx.disc().mv, 1, st->donor, &envdef) != 0;
+    }
+    refresh_ground(false);
+    uint64_t k = st3d::fnv(&version, sizeof version);
+    int keys[] = { ed.time, mode, sel_base, mc_on, mc_show, env_ok, ground_builds, (int)std::lround(mc_focus[0]), (int)std::lround(mc_focus[1]),
+                   (int)std::lround(mc_yaw * 1000), (int)std::lround(mc_pitch * 1000), (int)std::lround(mc_dist), mc_ptr_set,
+                   (int)std::lround(mc_ptr[0]), (int)std::lround(mc_ptr[1]) };
+    k = st3d::fnv(keys, sizeof keys, k);
+    if (k == synced) {
+        return;
+    }
+    synced = k;
+    ed.place_label = "Stage " + std::to_string(st->id);
+    int msel_kind = -1, msel_id = -1;
+    if (ed.marker_sel >= 0 && ed.marker_sel < (int)ed.markers.size()) {
+        msel_kind = ed.markers[(size_t)ed.marker_sel].kind;
+        msel_id = ed.markers[(size_t)ed.marker_sel].id;
+    }
+    /* the placements */
+    std::vector<s3d::Object> objs(FKST_PIECES);
+    uint64_t used = 0;
+    for (int i = 0; i < FKST_PIECES; i++) {
+        s3d::Object& o = objs[(size_t)i];
+        const FkstPiece& p = st->piece[i];
+        o.tag = i;
+        o.asset = piece_asset(i);
+        o.name = std::string(k_job[i]) + (o.asset.kind != s3d::Asset::None ? ": " + o.asset.key() : std::string());
+        bool base_model = i >= 10 && i <= 17;
+        if (base_model) {
+            const FkstBase& b = st->base[i - 10];
+            o.pos[0] = b.x;
+            o.pos[1] = fkst_height_at(st.get(), b.x, b.z);
+            o.pos[2] = b.z;
+            o.rot[1] = (float)b.heading;
+            o.move_axes = 5; /* on the ground: its height is the terrain's */
+            o.turn_axes = 2; /* the heading */
+        } else if (st->place_set[i]) {
+            for (int c = 0; c < 3; c++) {
+                o.pos[c] = (float)st->place_pos[i][c];
+                o.rot[c] = (float)st->place_rot[i][c];
+            }
+        } else if (env_ok && i < 10) {
+            std::memcpy(o.pos, envdef.place[i].pos, sizeof o.pos);
+            std::memcpy(o.rot, envdef.place[i].rot_deg, sizeof o.rot);
+        }
+        o.scale[0] = o.scale[1] = o.scale[2] = 2.0f;
+        if (i == 9) {
+            o.scale[1] = 3.0f;
+        }
+        bool donor_used = env_ok && envdef.place[i].model_id != 0x270F;
+        o.fog = i == 9 && p.kind == FKST_PIECE_GEN ? false : donor_used ? envdef.place[i].fog[0] != 0 : true; /* the map reads the day bit */
+        o.shown = p.kind != FKST_PIECE_NONE && i != 18 && i != 19 && (!base_model || st->base[i - 10].used);
+        o.selectable = o.shown && ((mode == MODE_SCENERY && i >= FKST_PLACE_FIRST && i <= FKST_PLACE_LAST) || (mode == MODE_BASES && base_model));
+        if (p.kind != FKST_PIECE_NONE && !(base_model && !st->base[i - 10].used)) {
+            used += (ed.asset_size(ctx, o.asset) + 31u) & ~31u;
+        }
+    }
+    ed.objs = objs;
+    ed.budget_used = used;
+    ed.budget_limit = FKST_SCENE_MAX;
+    /* the lights and fog of the clock key, as the map makes them */
+    std::memset(&ed.env, 0, sizeof ed.env);
+    ed.has_env = env_ok;
+    if (env_ok) {
+        ed.env = envdef.env[std::clamp(ed.time, 0, 2)];
+        static const int types[3] = { 1, 2, 3 }; /* light_set_ambient, light_set_infinite, light_set_point */
+        for (int l = 0; l < 8; l++) {
+            ed.env.light[l].type = l < 3 ? types[l] : 0;
+        }
+        if (mc_show) {
+            /* light 3: the pointer's own light (map_pointer_init, map_pointer_update): white, 40 units above the pointer, distance
+             * attenuation k2 = 0.0002; the pointer stands at the camera's point when a map starts */
+            MvEnvLight& pl = ed.env.light[3];
+            std::memset(&pl, 0, sizeof pl);
+            pl.type = 4;
+            pl.flags = 4; /* LOBJ_DIFFUSE */
+            pl.color[0] = pl.color[1] = pl.color[2] = pl.color[3] = 255;
+            const float* pp = mc_ptr_set ? mc_ptr : mc_focus;
+            pl.pos[0] = pp[0];
+            pl.pos[1] = fkst_height_at(st.get(), pp[0], pp[1]) + 40.0f;
+            pl.pos[2] = pp[1];
+            float k2 = 0.0002f;
+            std::memcpy(&pl.desc[5], &k2, 4);
+        }
+    }
+    /* markers: a base without a model, the map camera */
+    std::vector<s3d::Marker> mk;
+    for (int b = 0; b < FKST_BASES; b++) {
+        if (!st->base[b].used || st->piece[10 + b].kind != FKST_PIECE_NONE) {
+            continue;
+        }
+        s3d::Marker m;
+        m.kind = st3d::MK_BASE, m.id = b;
+        m.pos[0] = st->base[b].x, m.pos[1] = fkst_height_at(st.get(), st->base[b].x, st->base[b].z), m.pos[2] = st->base[b].z;
+        m.color = mapview::side_color(3);
+        m.label = st->base[b].name[0] ? std::string(st->base[b].name) : "Base " + std::to_string(b);
+        m.movable = mode == MODE_BASES;
+        mk.push_back(m);
+    }
+    if (mc_show) {
+        float eye[3], at[3];
+        map_cam_eye(eye, at, nullptr);
+        s3d::Marker f;
+        f.kind = st3d::MK_FOCUS, f.shape = s3d::Marker::Diamond, f.color = st3d::k_cam, f.label = "Map camera point";
+        std::memcpy(f.pos, at, sizeof at);
+        mk.push_back(f);
+        if (!mc_on) {
+            s3d::Marker c;
+            c.kind = st3d::MK_MAPCAM, c.shape = s3d::Marker::Camera, c.color = st3d::k_cam, c.movable = false, c.label = "Map camera";
+            std::memcpy(c.pos, eye, sizeof eye);
+            std::memcpy(c.to, at, sizeof at);
+            c.has_to = true;
+            mk.push_back(c);
+        }
+    }
+    ed.markers = mk;
+    ed.marker_sel = -1;
+    for (int i = 0; i < (int)mk.size(); i++) {
+        if (mk[(size_t)i].kind == msel_kind && mk[(size_t)i].id == msel_id) {
+            ed.marker_sel = i;
+        }
+    }
+    /* the selection follows the mode: a base model in Bases, placements 1-8 in Scenery */
+    ed.sel.erase(std::remove_if(ed.sel.begin(), ed.sel.end(), [&](int i) { return i < 0 || i >= (int)ed.objs.size() || !ed.objs[(size_t)i].selectable; }),
+                 ed.sel.end());
+    ed.look_through = mc_on;
+    if (mc_on) {
+        map_cam_eye(ed.look_eye, ed.look_at, nullptr);
+        ed.look_fov = st3d::k_map_fov;
+        ed.look_aspect = 4.0f / 3.0f;
+    }
+    if (frame_after_sync) {
+        frame_after_sync = false;
+        ed.cam.target = s3d::V3(0, 0, 0);
+        ed.cam.yaw = 0.7f;
+        ed.cam.pitch = 0.62f;
+        ed.cam.dist = 3000.0f;
+    }
+}
+
+/* ---- s3d::Host --------------------------------------------------------------------------------------------------------------- */
+
+bool StagesTab::asset_bytes(const s3d::Asset& a, std::vector<uint8_t>& out)
+{
+    if (a.kind != s3d::Asset::File) {
+        return false;
+    }
+    if (a.file.rfind("generated/", 0) == 0) {
+        auto it = gen_bytes.find(a.file);
+        if (it == gen_bytes.end()) {
+            int g = a.file == st3d::gen_file(FKST_GEN_GROUND) ? FKST_GEN_GROUND
+                  : a.file == st3d::gen_file(FKST_GEN_SKY)    ? FKST_GEN_SKY
+                  : a.file == st3d::gen_file(FKST_GEN_FORT_LARGE) ? FKST_GEN_FORT_LARGE
+                                                                  : FKST_GEN_FORT_SMALL;
+            FkstBuf b{};
+            if (!fkst_gen_archive(st.get(), g, &b)) {
+                return false;
+            }
+            it = gen_bytes.emplace(a.file, std::vector<uint8_t>(b.p, b.p + b.n)).first;
+            fkst_buf_free(&b);
+        }
+        out = it->second;
+        return true;
+    }
+    size_t n = 0;
+    uint8_t* d = fk_read_local(a.file.c_str(), &n);
+    if (d == nullptr) {
+        return false;
+    }
+    out.assign(d, d + n);
+    std::free(d);
+    return true;
+}
+
+void StagesTab::edited(s3d::Editor& e, bool)
+{
+    bool changed = false;
+    for (const s3d::Object& o : e.objs) {
+        int i = o.tag;
+        if (i >= FKST_PLACE_FIRST && i <= FKST_PLACE_LAST && st->piece[i].kind != FKST_PIECE_NONE) {
+            int p[3], r[3];
+            for (int c = 0; c < 3; c++) {
+                p[c] = (int)std::lround(o.pos[c]);
+                r[c] = (int)std::lround(o.rot[c]);
+            }
+            int cur_p[3], cur_r[3];
+            for (int c = 0; c < 3; c++) {
+                cur_p[c] = st->place_set[i] ? st->place_pos[i][c] : env_ok ? (int)std::lround(envdef.place[i].pos[c]) : 0;
+                cur_r[c] = st->place_set[i] ? st->place_rot[i][c] : env_ok ? (int)std::lround(envdef.place[i].rot_deg[c]) : 0;
+            }
+            if (std::memcmp(p, cur_p, sizeof p) != 0 || std::memcmp(r, cur_r, sizeof r) != 0) {
+                st->place_set[i] = 1;
+                std::memcpy(st->place_pos[i], p, sizeof p);
+                std::memcpy(st->place_rot[i], r, sizeof r);
+                changed = true;
+            }
+        } else if (i >= 10 && i <= 17 && st->base[i - 10].used) {
+            FkstBase& b = st->base[i - 10];
+            float x = std::clamp(std::round(o.pos[0]), -1376.0f, 1376.0f), z = std::clamp(std::round(o.pos[2]), -1376.0f, 1376.0f);
+            /* the heading from the turn as a matrix (a turn past 90 degrees comes back from the Euler angles as (180, 180 - h, 180)) */
+            float m[9];
+            mv_euler_to_mtx(o.rot, m);
+            int h = (int)std::lround(std::atan2(m[2], m[8]) * 180.0f / 3.14159265f);
+            if (h <= -180) {
+                h += 360;
+            }
+            if (x != b.x || z != b.z || h != b.heading) {
+                b.x = x, b.z = z, b.heading = h;
+                sel_base = i - 10;
+                changed = true;
+            }
+        }
+    }
+    if (changed) {
+        bump();
+    }
+}
+
+std::string StagesTab::snapshot()
+{
+    snap_pushed = false;
+    if (ed.marker_sel >= 0 && ed.marker_sel < (int)ed.markers.size() && ed.markers[(size_t)ed.marker_sel].kind == st3d::MK_FOCUS) {
+        return std::string(); /* the camera's point is a view setting, not an edit */
+    }
+    push_undo();
+    snap_pushed = true;
+    return std::string();
+}
+
+void StagesTab::drop_snapshot()
+{
+    if (snap_pushed && !undo_.empty()) {
+        undo_.pop_back();
+    }
+    snap_pushed = false;
+}
+
+void StagesTab::marker_moved(s3d::Editor& e, int index, const float pos[3], bool)
+{
+    if (index < 0 || index >= (int)e.markers.size()) {
+        return;
+    }
+    const s3d::Marker& m = e.markers[(size_t)index];
+    if (m.kind == st3d::MK_FOCUS) {
+        mc_focus[0] = std::clamp(std::round(pos[0]), -1440.0f, 1440.0f);
+        mc_focus[1] = std::clamp(std::round(pos[2]), -1440.0f, 1440.0f);
+    } else if (m.kind == st3d::MK_BASE && m.id >= 0 && m.id < FKST_BASES) {
+        FkstBase& b = st->base[m.id];
+        b.x = std::clamp(std::round(pos[0]), -1376.0f, 1376.0f);
+        b.z = std::clamp(std::round(pos[2]), -1376.0f, 1376.0f);
+        sel_base = m.id;
+        bump();
+    }
+}
+
+std::string StagesTab::refuse_asset(const s3d::Asset& a, int part)
+{
+    if (ref_stage >= 0) {
+        return "A retail stage is shown for reference; choose Reference: none first.";
+    }
+    if (part >= 0) {
+        return "A placement takes a whole piece; single meshes come with props.";
+    }
+    if (a.kind != s3d::Asset::Battle && a.kind != s3d::Asset::Local) {
+        return a.kind == s3d::Asset::File ? "A file of your own goes in through Scenery: Your file."
+                                          : "A placement takes a scenery piece (an arena or stage piece); other models come with props.";
+    }
+    return std::string();
+}
+
+int StagesTab::free_placement() const
+{
+    for (int p = FKST_PLACE_FIRST; p <= FKST_PLACE_LAST; p++) {
+        if (st->piece[p].kind == FKST_PIECE_NONE) {
+            return p;
+        }
+    }
+    return -1;
+}
+
+bool StagesTab::place_asset(s3d::Editor& e, const s3d::Asset& as, int part, const float* at, std::string& why)
+{
+    why = refuse_asset(as, part);
+    if (!why.empty()) {
+        return false;
+    }
+    int k = -1;
+    if (at == nullptr && e.sel.size() == 1 && e.sel[0] >= FKST_PLACE_FIRST && e.sel[0] <= FKST_PLACE_LAST) {
+        k = e.sel[0]; /* the selected placement takes the piece */
+    }
+    if (k < 0) {
+        k = free_placement();
+    }
+    if (k < 0) {
+        why = "Placements 1 to 8 all hold a piece: select one to give it this piece (more objects come with props).";
+        return false;
+    }
+    FkstPiece& p = st->piece[k];
+    p = FkstPiece{};
+    p.kind = FKST_PIECE_REF;
+    std::snprintf(p.ref, sizeof p.ref, "%s", as.key().c_str());
+    if (at != nullptr) {
+        st->place_set[k] = 1;
+        for (int c = 0; c < 3; c++) {
+            st->place_pos[k][c] = (int)std::lround(at[c]);
+            st->place_rot[k][c] = 0;
+        }
+    }
+    sel_piece = k;
+    mode = MODE_SCENERY;
+    bump();
+    synced = 0;
+    sync_editor(*ctx_);
+    e.select_only(k);
+    ctx_->log(Level::Info, "Stages: placement %d shows %s.", k, as.key().c_str());
+    return true;
+}
+
+bool StagesTab::add_objects(s3d::Editor& e, const std::vector<s3d::Object>& v, std::string& why)
+{
+    /* until props exist, many objects can only fill the free placements 1-8 (whole pieces, whole units and degrees, no scale) */
+    std::vector<int> freev;
+    for (int p = FKST_PLACE_FIRST; p <= FKST_PLACE_LAST; p++) {
+        if (st->piece[p].kind == FKST_PIECE_NONE) {
+            freev.push_back(p);
+        }
+    }
+    if (v.size() > freev.size()) {
+        why = std::to_string(v.size()) + " objects, but only " + std::to_string(freev.size()) + " free placements (1 to 8); more come with props.";
+        return false;
+    }
+    for (const s3d::Object& o : v) {
+        why = refuse_asset(o.asset, o.part);
+        if (!why.empty()) {
+            return false;
+        }
+    }
+    std::vector<int> made;
+    for (size_t n = 0; n < v.size(); n++) {
+        int k = freev[n];
+        st->piece[k] = FkstPiece{};
+        st->piece[k].kind = FKST_PIECE_REF;
+        std::snprintf(st->piece[k].ref, sizeof st->piece[k].ref, "%s", v[n].asset.key().c_str());
+        st->place_set[k] = 1;
+        for (int c = 0; c < 3; c++) {
+            st->place_pos[k][c] = (int)std::lround(v[n].pos[c]);
+            st->place_rot[k][c] = (int)std::lround(v[n].rot[c]);
+        }
+        made.push_back(k);
+    }
+    mode = MODE_SCENERY;
+    bump();
+    synced = 0;
+    sync_editor(*ctx_);
+    e.sel = made;
+    e.marker_sel = -1;
+    ctx_->log(Level::Info, "Stages: %d objects put into placements %d to %d.", (int)made.size(), made.front(), made.back());
+    return true;
+}
+
+bool StagesTab::duplicate(s3d::Editor& e, const std::vector<int>& selv, std::string& why)
+{
+    std::vector<int> made;
+    for (int k : selv) {
+        if (k < FKST_PLACE_FIRST || k > FKST_PLACE_LAST || st->piece[k].kind == FKST_PIECE_NONE) {
+            continue;
+        }
+        int d = free_placement();
+        if (d < 0) {
+            why = "No free placement left (1 to 8).";
+            break;
+        }
+        const s3d::Object& o = e.objs[(size_t)k];
+        st->piece[d] = st->piece[k];
+        st->place_set[d] = 1;
+        for (int c = 0; c < 3; c++) {
+            st->place_pos[d][c] = (int)std::lround(o.pos[c]) + (c == 0 ? 40 : 0); /* beside the original */
+            st->place_rot[d][c] = (int)std::lround(o.rot[c]);
+        }
+        made.push_back(d);
+    }
+    if (made.empty()) {
+        if (why.empty()) {
+            why = "Select placements 1 to 8 that hold a piece (the Scenery tool).";
+        }
+        return false;
+    }
+    bump();
+    synced = 0;
+    sync_editor(*ctx_);
+    e.sel = made;
+    return true;
+}
+
+bool StagesTab::remove(s3d::Editor&, const std::vector<int>& selv, std::string& why)
+{
+    bool any = false;
+    for (int k : selv) {
+        if (k >= FKST_PLACE_FIRST && k <= FKST_PLACE_LAST) {
+            st->piece[k] = FkstPiece{};
+            st->place_set[k] = 0;
+            any = true;
+        }
+    }
+    if (!any) {
+        why = "Only placements 1 to 8 can be removed here; a base goes with In the stage under Bases.";
+        return false;
+    }
+    bump();
+    return true;
+}
+
+bool StagesTab::tool_active(s3d::Editor&)
+{
+    return view_mode == 1 && ref_stage < 0 && (mode == MODE_PAINT || mode == MODE_HEIGHT) && !mc_on;
+}
+
+void StagesTab::tool_input(s3d::Editor&, int phase, float sx, float sy)
+{
+    float p[3];
+    bool hit = terrain_hit(sx, sy, p);
+    hover_frame = hit ? ImGui::GetFrameCount() : -1;
+    if (hit) {
+        std::memcpy(hover_pt, p, sizeof hover_pt);
+        char b[96];
+        int cx, cz;
+        fkst_cell_of(p[0], p[2], &cx, &cz);
+        std::snprintf(b, sizeof b, "%.0f, %.0f: height %.1f, cell %d, %d (%s)", p[0], p[2], p[1], cx, cz, fkst_kind(st->ids[cz][cx])->name);
+        last_hover = b;
+    }
+    float dt = std::min(0.1f, ImGui::GetIO().DeltaTime);
+    if (phase == 0 && hit) {
+        begin_stroke(p[0], p[2]);
+        apply_at(p[0], p[2], dt);
+        stroke_pt[0] = p[0], stroke_pt[1] = p[2];
+        strokes3d++;
+    } else if (phase == 1 && stroke && hit) {
+        apply_at(p[0], p[2], dt);
+        stroke_pt[0] = p[0], stroke_pt[1] = p[2];
+    } else if (phase == 2 && stroke) {
+        end_stroke(hit ? p[0] : stroke_pt[0], hit ? p[2] : stroke_pt[1]);
+        refresh_ground(true);
+    }
+}
+
+/* a ring on the ground: its points at the terrain's height (and a dark line under it so it reads on any ground) */
+void StagesTab::ground_ring(ImDrawList* dl, float x, float z, float r, ImU32 col, float th) const
+{
+    const s3d::ViewProj vp = ed.viewproj();
+    int n = std::clamp((int)(r / 6.0f), 24, 96);
+    s3d::V3 prev;
+    for (int s = 0; s <= n; s++) {
+        float a = (float)s / (float)n * 6.2831853f;
+        float px = x + std::cos(a) * r, pz = z + std::sin(a) * r;
+        s3d::V3 q(px, fkst_height_at(st.get(), px, pz) + 1.0f, pz);
+        if (s > 0) {
+            s3d::draw_line3d(dl, vp, prev, q, st3d::k_shadow, th + 1.5f);
+            s3d::draw_line3d(dl, vp, prev, q, col, th);
+        }
+        prev = q;
+    }
+}
+
+void StagesTab::overlay(s3d::Editor& e, ImDrawList* dl)
+{
+    const s3d::ViewProj vp = e.viewproj();
+    /* every base: its radius on the ground and its heading (the direction its model faces) */
+    for (int b = 0; b < FKST_BASES; b++) {
+        const FkstBase& bs = st->base[b];
+        if (!bs.used) {
+            continue;
+        }
+        bool on = b == sel_base && mode == MODE_BASES;
+        float r = 10.0f * (float)bs.radius;
+        ground_ring(dl, bs.x, bs.z, r, on ? st3d::k_ring_sel : st3d::k_ring, on ? 2.0f : 1.2f);
+        float h = (float)bs.heading * 3.14159265f / 180.0f, y = fkst_height_at(st.get(), bs.x, bs.z) + 1.0f;
+        s3d::V3 c(bs.x, y, bs.z), tip(bs.x + std::sin(h) * r, fkst_height_at(st.get(), bs.x + std::sin(h) * r, bs.z + std::cos(h) * r) + 1.0f, bs.z + std::cos(h) * r);
+        s3d::draw_line3d(dl, vp, c, tip, on ? st3d::k_ring_sel : st3d::k_ring, on ? 2.0f : 1.2f);
+        float sx, sy;
+        if (vp.project(s3d::V3(bs.x, y + 40.0f, bs.z), sx, sy)) {
+            std::string l = std::to_string(b) + (bs.name[0] ? std::string(" ") + bs.name : std::string());
+            dl->AddText(ImVec2(sx + 1, sy + 1), st3d::k_shadow, l.c_str());
+            dl->AddText(ImVec2(sx, sy), on ? st3d::k_ring_sel : st3d::k_ring, l.c_str());
+        }
+    }
+    /* where the map camera would sit inside the ground */
+    if (mc_show && mc_scan) {
+        std::vector<uint8_t> f;
+        map_cam_scan(&f);
+        for (int cz = 0; cz < FKST_CELLS; cz++) {
+            for (int cx = 0; cx < FKST_CELLS; cx++) {
+                if (!f[(size_t)(cz * FKST_CELLS + cx)]) {
+                    continue;
+                }
+                float x0 = fkst_world(cx), z0 = fkst_world(cz), x1 = x0 + 32.0f, z1 = z0 + 32.0f;
+                s3d::V3 q[4] = { { x0, st->h[cz][cx] + 1.0f, z0 }, { x1, st->h[cz][cx + 1] + 1.0f, z0 }, { x1, st->h[cz + 1][cx + 1] + 1.0f, z1 },
+                                 { x0, st->h[cz + 1][cx] + 1.0f, z1 } };
+                ImVec2 s[4];
+                bool ok = true;
+                for (int i = 0; i < 4 && ok; i++) {
+                    ok = vp.to_view(q[i]).z < -1.0f && vp.project(q[i], s[i].x, s[i].y);
+                }
+                if (ok) {
+                    dl->AddQuadFilled(s[0], s[1], s[2], s[3], st3d::k_too_near);
+                }
+            }
+        }
+    }
+    /* the brush on the ground under the pointer, and a line while the Line tool draws */
+    if (tool_active(e) && (hover_frame >= ImGui::GetFrameCount() - 1 || stroke)) {
+        float r = (mode == MODE_PAINT && shape == SHAPE_FILL ? 0.5f : brush) * FKST_CELL;
+        ground_ring(dl, hover_pt[0], hover_pt[2], r, st3d::k_ring, 1.5f);
+    }
+    if (stroke && mode == MODE_PAINT && shape == SHAPE_LINE && line_x >= 0) {
+        float ax = fkst_world(line_x) + 16.0f, az = fkst_world(line_z) + 16.0f, bx = fkst_world(line_x1) + 16.0f, bz = fkst_world(line_z1) + 16.0f;
+        s3d::V3 prev;
+        for (int k = 0; k <= 32; k++) {
+            float t = (float)k / 32.0f, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+            s3d::V3 q(x, fkst_height_at(st.get(), x, z) + 1.0f, z);
+            if (k > 0) {
+                s3d::draw_line3d(dl, vp, prev, q, st3d::k_shadow, std::max(2.0f, brush * 2.0f) + 1.5f);
+                s3d::draw_line3d(dl, vp, prev, q, st3d::k_ring, std::max(2.0f, brush * 2.0f));
+            }
+            prev = q;
+        }
+    }
+}
+
+/* The footprint of an object of the view as wall cells (the "blocks units" of a prop, for the props lane): the box of its model (or
+ * single mesh) at its place, size and turn about the vertical. Returns the cells changed (one undo step). */
+int StagesTab::footprint_walls(Context& ctx, const s3d::Object& o, int id)
+{
+    s3d::V3 lo, hi;
+    if (!ed.object_box(ctx, o, lo, hi)) {
+        return 0;
+    }
+    float m[9];
+    mv_euler_to_mtx(o.rot, m);
+    float yaw = std::atan2(m[2], m[8]) * 180.0f / 3.14159265f;
+    s3d::V3 mid((lo.x + hi.x) * 0.5f * o.scale[0], 0, (lo.z + hi.z) * 0.5f * o.scale[2]);
+    float cx = o.pos[0] + m[0] * mid.x + m[2] * mid.z, cz = o.pos[2] + m[6] * mid.x + m[8] * mid.z;
+    float hx = (hi.x - lo.x) * 0.5f * o.scale[0], hz = (hi.z - lo.z) * 0.5f * o.scale[2];
+    push_undo();
+    int n = fkst_footprint(st.get(), cx, cz, hx, hz, yaw, id);
+    if (n > 0) {
+        bump();
+    } else {
+        undo_.pop_back();
+    }
+    return n;
+}
+
+/* ---- the panels -------------------------------------------------------------------------------------------------------------- */
+
+void StagesTab::frame_mapcam(Context& ctx)
+{
+    std::string note = map_cam_note();
+    if (!ui::begin_frame("Map camera")) {
+        ui::end_frame();
+        return;
+    }
+    ui::checkbox("Look through it", &mc_on, "The view becomes the game's map camera: its eye, its field of view (41.5 degrees vertically) and its 4:3 picture");
+    ImGui::SameLine();
+    ui::checkbox("Show", &mc_show, "The camera and the point it looks at in the view (drag the point)");
+    ImGui::SameLine();
+    ui::checkbox("Too near the ground", &mc_scan, "Tint the places where this camera, looking there, would end up inside the ground");
+    if (ui::begin_props("##mcprops", 80)) {
+        ui::prop_label("Point");
+        float f[2] = { mc_focus[0], mc_focus[1] };
+        if (ui::drag_floatn("##mcpt", f, 2, 4.0f, -1440.0f, 1440.0f, "%.0f", ImGui::GetContentRegionAvail().x)) {
+            mc_focus[0] = std::round(f[0]), mc_focus[1] = std::round(f[1]);
+        }
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("The point on the ground the camera looks at (world x, z); its height is the terrain's");
+        }
+        ui::prop_label("Base");
+        char cur[32] = "Pick a base";
+        if (ui::begin_combo("##mcbase", cur, ImGui::GetContentRegionAvail().x)) {
+            for (int b = 0; b < FKST_BASES; b++) {
+                if (!st->base[b].used) {
+                    continue;
+                }
+                std::string l = "Base " + std::to_string(b) + (st->base[b].name[0] ? std::string(": ") + st->base[b].name : std::string());
+                if (ImGui::Selectable(l.c_str())) {
+                    mc_focus[0] = st->base[b].x, mc_focus[1] = st->base[b].z;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("Look at a base (a mission's map opens with the camera on one of them)");
+        }
+        ui::prop_label("Turn");
+        float yd = mc_yaw * 180.0f / 3.14159265f;
+        if (ui::slider_float("##mcyaw", &yd, -180.0f, 180.0f, "%.0f deg", ImGui::GetContentRegionAvail().x)) {
+            mc_yaw = yd * 3.14159265f / 180.0f;
+        }
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("180: the game's start (the camera south of the point, looking north); the C stick turns it");
+        }
+        ui::prop_label("Pitch");
+        float pd = mc_pitch * 180.0f / 3.14159265f;
+        if (ui::slider_float("##mcpitch", &pd, st3d::k_pitch_min * 180.0f / 3.14159265f, st3d::k_pitch_max * 180.0f / 3.14159265f, "%.1f deg",
+                             ImGui::GetContentRegionAvail().x)) {
+            mc_pitch = pd * 3.14159265f / 180.0f;
+        }
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("-60.2: the game's start; the C stick tilts it between -80.2 and -5.7");
+        }
+        ui::prop_label("Distance");
+        ui::slider_float("##mcdist", &mc_dist, st3d::k_dist_min, st3d::k_dist_max, "%.0f", ImGui::GetContentRegionAvail().x);
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("500: the game's start; the triggers zoom between 100 and 700");
+        }
+        ui::end_props();
+    }
+    if (ui::button("The game's start", ui::Button_Small, nullptr, "Turn 180, pitch -60.2, distance 500: the camera every map starts with")) {
+        mc_yaw = st3d::k_cam_yaw, mc_pitch = st3d::k_cam_pitch, mc_dist = st3d::k_cam_dist;
+    }
+    if (!note.empty()) {
+        ui::banner(ui::Status::Warn, "Camera in the ground", note);
+    }
+    if (mc_scan) {
+        int n = map_cam_scan(nullptr);
+        ui::status(n > 0 ? ui::Status::Warn : ui::Status::Ok,
+                   n > 0 ? (std::to_string(n) + " cells where this camera ends up inside the ground (tinted in the view)").c_str()
+                         : "This camera stays above the ground everywhere");
+    }
+    (void)ctx;
+    ui::end_frame();
+}
+
+void StagesTab::draw_view3d(Context& ctx, ImVec2 a)
+{
+    if (!ctx.engine_busy()) {
+        sync_editor(ctx);
+    }
+    ImVec2 c = ImGui::GetCursorScreenPos();
+    ImGui::BeginChild("##stbar", ImVec2(a.x, ImGui::GetFrameHeight() + ui::px(2)), ImGuiChildFlags_NavFlattened,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ed.view_bar(ctx);
+    ImGui::EndChild();
+    float top = ImGui::GetFrameHeight() + ui::px(6);
+    float assets_h = show_assets ? std::round(std::max(ui::px(150), (a.y - top) * 0.3f)) : 0.0f;
+    float foot = ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetFrameHeight() + ui::px(14);
+    float vh = std::max(ui::px(120), a.y - top - foot - assets_h);
+    ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + top));
+    ed.view(ctx, "##stage3d", ImVec2(a.x, vh));
+    ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + top + vh + ui::px(4)));
+    ed.budget_meter(a.x);
+    ImGui::Dummy(ImVec2(1, ui::px(2)));
+    const char* hint = mode == MODE_PAINT || mode == MODE_HEIGHT ? "Left drag paints on the ground; right drag orbits, middle drag pans, the wheel zooms."
+                     : mode == MODE_BASES ? "Click a base's model, then drag its handles: on the ground, and its heading (Turn). Right drag orbits."
+                                          : "Click scenery 1-8, then move and turn it with the handles (whole units and degrees). Right drag orbits.";
+    ui::checkbox("Assets", &show_assets, "The disc's pieces to put into placements 1-8 (double-click, Place, or drag into the view)");
+    ImGui::SameLine(0, ui::px(12));
+    if (!last_hover.empty() && (mode == MODE_PAINT || mode == MODE_HEIGHT)) {
+        ui::text_dim("%s", last_hover.c_str());
+    } else {
+        ui::text_dim("%s", hint);
+    }
+    if (show_assets) {
+        ui::FrameOpts fo;
+        fo.height = -1;
+        std::string sub = std::to_string(ed.items(0).size() + ed.items(1).size()) + " pieces on the disc";
+        fo.sub = sub.c_str();
+        if (ui::begin_frame("Assets", fo)) {
+            ed.browser(ctx, ImVec2(0, 0));
+        }
+        ui::end_frame();
+    }
+}
+
+/* the "3d." test verbs are the editor's; these are the tab's own for the view */
+bool StagesTab::test_3d(Context& ctx, const std::string& verb, const std::string& arg)
+{
+    float v[8];
+    auto fail = [&](const std::string& why) {
+        ctx.test_fail("stages." + verb + ": " + why);
+        return true;
+    };
+    if (verb == "paint3d") { /* x0,z0[,x1,z1]: a stroke of the current tool on the surface, world units, through the view's input */
+        int n = cell_arg(arg, v, 4) ? 4 : cell_arg(arg, v, 2) ? 2 : 0;
+        if (n == 0 || view_mode != 1) {
+            return fail(view_mode != 1 ? "the 3D view is not shown" : "x0,z0[,x1,z1]");
+        }
+        sync_editor(ctx);
+        char b[200];
+        float y0 = fkst_height_at(st.get(), v[0], v[1]);
+        if (n == 2) {
+            std::snprintf(b, sizeof b, "%f,%f,%f", v[0], y0, v[1]);
+            return ed.test_action(ctx, "clickworld", b);
+        }
+        std::snprintf(b, sizeof b, "%f,%f,%f,%f,%f,%f,24", v[0], y0, v[1], v[2], fkst_height_at(st.get(), v[2], v[3]), v[3]);
+        return ed.test_action(ctx, "dragworld", b);
+    }
+    if (verb == "mapcam") { /* x,z[,yaw deg,pitch deg,distance] */
+        int n = cell_arg(arg, v, 5) ? 5 : cell_arg(arg, v, 2) ? 2 : 0;
+        if (n == 0) {
+            return fail("x,z[,yaw,pitch,distance]");
+        }
+        mc_focus[0] = v[0], mc_focus[1] = v[1];
+        if (n == 5) {
+            mc_yaw = v[2] * 3.14159265f / 180.0f;
+            mc_pitch = std::clamp(v[3] * 3.14159265f / 180.0f, st3d::k_pitch_min, st3d::k_pitch_max);
+            mc_dist = std::clamp(v[4], st3d::k_dist_min, st3d::k_dist_max);
+        }
+        return true;
+    }
+    if (verb == "mappointer") { /* x,z | off: where the map's pointer stands (its light goes with it; off: at the camera's point) */
+        if (arg == "off") {
+            mc_ptr_set = false;
+            return true;
+        }
+        if (!cell_arg(arg, v, 2)) {
+            return fail("x,z|off");
+        }
+        mc_ptr_set = true;
+        mc_ptr[0] = v[0], mc_ptr[1] = v[1];
+        return true;
+    }
+    if (verb == "mapcambase") { /* n: the point at base n, the game's start angles, the unit list's distance unchanged */
+        int b = std::atoi(arg.c_str());
+        if (b < 0 || b >= FKST_BASES || !st->base[b].used) {
+            return fail("no base " + arg);
+        }
+        mc_focus[0] = st->base[b].x, mc_focus[1] = st->base[b].z;
+        return true;
+    }
+    if (verb == "mapcamstart") {
+        mc_yaw = st3d::k_cam_yaw, mc_pitch = st3d::k_cam_pitch, mc_dist = st3d::k_cam_dist;
+        return true;
+    }
+    if (verb == "look") {
+        mc_on = arg == "1";
+        return true;
+    }
+    if (verb == "mapcamshow" || verb == "mapcamscan") {
+        (verb == "mapcamshow" ? mc_show : mc_scan) = arg == "1";
+        return true;
+    }
+    if (verb == "assets") {
+        show_assets = arg == "1";
+        return true;
+    }
+    if (verb == "expectmapcam") { /* x,y,z: the eye (1 unit) */
+        if (!cell_arg(arg, v, 3)) {
+            return fail("x,y,z");
+        }
+        float eye[3], at[3];
+        map_cam_eye(eye, at, nullptr);
+        if (std::fabs(eye[0] - v[0]) > 1.0f || std::fabs(eye[1] - v[1]) > 1.0f || std::fabs(eye[2] - v[2]) > 1.0f) {
+            char b[120];
+            std::snprintf(b, sizeof b, "the eye is at %.2f, %.2f, %.2f", eye[0], eye[1], eye[2]);
+            return fail(b);
+        }
+        return true;
+    }
+    if (verb == "expectcamnote") { /* 1: a warning, 0: none */
+        bool has = !map_cam_note().empty();
+        return has == (arg == "1") || fail(has ? map_cam_note() : "no warning");
+    }
+    if (verb == "expectcamscan") { /* <min>[,<max>] cells */
+        int lo = 0, hi = 1 << 30;
+        if (std::sscanf(arg.c_str(), "%d,%d", &lo, &hi) < 1) {
+            return fail("<min>[,<max>]");
+        }
+        int n = map_cam_scan(nullptr);
+        return (n >= lo && n <= hi) || fail(std::to_string(n) + " cells");
+    }
+    if (verb == "expectplace") { /* n:x,y,z,rx,ry,rz | n:unset */
+        int n = std::atoi(arg.c_str());
+        size_t c = arg.find(':');
+        if (n < 0 || n >= FKST_PIECES || c == std::string::npos) {
+            return fail("n:x,y,z,rx,ry,rz");
+        }
+        if (arg.substr(c + 1) == "unset") {
+            return !st->place_set[n] || fail("placement " + std::to_string(n) + " is set");
+        }
+        if (!cell_arg(arg.substr(c + 1), v, 6)) {
+            return fail("n:x,y,z,rx,ry,rz");
+        }
+        for (int k = 0; k < 3; k++) {
+            if (!st->place_set[n] || st->place_pos[n][k] != (int)v[k] || st->place_rot[n][k] != (int)v[3 + k]) {
+                char b[160];
+                std::snprintf(b, sizeof b, "placement %d is %s%d,%d,%d,%d,%d,%d", n, st->place_set[n] ? "" : "not set: ", st->place_pos[n][0], st->place_pos[n][1],
+                              st->place_pos[n][2], st->place_rot[n][0], st->place_rot[n][1], st->place_rot[n][2]);
+                return fail(b);
+            }
+        }
+        return true;
+    }
+    if (verb == "expectheading") { /* n:deg */
+        int n = std::atoi(arg.c_str());
+        size_t c = arg.find(':');
+        if (n < 0 || n >= FKST_BASES || c == std::string::npos) {
+            return fail("n:deg");
+        }
+        return st->base[n].heading == std::atoi(arg.c_str() + c + 1) || fail("the heading is " + std::to_string(st->base[n].heading));
+    }
+    if (verb == "expectgroundbuilds") { /* <min>[,<max>]: how often the generated ground was rebuilt */
+        int lo = 0, hi = 1 << 30;
+        std::sscanf(arg.c_str(), "%d,%d", &lo, &hi);
+        return (ground_builds >= lo && ground_builds <= hi) || fail(std::to_string(ground_builds));
+    }
+    if (verb == "benchground") { /* <n>: the generated ground rebuilt and loaded n times; logs the time of each part */
+        int n = std::max(1, std::atoi(arg.c_str()));
+        double t_gen = 0, t_load = 0;
+        s3d::Asset a;
+        a.kind = s3d::Asset::File;
+        a.file = st3d::gen_file(FKST_GEN_GROUND);
+        size_t bytes = 0;
+        for (int i = 0; i < n; i++) {
+            double t0 = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            st->h[45][45] += 0.001f; /* a change, so the ground is really rebuilt */
+            ground_time = 0;
+            refresh_ground(true);
+            double t1 = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            ed.mesh(ctx, a);
+            double t2 = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            t_gen += t1 - t0, t_load += t2 - t1;
+            bytes = gen_bytes[a.file].size();
+        }
+        bump();
+        ctx.log(Level::Info, "[test-ui] ground: %zu bytes; generated in %.1f ms, loaded with its triangles in %.1f ms (mean of %d)", bytes, t_gen * 1000.0 / n,
+                t_load * 1000.0 / n, n);
+        return true;
+    }
+    if (verb == "logenv") { /* the lights and fog the view uses at its time of day */
+        sync_editor(ctx);
+        const MvEnv& e = ed.env;
+        ctx.log(Level::Info, "[test-ui] env time %d: fog type %d #%02X%02X%02X%02X %.1f..%.1f", ed.time, e.fog_type, e.fog_color[0], e.fog_color[1], e.fog_color[2],
+                e.fog_color[3], e.fog_start, e.fog_end);
+        for (int l = 0; l < 8; l++) {
+            const MvEnvLight& li = e.light[l];
+            float d[6];
+            std::memcpy(d, li.desc, sizeof d);
+            ctx.log(Level::Info, "[test-ui]   light %d: type %d flags %x #%02X%02X%02X%02X pos %.1f %.1f %.1f desc %g %g %g %g %g %g", l, li.type, li.flags, li.color[0],
+                    li.color[1], li.color[2], li.color[3], li.pos[0], li.pos[1], li.pos[2], d[0], d[1], d[2], d[3], d[4], d[5]);
+        }
+        return true;
+    }
+    if (verb == "logbases") { /* one line per used base: position, heading */
+        for (int b = 0; b < FKST_BASES; b++) {
+            if (st->base[b].used) {
+                ctx.log(Level::Info, "[test-ui] base %d: %.0f %.0f heading %d", b, st->base[b].x, st->base[b].z, st->base[b].heading);
+            }
+        }
+        for (int i = 0; i < FKST_PIECES; i++) {
+            if (st->place_set[i]) {
+                ctx.log(Level::Info, "[test-ui] placement %d: %d %d %d turn %d %d %d", i, st->place_pos[i][0], st->place_pos[i][1], st->place_pos[i][2],
+                        st->place_rot[i][0], st->place_rot[i][1], st->place_rot[i][2]);
+            }
+        }
+        return true;
+    }
+    if (verb == "expectstrokes3d") {
+        return strokes3d == std::atoi(arg.c_str()) || fail(std::to_string(strokes3d));
+    }
+    if (verb == "footprint") { /* x,z,hx,hz,deg[,id]: wall cells (or the id) under a box on the ground */
+        int n = cell_arg(arg, v, 6) ? 6 : cell_arg(arg, v, 5) ? 5 : 0;
+        if (n == 0) {
+            return fail("x,z,hx,hz,deg[,id]");
+        }
+        push_undo();
+        int got = fkst_footprint(st.get(), v[0], v[1], v[2], v[3], v[4], n == 6 ? (int)v[5] : FKST_WALL);
+        bump();
+        ctx.log(Level::Info, "[test-ui] footprint: %d cells", got);
+        return true;
+    }
+    if (verb == "footprintsel") { /* [id]: the selected object's box as wall cells */
+        if (ed.sel.empty()) {
+            return fail("nothing selected");
+        }
+        int got = footprint_walls(ctx, ed.objs[(size_t)ed.sel[0]], arg.empty() ? FKST_WALL : std::atoi(arg.c_str()));
+        ctx.log(Level::Info, "[test-ui] footprint of object %d: %d cells", ed.sel[0], got);
+        return true;
+    }
+    return false;
+}

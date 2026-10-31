@@ -180,6 +180,32 @@ int fkst_paint_line(FkstStage* s, int x0, int z0, int x1, int z1, float radius, 
     return n;
 }
 
+int fkst_footprint(FkstStage* s, float x, float z, float hx, float hz, float deg, int id)
+{
+    float a = deg * 3.14159265f / 180.0f, c = cosf(a), sn = sinf(a);
+    float reach = sqrtf(hx * hx + hz * hz);
+    int cx0, cz0, cx1, cz1, cx, cz, n = 0;
+
+    if (!(hx > 0.0f) || !(hz > 0.0f) || id < 0 || id > 255) {
+        return 0;
+    }
+    fkst_cell_of(x - reach, z - reach, &cx0, &cz0);
+    fkst_cell_of(x + reach, z + reach, &cx1, &cz1);
+    for (cz = cz0; cz <= cz1; cz++) {
+        for (cx = cx0; cx <= cx1; cx++) {
+            float dx = fkst_world(cx) + FKST_CELL * 0.5f - x, dz = fkst_world(cz) + FKST_CELL * 0.5f - z;
+            /* back into the box's own axes: the inverse of world = (lx c + lz s, -lx s + lz c) */
+            float lx = dx * c - dz * sn, lz = dx * sn + dz * c;
+
+            if (fabsf(lx) <= hx && fabsf(lz) <= hz && s->ids[cz][cx] != (uint8_t)id) {
+                s->ids[cz][cx] = (uint8_t)id;
+                n++;
+            }
+        }
+    }
+    return n;
+}
+
 int fkst_fill(FkstStage* s, int cx, int cz, int id)
 {
     int* stack;
@@ -829,6 +855,19 @@ void fkst_toml(const FkstStage* s, const char* const piece_path[FKST_PIECES], Fk
             buf_printf(b, "   # %s\n", k_piece_job[i]);
         }
     }
+    for (i = 0; i < FKST_PIECES; i++) {
+        int k;
+
+        if (!s->place_set[i]) {
+            continue;
+        }
+        for (k = 0; k < 3; k++) {
+            buf_printf(b, "place.%d.pos.%d = %d\n", i, k, s->place_pos[i][k]);
+        }
+        for (k = 0; k < 3; k++) {
+            buf_printf(b, "place.%d.rot_deg.%d = %d\n", i, k, s->place_rot[i][k]);
+        }
+    }
     if (piece_path != NULL && piece_path[9] != NULL && s->piece[9].kind == FKST_PIECE_GEN) {
         buf_printf(b, "place.9.flags_f = 0                    # the generated sky takes no fog\n");
     }
@@ -1131,6 +1170,12 @@ void fkst_save_text(const FkstStage* s, FkstBuf* b)
             text_str(b, "ref", p->ref);
         }
     }
+    for (i = 0; i < FKST_PIECES; i++) {
+        if (s->place_set[i]) {
+            buf_printf(b, "\n[place.%d]\npos = %d %d %d\nrot = %d %d %d\n", i, s->place_pos[i][0], s->place_pos[i][1], s->place_pos[i][2],
+                       s->place_rot[i][0], s->place_rot[i][1], s->place_rot[i][2]);
+        }
+    }
     buf_printf(b, "\n[terrain]\n# 90 rows of 90 terrain ids (hex), north (z = -1440) first\n");
     for (z = 0; z < FKST_CELLS; z++) {
         buf_printf(b, "ids = ");
@@ -1222,7 +1267,8 @@ int fkst_load_text(FkstStage* s, const char* text, size_t n, char* why, size_t w
                 *d = 0;
                 idx = atoi(d + 1);
             }
-            if ((strcmp(sect, "base") == 0 && (idx < 0 || idx >= FKST_BASES)) || (strcmp(sect, "piece") == 0 && (idx < 0 || idx >= FKST_PIECES))) {
+            if ((strcmp(sect, "base") == 0 && (idx < 0 || idx >= FKST_BASES)) ||
+                ((strcmp(sect, "piece") == 0 || strcmp(sect, "place") == 0) && (idx < 0 || idx >= FKST_PIECES))) {
                 snprintf(why, why_size, "line %d: [%s.%d] is out of range", line, sect, idx);
                 ok = 0;
             }
@@ -1279,6 +1325,16 @@ int fkst_load_text(FkstStage* s, const char* text, size_t n, char* why, size_t w
             } else if (strcmp(k, "desc") == 0) {
                 unquote(v);
                 snprintf(b->desc, sizeof(b->desc), "%s", v);
+            }
+        } else if (strcmp(sect, "place") == 0) {
+            int* d = strcmp(k, "pos") == 0 ? s->place_pos[idx] : strcmp(k, "rot") == 0 ? s->place_rot[idx] : NULL;
+
+            if (d != NULL) {
+                if (sscanf(v, "%d %d %d", &d[0], &d[1], &d[2]) != 3) {
+                    snprintf(why, why_size, "line %d: %s needs three whole numbers", line, k);
+                    ok = 0;
+                }
+                s->place_set[idx] = 1;
             }
         } else if (strcmp(sect, "piece") == 0) {
             FkstPiece* p = &s->piece[idx];

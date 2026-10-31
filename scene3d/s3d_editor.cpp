@@ -525,6 +525,12 @@ void Editor::frame(Context& ctx)
 
 void Editor::push_undo()
 {
+    if (rules.host_undo) {
+        if (host != nullptr) {
+            host->snapshot();
+        }
+        return;
+    }
     Snap s;
     s.objs = objs;
     s.host = host != nullptr ? host->snapshot() : std::string();
@@ -535,9 +541,20 @@ void Editor::push_undo()
     redo_stack.clear();
 }
 
+void Editor::cancel_undo()
+{
+    if (rules.host_undo) {
+        if (host != nullptr) {
+            host->drop_snapshot();
+        }
+    } else if (!undo_stack.empty()) {
+        undo_stack.pop_back();
+    }
+}
+
 bool Editor::undo()
 {
-    if (undo_stack.empty() || rules.read_only) {
+    if (undo_stack.empty() || rules.read_only || rules.host_undo) {
         return false;
     }
     Snap cur;
@@ -556,7 +573,7 @@ bool Editor::undo()
 
 bool Editor::redo()
 {
-    if (redo_stack.empty() || rules.read_only) {
+    if (redo_stack.empty() || rules.read_only || rules.host_undo) {
         return false;
     }
     Snap cur;
@@ -684,12 +701,56 @@ bool Editor::duplicate_selected(Context& ctx)
     }
     push_undo();
     if (!host->duplicate(*this, sel, why)) {
-        undo_stack.pop_back();
+        cancel_undo();
         set_status(why.empty() ? "Cannot duplicate here." : why);
         ctx.log(Level::Warn, "%s: %s", place_label.empty() ? "3D view" : place_label.c_str(), why.empty() ? "cannot duplicate here" : why.c_str());
         return false;
     }
     return true;
+}
+
+bool Editor::add_many(Context& ctx, const std::vector<Object>& v)
+{
+    if (host == nullptr || rules.read_only || v.empty()) {
+        return false;
+    }
+    std::string why;
+    push_undo();
+    if (!host->add_objects(*this, v, why)) {
+        cancel_undo();
+        set_status(why);
+        ctx.log(Level::Warn, "%s: %s", place_label.c_str(), why.c_str());
+        return false;
+    }
+    return true;
+}
+
+std::vector<Object> Editor::scatter(Context& ctx, const Asset& a, int part, const V3& centre, float radius, int count, uint32_t seed, float scale_min,
+                                    float scale_max)
+{
+    std::vector<Object> out;
+    uint32_t r = seed * 2654435761u + 0x9E3779B9u;
+    auto rnd = [&r]() { /* xorshift32, 0..1 */
+        r ^= r << 13;
+        r ^= r >> 17;
+        r ^= r << 5;
+        return (float)(r & 0xFFFFFF) / (float)0x1000000;
+    };
+    for (int i = 0; i < count; i++) {
+        float ang = rnd() * 2.0f * kPi, d = radius * std::sqrt(rnd()); /* uniform over the disc */
+        Object o;
+        o.asset = a;
+        o.part = part;
+        o.pos[0] = centre.x + std::cos(ang) * d;
+        o.pos[1] = centre.y;
+        o.pos[2] = centre.z + std::sin(ang) * d;
+        o.rot[1] = rnd() * 360.0f - 180.0f;
+        float s = scale_min + (scale_max - scale_min) * rnd();
+        o.scale[0] = o.scale[1] = o.scale[2] = s;
+        drop_to_ground(ctx, o);
+        out.push_back(o);
+    }
+    return out;
 }
 
 bool Editor::delete_selected(Context& ctx)
@@ -700,7 +761,7 @@ bool Editor::delete_selected(Context& ctx)
     }
     push_undo();
     if (!host->remove(*this, sel, why)) {
-        undo_stack.pop_back();
+        cancel_undo();
         set_status(why);
         return false;
     }
@@ -734,7 +795,9 @@ void Editor::apply_rules(Object& o) const
             o.rot[k] = 0.0f; /* no "-0" */
         }
         if (!rules.scale || !o.scalable) {
-            o.scale[k] = 1.0f;
+            if (!rules.keep_scale) {
+                o.scale[k] = 1.0f;
+            }
         } else {
             /* a minus sign mirrors; the size stays within what the game takes (0.001 to 1000) */
             float m = std::clamp(std::fabs(o.scale[k]), 0.001f, 1000.0f);
@@ -908,6 +971,16 @@ static float seg_dist(ImVec2 p, ImVec2 a, ImVec2 b)
     return std::hypot(a.x + t * ex - p.x, a.y + t * ey - p.y);
 }
 
+/* the axes the handles of tool t offer: the main object's own (a marker: all three) */
+uint8_t Editor::handle_axes(int t) const
+{
+    if (marker_sel >= 0 || sel.empty() || sel[0] < 0 || sel[0] >= (int)objs.size()) {
+        return 7;
+    }
+    const Object& o = objs[(size_t)sel[0]];
+    return t == ToolTurn ? o.turn_axes : t == ToolMove ? o.move_axes : 7;
+}
+
 /* the handles as screen geometry; returns the handle under (sx, sy): 0-2 axis, 3 plane / uniform, -1 none */
 int Editor::pick_handle(float sx, float sy, float& param) const
 {
@@ -930,10 +1003,14 @@ int Editor::pick_handle(float sx, float sy, float& param) const
     }
     (void)axes;
     param = 0;
+    uint8_t am = handle_axes(t);
     if (t == ToolTurn) {
         int best = -1;
         float bd = 7.0f;
         for (int a = 0; a < 3; a++) {
+            if (!(am & (1 << a))) {
+                continue;
+            }
             V3 u(a == 1 ? 1.0f : 0.0f, a == 2 ? 1.0f : 0.0f, a == 0 ? 1.0f : 0.0f);
             V3 v(a == 2 ? 1.0f : 0.0f, a == 0 ? 1.0f : 0.0f, a == 1 ? 1.0f : 0.0f);
             ImVec2 prev;
@@ -966,7 +1043,7 @@ int Editor::pick_handle(float sx, float sy, float& param) const
     for (int a = 0; a < 3; a++) {
         V3 ax(r[a], r[3 + a], r[6 + a]);
         float x, y;
-        if (!vp.project(P + ax * L, x, y)) {
+        if (!(am & (1 << a)) || !vp.project(P + ax * L, x, y)) {
             continue;
         }
         float dd = seg_dist(m, c, ImVec2(x, y));
@@ -982,6 +1059,9 @@ int Editor::pick_handle(float sx, float sy, float& param) const
         return std::fabs(sx - cx) < 7 && std::fabs(sy - cy) < 7 ? 3 : -1;
     }
     /* the ground-plane square of the move tool */
+    if ((am & 5) != 5) {
+        return -1;
+    }
     V3 q[4] = { P + V3(0.2f * L, 0, 0.2f * L), P + V3(0.45f * L, 0, 0.2f * L), P + V3(0.45f * L, 0, 0.45f * L), P + V3(0.2f * L, 0, 0.45f * L) };
     ImVec2 s[4];
     for (int i = 0; i < 4; i++) {
@@ -1018,7 +1098,7 @@ void Editor::view(Context& ctx, const char* id, ImVec2 size)
                 at.to(atv);
                 push_undo();
                 if (!why.empty() || !host->place_asset(*this, list[(size_t)idx].asset, browse_part, g ? atv : nullptr, why)) {
-                    undo_stack.pop_back();
+                    cancel_undo();
                     set_status(why);
                     ctx.log(Level::Warn, "%s: %s", place_label.c_str(), why.c_str());
                 }
@@ -1086,6 +1166,30 @@ void Editor::camera_input(Context& ctx, bool inside)
 bool Editor::handle_input(Context& ctx, bool inside)
 {
     ImVec2 m = mpos();
+    bool host_tool = host != nullptr && drag == 0 && !rules.read_only && host->tool_active(*this);
+    if (host_tool_down && (!host_tool || !mdown())) {
+        host_tool_down = false;
+        if (host != nullptr) {
+            host->tool_input(*this, 2, m.x, m.y);
+        }
+        return true;
+    }
+    if (host_tool) {
+        if (host_tool_down) {
+            host->tool_input(*this, 1, m.x, m.y);
+            return true;
+        }
+        if (!inside || cam_drag || (!tm_on && !hole.mouse()) || ImGui::GetIO().KeyAlt) {
+            return false;
+        }
+        if (mclicked()) {
+            host_tool_down = true;
+            host->tool_input(*this, 0, m.x, m.y);
+            return true;
+        }
+        host->tool_input(*this, 3, m.x, m.y);
+        return false;
+    }
     if (drag != 0) {
         if (!mdown()) {
             int was = drag;
@@ -1355,7 +1459,7 @@ void Editor::input(Context& ctx)
             } else if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
                 delete_selected(ctx);
             }
-        } else {
+        } else if (!rules.host_undo) { /* with host_undo the host's own shortcut undoes */
             if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) {
                 io.KeyShift ? redo() : undo();
             } else if (ImGui::IsKeyPressed(ImGuiKey_Y, false)) {
@@ -1390,6 +1494,11 @@ static void line3d(ImDrawList* dl, const ViewProj& vp, V3 a, V3 b, ImU32 col, fl
     if (vp.project(a, x0, y0) && vp.project(b, x1, y1)) {
         dl->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), col, th);
     }
+}
+
+void draw_line3d(ImDrawList* dl, const ViewProj& vp, V3 a, V3 b, ImU32 col, float thickness)
+{
+    line3d(dl, vp, a, b, col, thickness);
 }
 
 void Editor::draw_selection(Context& ctx, ImDrawList* dl)
@@ -1476,8 +1585,12 @@ void Editor::draw_handles(ImDrawList* dl) const
         return;
     }
     int hot = drag != 0 ? drag_axis : hover_handle;
+    uint8_t am = handle_axes(t);
     if (t == ToolTurn) {
         for (int a = 0; a < 3; a++) {
+            if (!(am & (1 << a))) {
+                continue;
+            }
             V3 u(a == 1 ? 1.0f : 0.0f, a == 2 ? 1.0f : 0.0f, a == 0 ? 1.0f : 0.0f);
             V3 v(a == 2 ? 1.0f : 0.0f, a == 0 ? 1.0f : 0.0f, a == 1 ? 1.0f : 0.0f);
             for (int i = 0; i < 48; i++) {
@@ -1492,6 +1605,9 @@ void Editor::draw_handles(ImDrawList* dl) const
             mv_euler_to_mtx(objs[(size_t)sel[0]].rot, r);
         }
         for (int a = 0; a < 3; a++) {
+            if (!(am & (1 << a))) {
+                continue;
+            }
             V3 ax(r[a], r[3 + a], r[6 + a]);
             float x, y;
             ImU32 col = hot == a ? ov::axis_hot : ov::axis[a];
@@ -1506,7 +1622,7 @@ void Editor::draw_handles(ImDrawList* dl) const
         }
         if (t == ToolScale) {
             dl->AddRectFilled(ImVec2(cx - 5, cy - 5), ImVec2(cx + 5, cy + 5), hot == -1 && drag == 5 ? ov::axis_hot : IM_COL32(230, 230, 230, 255));
-        } else {
+        } else if ((am & 5) == 5) {
             V3 q[4] = { P + V3(0.2f * L, 0, 0.2f * L), P + V3(0.45f * L, 0, 0.2f * L), P + V3(0.45f * L, 0, 0.45f * L), P + V3(0.2f * L, 0, 0.45f * L) };
             ImVec2 s[4];
             bool ok = true;
@@ -1564,11 +1680,17 @@ void Editor::viewport_ui(Context& ctx)
         }
     }
     draw_markers(dl);
-    draw_selection(ctx, dl);
+    if (host != nullptr) {
+        host->overlay(*this, dl);
+    }
+    bool host_tool = host != nullptr && !rules.read_only && host->tool_active(*this);
     float param;
     ImVec2 m = mpos();
-    hover_handle = drag == 0 && hole.mouse() ? pick_handle(m.x, m.y, param) : -1;
-    draw_handles(dl);
+    hover_handle = drag == 0 && hole.mouse() && !host_tool ? pick_handle(m.x, m.y, param) : -1;
+    if (!host_tool) { /* the host's tool has the left button: no selection boxes or handles to grab */
+        draw_selection(ctx, dl);
+        draw_handles(dl);
+    }
     if (look_through) {
         /* the game's 4:3 picture inside the view; outside it dimmed */
         float fw = w, fh = h;
@@ -1612,7 +1734,8 @@ void Editor::toolbar(Context& ctx)
 void Editor::view_bar(Context& ctx)
 {
     static const char* const tools[] = { "Select", "Move", "Turn", "Scale" };
-    static const char* const times[] = { "Morning", "Day", "Night" };
+    static const char* const k_times[] = { "Day", "Evening", "Night" }; /* the game's three environments */
+    const char* const* times = time_labels != nullptr ? time_labels : k_times;
     static const char* const cams[] = { "Orbit", "Fly" };
     bool first = true;
     bool caps = ImGui::GetContentRegionAvail().x >= ui::px(900); /* narrow: the captions go (they stay in the tooltips) */
@@ -1655,6 +1778,9 @@ void Editor::view_bar(Context& ctx)
     int tm = time;
     if (ui::segmented("##s3dtime", &tm, times, 3)) {
         time = tm;
+    }
+    if (time_tip != nullptr && ImGui::IsItemHovered()) {
+        ui::tooltip(time_tip);
     }
     cluster("Camera");
     int cm = cam_mode;

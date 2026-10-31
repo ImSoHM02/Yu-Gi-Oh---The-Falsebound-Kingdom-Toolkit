@@ -22,7 +22,7 @@ enum { MK_LIGHT = 1, MK_CAM_A, MK_CAM_B, MK_CAM_C, MK_MON, MK_CENTER };
 
 const char* const k_light_types[7] = { "None", "Ambient", "Infinite", "Point", "Point, attenuated", "Spot", "Spot, attenuated" };
 const char* const k_fog_types[6] = { "None", "Linear", "Exponential", "Exponential squared", "Reverse exponential", "Reverse exp. squared" };
-const char* const k_times[3] = { "Morning", "Day", "Night" };
+const char* const k_times[3] = { "Day", "Evening", "Night" };
 /* the 3D camera's frustum (camera.c): top 0.037914693 at near 0.1, 4:3 */
 const float k_battle_fov = 2.0f * std::atan(0.37914693f) * 180.0f / 3.14159265f;
 

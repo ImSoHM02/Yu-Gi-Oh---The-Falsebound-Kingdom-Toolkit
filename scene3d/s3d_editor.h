@@ -84,6 +84,9 @@ struct Object {
     bool locked = false;       /* selectable to look at, but not moved, turned, scaled or removed (a retail place's own pieces) */
     float pivot[3] = { 0, 0, 0 }; /* model-space point the handles stand on and turns go round (props: the middle of the model's box) */
     float foot[3] = { 0, 0, 0 };  /* model-space point that stands on the ground (a drop, ground snapping; props: the box's bottom middle) */
+    /* the world axes the handles offer when it is the main selection (bit 0 x, 1 y, 2 z): move arrows along them (the ground square
+     * needs x and z), turn rings about them; a map's base moves on the ground (5) and turns about the vertical (2) */
+    uint8_t move_axes = 7, turn_axes = 7;
 };
 
 /* A heading of the outliner: the objects whose `group` is `id` are listed under it (props in their groups). */
@@ -115,6 +118,9 @@ struct Rules {
     bool scale = true;         /* objects can be scaled */
     bool read_only = false;    /* nothing can be edited (a retail place shown for reference) */
     bool reverse_order = false;/* the last object is drawn first (the battle's scenery order) */
+    bool keep_scale = false;   /* with scale off: objects keep the scale the host gives them (the map draws its scenery at 2) */
+    bool host_undo = false;    /* the host keeps the one undo list: push_undo asks Host::snapshot to take a step, the editor's Ctrl+Z and
+                                * Ctrl+Y and its undo()/redo() leave it to the host (the Stages tab, whose strokes share the list) */
 };
 
 class Editor;
@@ -129,16 +135,34 @@ public:
     /* undo: the host's whole state as text, and back */
     virtual std::string snapshot() { return std::string(); }
     virtual void restore(Editor&, const std::string&) {}
+    /* Rules::host_undo: the step the last snapshot took was not used (a refused drop or duplicate) */
+    virtual void drop_snapshot() {}
     /* a marker was dragged to `pos` */
     virtual void marker_moved(Editor&, int index, const float pos[3], bool done) {}
     /* put an asset into the scene (the browser's Place, a double click or a drop at `at`, a ground point or null). False and `why`
      * when it cannot. */
     virtual bool place_asset(Editor&, const Asset&, int part, const float* at, std::string& why) { return false; }
     virtual bool duplicate(Editor&, const std::vector<int>& sel, std::string& why) { return false; }
+    /* many objects at once (Editor::add_many: a scatter brush, a paste): one undo step; false and `why` when the host cannot take them */
+    virtual bool add_objects(Editor&, const std::vector<Object>& objs, std::string& why)
+    {
+        why = "This view cannot take new objects.";
+        return false;
+    }
     virtual bool remove(Editor&, const std::vector<int>& sel, std::string& why) { return false; }
     /* whether the browser may place this asset ("" when it may) */
     virtual std::string refuse_asset(const Asset&, int part) { return std::string(); }
+    /* a tool of the host's own (a terrain brush): while it returns true the left button in the view goes to tool_input instead of
+     * selecting and the handles; the camera keeps the right and middle buttons and Alt */
+    virtual bool tool_active(Editor&) { return false; }
+    /* phase 0 press, 1 held (every frame), 2 release, 3 hover (no button); window pixels; Editor::viewproj() turns them into a ray */
+    virtual void tool_input(Editor&, int phase, float sx, float sy) {}
+    /* the host's own lines on the picture (brush rings, radius rings), after the markers; draw_line3d clips at the eye */
+    virtual void overlay(Editor&, ImDrawList*) {}
 };
+
+/* A line between two world points on the picture, clipped in front of the eye. */
+void draw_line3d(ImDrawList* dl, const ViewProj& vp, V3 a, V3 b, ImU32 col, float thickness);
 
 /* ---- the editor ---------------------------------------------------------------------------------------------------------------- */
 
@@ -167,7 +191,9 @@ public:
     Rules rules;
     MvEnv env{};                    /* the place's lights and fog at `time` */
     bool has_env = false;
-    int time = 1;                   /* 0 morning, 1 day, 2 night (the toolbar's switch; the host reads it) */
+    int time = 1;                   /* 0 day, 1 evening, 2 night (the toolbar's switch; the host reads it) */
+    const char* const* time_labels = nullptr; /* the switch's three names (null: Day, Evening, Night); the map's say their clock keys */
+    const char* time_tip = nullptr;
     uint64_t budget_used = 0, budget_limit = 0; /* the scenery bytes and the host's budget (0: no meter); the arena host passes FKA_SCENE_MAX */
     std::string place_label;        /* "Arena 20" (the status line) */
 
@@ -226,6 +252,13 @@ public:
     void frame_box(const V3& lo, const V3& hi);
     bool duplicate_selected(Context& ctx);
     bool delete_selected(Context& ctx);
+    /* hands many objects to the host at once (Host::add_objects) as one undo step; false and the reason in the status line */
+    bool add_many(Context& ctx, const std::vector<Object>& v);
+    /* `count` objects of one asset spread over a disc round `centre` (radius in world units), each turned at random about the vertical
+     * and sized at random between scale_min and scale_max, standing on the surface under it; the same seed gives the same spread.
+     * Nothing is added: hand the result to add_many (the scatter brush of a later tab). */
+    std::vector<Object> scatter(Context& ctx, const Asset& a, int part, const V3& centre, float radius, int count, uint32_t seed, float scale_min = 1.0f,
+                                float scale_max = 1.0f);
 
     /* models and their triangles (loaded once per asset and kept until the disc closes); NULL when it cannot be loaded */
     MvModel* model(Context& ctx, const Asset& a);
@@ -302,6 +335,9 @@ private:
     bool cam_drag = false;
     int cam_button = -1;
     int hover_handle = -1;
+    bool host_tool_down = false; /* the host's tool has the left button */
+    uint8_t handle_axes(int t) const;
+    void cancel_undo();
     /* a test's stand-in mouse (the platform layer puts the real pointer into ImGui every frame while the window has the focus) */
     bool tm_on = false, tm_down = false, tm_prev = false, tm_clicked = false;
     ImVec2 tm_pos;
