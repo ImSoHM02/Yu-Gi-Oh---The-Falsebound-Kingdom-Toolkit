@@ -2353,18 +2353,20 @@ bool ScriptsTab::ed_complete(const std::vector<Line>& lines, Pos caret, bool exp
                 }
             }
             if ((sem == SEM_MONSTER || sem == SEM_MARSHAL || sem == SEM_SKILL) && names != nullptr && (quoted || !bare.empty() || explicit_request)) {
-                int n = sem == SEM_MONSTER ? FKS_NEWMON_LAST + 1 : sem == SEM_MARSHAL ? FKS_MARSHAL_COUNT : FKS_SKILL_COUNT; /* new monsters: those with a fixed id */
+                /* monsters: the table, then the new monsters with a fixed id */
+                int n = sem == SEM_MONSTER ? FKS_MONSTER_TABLE + fks_new_monster_count(names) : sem == SEM_MARSHAL ? FKS_MARSHAL_COUNT : FKS_SKILL_COUNT;
                 const char* what = sem == SEM_MONSTER ? "monster" : sem == SEM_MARSHAL ? "marshal" : "skill card";
                 std::set<std::string> seen;
 
-                for (int id = 0; id < n; id++) {
+                for (int i = 0; i < n; i++) {
+                    int id = sem == SEM_MONSTER && i >= FKS_MONSTER_TABLE ? fks_new_monster_at(names, i - FKS_MONSTER_TABLE) : i;
                     const char* nm = sem == SEM_MONSTER ? fks_monster_name(names, id) : sem == SEM_MARSHAL ? fks_marshal_name(names, id) : fks_skill_name(names, id);
                     char d[48];
 
                     if (nm == nullptr || nm[0] == '\0' || !seen.insert(nm).second) {
                         continue;
                     }
-                    std::snprintf(d, sizeof(d), "%s 0x%02X", what, id);
+                    std::snprintf(d, sizeof(d), id > 0xFF ? "%s %d" : "%s 0x%02X", what, id);
                     offer(std::string("\"") + nm + "\"", std::string("\"") + nm + "\"", d, 4, bare, true);
                 }
             }
@@ -7017,6 +7019,16 @@ bool ScriptsTab::test_action(Context& ctx, const std::string& verb, const std::s
 
         if (create_new_mission(ctx, st) == nullptr) {
             ctx.test_fail("scripts.newmission: refused");
+        }
+        return true;
+    }
+    if (verb == "nmsetbad") { /* nmsetbad:<member>=<value>: the value must be refused */
+        size_t eq = arg.find('=');
+        std::string why;
+        if (s == nullptr || !s->nm || eq == std::string::npos) {
+            ctx.test_fail("scripts.nmsetbad: select a new mission, <key>=<value>");
+        } else if (nm_set_member(*s->nm, arg.substr(0, eq), arg.substr(eq + 1), why)) {
+            ctx.test_fail("scripts.nmsetbad: " + arg + " was taken");
         }
         return true;
     }

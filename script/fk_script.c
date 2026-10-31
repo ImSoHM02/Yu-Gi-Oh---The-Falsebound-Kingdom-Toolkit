@@ -208,7 +208,11 @@ static int add_new_monster(const char* arg)
     long id = strtol(arg, &end, 0);
 
     if (eq == NULL || end != eq || id < FKS_NEWMON_FIRST || id > FKS_NEWMON_LAST || g_newmon_n >= FKS_NEWMON_LAST - FKS_NEWMON_FIRST + 1) {
-        fprintf(stderr, "--new-monster takes <id>=<name> with an id from 0x%02X to 0x%02X\n", FKS_NEWMON_FIRST, FKS_NEWMON_LAST);
+        fprintf(stderr, "--new-monster takes <id>=<name> with an id from %d to %d\n", FKS_NEWMON_FIRST, FKS_NEWMON_LAST);
+        return 0;
+    }
+    if (fks_monster_reserved((int)id)) {
+        fprintf(stderr, "--new-monster: %ld is a reserved id (255, 439, 530 and 531 are never defined)\n", id);
         return 0;
     }
     snprintf(g_newmon_buf[g_newmon_n], sizeof(g_newmon_buf[0]), "%s", eq + 1);

@@ -465,6 +465,11 @@ void fks_bytemap_build(const uint8_t* lsc, FksByteMap* m)
                         field_at[f->off + b] = (signed char)k;
                     }
                 }
+                /* a monster operand in the extended form: its halfword is read too */
+                if (f->ext != 0 && r[f->off] == FKS_MON_EXT && f->ext + 1 < nrec * 16) {
+                    role_at[f->ext] = role_at[f->ext + 1] = FKS_BYTE_ARG;
+                    field_at[f->ext] = field_at[f->ext + 1] = (signed char)k;
+                }
             }
             break;
         }

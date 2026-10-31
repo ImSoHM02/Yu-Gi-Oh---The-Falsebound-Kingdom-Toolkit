@@ -32,9 +32,15 @@ extern "C" {
 
 #define FKS_TEXT_MESSAGES 4791
 #define FKS_MONSTER_TABLE 0xBB /* MonsterDef entries 0..0xBA */
-/* The ids of new monsters a mod adds (only a mod folder carries them; a script names one by its fixed id). */
+/* The ids of new monsters a mod adds (only a mod folder carries them; a script names one by its fixed id): 187 to 9999, except the
+ * reserved ids (fks_monster_reserved). */
 #define FKS_NEWMON_FIRST 0xBB
-#define FKS_NEWMON_LAST 0xFE
+#define FKS_NEWMON_LAST 9999
+/* The extended form of a monster operand that is one byte (opcode 36's id, opcode 41's three monsters): the byte holds FKS_MON_EXT and
+ * the id is a big-endian halfword in bytes the game reads for nothing else (FksField.ext). Ids above 255 need it. */
+#define FKS_MON_EXT 0xBA
+/* Whether a new-monster id is one the game never defines: 255 (the byte-wide "none") and 439, 530, 531. */
+int fks_monster_reserved(int id);
 #define FKS_MARSHAL_COUNT 0x39
 #define FKS_SKILL_COUNT 0x3D
 
@@ -94,10 +100,14 @@ int fks_msg_text(const FksNames* n, int id, char* out, size_t out_size);
 const uint8_t* fks_names_dol_at(const FksNames* n, uint32_t addr, size_t len);
 const char* fks_monster_name(const FksNames* n, int id); /* NULL when out of range (new monsters: the names given below) */
 /* The new monsters a script may name (the toolkit's New monsters tab: those with a fixed id): replaces the list. Ids outside
- * FKS_NEWMON_FIRST..FKS_NEWMON_LAST are ignored. fks_monster_name and fks_name_lookup then know them, and the checker takes their ids. */
+ * FKS_NEWMON_FIRST..FKS_NEWMON_LAST and reserved ids are ignored. fks_monster_name and fks_name_lookup then know them, and the checker
+ * takes their ids. The list has no fixed size. */
 void fks_names_set_new_monsters(FksNames* n, const int* ids, const char* const* names, int count);
 /* Whether `id` is one of those new monsters. */
 int fks_is_new_monster(const FksNames* n, int id);
+/* The new monsters given, in id order: how many, and the i-th one's id (its name through fks_monster_name). */
+int fks_new_monster_count(const FksNames* n);
+int fks_new_monster_at(const FksNames* n, int i);
 const char* fks_marshal_name(const FksNames* n, int id);
 const char* fks_skill_name(const FksNames* n, int id);
 /* The marshal id of a story's start unit (story 0 Yugi, 1 Seto, 2 Joey; slot 0..9: the player's marshal slot of that story), or -1
@@ -125,7 +135,7 @@ typedef enum FksSem {
     SEM_COORD,   /* signed map coordinate */
     SEM_FRAMES,  /* a duration in frames */
     SEM_PERCENT, /* 0..100 */
-    SEM_ARENA    /* a battle arena 0..18 (19 has no camera positions and hangs the battle; there is none above) */
+    SEM_ARENA    /* a battle arena: 0..18, or one the checked mod defines (fks_names_set_arenas), 0xFF the terrain's */
 } FksSem;
 
 typedef struct FksSym {
@@ -150,6 +160,8 @@ typedef struct FksField {
     const FksSym* syms; /* symbolic names for special values, or NULL */
     const char* doc;
     const char* alias;  /* an older name the assembler still takes (NULL: none) */
+    uint8_t ext;        /* a monster operand of one byte: where its extended halfword is (byte offset in the command; 0 = none).
+                           fks_field_get reads it when the byte is FKS_MON_EXT; fks_field_put writes it for a value above 0xFF */
 } FksField;
 
 typedef enum FksFlow {
@@ -192,6 +204,8 @@ const FksOp* fks_op_at(int i);
 /* Reads/writes a field of a command (rec = pointer to the first of its records). */
 int fks_field_get(const FksField* f, const uint8_t* rec);
 void fks_field_put(const FksField* f, uint8_t* rec, int value);
+/* fks_op_used_mask plus the extension bytes of the monster operands that use the extended form in `rec`. */
+uint32_t fks_cmd_used_mask(const FksOp* op, const uint8_t* rec);
 /* The bytes of the first record(s) that no field covers (offsets 2..15, plus the second record's 5..15 for opcode 41):
  * returns a bitmap with one bit per byte of the (up to 32 byte) command, set where a field reads that byte. */
 uint32_t fks_op_used_mask(const FksOp* op);

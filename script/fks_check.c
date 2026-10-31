@@ -96,6 +96,34 @@ static void check_msg(Chk* c, int slot, const char* what, int v)
     }
 }
 
+/* A monster id a command names (opcodes 35, 36, 41, 43...): the table, a new monster given to the names, or a warning/error. */
+static void check_monster(Chk* c, int slot, const char* what, int v)
+{
+    const FksNames* n = c->names;
+    char id[32];
+
+    if (v > 0xFF) {
+        snprintf(id, sizeof(id), "%d (0x%04X)", v, v);
+    } else {
+        snprintf(id, sizeof(id), "0x%02X", v);
+    }
+    if (v < FKS_MONSTER_TABLE) {
+        return;
+    }
+    if (fks_is_new_monster(n, v)) {
+        if (c->o == NULL || !c->o->new_mission) {
+            slot_msg(c, 0, slot, "%s: monster %s (%s) is a new monster: only a mod folder adds it", what, id, fks_monster_name(n, v));
+        }
+    } else if (v != 0xFF && fks_monster_reserved(v)) {
+        slot_msg(c, 2, slot, "%s: monster %s is a reserved id: the game never defines a monster there (255, 439, 530 and 531)", what, id);
+    } else if (v > FKS_NEWMON_LAST) {
+        slot_msg(c, 2, slot, "%s: monster %s is past the last monster id the game takes (%d)", what, id, FKS_NEWMON_LAST);
+    } else {
+        slot_msg(c, 1, slot, "%s: monster %s is not in the monster table (0..0xBA)%s", what, id,
+                 "; a new monster needs a fixed id in the New monsters tab for a script to name it");
+    }
+}
+
 static void check_value(Chk* c, int slot, const FksOp* op, const FksField* f, int v, const FksNames* n)
 {
     int sentinel = fks_sym_name(f->syms, v) != NULL;
@@ -125,13 +153,8 @@ static void check_value(Chk* c, int slot, const FksOp* op, const FksField* f, in
         }
         break;
     case SEM_MONSTER:
-        if (!sentinel && v >= FKS_MONSTER_TABLE && fks_is_new_monster(n, v)) {
-            if (c->o == NULL || !c->o->new_mission) {
-                slot_msg(c, 0, slot, "%s: monster 0x%02X (%s) is a new monster: only a mod folder adds it", f->name, v, fks_monster_name(n, v));
-            }
-        } else if (!sentinel && v >= FKS_MONSTER_TABLE) {
-            slot_msg(c, 1, slot, "%s: monster 0x%02X is not in the monster table (0..0xBA)%s", f->name, v,
-                     v <= FKS_NEWMON_LAST ? "; a new monster needs a fixed id in the New monsters tab for a script to name it" : "");
+        if (!sentinel) {
+            check_monster(c, slot, f->name, v);
         }
         break;
     case SEM_MARSHAL:
@@ -180,6 +203,8 @@ static void check_op(Chk* c, int slot, const FksOp* op, const int* v)
     case 36:
         if (v[0] == 0 && v[1] >= 10) {
             slot_msg(c, 1, slot, "remove: marshal slot %d does not exist (0..9; kind=marshal takes a slot of the story, not a marshal id)", v[1]);
+        } else if (v[0] != 0) {
+            check_monster(c, slot, "remove", v[1]);
         }
         break;
     case 58:
@@ -206,6 +231,8 @@ static void check_op(Chk* c, int slot, const FksOp* op, const int* v)
         } else if (v[0] == 0) {
             if (v[1] >= 0xB4 && v[1] <= 0xB6) {
                 slot_msg(c, 1, slot, "give: monster 0x%02X shares the roster entry of 0x%02X: the player gets that monster", v[1], v[1] - 0x13);
+            } else if (v[1] >= FKS_MONSTER_TABLE) {
+                check_monster(c, slot, "give", v[1]);
             } else if (v[1] > 0xB0) {
                 slot_msg(c, 1, slot, "give: monster 0x%02X has no roster entry (0..0xB0, and 0xB4..0xB6): the player gets nothing", v[1]);
             }
@@ -1113,6 +1140,14 @@ int fks_check_ex(const uint8_t* lsc, size_t size, const FksNames* names, const F
             }
             for (k = 0; k < op->nf; k++) {
                 v[k] = fks_field_get(&op->f[k], r);
+                if (op->f[k].ext != 0 && r[op->f[k].off] == FKS_MON_EXT && v[k] <= 0xFF && !(op->op == 36 && v[0] == 0)) {
+                    /* 0xBA in the byte always means the extended form: the game reads the id from the halfword */
+                    slot_msg(&c, 2, i,
+                             "%s: 0xBA means the extended form (the id in bytes %d..%d, for ids above 255), and they hold 0x%04X; an id below 256 "
+                             "goes in the byte (0xBA is no monster)",
+                             op->f[k].name, op->f[k].ext, op->f[k].ext + 1, v[k]);
+                    continue;
+                }
                 if (op->f[k].sem == SEM_TARGET) {
                     int slot = 0;
                     const char* why = "";

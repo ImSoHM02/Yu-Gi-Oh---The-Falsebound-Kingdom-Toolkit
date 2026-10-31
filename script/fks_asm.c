@@ -425,8 +425,11 @@ static int parse_field(Asm* a, int line, const FksField* f, const char* s, Val* 
         ERR(a, line, "%s=%s: expected a number%s", f->name, s, f->syms != NULL ? " or a name from the table (see SCRIPTS.md)" : "");
         return 0;
     }
-    if (!range_ok(f->width, f->sgn, num)) {
-        ERR(a, line, "%s=%ld is out of range (%s)", f->name, num, f->width == 1 ? "0..255" : f->sgn ? "-32768..32767" : "0..65535");
+    if (f->ext != 0 && num > 255 && num <= 0xFFFF) {
+        /* a monster id above 255: written in the extended form (0xBA in the byte, the id in the field's halfword) */
+    } else if (!range_ok(f->width, f->sgn, num)) {
+        ERR(a, line, "%s=%ld is out of range (%s)", f->name, num,
+            f->ext != 0 ? "0..65535; ids above 255 take the extended form" : f->width == 1 ? "0..255" : f->sgn ? "-32768..32767" : "0..65535");
         return 0;
     }
     v->num = (int)num;
@@ -1048,7 +1051,7 @@ static void encode_item(Asm* a, const Item* it, int* slot_line)
         (void)ok;
         fks_default_cmd(it->op, vals, rec);
         nrec = it->op->records;
-        used = fks_op_used_mask(it->op);
+        used = fks_cmd_used_mask(it->op, rec);
     }
     for (j = 0; j < 16 * nrec && j < it->nraw; j++) {
         if (!(used & (1u << j))) {

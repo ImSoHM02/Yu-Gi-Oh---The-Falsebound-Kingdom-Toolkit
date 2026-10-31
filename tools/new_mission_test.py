@@ -61,6 +61,7 @@ def main():
             'tab:scripts', 'scripts.newmission:yugi', 'scripts.savetxt',
             'scripts.nmset:title=A Test Mission', 'scripts.nmset:key=TestMod-one', 'scripts.nmset:enemy.0.marshal=20',
             'scripts.nmset:enemy.0.marshal_level=30', 'scripts.nmset:enemy.0.monster.0.id=27', 'scripts.nmset:enemy.0.monster.0.level=30',
+            'scripts.nmset:enemy.0.monster.1.id=5000', 'scripts.nmsetbad:enemy.0.monster.2.id=439', 'scripts.nmsetbad:enemy.0.monster.2.id=10000',
             'scripts.nmset:icon.20.x=300', 'scripts.nmset:icon.20.y=200', 'scripts.nmset:icon.20.image=5',
             'scripts.nmline:0x4004=A line of our own.', 'scripts.mapdrop:1,-300,260', 'scripts.expectplace:1,map:-300:260',
             'scripts.mapdrop:2,40,790', 'scripts.expectplace:2,base:2', 'scripts.expecterrors:0', 'scripts.expectwarnings:0',
@@ -70,7 +71,7 @@ def main():
         check(rc == 0 and '0 failures' in out, 'toolkit: a new mission written, checked, refused by .fkp and image, written as a mod folder')
         mt = open(os.path.join(mod1, 'data', 'mission.toml'), encoding='utf-8').read() if os.path.exists(os.path.join(mod1, 'data', 'mission.toml')) else ''
         check('[mission.yugi.22]' in mt and 'script = "missions/y23.lsc"' in mt and 'key = "TestMod-one"' in mt and 'icon.20.image = 5' in mt
-              and 'enemy.0.marshal = 20' in mt, 'mod folder: data/mission.toml has the entry, key, icon and army')
+              and 'enemy.0.marshal = 20' in mt and 'enemy.0.monster.1.id = 5000' in mt, 'mod folder: data/mission.toml has the entry, key, icon and army (a new monster 5000)')
         check(os.path.getsize(os.path.join(mod1, 'missions', 'y23.lsc')) == 16688 if os.path.exists(os.path.join(mod1, 'missions', 'y23.lsc')) else False,
               'mod folder: missions/y23.lsc, 16,688 bytes')
         tt = open(os.path.join(mod1, 'data', 'text.toml'), encoding='utf-8').read() if os.path.exists(os.path.join(mod1, 'data', 'text.toml')) else ''

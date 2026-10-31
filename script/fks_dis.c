@@ -157,6 +157,8 @@ static void put_value(FksBuf* b, const Dis* d, const FksField* f, int v)
         fks_buf_printf(b, "0x%04X", v);
         break;
     case SEM_MONSTER:
+        fks_buf_printf(b, v > 0xFF ? "%d" : "0x%02X", v); /* a new monster's id above 255 as a mod writes it */
+        break;
     case SEM_MARSHAL:
     case SEM_SKILL:
     case SEM_HEX:

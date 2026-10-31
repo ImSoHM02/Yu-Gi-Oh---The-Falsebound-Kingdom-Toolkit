@@ -196,11 +196,27 @@ int32_t nmon_value(const FkdDb* db, const NewMonster& m, const FkdField* f)
     return it != m.vals.end() ? it->second : nmon_donor_value(db, m, f);
 }
 
-bool nmon_set_value(const FkdDb* db, NewMonster& m, const FkdField* f, int64_t v, std::string& why)
+bool nmon_member_check(const FkdField* f, int64_t v, std::string& why)
 {
     char w[300];
+    if (std::strcmp(f->key, "book_order") == 0 || std::strcmp(f->key, "alpha_order") == 0) {
+        /* 16-bit in a mod folder: the card menu's grid shows four digits */
+        if (v < 0 || v > NMON_ORDER_LAST) {
+            why = std::string(f->key) + " " + std::to_string(v) + " is out of range (0 to " + std::to_string(NMON_ORDER_LAST) + ")";
+            return false;
+        }
+        return true;
+    }
     if (!fkd_check(nmon_table(), f, v, w, sizeof w)) {
         why = w;
+        return false;
+    }
+    return true;
+}
+
+bool nmon_set_value(const FkdDb* db, NewMonster& m, const FkdField* f, int64_t v, std::string& why)
+{
+    if (!nmon_member_check(f, v, why)) {
         return false;
     }
     if (std::strcmp(f->key, "fx_module") == 0 && !nmon_fx_module_ok((int)v)) {
@@ -299,7 +315,11 @@ bool nmon_set(const FkdDb* db, NewMonster& m, const std::string& key, const std:
             return true;
         }
         if (!parse_int(value, v) || v < NMON_ID_FIRST || v > NMON_ID_LAST) {
-            why = "a fixed id is " + hex2(NMON_ID_FIRST) + " to " + hex2(NMON_ID_LAST) + " (or auto)";
+            why = "a fixed id is " + std::to_string(NMON_ID_FIRST) + " to " + std::to_string(NMON_ID_LAST) + " (or auto)";
+            return false;
+        }
+        if (nmon_id_reserved((int)v)) {
+            why = std::to_string(v) + " is a reserved id: the game never defines a monster there (255, 439, 530 and 531)";
             return false;
         }
         m.id = (int)v;
@@ -390,7 +410,7 @@ std::vector<int> nmon_plan_ids(const std::vector<NewMonster>& set)
         if (set[i].id != 0) {
             continue;
         }
-        while (next <= NMON_ID_LAST && used.count(next) != 0) {
+        while (next <= NMON_ID_LAST && (used.count(next) != 0 || nmon_id_reserved(next))) {
             next++;
         }
         if (next > NMON_ID_LAST) {
@@ -521,7 +541,7 @@ std::vector<NmIssue> nmon_check(const FkdDb* db, const std::vector<NewMonster>& 
         v.push_back(i);
     };
     if ((int)set.size() > NMON_MAX) {
-        add(2, -1, "the game takes " + std::to_string(NMON_MAX) + " new monsters (ids " + hex2(NMON_ID_FIRST) + " to " + hex2(NMON_ID_LAST) + "); the list has " +
+        add(2, -1, "the game takes " + std::to_string(NMON_MAX) + " new monsters (ids " + std::to_string(NMON_ID_FIRST) + " to " + std::to_string(NMON_ID_LAST) + "); the list has " +
                        std::to_string(set.size()));
     }
     std::map<std::string, int> keys;
@@ -539,8 +559,12 @@ std::vector<NmIssue> nmon_check(const FkdDb* db, const std::vector<NewMonster>& 
             keys[m.key] = mi;
         }
         if (m.id != 0) {
-            if (ids.count(m.id) != 0) {
-                add(2, mi, "the fixed id " + hex2(m.id) + " is also " + set[(size_t)ids[m.id]].key + "'s: the game adds only the first");
+            if (m.id < NMON_ID_FIRST || m.id > NMON_ID_LAST) {
+                add(2, mi, "the fixed id " + std::to_string(m.id) + " is outside " + std::to_string(NMON_ID_FIRST) + " to " + std::to_string(NMON_ID_LAST));
+            } else if (nmon_id_reserved(m.id)) {
+                add(2, mi, "the fixed id " + std::to_string(m.id) + " is reserved: the game never defines a monster there (255, 439, 530 and 531)");
+            } else if (ids.count(m.id) != 0) {
+                add(2, mi, "the fixed id " + std::to_string(m.id) + " is also " + set[(size_t)ids[m.id]].key + "'s: the game adds only the first");
             } else {
                 ids[m.id] = mi;
             }
@@ -553,8 +577,9 @@ std::vector<NmIssue> nmon_check(const FkdDb* db, const std::vector<NewMonster>& 
             char w[300];
             if (f == nullptr) {
                 add(2, mi, "no member " + kv.first);
-            } else if (!fkd_check(nmon_table(), f, kv.second, w, sizeof w)) {
-                add(2, mi, w);
+            } else if (!nmon_member_check(f, kv.second, why)) {
+                (void)w;
+                add(2, mi, why);
             } else if (kv.first == "fx_module" && !nmon_fx_module_ok(kv.second)) {
                 add(2, mi, "fx_module " + std::to_string(kv.second) + " names no effect module: the game refuses the entry");
             }
@@ -587,8 +612,36 @@ std::vector<NmIssue> nmon_check(const FkdDb* db, const std::vector<NewMonster>& 
             add(1, mi, "it has its donor's name: the card menu would show two monsters of that name");
         }
         if (!m.model.empty() && m.vals.count("card_number") != 0) {
-            add(1, mi, "it has its own model and a card number of its own: the game finds its model through the card number, so keep the "
-                       "number unused by other monsters");
+            /* the game finds an own model through the card number: a number another monster has is replaced by a free one */
+            int cn = m.vals.at("card_number");
+            if (cn < 0 || cn > NMON_CARD_LAST) {
+                add(2, mi, "card_number " + std::to_string(cn) + ": a monster with its own model takes 0 to " + std::to_string(NMON_CARD_LAST));
+            } else {
+                int other = -1;
+                for (size_t j = 0; j < set.size() && other < 0; j++) {
+                    if (j != i && set[j].vals.count("card_number") != 0 && set[j].vals.at("card_number") == cn) {
+                        other = (int)j;
+                    }
+                }
+                int retail = -1;
+                if (db != nullptr) {
+                    const FkdField* cf = value_field("card_number");
+                    for (int r = 0; r < nmon_table()->rows && cf != nullptr && retail < 0; r++) {
+                        if (fkd_get(db, nmon_table(), r, cf, 1) == cn) {
+                            retail = r;
+                        }
+                    }
+                }
+                if (other >= 0) {
+                    add(2, mi, "card_number " + std::to_string(cn) + " is also " + set[(size_t)other].key + "'s: a monster with its own model needs "
+                               "a number no other monster has (the game finds the model through it)");
+                } else if (retail >= 0) {
+                    char rn[96] = "";
+                    fkd_row_name(db, nmon_table(), retail, rn, sizeof rn);
+                    add(2, mi, "card_number " + std::to_string(cn) + " is monster " + std::to_string(retail) + "'s (" + rn +
+                                   "): a monster with its own model needs a number no other monster has (the game finds the model through it)");
+                }
+            }
         }
     }
     std::vector<int> plan = nmon_plan_ids(set);
@@ -616,7 +669,7 @@ std::string nmon_toml(const FkdDb* db, const std::vector<NewMonster>& set)
         std::snprintf(line, sizeof line, "donor = %d%s%s\n", m.donor, dn[0] ? "  # " : "", dn);
         o += line;
         if (m.id != 0) {
-            o += "id = " + hex2(m.id) + "\n";
+            o += "id = " + std::to_string(m.id) + "\n";
         }
         std::string folder = "monsters/" + safe_folder(m.key) + "/";
         if (!m.model.empty()) {
