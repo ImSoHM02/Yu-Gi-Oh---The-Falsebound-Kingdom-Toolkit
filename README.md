@@ -756,20 +756,49 @@ model library, its lights and fog, and edits what the tab gives it.
   a model's parts; with the joint they hang on and their polygon objects); picking a mesh marks it on the preview with its box and its
   own thumbnail in the corner.
 * **The scenery meter** under the view: the pieces' bytes (each rounded up to 32) against the place's scenery buffer, red when past it.
+* **What a tab adds** (the Stages tab uses all of them): a tool of its own that takes the left button in the view (a terrain brush:
+  `Host::tool_active`, `tool_input`), lines of its own on the picture (`Host::overlay`, `draw_line3d`), the axes each object's handles
+  offer (`Object::move_axes`, `turn_axes`: a map base moves on the ground and turns about the vertical), a fixed scale the handles leave
+  alone (`Rules::keep_scale`), one undo list kept by the tab (`Rules::host_undo`), names for the time-of-day switch (`time_labels`),
+  and many objects at once: `Editor::scatter` spreads one asset over a disc (random turns and sizes, each standing on the surface) and
+  `Editor::add_many` hands a list to `Host::add_objects` as one undo step (the scatter brush of a later lane).
 
 ## Stages tab
 
-A painter for new map stages (`STAGES.md` is the guide; `fk_stage` is the command-line twin). The map view (left) shows the stage's
-terrain by kind and height; **Terrain** paints kinds with a brush, a line or a fill, **Height** raises, lowers, smooths and flattens the
-vertex heights, **Bases** drags the eight bases (each with a name and a description). On the right: **Checks** (live: a base on a wall or outside the walkable area, bases walls
+A painter for new map stages (`STAGES.md` is the guide; `fk_stage` is the command-line twin). The left side is the **Map** (the stage's
+terrain by kind and height, for precise painting) or the stage in **3D** (the toolbar's View; both edit the same stage): **Terrain** paints
+kinds with a brush, a line or a fill, **Height** raises, lowers, smooths and flattens the vertex heights, **Bases** drags the eight bases
+(each with a name and a description), **Scenery** moves and turns placements 1 to 8 (in 3D). On the right: **Checks** (live: a base on a wall or outside the walkable area, bases walls
 cut off, ground no unit reaches, wall corners units can slip through; the walk check: a wall on the straight line between two bases,
 ground higher than 150 units), the tool, the bases, the twenty scenery placements (generated,
-your own model file, or a reference to a piece on your disc) and the stage (id 27 or 28, or 23-26; the donor stage of the lights and fog;
-an optional mission to try it with; the minimap). **3D preview** draws the generated scenery with the donor's lights. **Reference** shows a
+your own model file, or a reference to a piece on your disc), the **Map camera** (in 3D) and the stage (id 27 or 28, or 23-26; the donor
+stage of the lights and fog; an optional mission to try it with; the minimap). **Reference** shows a
 retail stage on the map, read only. The terrain kinds also list the mod's own arenas and those of the mods it requires (New arenas
 tab); another mod's arenas are shown unavailable with the hint to require it. **New** (blank or a generated landscape), **Open…**, **Save**, **Save as…** (`.fkstage`, text),
 Undo and Redo. The primary slot adds the stage as one entry, "New stage 27 (mod folder only)": the Patch tab's **Mod folder…** writes
 its files; the patched image and the `.fkp` refuse it (a patched disc has no room for a new map stage: its stage, base and minimap tables are full).
+
+**The 3D view** is the shared editor ("The 3D editor" above) with the stage in it, drawn the way the map draws it:
+
+* the ground (generated from the terrain, rebuilt as you paint, or a file of yours or a piece of the disc), the scenery of placements
+  1 to 8, the sky and the base models, every piece at the map's scale 2 (the sky at 2, 3, 2); a base's model stands at the base on the
+  terrain, turned by the base's heading; placements 1 to 8 stand where the stage places them (the donor's place until moved), the ground
+  and the sky where the donor has them; the donor's lights and fog of the clock key (**Day**, **Evening**, **Night**: 07:00, 17:00,
+  19:00) as the map makes them (lights 0 to 2 as ambient, infinite and point);
+* **Terrain** and **Height** paint on the surface under the pointer (the terrain's own heights, where units walk) with a ring for the
+  brush drawn on the ground; every stroke is one undo step, as on the map; the Line tool shows its line on the ground;
+* **Bases**: a click on a base's model selects it; the move handle drags it on the ground (its height is the terrain's), the turn ring
+  (only the vertical one) turns its heading; the fields under Bases do the same. Every base's radius is a ring on the ground with a line
+  for its heading. A base without a model has a marker to drag;
+* **Scenery**: placements 1 to 8 are moved and turned with the handles or the fields (whole units and whole degrees; no scale: the map
+  draws every piece at 2); the ground (0) and the sky (9) are not movable, 10 to 17 follow the bases. **Assets** (under the view) is the
+  shared browser: a disc piece goes into the selected placement or the first empty one of 1 to 8 (double-click, Place, or drop it on
+  the ground); single meshes, cut-scene models and monsters wait for props. Ground snapping is on (a moved piece stands on the surface);
+* **Map camera**: the game's own map camera at a point you pick (drag its diamond, type it, or pick a base): turn, pitch and distance
+  as the game sets them (the start: turn 180, pitch -60.2 degrees, distance 500; the C stick's range -80.2 to -5.7, the triggers' 100 to
+  700), the eye kept inside the map and 1 unit above the ground under it. **Look through it** makes the view that camera (41.5 degrees
+  vertically, its 4:3 picture framed); the frame warns when the ground under the eye is above it (the game puts the eye inside the hill)
+  or a rise hides the point, and **Too near the ground** tints every place where this camera, looking there, would end inside the ground.
 
 ## New monsters tab
 
@@ -1080,7 +1109,9 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `fly:<keys of wasdqe>,<frames>` (the keys held as with the right button); the view's own input with a stand-in mouse (one step per
     frame): `pickobj:<i>` (a click on the object's triangle nearest the camera), `pickat:<fx>,<fy>` (a click at fractions of the view),
     `pickmarker:<i>`, `handledrag:<handle>,<dx>,<dy>` (a drag of the selected object's or marker's handle by pixels: 0 to 2 an axis or a
-    ring, 3 the ground square or the middle box), `dropasset:<fx>,<fy>` (the browser's entry dropped there); the browser
+    ring, 3 the ground square or the middle box), `dropasset:<fx>,<fy>` (the browser's entry dropped there), `clickworld:x,y,z` and `dragworld:x0,y0,z0,x1,y1,z1[,<steps>]` (the left button
+    at a world point, dragged to another: a host's own tool such as a terrain brush); many objects `scatter:<asset>,<x>,<z>,<radius>,<count>,<seed>`
+    (`Editor::scatter` handed to `add_many`) and `scatterbad:` (the same, which the host must refuse); the browser
     `browse:arena|stage|buildings|scene|monsters|mod`, `browsesel:<index>|<reference>`, `browsepart:<mesh>`, `filter:<text>`,
     `place[:x,y,z]`, `placebad` (must be refused), `thumbsall` (every entry of the group asks for its thumbnail), `waitthumbs` (the
     runner waits for the thumbnails); `capture:<png>` (the view's picture, looking through the battle camera its 4:3 part; the overlay
@@ -1171,7 +1202,8 @@ What a tab gets through `tk::Context`:
   it fills the editor's objects (an asset by reference or a file of the mod, an optional single mesh, a free transform, whether it is drawn
   and takes fog at the time of day), markers, decor models, the place's lights and fog and the scenery bytes, places `view_bar` and `view`
   in its body and passes `draw_viewport_ui`, `render`, `frame`, `idle` and the `3d.` test actions on; the editor calls `Host::edited`,
-  `marker_moved`, `place_asset`, `duplicate`, `remove`, `snapshot` and `restore`, so every edit lands in the tab's own data;
+  `marker_moved`, `place_asset`, `duplicate`, `remove`, `add_objects`, `snapshot` and `restore`, so every edit lands in the tab's own data
+  (and, for a tab with tools of its own, `tool_active`, `tool_input`, `overlay` and `drop_snapshot`: `stage/stage3d.inc` is the example);
 * the design system (`tk_ui.h`: tokens, fonts, icons, frames, wells, tables, property sheets, buttons, checkboxes, segmented controls,
   split buttons, banners, empty states, edited markers, the divider, sliders and drag fields, and `text_fit` for every list or table
   cell whose text can be longer than the cell);
@@ -1206,7 +1238,8 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `monsters/monsters_tab.cpp`, `monsters/newmon.cpp/.h` | New monsters tab and its engine (the set, checks, the mod-folder files, reading a folder back) |
 | `monsters/skins_tab.cpp`, `monsters/fxskin.cpp/.h`, `monsters/tk_tab.cmake` | Effect skins tab and its engine |
 | `tools/new_monster_test.py` | test of both tabs, the picture from a PNG and `fk_script --new-monster` |
-| `stage/stage_tab.cpp`, `stage/tk_tab.cmake` | Stages tab (painter on the map view, bases, pieces, checks, 3D preview; links `fkst_core`) |
+| `stage/stage_tab.cpp`, `stage/stage3d.inc`, `stage/tk_tab.cmake` | Stages tab (painter on the map view, bases, pieces, checks; links `fkst_core`); `stage3d.inc` is its 3D view (the host of the shared editor: the terrain painted on the surface, bases and scenery moved, the map camera) |
+| `tools/stage3d_test.py` | test of the Stages tab in 3D (strokes on the surface, bases and placements with the handles, the map camera, the mod folder and the project read back) |
 | `stage/fkst*.c/.h` | the stage engine: terrain, painting, checks, generated scenery and minimap, the stage entry, the mod folder's files, the `.fkstage` project file (`fkst_core`, plain C, no disc); `stage/fk_stage.c` is the command-line tool; `STAGES.md` |
 | `scene/scene_tab.cpp`, `scene/tk_tab.cmake` | Scene tab (models, posing, backgrounds, captures, scene files, presets) |
 | `scene3d/s3d_editor.cpp/.h`, `scene3d/s3d_browser.cpp`, `scene3d/s3d_test.cpp`, `scene3d/s3d_math.h`, `scene3d/tk_tab.cmake` | the shared 3D editor: the picture, camera, picking, handles, snapping, undo, outliner, fields, scenery meter; the asset browser and its cached thumbnails; its `3d.` test hooks |

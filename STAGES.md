@@ -91,8 +91,8 @@ with blocks for walls and trees on most forest cells.
 * **The map** (left): the terrain coloured by kind and shaded by height, the border (the map's edge, and dashed, the line units stay
   inside), the bases. The wheel zooms about the pointer, a right or middle drag pans, `0` fits the whole map. Cells no unit can reach
   are tinted red. Under the map: what is under the pointer, or the legend.
-* **3D preview** (View): the generated scenery and the pieces from your disc, lit by the donor's lights at a time of day, with its fog.
-  A left drag turns, a right drag moves, the wheel zooms.
+* **3D** (View): the stage in 3D, edited with the same tools (below, "The 3D view"). Map and 3D are two views of one stage: switch
+  whenever you like; undo covers both.
 * **Reference**: a retail stage on the map, read only, with its bases. **None: your stage** returns to yours.
 * **Checks**: every problem the game would have, as you paint:
   * an error for a base on a wall, a base outside the area units walk, an unused base slot before a used one, a stage without bases,
@@ -106,7 +106,9 @@ with blocks for walls and trees on most forest cells.
     one cell's width is 4-connected, so a wall drawn with it has no corner gaps) or **Fill** (the connected area of one kind).
   * **Height**: **Raise**, **Lower**, **Smooth**, **Flatten** (to the height where the stroke starts) on the vertices under the brush,
     with a soft edge. **Strength** sets how fast.
-  * **Bases**: drag a base on the map. Select an unused slot in the list, then click the map to place it.
+  * **Bases**: drag a base on the map. Select an unused slot in the list, then click the map to place it. In 3D: click a base's model
+    and drag it on the ground, turn it with the vertical ring.
+  * **Scenery** (3D): move and turn placements 1 to 8.
   * **Brush**: its radius in cells.
 * **Bases**: the eight slots; the selected one's position, height (from the terrain), type, radius, heading, name and description
   (plain letters, digits and punctuation; Checks warns about other characters).
@@ -114,12 +116,39 @@ with blocks for walls and trees on most forest cells.
 * **Stage**: the id, the mod's name, the donor, **Try it with**, trees, the seed of the generated colours and trees, the minimap.
 * **Toolbar**: **New** (a blank stage, or a generated landscape from the seed: hills, a river, forests, roads, a walled compound with a
   gate, four bases), **Open…**, **Save** (`Ctrl+S`), **Save as…**, Undo and Redo (`Ctrl+Z`, `Ctrl+Y`; every stroke and change is one
-  step), Map or 3D preview, and the patch slot.
+  step, in the map and in 3D), Map or 3D, and the patch slot.
+
+### The 3D view
+
+The stage as the map draws it: the ground, the scenery of placements 1 to 8, the sky and the base models, every piece at scale 2 (the
+sky at 2, 3, 2), lit by the donor's lights with its fog. **Day**, **Evening** and **Night** (the view's row) are the donor's three clock
+keys, 07:00, 17:00 and 19:00. The view's row also has the editor's tool (select, move, turn), snapping and its camera: right drag orbits
+(or looks around in Fly), W A S D with the right button held, middle drag pans, the wheel zooms, F frames the selection.
+
+* **Painting on the ground.** With **Terrain** or **Height** the left button paints on the surface under the pointer: the terrain's own
+  heights, the ground units walk on. A ring on the ground shows the brush; the Line tool draws its line on the ground while you drag.
+  The generated ground follows every stroke as you paint. Each stroke is one undo step.
+* **Bases.** With **Bases** a click on a base's model selects it. The move handle (W) drags it on the ground, the turn ring (E, only the
+  vertical one) turns its heading, in whole units and degrees; its model follows, standing on the terrain. Every base's radius is drawn
+  as a ring on the ground, with a line for the way it faces. Checks follow every move.
+* **Scenery 1 to 8.** With **Scenery** a click selects a piece of placements 1 to 8; the handles or the fields move and turn it (whole
+  units and degrees; there is no scale: the map draws every piece at 2). The stage writes the moved placements as
+  `place.<n>.pos.<k>` and `place.<n>.rot_deg.<k>`; a placement you have not moved keeps the donor's place. The ground (placement 0)
+  and the sky (9) stay where the donor has them; the base models (10 to 17) go where the bases are. **Assets** (under the view) opens
+  the browser: a piece of the disc goes into the selected placement, or the first empty one of 1 to 8 (double-click, **Place**, or drop
+  it on the ground). With **Ground** snapping on (the default here) a moved piece stands on the surface under it.
+* **Map camera.** The game's camera on the map, looking at a point you choose: drag the diamond in the view, type the point, or pick a
+  base. Its turn, pitch and distance start where every map starts (turn 180: from the south, looking north; pitch -60.2 degrees;
+  distance 500), and go as far as the player can take them (pitch -80.2 to -5.7, distance 100 to 700). The game keeps the eye inside
+  the map and 1 unit above the ground under it. **Look through it** shows what the player sees: the game's field of view (41.5 degrees
+  vertically) and its 4:3 picture. The frame warns when the ground under the eye is higher than the eye (the game puts the eye inside the
+  hill) or a rise stands between the eye and the point; **Too near the ground** tints every place where this camera, looking there,
+  would end up inside the ground. In the game, the unit list's base tab moves the camera to a base: pick the same base here to compare.
 
 ### The stage project
 
-**Save** writes a `.fkstage` file: a text file with the id, donor, bases, pieces and the whole terrain (90 rows of ids in hex, 91 rows
-of heights). It holds only your own work.
+**Save** writes a `.fkstage` file: a text file with the id, donor, bases, pieces, the placements moved in 3D (`[place.<n>]` with
+`pos` and `rot`) and the whole terrain (90 rows of ids in hex, 91 rows of heights). It holds only your own work.
 
 ## The mod folder
 
@@ -138,9 +167,16 @@ The entry in `data/stage27.toml`:
     [new_stage.27]
     donor = 0
     scenery.0 = "stage27/ground.dat"
+    scenery.1 = "local:0:10"           # a piece of the disc (a building) in placement 1
     scenery.9 = "stage27/sky.dat"
     scenery.10 = "stage27/fort_large.dat"
     scenery.19 = "local:0:19"
+    place.1.pos.0 = 340                # placement 1 moved and turned in 3D (with scenery.1 = "local:0:10" above)
+    place.1.pos.1 = 10
+    place.1.pos.2 = 180
+    place.1.rot_deg.0 = 0
+    place.1.rot_deg.1 = 30
+    place.1.rot_deg.2 = 0
     place.9.flags_f = 0
     place.19.flags_e = 0
     place.19.flags_f = 0
@@ -182,8 +218,16 @@ check (open ground on the two sides of a wall within 220 units; "Painting a stag
 `addpatch`, `mapdrag:<x0>,<z0>,<x1>,<z1>` and `mapclick:<x>,<z>` (real mouse events on the map, world units; they paint, drag bases or
 place them as the current tool does), `info` (logs the cell counts and the checks), and the checks `expecterrors:<n>`,
 `expectwarnings:<n>`, `expectissue:<text>`, `expectnoissue:<text>`, `expectunreachable:<n>`, `expectcell:<x>,<z>,<id>`,
-`expectheight:<x>,<z>,<min>,<max>` (a vertex), `expectbase:<n>:<x>,<z>|off`, `expectpreview:<pieces>` (after a frame in the 3D
-preview), `expectundo:<steps>`. Dialog ids: `stage_open`, `stage_save`, `stage_piece`.
+`expectheight:<x>,<z>,<min>,<max>` (a vertex), `expectbase:<n>:<x>,<z>|off`, `expectpreview:<pieces>` (the pieces the 3D view draws),
+`expectundo:<steps>`. The 3D view: `mode:scenery`, `3d.<verb>` (the shared editor's verbs, README "Test hooks": objects 0 to 19 are the
+placements, the base models are 10 to 17), `paint3d:<x0>,<z0>[,<x1>,<z1>]` (a click or a stroke of the current tool on the surface,
+world units, through the view's own input), `mapcam:<x>,<z>[,<yaw>,<pitch>,<distance>]` (degrees), `mapcambase:<n>`, `mapcamstart`,
+`look:1|0`, `mapcamshow:1|0`, `mapcamscan:1|0`, `assets:1|0`, `footprint:<x>,<z>,<hx>,<hz>,<deg>[,<id>]` (wall cells, or the id, under a box
+on the ground), `footprintsel[:<id>]` (the selected object's box), `benchground:<n>` (logs how long the generated ground takes),
+`logbases` (logs the bases and the moved placements), and the checks `expectmapcam:<x>,<y>,<z>` (the camera's eye, 1 unit),
+`expectcamnote:1|0` (the camera's warning), `expectcamscan:<min>[,<max>]` (cells where it ends in the ground), `expectplace:<n>:<x>,<y>,<z>,<rx>,<ry>,<rz>|unset`,
+`expectheading:<n>:<deg>`, `expectgroundbuilds:<min>[,<max>]`, `expectstrokes3d:<n>`. Dialog ids: `stage_open`, `stage_save`, `stage_piece`.
+`tools/stage3d_test.py` drives all of it.
 
 ## Painting a stage that plays well
 
@@ -193,7 +237,8 @@ Found by playing painted stages; **Checks** warns about the first two (the walk 
   between the bases on either side of it, or units bump into the wall and stay there (an enemy stood at a compound's corner for a whole
   mission). Checks names every pair of bases whose straight line crosses a wall, and the first wall cell on it.
 * **Keep heights below about 150 units.** The map camera looks down from a fixed height: on ground about 200 units high it ends up inside
-  the hill. Checks counts the points above 150 and shows the highest.
+  the hill. Checks counts the points above 150 and shows the highest; in 3D, **Map camera** shows it from the player's eye and tints the
+  places where it happens.
 * **Walls stop units, not fights.** Two teams pressed against the two faces of a wall can touch through it (their radii reach 110 units
   each), and the battle takes the point between them. On the PC the game moves that point off the wall, so a wall of any thickness is
   safe. On the console the original game crashes when that point is a wall cell: a terrain meant for a patched disc needs open ground on
