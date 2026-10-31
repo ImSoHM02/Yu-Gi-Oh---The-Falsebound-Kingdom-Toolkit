@@ -250,6 +250,11 @@ bool MonstersTab::set_model_file(Context& ctx, const std::string& path)
         ctx.log(Level::Error, "New monsters: %s: %s.", file_name_of(path).c_str(), why.c_str());
         return false;
     }
+    /* a whole record saved from the disc ends in zeros past the archive: the archive alone is enough (the game pads the record) */
+    size_t size = (size_t)b[0] << 24 | (size_t)b[1] << 16 | (size_t)b[2] << 8 | b[3];
+    if (size < b.size() && std::all_of(b.begin() + (long)size, b.end(), [](uint8_t c) { return c == 0; })) {
+        b.resize(size);
+    }
     m->model = std::move(b);
     m->model_from = file_name_of(path);
     bump();
