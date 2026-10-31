@@ -1854,7 +1854,7 @@ std::string App::Impl::plain_message(const std::string& raw, Tab* source, bool& 
         bool curated; /* a tab's note with this prefix is already a sentence for people */
     } k_prefixes[] = { { "Scripts: ", "scripts", true },     { "Cut-scenes: ", "events", true }, { "Text & Data: ", "data", true },
                        { "[scene] ", "scene", false },       { "import refused: ", "import", false }, { "import: ", "import", false },
-                       { "glTF: ", "viewer", false } };
+                       { "glTF: ", "viewer", false },        { "Stages: ", "stages", true },    { "New monsters: ", "monsters", true } };
     static const struct {
         std::regex re;
         const char* to;

@@ -32,6 +32,9 @@ extern "C" {
 
 #define FKS_TEXT_MESSAGES 4791
 #define FKS_MONSTER_TABLE 0xBB /* MonsterDef entries 0..0xBA */
+/* The ids of new monsters a mod adds (only a mod folder carries them; a script names one by its fixed id). */
+#define FKS_NEWMON_FIRST 0xBB
+#define FKS_NEWMON_LAST 0xFE
 #define FKS_MARSHAL_COUNT 0x39
 #define FKS_SKILL_COUNT 0x3D
 
@@ -89,7 +92,12 @@ void fks_names_free(FksNames* n);
 int fks_msg_text(const FksNames* n, int id, char* out, size_t out_size);
 /* Bytes of the DOL at a GameCube address (NULL when the range is not inside a section): the mission tables, for example. */
 const uint8_t* fks_names_dol_at(const FksNames* n, uint32_t addr, size_t len);
-const char* fks_monster_name(const FksNames* n, int id); /* NULL when out of range */
+const char* fks_monster_name(const FksNames* n, int id); /* NULL when out of range (new monsters: the names given below) */
+/* The new monsters a script may name (the toolkit's New monsters tab: those with a fixed id): replaces the list. Ids outside
+ * FKS_NEWMON_FIRST..FKS_NEWMON_LAST are ignored. fks_monster_name and fks_name_lookup then know them, and the checker takes their ids. */
+void fks_names_set_new_monsters(FksNames* n, const int* ids, const char* const* names, int count);
+/* Whether `id` is one of those new monsters. */
+int fks_is_new_monster(const FksNames* n, int id);
 const char* fks_marshal_name(const FksNames* n, int id);
 const char* fks_skill_name(const FksNames* n, int id);
 /* The marshal id of a story's start unit (story 0 Yugi, 1 Seto, 2 Joey; slot 0..9: the player's marshal slot of that story), or -1

@@ -132,6 +132,7 @@ private:
     void save_dat(Context& ctx);
     bool add_to_patch(Context& ctx);
     void show_in_viewer(Context& ctx);
+    void to_new_monster(Context& ctx);
     void remove_override(Context& ctx);
     void refresh_preview(Context& ctx);
     void set_status(Context& ctx, Level lv, const std::string& s)
@@ -369,6 +370,27 @@ bool ImportTab::add_to_patch(Context& ctx)
     return false;
 }
 
+/* The result as a new monster's own model: written to a file in the user folder, then handed to the New monsters tab with the donor. */
+void ImportTab::to_new_monster(Context& ctx)
+{
+    Tab* t = ctx.find_tab("monsters");
+    if (!have_result() || t == nullptr) {
+        return;
+    }
+    std::string path = ctx.user_dir() + "/import_new_monster.dat";
+    {
+        std::ofstream f(u8path(path), std::ios::binary | std::ios::trunc);
+        f.write((const char*)result->bytes.data(), (std::streamsize)result->bytes.size());
+        if (!f) {
+            ctx.log(Level::Error, "Import: %s could not be written.", path.c_str());
+            return;
+        }
+    }
+    if (t->navigate(ctx, "importmodel:" + path + "|" + std::to_string(result_donor))) {
+        ctx.select_tab("monsters");
+    }
+}
+
 void ImportTab::show_in_viewer(Context& ctx)
 {
     if (!have_result() || ctx.engine_busy()) {
@@ -479,6 +501,11 @@ void ImportTab::toolbar(Context& ctx)
     ImGui::SameLine();
     if (ui::button("Show in Model Viewer", 0, nullptr, "Show the imported archive in the Model Viewer in place of the disc's", have_result() && !busy)) {
         show_in_viewer(ctx);
+    }
+    ImGui::SameLine();
+    if (ui::button("New monster", 0, nullptr, "Give the imported archive to a new monster with this donor (the New monsters tab), instead of replacing the donor",
+                   have_result() && ctx.find_tab("monsters") != nullptr)) {
+        to_new_monster(ctx);
     }
     ui::toolbar_right();
     int rec = have_result() ? result_donor : donor;
@@ -766,6 +793,8 @@ bool ImportTab::test_action(Context& ctx, const std::string& verb, const std::st
         add_to_patch(ctx);
     } else if (verb == "showviewer") {
         show_in_viewer(ctx);
+    } else if (verb == "newmonster") {
+        to_new_monster(ctx);
     } else if (verb == "unoverride") {
         remove_override(ctx);
     } else {
