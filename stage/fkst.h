@@ -106,7 +106,16 @@ typedef struct FkstStage {
     uint8_t ids[FKST_CELLS][FKST_CELLS]; /* [z][x] */
     FkstBase base[FKST_BASES];
     FkstPiece piece[FKST_PIECES];
+    /* placements moved by hand (the 3D view): the map draws placements 1-8 where they are placed (0, the ground, and 9, the sky, stay
+     * where the donor has them; 10-17 follow the bases). Written as place.<n>.pos.<k> and place.<n>.rot_deg.<k>: whole world units and
+     * whole degrees (the game's s16); a placement not set keeps the donor's place. */
+    int place_set[FKST_PIECES];
+    int place_pos[FKST_PIECES][3];
+    int place_rot[FKST_PIECES][3];
 } FkstStage;
+
+#define FKST_PLACE_FIRST 1 /* the placements a stage may move: 1-8 */
+#define FKST_PLACE_LAST 8
 
 /* A blank stage: all field at height 0, two bases (headquarters at opposite corners), the default pieces (generated ground, sky and
  * forts, the pointer by reference to stage 0's). */
@@ -136,6 +145,10 @@ int fkst_height_tool(FkstStage* s, int tool, float fx, float fz, float radius, f
 int fkst_paint_line(FkstStage* s, int x0, int z0, int x1, int z1, float radius, int id);
 /* Fills the 4-connected area of the id at (cx, cz) with `id`. */
 int fkst_fill(FkstStage* s, int cx, int cz, int id);
+/* A footprint on the ground (the "blocks units" of an object standing on the stage): writes `id` (FKST_WALL to stop units) into every
+ * cell whose middle lies inside a box of half sizes (hx, hz) world units round (x, z), turned `deg` degrees about the vertical the way
+ * a model turned by (0, deg, 0) lies (local x goes to (cos, -sin), local z to (sin, cos)). Returns the cells changed. */
+int fkst_footprint(FkstStage* s, float x, float z, float hx, float hz, float deg, int id);
 
 /* ---- checks ---------------------------------------------------------------------------------------------------------------- */
 

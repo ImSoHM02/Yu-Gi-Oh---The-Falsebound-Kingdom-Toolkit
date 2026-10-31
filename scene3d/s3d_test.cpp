@@ -380,6 +380,46 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
         tq.push_back([this]() { tm_on = false; });
         return true;
     }
+    if (verb == "dragworld" || verb == "clickworld") { /* x0,y0,z0[,x1,y1,z1[,steps]]: the left button at a world point (dragged to another) */
+        float v[7] = { 0, 0, 0, 0, 0, 0, 12 };
+        int n = std::sscanf(arg.c_str(), "%f,%f,%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]);
+        if (n < 3 || (verb == "dragworld" && n < 6)) {
+            return fail("x0,y0,z0[,x1,y1,z1[,steps]]");
+        }
+        float sx, sy, ex = 0, ey = 0;
+        if (!vp.project(V3(v), sx, sy) || (n >= 6 && !vp.project(V3(&v[3]), ex, ey))) {
+            return fail("the point is not on screen");
+        }
+        if (n < 6) {
+            stand_in_click(ImVec2(sx, sy), false);
+            return true;
+        }
+        int steps = std::clamp((int)v[6], 1, 600);
+        tq.push_back([this, sx, sy]() {
+            tm_on = true;
+            tm_pos = ImVec2(sx, sy);
+            tm_down = false;
+        });
+        tq.push_back([this]() { tm_down = true; });
+        for (int k = 1; k <= steps; k++) {
+            float f = (float)k / (float)steps;
+            tq.push_back([this, sx, sy, ex, ey, f]() { tm_pos = ImVec2(sx + (ex - sx) * f, sy + (ey - sy) * f); });
+        }
+        tq.push_back([this]() { tm_down = false; });
+        tq.push_back([]() {});
+        tq.push_back([this]() { tm_on = false; });
+        return true;
+    }
+    if (verb == "scatter") { /* scatter:<asset key>,<x>,<z>,<radius>,<count>,<seed>: Editor::scatter handed to add_many */
+        char key[64] = "";
+        float x = 0, z = 0, rad = 0;
+        int cnt = 0, seed = 1;
+        Asset a;
+        if (std::sscanf(arg.c_str(), "%63[^,],%f,%f,%f,%d,%d", key, &x, &z, &rad, &cnt, &seed) != 6 || !Asset::parse(key, a)) {
+            return fail("<asset>,<x>,<z>,<radius>,<count>,<seed>");
+        }
+        return add_many(ctx, scatter(ctx, a, -1, V3(x, 0, z), rad, cnt, (uint32_t)seed)) || fail(msg);
+    }
     if (verb == "dropasset") { /* dropasset:<fx>,<fy>: the browser's selected asset dropped at that point of the view */
         float fx = 0.5f, fy = 0.5f;
         std::sscanf(arg.c_str(), "%f,%f", &fx, &fy);
@@ -394,7 +434,7 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
         std::string why = host->refuse_asset(list[(size_t)browse_sel].asset, browse_part);
         push_undo();
         if (!why.empty() || !host->place_asset(*this, list[(size_t)browse_sel].asset, browse_part, g ? atv : nullptr, why)) {
-            undo_stack.pop_back();
+            cancel_undo();
             return fail(why);
         }
         return true;
@@ -454,7 +494,7 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
         std::string why = host->refuse_asset(list[(size_t)browse_sel].asset, browse_part);
         push_undo();
         if (!why.empty() || !host->place_asset(*this, list[(size_t)browse_sel].asset, browse_part, has_at ? at : nullptr, why)) {
-            undo_stack.pop_back();
+            cancel_undo();
             msg = why;
             return fail(why);
         }
@@ -471,7 +511,7 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
             if (host->place_asset(*this, list[(size_t)browse_sel].asset, browse_part, nullptr, why)) {
                 return fail("was taken");
             }
-            undo_stack.pop_back();
+            cancel_undo();
         }
         ctx.log(Level::Info, "%s: refused as expected: %s.", place_label.c_str(), why.c_str());
         return true;
