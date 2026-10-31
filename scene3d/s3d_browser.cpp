@@ -534,7 +534,7 @@ void Editor::browser(Context& ctx, ImVec2 size)
         {
             ui::FontScope fs(ui::Font::MonoCaption);
             char b[80];
-            std::snprintf(b, sizeof b, "%s  %u bytes", it.asset.key().c_str(), it.size);
+            std::snprintf(b, sizeof b, "%s  %u bytes", it.asset.key().c_str(), it.asset.kind == Asset::Monster ? asset_size(ctx, it.asset) : it.size);
             ui::text_fit(b, right_w, ui::pal().dim);
         }
         std::string why = host != nullptr ? host->refuse_asset(it.asset, browse_part) : std::string("no place is open");

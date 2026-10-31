@@ -860,7 +860,9 @@ void ArenasTab::edit_menu(Context& ctx)
 void ArenasTab::status(Context&, std::vector<std::string>& parts)
 {
     ed.status(parts);
-    if (FkaArena* a = cur()) {
+    if (ref_arena >= 0) {
+        parts.push_back("**Arena " + std::to_string(ref_arena) + "** (the game's)");
+    } else if (FkaArena* a = cur()) {
         parts.push_back("**Arena " + std::to_string(a->id) + "**");
         parts.push_back(a->donor >= 0 ? "a copy of arena " + std::to_string(a->donor) : std::string("empty"));
         parts.push_back("like " + std::to_string(fka_like(a)));
