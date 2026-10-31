@@ -413,6 +413,15 @@ void Editor::browser(Context& ctx, ImVec2 size)
         }
         int per_row = std::max(1, (int)((ImGui::GetContentRegionAvail().x + ui::px(4)) / cell));
         int rows = ((int)shown.size() + per_row - 1) / per_row;
+        if (browse_scroll) { /* an entry picked from outside the grid (a test, a link): its row scrolled into view */
+            browse_scroll = false;
+            for (int n = 0; n < (int)shown.size(); n++) {
+                if (shown[(size_t)n] == browse_sel) {
+                    float row_h = cell + ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y;
+                    ImGui::SetScrollY(std::max(0.0f, (n / per_row) * row_h - row_h));
+                }
+            }
+        }
         ImGuiListClipper clip;
         clip.Begin(rows, cell + ImGui::GetTextLineHeight());
         while (clip.Step()) {

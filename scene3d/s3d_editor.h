@@ -284,6 +284,7 @@ private:
     char filter[64] = "";
     int browse_sel = -1;        /* index in the current category */
     int browse_part = -1;       /* a mesh of the selected asset, -1 the whole */
+    bool browse_scroll = false; /* scroll the grid to the selected entry */
     std::string msg;            /* the last refusal or note (shown under the browser) */
 
     /* thumbnails */

@@ -421,6 +421,7 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
                 if (list[(size_t)i].asset == a) {
                     browse_sel = i;
                     browse_part = -1;
+                    browse_scroll = true;
                     return true;
                 }
             }
@@ -432,6 +433,7 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
         }
         browse_sel = i;
         browse_part = -1;
+        browse_scroll = true;
         return true;
     }
     if (verb == "browsepart") {
