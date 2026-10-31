@@ -659,9 +659,11 @@ static void plan_one(FkDisc* d, const FkRepl* r, const uint8_t* orig_dol, size_t
         fk_modonly_name(r->path, nm, sizeof(nm));
         e->kind = FK_MOD_BUNDLE;
         if (strcmp(r->path + strlen(FK_MODONLY_PREFIX), "monsters") == 0) {
-            snprintf(e->dest, sizeof(e->dest), "%d files (data/new_monsters.toml and the monsters' own folders)", n);
+            snprintf(e->dest, sizeof(e->dest), "%d file%s (data/new_monsters.toml and the monsters' own folders)", n, n == 1 ? "" : "s");
         } else if (strcmp(r->path + strlen(FK_MODONLY_PREFIX), "skins") == 0) {
-            snprintf(e->dest, sizeof(e->dest), "%d files (data/effect_skins.toml and the skins' pictures)", n);
+            snprintf(e->dest, sizeof(e->dest), "%d file%s (data/effect_skins.toml and the skins' pictures)", n, n == 1 ? "" : "s");
+        } else if (strcmp(r->path + strlen(FK_MODONLY_PREFIX), "arenas") == 0) {
+            snprintf(e->dest, sizeof(e->dest), "%d file%s (data/arena.toml and the arenas' own pieces)", n, n == 1 ? "" : "s");
         } else if (strcmp(r->path + strlen(FK_MODONLY_PREFIX), "units") == 0) {
             snprintf(e->dest, sizeof(e->dest), "data/mod_units.toml");
         } else {

@@ -127,6 +127,42 @@ public:
     bool patch_rebuild(Context& ctx, const std::string& disc_path, int record) override;
     std::string patch_stale_note(Context& ctx, const std::string& disc_path, int record) override;
     bool test_action(Context& ctx, const std::string& verb, const std::string& arg) override;
+    /* "stage_version": the stage's id and version; "stage_map": the map view's form of the stage for other tabs (the Scripts tab's
+     * Map view): id, version, terrain (the terrain file, hex) and base.<n> = "x y z radius type heading" */
+    void link_values(Context&, const std::string& what, std::vector<std::pair<std::string, std::string>>& out) override
+    {
+        if (st == nullptr) {
+            return;
+        }
+        if (what == "stage_version") {
+            if (version > 1) { /* the untouched blank stage of a fresh start is nobody's map */
+                out.emplace_back(std::to_string(st->id), std::to_string(version));
+            }
+            return;
+        }
+        if (what != "stage_map") {
+            return;
+        }
+        sync_view();
+        out.emplace_back("id", std::to_string(st->id));
+        out.emplace_back("version", std::to_string(version));
+        std::vector<uint8_t> t(FKM_TERRAIN_SIZE);
+        fkm_terrain_write(view.get(), t.data());
+        static const char hx[] = "0123456789abcdef";
+        std::string h;
+        h.reserve(t.size() * 2);
+        for (uint8_t b : t) {
+            h += hx[b >> 4];
+            h += hx[b & 15];
+        }
+        out.emplace_back("terrain", h);
+        for (int i = 0; i < FKM_BASES; i++) {
+            const FkmBase& b = view->base[i];
+            char line[160];
+            std::snprintf(line, sizeof line, "%.3f %.3f %.3f %d %d %d", b.x, b.y, b.z, b.radius, b.type, b.heading);
+            out.emplace_back("base." + std::to_string(i), line);
+        }
+    }
 
 private:
     std::unique_ptr<FkstStage> st;

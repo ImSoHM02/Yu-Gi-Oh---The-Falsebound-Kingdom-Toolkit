@@ -459,14 +459,19 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
   characters, of Backspaces or of Deletes is one step; the caret and selection come back with it).
 * **Add to patch** builds the script and puts it in the Patch tab's pending list as the replacement of the disc's file (`y01.lsc`...). The
   Patch tab then writes a patched image or an `.fkp` patch file, as for any other replacement.
-* **Map** (the fourth view): the script's sixteen units and eight bases on a top-down picture of the mission's stage, read from the
-  stage's terrain file on the disc: each of its 90 x 90 cells coloured by terrain (road, field, wasteland, forest, mountains, water,
+* **Map** (the fourth view): the script's sixteen units and eight bases on a top-down picture of the mission's stage: the Stages
+  tab's stage when it has that number (with its bases, as you paint them), else the stage of the mod folder the new missions were
+  read from (its `files/mapNNN_map_NNN.dat` and the bases of `data/stageNN.toml`), else the stage's terrain file on the disc; the
+  line under it names the source. Each of its 90 x 90 cells is coloured by terrain (road, field, wasteland, forest, mountains, water,
   castles and towns, walls) and shaded by height, the edge of the map and, dashed, the line no unit crosses, the stage's bases (a
   ring of the base's size, its number, its owner's colour, "HQ" for a headquarters) and the units: player units as blue circles
   (`P0`..`P7`), enemy units as red diamonds (`E0`..`E7`), units in a base gathered around it. **Drag** a unit into a base (the base
   it would land in is outlined) or onto the ground; the wheel zooms about the pointer, a right or middle drag pans, `+`, `-` and `0`
   zoom and fit. A click selects a unit or a base: beside the map a unit's start (in a base or on the map), its base or its x and z,
-  and a base's owner and headquarters flag can be set; the stage's own base positions are shown, not edited. The list under it
+  and a base's owner, headquarters flag, attitude (0 subjugated to 5 rebellious; a garrison's healing depends on it) and gold (`value`,
+  paid when the base is taken) can be set; a base that gets an owner where its line had none also gets attitude 2 and kind 0, as
+  retail bases in play have (the check warns about a base in play whose attitude is outside 0 to 5). The stage's own base positions
+  are shown, not edited. The list under it
   names where every unit starts. Every change is a change of the `.place` and `.node` lines of the text (one Undo step each), so
   the text, the bytes and the check follow at once. The line under the map names the cell under the pointer (its position, cell,
   terrain and battle arena, height) and the hovered base's type.
@@ -475,14 +480,16 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
   line), the map's set-up (camera, fade in, the briefing), the main loop with the four conditions every mission has (the hero's
   team beaten, the player's base lost and the time limit lose; taking the enemy's base wins), a win and a loss block, a base and
   eight units each side. It becomes the story's next mission (Yugi's first is mission 23, `y23`; the story's ending then comes after
-  it; 16 at most a story) and is listed after the story's scripts as "New: <title>". **Open from a mod folder…** in the same popup
+  it; 16 at most a story) and is listed after the story's scripts as "New: <title>"; the ending's own row then says "Story ending,
+  after the N new missions" (the disc's `Y23.lsc` stays Yugi's ending, now played as mission 24, next to the new `y23`). **Open from a mod folder…** in the same popup
   reads new missions back from a folder this toolkit wrote. A new mission is checked like any script, with two differences: message
   ids 0x4000 to 0x7FFF are its own lines (an id without a line is a warning), and its own hub icons 20 to 31 may be shown. The Names
   panel edits the line of the caret's `msg=` in place. A new mission lives only in a mod folder: the Patch tab lists it as "Mod
   folder only", and the `.fkp` and patched-image outputs refuse a list that has one (the game on a disc has no room for more
   missions); the mod folder gets its script, its entry in `data/mission.toml` and its lines in `data/text.toml`.
 * **Mission** (the fifth view, a new mission only): its title (what the story's map shows when it starts), its key (what a save
-  remembers it by: start it with your mod's name and keep it), the stage (0 to 28; the list names the game's missions on each stage,
+  remembers it by; a new mission starts with the Patch tab's mod name and the mission, `Riverlands-y23`, which you may change; keep it
+  once the mod is out), the stage (0 to 28; the list names the game's missions on each stage,
   27 and 28 are a stage mod's), how many teams go, which start units may and must go, its own hub icons (number 20 to 31, x and y on
   the 640 x 480 picture, the picture of one of the game's icons 1 to 19), the enemy army (eight units: marshal and level, three
   monsters with levels and skill cards; a unit without a marshal is not in the army, and the Map view draws its placement faint) and
@@ -883,7 +890,9 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
   `stage_open`, `stage_save`, `stage_piece`, `monsters_open_mod`, `monsters_model`, `monsters_picture`, `skins_open_mod`, `skins_texture`,
   `skins_save_original`.
 * **Actions** (`verb:arg`):
-  * app: `open` (the Open disc image dialog) or `open:<path>`, `recent:<n>`, `close`, `tab:<id>`, `wait:<frames>`, `shot:<png>` (the
+  * app: `open` (the Open disc image dialog) or `open:<path>`, `recent:<n>`, `close`, `tab:<id>`, `wait:<frames>`,
+    `scroll:<part of a panel's name>,<pixels|top|end>` (scrolls the first scrollable panel whose ImGui name contains the part, such as
+    `##arright` or `##placeside`; the next frames show it, so a `shot:` can follow), `shot:<png>` (the
     toolkit's own window capture), `expect:<text>` (a log line since the last expect contains the text; consecutive expects match in
     order), `expectnot:<text>`, `mark`, `cancelsoon:<frames>` (cancel the jobs of the next action after that many frames), `log:1|0` (the
     log strip), `about:1|0`, `exit`, `theme:dark|light`, `textsize:<percent>` (75 to 200; both saved like the View menu's),
@@ -917,7 +926,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `expectwarnings:<n>`, `expectdiag:<text>`, `expecttext:<text>`, `expectnotext:<text>`, `expectlines:<n>`, `expectmodified:1|0`,
     `expectchanges:<n>`, `expectsel:<line>`, `expectslot:<line>:<slot>`, `expectidentical` (the built file is the disc's file byte for byte),
     `expectaddrefused`, `finder:<id>:<text>` (a message of the text bank contains the text). The Map view: `view:map`, `mapdrop:<unit>,<x>,<z>`
-    (a drop at that world point: into a base when it is inside one), `mapnode:<base>,owner|kind,<value>`, `mapselect:place:<n>|base:<n>`,
+    (a drop at that world point: into a base when it is inside one), `mapnode:<base>,owner|kind|attitude|value,<value>`, `mapselect:place:<n>|base:<n>`,
     `mapzoom:<pixels per unit>[,<x>,<z>]` (0 fits), `mapbases` (logs the stage's bases), and the check `expectplace:<unit>,base:<b>` or
     `expectplace:<unit>,map:<x>:<z>`. New missions: `newmission:yugi|seto|joey`, `openmission:<mod folder>`, `nmset:<member>=<value>` (and `nmsetbad:`, which must be refused)
     (`title`, `key`, `stage`, `deploy_max`, `allowed`, `required`, `enemy.<u>.marshal`, `.marshal_level`, `.monster.<k>.id|level|skill.<s>`,

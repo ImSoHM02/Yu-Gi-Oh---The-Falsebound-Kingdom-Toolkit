@@ -36,7 +36,7 @@ struct PlaceRow {
 };
 struct NodeRow {
     int line = -1;
-    int owner = 0xFF, attitude = 0xFF, kind = 0xFF;
+    int owner = 0xFF, attitude = 0xFF, kind = 0xFF, value = 0;
 };
 
 class PlacementView {
@@ -52,7 +52,8 @@ public:
     void reset() { sel_place = sel_base = -1; dragging = false; drag_place = -1; mapview::fit(view); }
     /* Moves placement i to a world point the way a drop on the map does (into a base when the point is inside one). */
     void drop_place(const std::vector<sted::Line>& lines, const FkmStage* stage, int i, float x, float z, PlaceOut& out);
-    /* Sets a base's owner (0 player, 1 enemy, 2 other, 0xFF none) or kind. */
+    /* Sets a base's owner (0 player, 1 enemy, 2 other, 0xFF none; a base coming into play gets attitude 2 and kind 0 where it has none),
+     * kind, attitude or value (its gold). */
     void set_node(const std::vector<sted::Line>& lines, int base, const char* key, int value, PlaceOut& out);
     mapview::State& view_state() { return view; }
 

@@ -1898,6 +1898,10 @@ std::string App::Impl::plain_message(const std::string& raw, Tab* source, bool& 
         }
     }
     curated = prefix_curated;
+    /* a sentence that names its tab again ("New monsters: New monsters: ...", a tab's text passed on through another's log line) */
+    while (!who.empty() && body.rfind(who + ": ", 0) == 0) {
+        body = body.substr(who.size() + 2);
+    }
     for (const auto& r : k_rules) {
         if (std::regex_match(body, r.re)) {
             body = std::regex_replace(body, r.re, r.to);
@@ -2547,6 +2551,30 @@ bool App::Impl::run_test_action(const std::string& action)
     }
     if (verb == "wait") {
         test_wait = std::max(1, std::atoi(arg.c_str()));
+        return true;
+    }
+    if (verb == "scroll") {
+        /* scroll:<part of a panel's name>,<pixels|end|top>: scrolls the first panel (window or child) whose ImGui name contains the
+         * part ("##arright", "##placeside"); the next frame shows it (put a wait:1 before a shot) */
+        size_t comma = arg.rfind(',');
+        std::string part = comma == std::string::npos ? arg : arg.substr(0, comma), amount = comma == std::string::npos ? "end" : arg.substr(comma + 1);
+        ImGuiContext& g = *ImGui::GetCurrentContext();
+        for (ImGuiWindow* w : g.Windows) {
+            if (w != nullptr && (w->Active || w->WasActive) && std::strstr(w->Name, part.c_str()) != nullptr && w->ScrollMax.y > 0.0f) {
+                float y = amount == "end" ? w->ScrollMax.y : amount == "top" ? 0.0f : (float)std::atof(amount.c_str());
+                ImGui::SetScrollY(w, y);
+                log(Level::Info, "[test-ui] scrolled %s to %.0f of %.0f", w->Name, y, w->ScrollMax.y);
+                test_wait = std::max(test_wait, 2);
+                return true;
+            }
+        }
+        std::string seen;
+        for (ImGuiWindow* w : g.Windows) {
+            if (w != nullptr && std::strstr(w->Name, part.c_str()) != nullptr) {
+                seen += std::string(" ") + w->Name + " (scroll max " + std::to_string((int)w->ScrollMax.y) + ")";
+            }
+        }
+        test_fail("scroll: no scrollable panel named like " + part + (seen.empty() ? std::string() : ":" + seen));
         return true;
     }
     if (verb == "shot") {

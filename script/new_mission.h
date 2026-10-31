@@ -18,6 +18,7 @@ namespace tk {
 
 #define NM_DEF_SIZE 0x8E    /* a mission table entry: stage, teams, allowed, required, eight enemy units of 0x11 bytes */
 #define NM_UNIT_SIZE 0x11
+#define NM_KEY_MAX 47       /* a save key: 1 to 47 letters, digits, '_' and '-' */
 #define NM_MAX_PER_STORY 16 /* the game reads up to 16 new missions a story */
 
 struct NewMission {

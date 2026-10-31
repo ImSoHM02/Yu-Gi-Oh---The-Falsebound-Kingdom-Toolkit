@@ -334,6 +334,7 @@ Errors stop the build (the game would hang, crash or read outside its data); war
 | a dialogue of the story hub's part whose portrait no `load_picture` loads before it (the map scene has the portraits of both armies' marshals already, the hub none), and a `load_picture` followed by its dialogue with nothing that waits in between | warning |
 | `icon_show`/`icon_hide` with an icon above 31; 20 to 31 outside a new mission, or one the new mission does not have | warning |
 | a new mission (`--new-mission`, `--text`): message ids 0x4000 to 0x7FFF are its own lines; with `--text`, an id the file has no line for | warning |
+| a base in play (`owner` other than `none`) whose `attitude` is outside 0 to 5 (retail bases in play have 1 to 5; the Map view gives a base that gets an owner attitude 2) | warning |
 | a monster id past the game's table (187 to 9999): a warning, unless it is a new monster with a fixed id (the New monsters tab, or `--new-monster <id>=<name>`, repeatable): then a note that only a mod folder adds it (none in a new mission). A reserved id (255 as a monster, 439, 530, 531) or an id past 9999 is an error | warning, note or error |
 | `remove` or `enemy_squad` with 0xBA in a monster byte but no id above 255 in its halfword (see "Monster ids above 255") | error |
 | `--strict`: command ranges that no entry point reaches (the originals have a few leftovers) | note |

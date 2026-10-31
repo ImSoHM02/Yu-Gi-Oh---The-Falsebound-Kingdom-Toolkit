@@ -1064,6 +1064,10 @@ int fks_check_ex(const uint8_t* lsc, size_t size, const FksNames* names, const F
         if (n[0] != 0xFF && n[0] > 2) {
             fks_diag(d, 1, 0, "node %d: owner %d (0 player, 1 enemy, 2 other)", i, n[0]);
         }
+        if (n[0] != 0xFF && n[1] > 5) {
+            fks_diag(d, 1, 0, "node %d: attitude %d: a base in play takes 0 to 5 (the base window's scale; a garrison's healing depends on it)", i,
+                     n[1]);
+        }
         if (n[7] > 100) {
             fks_diag(d, 1, 0, "node %d: event chance %d percent", i, n[7]);
         }

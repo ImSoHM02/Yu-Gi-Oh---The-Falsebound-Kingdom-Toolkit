@@ -31,6 +31,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -207,7 +208,17 @@ struct Script {
     float scroll = 0;
     long long iso_off = -1; /* where the file starts in the disc image */
     std::shared_ptr<NewMission> nm; /* a new mission (new_mission.h): file is its pending path "newmission/y23.lsc" */
+    uint64_t kept = 0;                /* a hash of the text as last saved to a file (Save text, Save .lsc); 0: never */
 };
+
+uint64_t text_hash(const std::string& t)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (unsigned char c : t) {
+        h = (h ^ c) * 1099511628211ull;
+    }
+    return h | 1;
+}
 
 /* The Bytes view's colours (the legend draws the same ones), from the design tokens: tints of the code colours over the well. */
 struct BytePal {
@@ -445,6 +456,8 @@ private:
     std::vector<uint8_t> dol_bytes;     /* main.dol (the stages' base table) */
     /* the Map view (placement_view.h): the stages read so far, by id */
     std::map<int, std::unique_ptr<FkmStage>> stages;
+    std::map<int, std::string> stage_src; /* where each cached map came from ("disc", "stages:<version>", "mod:<folder>") */
+    std::string mission_dir;              /* the mod folder the new missions were read from (its stages for the Map view) */
     PlacementView place_view;
     /* new missions (new_mission.h) */
     bool new_mission_open = false;
@@ -761,9 +774,17 @@ void ScriptsTab::on_disc_opened(Context& ctx)
 void ScriptsTab::on_disc_closing(Context& ctx)
 {
     int edited = 0;
+    std::vector<std::pair<std::string, std::string>> written; /* pending entries whose bytes went into the last output written */
 
+    if (Tab* p = ctx.find_tab("patch")) {
+        p->link_values(ctx, "written", written);
+    }
     for (const Script& s : scripts) {
-        edited += s.modified ? 1 : 0;
+        bool kept = s.kept != 0 && s.loaded && s.kept == text_hash(text_of(s));
+        for (const auto& w : written) {
+            kept = kept || lower(w.first) == lower(s.file) || (s.nm && lower(w.first).find(lower(s.file)) != std::string::npos);
+        }
+        edited += s.modified && !kept ? 1 : 0;
     }
     if (edited > 0) {
         ctx.log(Level::Warn, "Scripts: %d edited %s lost when the disc closed. To keep edits, use Save text%s before closing.",
@@ -2674,6 +2695,7 @@ void ScriptsTab::save_text(Context& ctx, const std::string& path)
         ctx.log(Level::Error, "Scripts: cannot write %s", path.c_str());
         return;
     }
+    s->kept = text_hash(t);
     ctx.log(Level::Info, "Scripts: text of %s saved to %s", s->file.c_str(), path.c_str());
 }
 
@@ -2974,8 +2996,23 @@ void ScriptsTab::draw_list(Context& ctx)
 
                         ui::text_fit("New: " + d, 0, 0, false);
                         ui::tooltip("A new mission after the story's last one. Only the mod-folder output carries it.");
+                    } else if (s.desc.empty() && s.stage < 0) {
+                        int nnew = 0;
+                        for (const Script& o : scripts) {
+                            nnew += o.nm && o.story == s.story ? 1 : 0;
+                        }
+                        if (nnew > 0) {
+                            ui::text_fit("Story ending, after the " + std::to_string(nnew) + " new mission" + (nnew == 1 ? "" : "s"), 0, ui::pal().dim, false);
+                            ui::tooltip(("The game plays the story's ending after its last mission. With new missions it comes after the last new one: "
+                                         "this file stays the ending (now mission " +
+                                         std::to_string(nm_retail_count(s.story == 'y' ? 0 : s.story == 's' ? 1 : 2) + nnew + 1) +
+                                         "), while a new mission of the same number is a new script.")
+                                            .c_str());
+                        } else {
+                            ui::text_dim("Story ending");
+                        }
                     } else if (s.desc.empty()) {
-                        ui::text_dim("%s", s.stage < 0 ? "Story ending" : "");
+                        ui::text_dim("%s", "");
                     } else {
                         /* the short form, cut to the column; the briefing's whole sentence on hover either way */
                         ui::text_fit(s.win_short.empty() ? s.desc : s.win_short, 0, 0, false);
@@ -3502,31 +3539,110 @@ const FkmStage* ScriptsTab::stage_of(Context& ctx, int id, std::string& note)
         note = "This script has no map in the mission table.";
         return nullptr;
     }
+    /* where the map comes from: the Stages tab's stage of that id, else the mod folder the new missions came from, else the disc */
+    std::string sig = "disc";
+    Tab* stab = ctx.find_tab("stages");
+    std::vector<std::pair<std::string, std::string>> sv;
+    if (stab != nullptr) {
+        stab->link_values(ctx, "stage_version", sv);
+    }
+    char name[40];
+    fkm_terrain_name(id, name, sizeof name);
+    std::string mod_terrain = mission_dir.empty() ? std::string() : mission_dir + "/files/" + name;
+    if (!sv.empty() && std::atoi(sv[0].first.c_str()) == id) {
+        sig = "stages:" + sv[0].second;
+    } else if (!mod_terrain.empty() && std::filesystem::exists(std::filesystem::u8path(mod_terrain))) {
+        sig = "mod:" + mission_dir;
+    }
     auto it = stages.find(id);
 
-    if (it == stages.end()) {
+    if (it == stages.end() || stage_src[id] != sig) {
         std::unique_ptr<FkmStage> st(new FkmStage);
-        char name[40];
-        size_t n = 0;
-
-        fkm_stage_init(st.get(), id);
-        fkm_terrain_name(id, name, sizeof name);
-        uint8_t* b = ctx.disc().iso != nullptr ? fk_disc_original(ctx.disc().iso, name, -1, &n) : nullptr;
         char why[160] = "";
 
-        if (b != nullptr) {
-            fkm_terrain_parse(st.get(), b, n, why, sizeof why);
+        fkm_stage_init(st.get(), id);
+        if (sig.rfind("stages:", 0) == 0) {
+            std::vector<std::pair<std::string, std::string>> m;
+            stab->link_values(ctx, "stage_map", m);
+            for (const auto& kv : m) {
+                if (kv.first == "terrain") {
+                    std::vector<uint8_t> t(kv.second.size() / 2);
+                    for (size_t i = 0; i < t.size(); i++) {
+                        t[i] = (uint8_t)std::strtoul(kv.second.substr(i * 2, 2).c_str(), nullptr, 16);
+                    }
+                    fkm_terrain_parse(st.get(), t.data(), t.size(), why, sizeof why);
+                } else if (kv.first.rfind("base.", 0) == 0) {
+                    int i = std::atoi(kv.first.c_str() + 5);
+                    FkmBase b{};
+                    if (i >= 0 && i < FKM_BASES &&
+                        std::sscanf(kv.second.c_str(), "%f %f %f %d %d %d", &b.x, &b.y, &b.z, &b.radius, &b.type, &b.heading) == 6) {
+                        st->base[i] = b;
+                        st->has_bases = 1;
+                    }
+                }
+            }
+            fkm_stage_count_bases(st.get());
+        } else if (sig.rfind("mod:", 0) == 0) {
+            std::vector<uint8_t> t;
+            std::ifstream f(std::filesystem::u8path(mod_terrain), std::ios::binary);
+            t.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+            fkm_terrain_parse(st.get(), t.data(), t.size(), why, sizeof why);
+            /* the bases of data/stageNN.toml (base.<n>.x / z / y / radius / type / heading), else the game's table */
+            char tn[64];
+            std::snprintf(tn, sizeof tn, "/data/stage%02d.toml", id);
+            std::ifstream tf(std::filesystem::u8path(mission_dir + tn));
+            std::string line;
+            for (int i = 0; i < FKM_BASES; i++) {
+                st->base[i].type = 0xFF;
+            }
+            bool any = false;
+            while (std::getline(tf, line)) {
+                int i = -1;
+                char key[32] = "";
+                float v = 0;
+                if (std::sscanf(line.c_str(), "base.%d.%31[a-z] = %f", &i, key, &v) == 3 && i >= 0 && i < FKM_BASES) {
+                    FkmBase& b = st->base[i];
+                    std::string k = key;
+                    any = true;
+                    if (k == "x") b.x = 2.0f * v; /* the stage entry holds half the world position, as the game's table */
+                    else if (k == "z") b.z = 2.0f * v;
+                    else if (k == "y") b.y = v;
+                    else if (k == "radius") b.radius = (int)v;
+                    else if (k == "type") b.type = (int)v;
+                    else if (k == "heading") b.heading = (int)v;
+                }
+            }
+            if (any) {
+                st->has_bases = 1;
+                fkm_stage_count_bases(st.get());
+            } else {
+                fkm_bases_from_dol(st.get(), dol_bytes.data(), dol_bytes.size(), id);
+            }
+        } else {
+            size_t n = 0;
+            uint8_t* b = ctx.disc().iso != nullptr ? fk_disc_original(ctx.disc().iso, name, -1, &n) : nullptr;
+
+            if (b != nullptr) {
+                fkm_terrain_parse(st.get(), b, n, why, sizeof why);
+            }
+            free(b);
+            fkm_bases_from_dol(st.get(), dol_bytes.data(), dol_bytes.size(), id);
         }
-        free(b);
-        fkm_bases_from_dol(st.get(), dol_bytes.data(), dol_bytes.size(), id);
-        it = stages.emplace(id, std::move(st)).first;
+        stages[id] = std::move(st);
+        stage_src[id] = sig;
+        it = stages.find(id);
     }
     const FkmStage* st = it->second.get();
 
     if (!st->has_terrain) {
-        note = "Map " + std::to_string(id) + ": the disc has no terrain for it; the ground is drawn plain.";
+        note = "Map " + std::to_string(id) + ": no terrain for it (not on the disc, not in the Stages tab, not in the mod folder the missions "
+               "came from); the ground is drawn plain.";
     } else if (!st->has_bases) {
         note = "Map " + std::to_string(id) + " is not in the game's base table: no bases are shown.";
+    } else if (sig.rfind("stages:", 0) == 0) {
+        note = "Map " + std::to_string(id) + ": the Stages tab's stage.";
+    } else if (sig.rfind("mod:", 0) == 0) {
+        note = "Map " + std::to_string(id) + ": from the mod folder " + mission_dir.substr(mission_dir.find_last_of("/\\") + 1) + ".";
     }
     return st;
 }
@@ -3624,6 +3740,30 @@ Script* ScriptsTab::create_new_mission(Context& ctx, int story, std::shared_ptr<
         s.nm->index = nm_retail_count(story) + have;
         nm_blank_def(s.nm->def);
         nm_skeleton_lines(*s.nm);
+        /* the save key, pre-filled from the mod's name (the Patch tab's) and the mission ("Riverlands-y23"); editable in the Mission view */
+        std::string mod = ctx.setting("patch_mod_name", "");
+        if (Tab* pt = ctx.find_tab("patch")) {
+            std::vector<std::pair<std::string, std::string>> mv;
+            pt->link_values(ctx, "mod_name", mv);
+            if (!mv.empty() && !mv[0].first.empty()) {
+                mod = mv[0].first;
+            }
+        }
+        std::string key;
+        for (char c : mod) {
+            if (std::isalnum((unsigned char)c) || c == '_' || c == '-') {
+                key += c;
+            }
+        }
+        if (key.empty()) {
+            key = "MyMod";
+        }
+        std::string nm = nm_name(story, s.nm->index);
+        key = key.substr(0, NM_KEY_MAX - 1 - nm.size()) + "-" + nm;
+        std::string why;
+        if (nm_key_ok(key, why)) {
+            s.nm->key = key;
+        }
     }
     fk_newmission_path(story, s.nm->index, path, sizeof path);
     s.file = path;
@@ -3663,6 +3803,7 @@ void ScriptsTab::open_mission_folder(Context& ctx, const std::string& dir)
         ctx.log(Level::Error, "Scripts: %s: %s", dir.c_str(), why.c_str());
         return;
     }
+    mission_dir = dir; /* its own stages feed the Map view */
     std::sort(v.begin(), v.end(), [](const NmLoaded& a, const NmLoaded& b) { return a.m.story != b.m.story ? a.m.story < b.m.story : a.m.index < b.m.index; });
     for (NmLoaded& n : v) {
         FksBuf out = {};
@@ -7373,7 +7514,7 @@ bool ScriptsTab::test_action(Context& ctx, const std::string& verb, const std::s
         apply_place(ctx, out);
         return true;
     }
-    if (verb == "mapnode") { /* <base>,owner|kind,<value> */
+    if (verb == "mapnode") { /* <base>,owner|kind|attitude|value,<value> */
         int b = 0, v = 0;
         char key[16] = "";
 

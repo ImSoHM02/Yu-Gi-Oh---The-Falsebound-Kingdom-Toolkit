@@ -28,6 +28,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -239,6 +240,44 @@ private:
         std::string d = ctx.setting("patch_out_dir");
         return d.empty() ? folder_of(ctx.disc().path) : d;
     }
+    /* The pending entries as they went into the last output written (path -> a hash of the bytes): link_values("written") tells a
+     * tab whether its edits are kept in a written file (no "lost when the disc closed" warning for those). */
+    std::map<std::string, uint64_t> written;
+    static uint64_t bytes_hash(const uint8_t* p, size_t n)
+    {
+        uint64_t h = 1469598103934665603ull;
+        for (size_t i = 0; i < n; i++) {
+            h = (h ^ p[i]) * 1099511628211ull;
+        }
+        return h;
+    }
+    void note_written(Context& ctx)
+    {
+        for (int i = 0; i < ctx.pending().n; i++) {
+            const FkRepl& r = ctx.pending().r[i];
+            written[std::string(r.path) + "#" + std::to_string(r.record)] = bytes_hash(r.data, r.size);
+        }
+    }
+public:
+    void link_values(Context& ctx, const std::string& what, std::vector<std::pair<std::string, std::string>>& out) override
+    {
+        if (what == "mod_name") {
+            out.emplace_back(mod_name, "");
+            return;
+        }
+        if (what != "written") {
+            return;
+        }
+        /* the pending entries whose bytes are those of the last output written */
+        for (int i = 0; i < ctx.pending().n; i++) {
+            const FkRepl& r = ctx.pending().r[i];
+            auto it = written.find(std::string(r.path) + "#" + std::to_string(r.record));
+            if (it != written.end() && it->second == bytes_hash(r.data, r.size)) {
+                out.emplace_back(r.path, std::to_string(r.record));
+            }
+        }
+    }
+private:
     /* mod.ini's requires: the mods whose arenas the New arenas tab says this one uses */
     std::string mod_requires(Context& ctx)
     {
@@ -455,6 +494,7 @@ void PatchTab::write_iso_to(Context& ctx, const std::string& out, const std::str
     auto job = make_fkjob();
     if (fkp.empty()) {
         fk_job_copy(job.get(), &ctx.pending());
+        note_written(ctx);
     }
     std::string disc_path = disc.path;
     start(
@@ -515,6 +555,7 @@ void PatchTab::write_mod(Context& ctx, const std::string& fkp)
         c.set_setting("patch_mod_dir", folder_of(dir));
         if (fkp.empty()) {
             fk_job_copy(job.get(), &c.pending());
+            note_written(c);
         }
         start(c, "Writing mod folder " + file_name_of(dir), [job, fkp, dir, name, req_line](Job& j, FkDisc& d) {
             if (!fkp.empty() && !fk_load_patch(&d, job.get(), fkp.c_str(), j.fk_log())) {
@@ -548,6 +589,7 @@ void PatchTab::write_fkp(Context& ctx)
                              std::string nm = mod_label();
 
                              fk_job_copy(job.get(), &c.pending());
+                             note_written(c);
                              c.set_setting("patch_out_dir", folder_of(out));
                              start(c, "Writing patch file " + file_name_of(out), [job, out, nm](Job& j, FkDisc& d) {
                                  bool ok = fk_make_patch(&d, job.get(), out.c_str(), nm.c_str(), j.fk_progress(), j.fk_log()) != 0;
@@ -1432,7 +1474,7 @@ void PatchTab::draw_outputs(Context& ctx)
             /* the game on a disc has no room for more missions: these outputs refuse the list (the reason is on the row) */
             fkp_text = iso_text = "Not with a new mission in the list: the game on a disc has no room for more missions. Only the mod folder carries one.";
         } else if (modonly) {
-            fkp_text = iso_text = "Not with a new map stage, new monsters or effect skins in the list: the game on a disc has no room for them. Only the mod folder carries them.";
+            fkp_text = iso_text = "Not with a new map stage, new monsters, new arenas, effect skins or units for a mod folder in the list: the game on a disc has no room for them. Only the mod folder carries them.";
         }
         if (row("Write .fkp patch" TK_ELLIPSIS, plain && any && !dlg && !blocked, fkp_text, blocked, false)) {
             write_fkp(ctx);
