@@ -663,16 +663,50 @@ Edits live until the disc is closed (save the text to keep them).
 ## New arenas tab
 
 Battle arenas a mod adds next to the game's 20: new ones with ids 20 to 49, or the game's own arena 19 (which has no battle camera and
-hangs a battle) taken over. Mod folder only.
+hangs a battle) taken over. Mod folder only. The arena is edited in a 3D view (the shared editor, "The 3D editor" below) with its lists,
+members and live checks beside it.
 
-* **New arenas** (the list on the left): each arena with its donor and the arena it behaves like; **Remove**. The toolbar has **New
-  arena…** (pick a free id, then the retail arena it starts as, or Empty), **Duplicate** and **Open mod folder…** (reads the
-  `[new_arena.<id>]` sections of a folder's `data/*.toml` files, the piece files they name and `mod.ini`'s `requires`; the mods it
-  requires are read from the folders beside it). The primary slot adds the list as one entry, "New arenas", which only **Mod folder…**
-  writes.
+The layout: on the left the **New arenas** list, **Requires** and the **Outliner**; in the middle the view's own row of tools, the 3D view,
+the scenery meter and the **Assets** browser; on the right **Checks**, **Arena**, **Selected**, **Battle camera**, **Lights**, **Fog**,
+**Monsters**, **Scenery** and **Members** (the 3D frames fold away with the chevron on their border). The toolbar has Arenas (New arena…,
+Duplicate, Open mod folder…), Edit (undo, redo), View (**Battle camera**: look through it; **Frame all**) and the primary slot.
+
+* **New arenas** (the list on the left): each arena with its donor and the arena it behaves like; **Remove**. **New arena…** picks a free
+  id, then the retail arena it starts as, or Empty; **Duplicate**; **Open mod folder…** reads the `[new_arena.<id>]` sections of a
+  folder's `data/*.toml` files, the piece files they name and `mod.ini`'s `requires` (the mods it requires are read from the folders
+  beside it). The primary slot adds the list as one entry, "New arenas", which only **Mod folder…** writes. **The game's** (under the
+  list) shows one of the game's arenas 0 to 18 in the view, read only, for reference: its pieces, lights, fog, battle camera and where
+  the monsters stand, as the game has them.
 * **Requires** (under the list): the mods whose arenas this mod uses. **Add required mod…** reads a mod folder's arenas; the mod folder
   output then writes `requires = <folder names>` into `mod.ini`. Arenas of other mod folders beside the one opened that are not
   required are listed with the hint to require them.
+* **Outliner**: the twenty placements with their pieces (`(empty)` for none; dim when the piece is not drawn at the view's time of day).
+  A click selects (Ctrl adds, Shift a range), a double click frames it.
+* **The view**: the arena's pieces drawn as a battle draws them (the last placement first, each piece whole, its parts hidden at that
+  time of day hidden, fog on the pieces that take it, the arena's eight lights by their type), the time of day from the view's row.
+  The placements are moved and turned with the handles or the fields under **Selected**, in whole units and whole degrees (the game's
+  `s16` values; a battle draws scenery at its own size, so there is no scale), and written as the same `place.<n>.pos` and
+  `place.<n>.rot_deg` members the Members table shows. Placement 19 is not drawn in battles (the map's pointer slot). Overlays:
+  * **where the monsters stand**: three discs a side as the battle places them, from the monsters' sizes (side 0 at +z, turned to face
+    side 1 at -z; the middle monster 40 units out plus half its depth, the others beside it by the widths); **Monsters** picks
+    monsters to stand there (their models are drawn), an empty slot counts as an average size;
+  * **the battle camera**: the thirty grid positions (`cam_pos_a`, blue where the cursor masks allow them, grey where not), positions B
+    and C (`cam_pos_b`, orange; `cam_pos_c`, violet) and the point they look at (a diamond: (0, 15, 0), or the God-summon arenas'
+    own centre for a `like` of 14, 17 or 18). Drag a position's marker to move it. **Battle camera** (the frame) picks a position on
+    a grid of cells (filled: allowed), switches its mask bit (**Allowed**, with the start rule checked live) and shows where the
+    battle puts the eye: a grid position gives the direction from the centre, and the battle sets the distance to 160 units (the
+    minimum 140 plus 20; 240 for a like of 14 or 17, 520 for 18; never past Max offset, farther only when a monster would not fit).
+    **Look through it** (also the toolbar's **Battle camera**) makes the view that camera: that eye, the game's field of view
+    (41.5 degrees vertically) and its 4:3 picture framed, the rest dimmed. B and C are shown from where they are stored (the battle
+    turns them to the targets);
+  * **the lights**: the eight lights of the time of day as markers in their colour (an infinite light as a sun in the direction it
+    shines from, a spot light with a line to its target; the ambient light has no marker). Drag a marker to move the light; **Lights**
+    sets each light's type and colour, and the selected light's position and target;
+  * **the fog** of the time of day, live: **Fog** sets its type, colour, start and end.
+* **Assets**: the shared browser. A placement takes a whole piece: an arena piece, a stage piece or base building (`local:<stage>:<piece>`),
+  or a file of the mod; double-click, **Place** or drag into the view (a drop puts it on the ground there, in the first empty placement;
+  with one placement selected, Place gives that placement the piece). Single meshes, cut-scene models and monsters are refused with
+  the reason (props come later).
 * **Checks** (live): an id outside 19 to 49 or twice in the list, a donor past 18, a bad piece reference, a piece file that is not a
   scene archive, cursor masks that would hang the battle for the arena's **like** (row 1 needs a position 0 to 9, some row the start
   column, masks B and C a position 0 to 4; the start column is 2 when **like** is 14, 17 or 18, else 3), an empty arena without a
@@ -680,16 +714,48 @@ hangs a battle) taken over. Mod folder only.
 * **Arena**: the **id** (the list shows ids other mods use), the **donor** (picking one sets every placement to the donor's own piece
   by reference) and **like** (what it changes is in the tooltip: the trait terrain and base defence bonus, the map's sparks and water
   rings, the shore sounds of 2, the God-summon tint and camera of 14, 17 and 18), and whether a battle can use it.
+* **Selected**: the selected placement's piece, its place and turn as fields, and per time of day whether it is shown (hidden, shown,
+  one battle in ten) and takes fog; or the selected marker's settings.
 * **Members**: every `[arena.N]` member by group (**Camera**, **Fog**, **Lights**, **Placements**), the value (click to edit) and the
   value it starts with; edited ones are tinted teal. **Camera** shows the cursor mask rule's verdict as you edit.
 * **Scenery**: the twenty placements, each with its piece (`battle:<arena>:<piece>`, `local:<stage>:<piece>`, read from the player's
   disc, nothing copied; **File…** for a scene archive of your own; **Clear** for none), its size, and the total against the 0x1D0000-byte
-  scene buffer (pieces past it are left out by the game).
+  scene buffer (pieces past it are left out by the game). The same total is the meter under the view.
 
 In the mod folder: `data/arena.toml` (one `[new_arena.<id>]` section per arena: `donor`, `like` when set, `scenery.<n>`, and every
 member that differs from the start) and `arena/<id>/piece<n>.dat` for the pieces of your own. The arena view (the game's arenas 0 to 18,
 this mod's own, those of the mods it requires) is what the Stages painter offers and checks, what the Scripts tab's checker takes in
 an engagement's `arena`, and what a debug duel's `scene_arg` in Text & Data may name.
+
+## The 3D editor
+
+The New arenas tab's view is a shared editor (`scene3d/`) that other place tabs will use too: it draws the place with the game's own
+model library, its lights and fog, and edits what the tab gives it.
+
+* **Camera.** **Orbit** or **Fly** (the view's row; remembered): right drag orbits round the target, or in Fly looks around from where
+  the camera stands; W A S D move while the right button is held, Q and E down and up, Shift four times faster; middle drag pans; the
+  wheel moves in and out; Alt and left drag orbits too. F frames the selection, **Frame all** everything but skies and far backdrops.
+* **Selecting.** A click picks what is under the pointer: markers first, then the nearest object, by its box and then by its triangles
+  (so a click through the empty part of a piece's box reaches what is behind). Ctrl or Shift adds or removes; a click on nothing clears.
+  The selection is outlined in its box (the first one brighter).
+* **Handles.** **Move** (W): three arrows along the world axes and a square for the ground plane; **Turn** (E): three rings about the
+  world axes (the readout shows the angle); **Scale** (R): the object's own axes and a middle box for all three (only where the tab
+  allows a scale). Several selected objects move together and turn round the first one. Markers the tab lets you drag (lights, camera
+  positions) get the move handles.
+* **Snapping** (the view's row): **Grid** (moves on a 10-unit grid, scales in steps of 0.05), **Ground** (a moved object stands on the
+  surface under it: the highest triangle of the other objects below a point a little above it), **Angle** (turns in 15-degree steps).
+  The tab can ask for whole units and whole degrees (the arenas do).
+* **Edits.** Undo and redo (Ctrl+Z, Ctrl+Y; the toolbar's Edit cluster and the Edit menu) cover the handles, the fields and the tab's own
+  panels (the arenas: lights, fog, masks, flags, pieces). Ctrl+D duplicates, Delete removes (what that means is the tab's: a placement
+  keeps its slot and loses its piece).
+* **Assets.** Groups: **Arena** (the arenas' pieces), **Stage** (the stages' pieces but the base buildings), **Buildings** (one entry per
+  base building type, named by the type: Fortress, Castle, Base, Fort, Capital, Town, Village, Terminal, Machine core), **Cut-scene**
+  (the cut-scene models), **Monsters** and **Mod** (the mod's own model files). A filter narrows by name or reference. Each entry has a
+  thumbnail, rendered once with the game's model library and kept in the user folder (`thumbs/<game id>/`; never in a mod or a patch).
+  A click shows the entry beside the grid with its single meshes (DObjs: numbered depth first through the joint tree, as the game numbers
+  a model's parts; with the joint they hang on and their polygon objects); picking a mesh marks it on the preview with its box and its
+  own thumbnail in the corner.
+* **The scenery meter** under the view: the pieces' bytes (each rounded up to 32) against the place's scenery buffer, red when past it.
 
 ## Stages tab
 
@@ -1005,10 +1071,35 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `donor`, `basic_effect`, `effect_skin`, a member or a text, as typed; `\n` in a text is a line break) and `setbad:` (the same, which
     must be refused), `model:<file>`, `picture:<file>`, `remove`, `openmod:<folder>`, `addpatch`, and the checks `expectcount:<n>`,
     `expecterrors:<n>`, `expectwarnings:<n>`, `expectvalue:<entry>=<value>` (`id` is the planned id);
+  * The 3D editor (`<tab>.3d.`, in the New arenas tab `arenas.3d.`): selection `select:<i>[,<j>...]|none` (objects by index; the arenas'
+    placements are 0 to 19), `selecttag:<n>`, `selectmarker:<index>|<kind>,<id>`, `tool:select|move|turn|scale`, `time:0|1|2`,
+    `snap:grid|ground|angle=1|0`, `grid:<units>`, `anglestep:<degrees>`, `showgrid:1|0`, `envlights:1|0`, `envfog:1|0`, `animate:1|0`;
+    edits as the fields make them `move:dx,dy,dz` (every selected object), `setpos:x,y,z`, `setrot:x,y,z`, `scale:<s>|x,y,z`,
+    `turn:<axis 0-2>,<degrees>` (about the world axis, round the first object), `undo`, `redo`, `duplicate`, `delete`; the camera
+    `cam:<yaw deg>,<pitch deg>,<distance>`, `target:x,y,z`, `fov:<deg>`, `cammode:orbit|fly`, `frameall`, `framesel`, `look:1|0`,
+    `fly:<keys of wasdqe>,<frames>` (the keys held as with the right button); the view's own input with a stand-in mouse (one step per
+    frame): `pickobj:<i>` (a click on the object's triangle nearest the camera), `pickat:<fx>,<fy>` (a click at fractions of the view),
+    `pickmarker:<i>`, `handledrag:<handle>,<dx>,<dy>` (a drag of the selected object's or marker's handle by pixels: 0 to 2 an axis or a
+    ring, 3 the ground square or the middle box), `dropasset:<fx>,<fy>` (the browser's entry dropped there); the browser
+    `browse:arena|stage|buildings|scene|monsters|mod`, `browsesel:<index>|<reference>`, `browsepart:<mesh>`, `filter:<text>`,
+    `place[:x,y,z]`, `placebad` (must be refused), `thumbsall` (every entry of the group asks for its thumbnail), `waitthumbs` (the
+    runner waits for the thumbnails); `capture:<png>` (the view's picture, looking through the battle camera its 4:3 part; the overlay
+    is not in it); and the checks `expectsel:<i,...>|none`, `expectmarkersel:<i>`, `expectpos:<i>:x,y,z`, `expectrot:<i>:x,y,z` (0.5),
+    `expectscale:<i>:x,y,z`, `expectobjects:<n>`, `expectshown:<n>` (objects with a piece drawn at the time of day), `expectdecor:<n>`,
+    `expectmarkers:<n>`, `expectloaded:<n>`, `expectparts[:<n>]` (the browser entry's meshes, counted from its triangles and from the tree
+    the model library draws, which must agree), `expectitems:<n>`, `expectitem:<i>=<text>`, `expectthumbs:<n>`, `expectgroupthumbs:<n>`
+    (entries of the group with a thumbnail), `expectthumbsnew:<n>` (rendered this run; the rest came from the cache), `expectundo:<n>`,
+    `expectredo:<n>`, `expectbudget:<bytes>`, `expectover:1|0`, `expectlook:1|0`, `expecttool:<tool>`, `expecttime:<t>`,
+    `expecteye:x,y,z` (the picture's eye, 1 unit), `expectreadonly:1|0`, `expectcapture:ok|fail`, `camlog`;
   * New arenas (`arenas.`): `new:<id>,<donor or -1>`, `select:<id>`, `set:<entry>=<value>` (`id`, `donor` (`none`), `like` (`donor`),
     `scenery.<n>` (a reference or `none`), a member as typed, or `<member>=revert`) and `setbad:` (must be refused), `piecefile:<n>=<file>`,
     `require:<mod folder>`, `openmod:<folder>`, `group:<0-3>` (Camera, Fog, Lights, Placements), `addpatch`, and the checks
     `expectcount:<n>`, `expecterrors:<n>`, `expectwarnings:<n>`, `expectusable:<id>=0|1` (the arena view), `expectvalue:<member>=<shown>`;
+    the 3D view's overlays `ref:<0-18>|none` (a retail arena shown read only), `overlay:monsters|camera|lights=1|0`,
+    `camcell:a,<col>,<row>|b,<i>|c,<i>`, `look:1|0`, `monster:<side>,<slot>=<id|-1>`, `logmember:<member>` (logs its value), and the checks
+    `expectmonsterpos:<side>,<slot>=x,y,z`, `expectmarker:<kind>,<id>=x,y,z` (1 light, 2 grid camera position with id column * 3 + row,
+    3 B, 4 C, 5 monster, 6 the camera centre), `expectshown:<placement>=0|1`, `expectfog:<type>,#RRGGBBAA,<start>,<end>`,
+    `expectlight:<l>=<type>,#RRGGBBAA` (the view's time of day);
   * Effect skins (`skins.`): `new[:<name>]`, `select:<name>`, `texture:<n>=<png>` and `texturebad:` (must be refused),
     `saveoriginal:<n>=<png>`, `tint:r,g,b[,a]`, `hue:<degrees>`, `flag:<tint_screen|tint_models|basic|special>=0|1`,
     `monster:<id>=<module or -1>|<skin>`, `openmod:<folder>`, `addpatch`, `expectcount:<n>`, `expecterrors:<n>`, `expectwarnings:<n>`;
@@ -1076,6 +1167,11 @@ What a tab gets through `tk::Context`:
   and places the view with `place_viewport`), the toolbar row (`toolbar`: `ui::toolbar_cluster`, `ui::toolbar_right`, `ui::primary_slot`;
   buttons, icon buttons, split buttons and checkboxes move into the More menu on their own when the row is short, another widget in the
   left part counts its width with `ui::toolbar_natural` and asks `ui::toolbar_room`), the status bar (`status`: selection, location, size) and the Edit, View and Tools menus (`edit_menu`, `view_menu`, `tools_menu`);
+* the shared 3D editor (`scene3d/s3d_editor.h`): a tab that edits a place derives from `s3d::Host` and owns an `s3d::Editor`; each frame
+  it fills the editor's objects (an asset by reference or a file of the mod, an optional single mesh, a free transform, whether it is drawn
+  and takes fog at the time of day), markers, decor models, the place's lights and fog and the scenery bytes, places `view_bar` and `view`
+  in its body and passes `draw_viewport_ui`, `render`, `frame`, `idle` and the `3d.` test actions on; the editor calls `Host::edited`,
+  `marker_moved`, `place_asset`, `duplicate`, `remove`, `snapshot` and `restore`, so every edit lands in the tab's own data;
 * the design system (`tk_ui.h`: tokens, fonts, icons, frames, wells, tables, property sheets, buttons, checkboxes, segmented controls,
   split buttons, banners, empty states, edited markers, the divider, sliders and drag fields, and `text_fit` for every list or table
   cell whose text can be longer than the cell);
@@ -1113,6 +1209,10 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `stage/stage_tab.cpp`, `stage/tk_tab.cmake` | Stages tab (painter on the map view, bases, pieces, checks, 3D preview; links `fkst_core`) |
 | `stage/fkst*.c/.h` | the stage engine: terrain, painting, checks, generated scenery and minimap, the stage entry, the mod folder's files, the `.fkstage` project file (`fkst_core`, plain C, no disc); `stage/fk_stage.c` is the command-line tool; `STAGES.md` |
 | `scene/scene_tab.cpp`, `scene/tk_tab.cmake` | Scene tab (models, posing, backgrounds, captures, scene files, presets) |
+| `scene3d/s3d_editor.cpp/.h`, `scene3d/s3d_browser.cpp`, `scene3d/s3d_test.cpp`, `scene3d/s3d_math.h`, `scene3d/tk_tab.cmake` | the shared 3D editor: the picture, camera, picking, handles, snapping, undo, outliner, fields, scenery meter; the asset browser and its cached thumbnails; its `3d.` test hooks |
+| `scene3d/s3d_gfx.c/.h` | its C side: a model's triangles in model space and its single meshes (DObjs) numbered with their boxes, a ray against them, drawing one mesh alone (`s3d_gfx`, on `mv_core`) |
+| `arena/arenas_tab.cpp`, `arena/arena3d.inc` | New arenas tab; `arena3d.inc` is its 3D view (the host of the shared editor, the overlays and their frames) |
+| `tools/arena3d_test.py` | test of the 3D editor and the New arenas tab in 3D (edits, overlays, browser, thumbnails, the mod folder and its read-back) |
 | `scene/sc_doc.cpp/.h` | scene files (`.fkscene`) and pose presets (`.fkpose`) |
 | `scene/sc_ik.cpp/.h`, `scene/scene_ik_anim.inc` | IK solvers (two bones, joint by joint); the tab's IK and animated-capture parts |
 | `scene/sc_animenc.cpp/.h` | animated capture writers: APNG, GIF (median cut, LZW) and PNG frames |
@@ -1194,6 +1294,21 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### The 3D editor and the New arenas tab in 3D (2026-11-01)
+
+* `tools/arena3d_test.py`: 114 actions plus 18 checks of the written files, then the read-back: all pass. The move handle moved a
+  placement 90 units on the grid, the turn ring 45 degrees in 15-degree steps; undo and redo of a move of two placements; a light's
+  marker dragged; duplicate, remove and undo; pieces placed by a click, a drop on the ground and from the Mod group (the file copied
+  to the new placement); single meshes and monsters refused; arena 6 read only; the castle piece of arena 6 (`battle:6:2`) has 25
+  meshes counted both ways; the monsters' positions; the battle camera's eye for grid position 3, 1 of arena 1, (52.7, 38.9, 149.2);
+  the thumbnails of all 135 arena pieces rendered, then read from the cache by the second run (none rendered again). `tools/new_arena_test.py` and `tools/arena_check_test.py` still pass.
+* In the game: arena 20 from arena 1, edited in the view (placement 3 moved 90 units and turned 45 degrees with the handles, placement 4
+  moved and turned, light 2 of the day dragged and recoloured blue, the day's fog blue from 150 to 1,200, the camera masks on grid
+  position 3, 1), written to a mod folder with the challenge's first duels in it, played as the challenge duel: the game loads it with
+  no refusal (Mods tab), the battle runs in arena 20 at camera position 3, 1 at depth 160. The toolkit's view through that camera
+  (with the duel's monsters picked under Monsters) and the game's battle agree in the camera, the scenery, the fog and where the
+  monsters stand; the same again at night after the camera position was dragged in the view.
 
 ### New monsters, effect skins and pictures from PNGs (2026-10-31)
 

@@ -578,11 +578,16 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
     }
     if (verb == "expectgroupthumbs") { /* at least n entries of the current group have their thumbnail */
         int n = 0, all = (int)items(browse_cat).size();
+        std::string missing;
         for (const AssetItem& it : items(browse_cat)) {
             auto t = thumbs.find(thumb_key(it.asset, -1));
-            n += t != thumbs.end() && t->second.state == 2 ? 1 : 0;
+            bool ok = t != thumbs.end() && t->second.state == 2;
+            n += ok ? 1 : 0;
+            if (!ok && missing.size() < 200) {
+                missing += " " + it.asset.key();
+            }
         }
-        ctx.log(Level::Info, "%s: %d of the group's %d thumbnails ready.", place_label.c_str(), n, all);
+        ctx.log(Level::Info, "%s: %d of the group's %d thumbnails ready%s%s.", place_label.c_str(), n, all, missing.empty() ? "" : "; not:", missing.c_str());
         return n >= std::atoi(arg.c_str()) || fail(std::to_string(n) + " of " + std::to_string(all));
     }
     if (verb == "expectthumbsnew") { /* exactly n thumbnails rendered this run (the rest came from the cache) */
