@@ -1150,6 +1150,9 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   challenge battle to its end; a story script edited in the Scripts tab gives it at the start of a new game, it goes into the first
   formation, the game is saved, and a load in a new run restores the formation with it. The game's mod list shows the mod with no
   refusal. The skin: the battle demo's attacker plays module 172 with the skin's texture 45 and the green tint.
+* Import to New monster: Red-Eyes B. Dragon exported to glTF, imported onto itself, **New monster** (test action `import.newmonster`):
+  a new monster with donor 6 and the import as its own model (494,703 bytes), written to a mod folder.
+* Both themes and the 150 % text size looked at in screenshots of both tabs.
 
 ### The Stages tab and fk_stage (2026-10-30)
 
