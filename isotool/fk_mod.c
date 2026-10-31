@@ -660,6 +660,8 @@ static void plan_one(FkDisc* d, const FkRepl* r, const uint8_t* orig_dol, size_t
         e->kind = FK_MOD_BUNDLE;
         if (strcmp(r->path + strlen(FK_MODONLY_PREFIX), "monsters") == 0) {
             snprintf(e->dest, sizeof(e->dest), "%d files (data/new_monsters.toml and the monsters' own folders)", n);
+        } else if (strcmp(r->path + strlen(FK_MODONLY_PREFIX), "skins") == 0) {
+            snprintf(e->dest, sizeof(e->dest), "%d files (data/effect_skins.toml and the skins' pictures)", n);
         } else {
             snprintf(e->dest, sizeof(e->dest), "%d files (data/, files/ and the stage's own folder)", n);
         }

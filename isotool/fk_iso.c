@@ -631,6 +631,8 @@ void fk_modonly_name(const char* path, char* out, size_t n)
         snprintf(out, n, "New stage %s", p + 5);
     } else if (strcmp(p, "monsters") == 0) {
         snprintf(out, n, "New monsters");
+    } else if (strcmp(p, "skins") == 0) {
+        snprintf(out, n, "Effect skins");
     } else {
         snprintf(out, n, "%s", p);
     }
@@ -644,6 +646,12 @@ void fk_modonly_refusal(const char* path, char* out, size_t n)
     if (strcmp(path + strlen(FK_MODONLY_PREFIX), "monsters") == 0) {
         snprintf(out, n, "%s can only go into a mod folder: a patched disc has no room for a new monster (its monster, card number and "
                          "text tables are full), so a patched image or an .fkp file cannot carry them. Write a mod folder, or remove the entry.",
+                 nm);
+        return;
+    }
+    if (strcmp(path + strlen(FK_MODONLY_PREFIX), "skins") == 0) {
+        snprintf(out, n, "%s can only go into a mod folder: the game on a disc has no effect skins and always plays a monster's own attack "
+                         "effect, so a patched image or an .fkp file cannot carry them. Write a mod folder, or remove the entry.",
                  nm);
         return;
     }
