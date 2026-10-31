@@ -994,7 +994,11 @@ bool MonstersTab::test_action(Context& ctx, const std::string& verb, const std::
         if (cur() == nullptr || eq == std::string::npos) {
             return fail("needs a selected monster and <key>=<value>");
         }
-        bool ok = nmon_set(db, *cur(), arg.substr(0, eq), arg.substr(eq + 1), why);
+        std::string val = arg.substr(eq + 1);
+        for (size_t p = val.find("\\n"); p != std::string::npos; p = val.find("\\n", p + 1)) {
+            val.replace(p, 2, "\n"); /* an action is one line: \n in it is a line break of the text */
+        }
+        bool ok = nmon_set(db, *cur(), arg.substr(0, eq), val, why);
         if (ok) {
             bump();
         }

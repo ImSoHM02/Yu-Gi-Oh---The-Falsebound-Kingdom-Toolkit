@@ -654,8 +654,9 @@ bool SkinsTab::test_action(Context& ctx, const std::string& verb, const std::str
         }
         return fail("no skin " + arg);
     }
-    if (verb == "texture") {
-        return set_texture(ctx, std::atoi(a.c_str()), b) || fail("refused");
+    if (verb == "texture" || verb == "texturebad") {
+        bool ok = set_texture(ctx, std::atoi(a.c_str()), b);
+        return ok == (verb == "texture") || fail(ok ? "was taken" : "refused");
     }
     if (verb == "saveoriginal") {
         return save_original(ctx, std::atoi(a.c_str()), b) || fail("not saved");

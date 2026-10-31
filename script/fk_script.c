@@ -88,6 +88,8 @@ static int is_iso(const char* path)
     return ok;
 }
 
+static int add_new_monster(const char* arg);
+
 typedef struct Opts {
     const char* iso;
     const char* script;
@@ -176,7 +178,11 @@ static int parse_opts(int argc, char** argv, int first, Opts* o, const char** po
         else if (strcmp(a, "--iso-offsets") == 0) o->iso_offsets = 1;
         else if (strcmp(a, "--new-mission") == 0) o->new_mission = 1;
         else if (strcmp(a, "--text") == 0 && i + 1 < argc) o->text = argv[++i];
-        else if (a[0] == '-' && a[1] != '\0') {
+        else if (strcmp(a, "--new-monster") == 0 && i + 1 < argc) {
+            if (!add_new_monster(argv[++i])) {
+                return 0;
+            }
+        } else if (a[0] == '-' && a[1] != '\0') {
             fprintf(stderr, "unknown option %s\n", a);
             return 0;
         } else if (np < max_pos) {
