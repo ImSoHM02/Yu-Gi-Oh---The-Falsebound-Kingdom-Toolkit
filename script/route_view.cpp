@@ -473,12 +473,18 @@ void RouteView::draw(const Mission& m, const MissionInfo& mi, const RouteCtx& rc
     }
     /* the start rule beside the selected unit */
     if (cr != nullptr) {
-        for (const mapview::Marker& um : mk) {
-            if (um.id == 1000 + su) {
-                ImVec2 c = mapview::to_screen(view, um.x, um.z);
-                plate(r.dl, ImVec2(c.x + ui::px(8), c.y + ui::px(8)), cr->start == START_MISSION ? "leaves at the mission's start" : "waits for its AI",
-                      route_color(sel_route));
+        float x, z;
+        if (start_pos(mi, su, x, z)) {
+            /* centred under the unit's start (its base's ring) */
+            const char* t = cr->start == START_MISSION ? "leaves at the mission's start" : "waits for its AI";
+            ImFont* f = ui::font(ui::Font::MonoCaption);
+            ImVec2 ts = f->CalcTextSizeA(f->FontSize, 1e9f, 0, t);
+            ImVec2 c = mapview::to_screen(view, x, z);
+            float below = ui::px(22);
+            if (mi.start_mode[su] == 0 && stage != nullptr && mi.start_base[su] >= 0 && mi.start_base[su] < FKM_BASES) {
+                below = std::max(below, (float)stage->base[mi.start_base[su]].radius * 10.0f * k_scale + ui::px(6));
             }
+            plate(r.dl, ImVec2(c.x - ts.x * 0.5f, c.y + below), t, route_color(sel_route));
         }
     }
     /* insertion: the pointer near one of the selected route's lines */
@@ -645,14 +651,13 @@ void RouteView::draw(const Mission& m, const MissionInfo& mi, const RouteCtx& rc
         std::string sub = std::to_string(cu->routes.size()) + " of 8";
         fo.sub = sub.c_str();
         if (ui::begin_frame(title.c_str(), fo)) {
-            if (!cu->routes.empty() && ui::begin_table("##rtroutes", 4, 0, ImVec2(0, 0))) {
+            if (!cu->routes.empty() && ui::begin_table("##rtroutes", 3, 0, ImVec2(0, 0))) {
                 ImGui::TableSetupColumn("Route", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthFixed, ui::px(70));
-                ImGui::TableSetupColumn("After", ImGuiTableColumnFlags_WidthFixed, ui::px(40));
-                ImGui::TableSetupColumn("Start", ImGuiTableColumnFlags_WidthFixed, ui::px(56));
-                static const char* const hd[] = { "Route", "Weight", "After", "Start" };
-                static const bool right[] = { false, true, false, false };
-                ui::table_headers(hd, 4, right);
+                ImGui::TableSetupColumn("Points", ImGuiTableColumnFlags_WidthFixed, ui::px(44));
+                ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthFixed, ui::px(64));
+                static const char* const hd[] = { "Route", "Points", "Weight" };
+                static const bool right[] = { false, true, true };
+                ui::table_headers(hd, 3, right);
                 for (int rr = 0; rr < (int)cu->routes.size(); rr++) {
                     const Route& rt = cu->routes[(size_t)rr];
                     ImGui::TableNextRow();
@@ -662,21 +667,24 @@ void RouteView::draw(const Mission& m, const MissionInfo& mi, const RouteCtx& rc
                         sel_route = rr;
                         sel_point = (int)rt.pts.size() - 1;
                     }
+                    if (ImGui::IsItemHovered()) {
+                        std::string tip = std::string("After the last point: ") + after_word(rt.after) + "; starts: " +
+                                          (rt.start == START_MISSION ? "at the mission's start" : "when its AI sends it out");
+                        ui::tooltip(tip.c_str());
+                    }
                     ImGui::SameLine();
                     ImVec2 c = ImGui::GetCursorScreenPos();
                     float sw = ui::px(10);
                     ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(c.x, c.y + ui::px(3)), ImVec2(c.x + sw, c.y + ui::px(3) + sw), route_color(rr), ui::px(2));
                     ImGui::Dummy(ImVec2(sw + ui::px(4), sw));
                     ImGui::SameLine();
-                    char rl[48];
-                    std::snprintf(rl, sizeof rl, "Route %d \xC2\xB7 %d point%s", rr, (int)rt.pts.size(), rt.pts.size() == 1 ? "" : "s");
+                    std::string rl = "Route " + std::to_string(rr) + (rt.after != AFTER_AI ? std::string(", ") + after_word(rt.after) : "") +
+                                     (rt.start == START_MISSION ? ", mission start" : "");
                     ui::text_fit(rl);
                     ImGui::TableNextColumn();
+                    ui::cell_right(std::to_string(rt.pts.size()).c_str());
+                    ImGui::TableNextColumn();
                     ui::cell_right((std::to_string(rt.weight) + " (" + share_text(*cu, rr) + ")").c_str());
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(after_word(rt.after));
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(start_word(rt.start));
                 }
                 ui::end_table();
             }
