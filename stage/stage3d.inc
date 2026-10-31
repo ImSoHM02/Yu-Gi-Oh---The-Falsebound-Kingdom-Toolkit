@@ -194,8 +194,8 @@ s3d::Asset StagesTab::piece_asset(int i) const
     return a;
 }
 
-/* The generated ground follows the terrain: rebuilt when the heights, the ids, the trees or the seed change; while a stroke paints, at
- * most every 0.15 s (the last one when the stroke ends), so painting stays smooth on the big mesh. */
+/* The generated ground follows the terrain: rebuilt when the heights, the ids, the trees or the seed change (about 1 ms to generate and
+ * 4 ms to load with its triangles); while a stroke paints, at most at the game's 30 frames a second (the last one when it ends). */
 void StagesTab::refresh_ground(bool force)
 {
     uint64_t k = st3d::fnv(st->h, sizeof st->h);
@@ -206,7 +206,7 @@ void StagesTab::refresh_ground(bool force)
         return;
     }
     double now = ImGui::GetTime();
-    if (!force && stroke && now - ground_time < 0.15) {
+    if (!force && stroke && now - ground_time < 1.0 / 30.0) {
         return;
     }
     ground_hash = k;
@@ -1012,6 +1012,43 @@ bool StagesTab::test_3d(Context& ctx, const std::string& verb, const std::string
         int lo = 0, hi = 1 << 30;
         std::sscanf(arg.c_str(), "%d,%d", &lo, &hi);
         return (ground_builds >= lo && ground_builds <= hi) || fail(std::to_string(ground_builds));
+    }
+    if (verb == "benchground") { /* <n>: the generated ground rebuilt and loaded n times; logs the time of each part */
+        int n = std::max(1, std::atoi(arg.c_str()));
+        double t_gen = 0, t_load = 0;
+        s3d::Asset a;
+        a.kind = s3d::Asset::File;
+        a.file = st3d::gen_file(FKST_GEN_GROUND);
+        size_t bytes = 0;
+        for (int i = 0; i < n; i++) {
+            double t0 = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            st->h[45][45] += 0.001f; /* a change, so the ground is really rebuilt */
+            ground_time = 0;
+            refresh_ground(true);
+            double t1 = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            ed.mesh(ctx, a);
+            double t2 = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            t_gen += t1 - t0, t_load += t2 - t1;
+            bytes = gen_bytes[a.file].size();
+        }
+        bump();
+        ctx.log(Level::Info, "[test-ui] ground: %zu bytes; generated in %.1f ms, loaded with its triangles in %.1f ms (mean of %d)", bytes, t_gen * 1000.0 / n,
+                t_load * 1000.0 / n, n);
+        return true;
+    }
+    if (verb == "logbases") { /* one line per used base: position, heading */
+        for (int b = 0; b < FKST_BASES; b++) {
+            if (st->base[b].used) {
+                ctx.log(Level::Info, "[test-ui] base %d: %.0f %.0f heading %d", b, st->base[b].x, st->base[b].z, st->base[b].heading);
+            }
+        }
+        for (int i = 0; i < FKST_PIECES; i++) {
+            if (st->place_set[i]) {
+                ctx.log(Level::Info, "[test-ui] placement %d: %d %d %d turn %d %d %d", i, st->place_pos[i][0], st->place_pos[i][1], st->place_pos[i][2],
+                        st->place_rot[i][0], st->place_rot[i][1], st->place_rot[i][2]);
+            }
+        }
+        return true;
     }
     if (verb == "expectstrokes3d") {
         return strokes3d == std::atoi(arg.c_str()) || fail(std::to_string(strokes3d));

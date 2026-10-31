@@ -21,6 +21,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -271,6 +272,7 @@ StagesTab::StagesTab()
     ed.set_name("stages");
     ed.time = 0;           /* the map's day key */
     ed.show_grid = false;  /* the terrain is the ground */
+    ed.snap_ground = true; /* moved scenery stands on the surface */
     st.reset(new FkstStage);
     fkst_init_blank(st.get(), 27);
     view.reset(new FkmStage);

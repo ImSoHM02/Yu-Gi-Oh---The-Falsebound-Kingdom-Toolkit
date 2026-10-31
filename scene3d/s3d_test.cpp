@@ -410,7 +410,8 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
         tq.push_back([this]() { tm_on = false; });
         return true;
     }
-    if (verb == "scatter") { /* scatter:<asset key>,<x>,<z>,<radius>,<count>,<seed>: Editor::scatter handed to add_many */
+    if (verb == "scatter" || verb == "scatterbad") { /* scatter:<asset key>,<x>,<z>,<radius>,<count>,<seed>: Editor::scatter handed to add_many
+                                                        (scatterbad: the host must refuse it) */
         char key[64] = "";
         float x = 0, z = 0, rad = 0;
         int cnt = 0, seed = 1;
@@ -418,7 +419,8 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
         if (std::sscanf(arg.c_str(), "%63[^,],%f,%f,%f,%d,%d", key, &x, &z, &rad, &cnt, &seed) != 6 || !Asset::parse(key, a)) {
             return fail("<asset>,<x>,<z>,<radius>,<count>,<seed>");
         }
-        return add_many(ctx, scatter(ctx, a, -1, V3(x, 0, z), rad, cnt, (uint32_t)seed)) || fail(msg);
+        bool ok = add_many(ctx, scatter(ctx, a, -1, V3(x, 0, z), rad, cnt, (uint32_t)seed));
+        return verb == "scatter" ? ok || fail(msg) : !ok || fail("the host took them");
     }
     if (verb == "dropasset") { /* dropasset:<fx>,<fy>: the browser's selected asset dropped at that point of the view */
         float fx = 0.5f, fy = 0.5f;
