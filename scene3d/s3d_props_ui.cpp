@@ -22,7 +22,7 @@ namespace tk::s3d {
 
 namespace {
 
-const char* const k_times[3] = { "Morning", "Day", "Night" };
+const char* const k_times[3] = { "Day", "Evening", "Night" }; /* the game's three environments, as show = [day, evening, night] */
 
 std::string thousands(int v)
 {
