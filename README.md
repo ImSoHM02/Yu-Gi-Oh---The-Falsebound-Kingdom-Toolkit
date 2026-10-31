@@ -1337,7 +1337,7 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   fields and turned past 180 degrees, then dragged with the move handle and turned with the vertical ring; two building pieces placed
   from the browser, one moved and turned with the fields (340, 10, 180; 30 degrees), one with the handles; the ground and the sky not
   selectable; scatter into the free placements and refused past them; a footprint written as wall cells and undone; the map camera's
-  eye at base 0 against the game's formula (900, 248.8, -466.4), its warning inside a tall hill and the cells where it ends in the
+  eye at base 0 against the game's formula (900, 248.8, -466.3), its warning inside a tall hill and the cells where it ends in the
   ground; pictures through it by day and by night; the stage entry with `place.<n>.pos.<k>` and `rot_deg`, read back by the tab and
   written the same by `fk_stage export`. `arena3d_test.py`, `new_arena_test.py`, `arena_check_test.py`, `new_mission_test.py`,
   `mod_folder_test.py` and `script_mode_test.py` still pass.
