@@ -95,20 +95,26 @@ void Editor::build_items(Context& ctx)
         it.size = e.size;
         it.label = e.label;
         switch (e.group) {
-        case 0:
+        case 0: {
             it.asset.kind = Asset::Monster, it.asset.a = e.id;
+            const char* nm = std::strstr(e.label, "  ");
+            it.short_label = nm != nullptr ? nm + 2 : e.label;
             cats[CatMonsters].push_back(it);
             break;
+        }
         case 1:
             it.asset.kind = Asset::Scene, it.asset.a = e.id;
+            it.short_label = "Scene model " + std::to_string(e.id);
             cats[CatScene].push_back(it);
             break;
         case 2:
             it.asset.kind = Asset::Battle, it.asset.a = e.id / 100, it.asset.p = e.id % 100;
+            it.short_label = "Arena " + std::to_string(it.asset.a) + ", " + std::to_string(it.asset.p);
             cats[CatArena].push_back(it);
             break;
         case 3: {
             it.asset.kind = Asset::Local, it.asset.a = e.id / 100, it.asset.p = e.id % 100;
+            it.short_label = "Stage " + std::to_string(it.asset.a) + ", " + std::to_string(it.asset.p);
             if (it.asset.p >= 10 && it.asset.p <= 17) {
                 /* one entry per building type: the first stage that has it */
                 if (building_sizes.count(e.size) != 0) {
@@ -119,6 +125,7 @@ void Editor::build_items(Context& ctx)
                 char b[96];
                 std::snprintf(b, sizeof b, "%s (stage %02d piece %d)", n != nullptr ? n : "Base building", it.asset.a, it.asset.p);
                 it.label = b;
+                it.short_label = n != nullptr ? n : "Building";
                 cats[CatBuildings].push_back(it);
             } else {
                 cats[CatStage].push_back(it);
@@ -194,10 +201,19 @@ void Editor::thumb_camera(Context& ctx, const Asset& a, int part, float out[7])
         }
     }
     V3 c = (lo + hi) * 0.5f;
-    float r = std::max(1.0f, len(hi - lo) * 0.5f), fov = 30.0f;
+    float fov = 30.0f, tn = std::tan(fov * 0.5f * kDeg);
     Camera k;
-    k.yaw = 0.65f, k.pitch = 0.45f;
-    V3 eye = c + k.back() * (r / std::sin(fov * 0.5f * kDeg) * 1.02f);
+    k.yaw = 0.65f, k.pitch = 0.5f;
+    /* the nearest eye on that line that has every corner of the box in the picture */
+    V3 b = k.back(), r = norm(cross(V3(0, 1, 0), b)), u = cross(b, r);
+    float d = 1.0f;
+    for (int i = 0; i < 8; i++) {
+        V3 p = V3((i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y, (i & 4) ? hi.z : lo.z) - c;
+        float z = dot(p, b);
+        d = std::max(d, z + std::fabs(dot(p, r)) / tn);
+        d = std::max(d, z + std::fabs(dot(p, u)) / tn);
+    }
+    V3 eye = c + b * (d * 1.06f);
     eye.to(out);
     c.to(out + 3);
     out[6] = fov;
@@ -307,6 +323,20 @@ void Editor::thumb_poll(Context& ctx)
         return;
     }
     int S = thumb_size;
+    /* a picture of the background alone (the model drawn nowhere, or a read that caught another frame's picture) is drawn once more */
+    int differ = 0;
+    for (int y = 0; r == 1 && y < S && rgba.size() >= (size_t)S * S * 4; y++) {
+        const uint8_t* row = &rgba[(size_t)y * S * 4];
+        for (int x = 1; x < S; x++) {
+            differ += std::abs(row[x * 4] - row[0]) + std::abs(row[x * 4 + 1] - row[1]) + std::abs(row[x * 4 + 2] - row[2]) > 12 ? 1 : 0;
+        }
+    }
+    if (r == 1 && differ < 4 && thumb_retry[thumb_busy]++ < 1) {
+        t.state = 1;
+        thumb_queue.push_back(thumb_busy);
+        thumb_busy.clear();
+        return;
+    }
     if (r == 1 && rgba.size() >= (size_t)S * S * 4) {
         for (size_t i = 0; i < (size_t)S * S; i++) {
             rgba[i * 4 + 3] = 255;
@@ -440,7 +470,7 @@ void Editor::browser(Context& ctx, ImVec2 size)
                         }
                     }
                     dl->AddRect(ImVec2(ix, p.y + ui::px(2)), ImVec2(ix + img, p.y + ui::px(2) + img), ui::pal().line, 3.0f);
-                    std::string lab = ui::fit(it.label, cell - ui::px(8), ui::Font::Count);
+                    std::string lab = ui::fit(it.short_label.empty() ? it.label : it.short_label, cell - ui::px(8), ui::Font::Count);
                     ImVec2 ts = ImGui::CalcTextSize(lab.c_str());
                     dl->AddText(ImVec2(std::round(p.x + (cell - ui::px(4) - ts.x) * 0.5f), p.y + img + ui::px(4)), ui::pal().text, lab.c_str());
                     ImGui::EndGroup();

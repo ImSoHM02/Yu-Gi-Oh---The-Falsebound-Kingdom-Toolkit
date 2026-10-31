@@ -281,21 +281,35 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
         tq.push_back([]() {});
         tq.push_back([this]() { tm_on = false; });
     };
-    if (verb == "pickobj") { /* a click on the middle of the object's box, through the view's picking */
+    if (verb == "pickobj") { /* a click on the object's triangle nearest the camera (on screen), through the view's picking */
         Object* o = obj(std::atoi(arg.c_str()));
-        V3 lo, hi;
-        if (o == nullptr || !object_box(ctx, *o, lo, hi)) {
-            return fail("no object " + arg);
+        const S3dMesh* m = o != nullptr ? mesh(ctx, o->asset) : nullptr;
+        if (m == nullptr || m->n_tris == 0) {
+            return fail("no object with triangles " + arg);
         }
         float r[9];
         mv_euler_to_mtx(o->rot, r);
-        V3 c = (lo + hi) * 0.5f;
-        c = mul3(r, V3(c.x * o->scale[0], c.y * o->scale[1], c.z * o->scale[2])) + V3(o->pos);
-        float sx, sy;
-        if (!vp.project(c, sx, sy)) {
-            return fail("the object is behind the camera");
+        float best = 1e30f, bx = 0, by = 0;
+        int step = std::max(1, m->n_tris / 4000);
+        for (int i = 0; i < m->n_tris; i += step) {
+            if (o->part >= 0 && m->part[i] != o->part) {
+                continue;
+            }
+            const float* t = m->v + i * 9;
+            V3 c((t[0] + t[3] + t[6]) / 3, (t[1] + t[4] + t[7]) / 3, (t[2] + t[5] + t[8]) / 3);
+            c = mul3(r, V3(c.x * o->scale[0], c.y * o->scale[1], c.z * o->scale[2])) + V3(o->pos);
+            float sx, sy, z = -vp.to_view(c).z;
+            if (!vp.project(c, sx, sy) || sx < vp.vx + 4 || sy < vp.vy + 4 || sx > vp.vx + vp.vw - 4 || sy > vp.vy + vp.vh - 4) {
+                continue;
+            }
+            if (z < best) {
+                best = z, bx = sx, by = sy;
+            }
         }
-        stand_in_click(ImVec2(sx, sy), false);
+        if (best >= 1e30f) {
+            return fail("the object is not on screen");
+        }
+        stand_in_click(ImVec2(bx, by), false);
         return true;
     }
     if (verb == "pickat") { /* fractions of the view */
@@ -466,6 +480,14 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
         }
         return true;
     }
+    if (verb == "capture") { /* capture:<png>: the view's picture (looking through the battle camera: its 4:3 picture) */
+        cap_path = arg;
+        cap_state = 1;
+        return true;
+    }
+    if (verb == "expectcapture") {
+        return cap_ok == (arg == "ok") || fail(cap_ok ? "ok" : "fail");
+    }
     if (verb == "waitthumbs") {
         wait_thumbs = true;
         tq.push_back([this]() {}); /* idle() is asked again next frame */
@@ -528,7 +550,10 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
         if (a != b) {
             return fail("the triangles count " + std::to_string(a) + " meshes, the drawn tree " + std::to_string(b));
         }
-        ctx.log(Level::Info, "%s: %s has %d meshes.", place_label.c_str(), list[(size_t)browse_sel].asset.key().c_str(), a);
+        ctx.log(Level::Info, "%s: %s has %d meshes, %d triangles, box %.0f %.0f %.0f to %.0f %.0f %.0f.", place_label.c_str(),
+                list[(size_t)browse_sel].asset.key().c_str(), a, m != nullptr ? m->n_tris : 0, m != nullptr ? m->bmin[0] : 0.0f,
+                m != nullptr ? m->bmin[1] : 0.0f, m != nullptr ? m->bmin[2] : 0.0f, m != nullptr ? m->bmax[0] : 0.0f, m != nullptr ? m->bmax[1] : 0.0f,
+                m != nullptr ? m->bmax[2] : 0.0f);
         return arg.empty() || a == std::atoi(arg.c_str()) || fail(std::to_string(a));
     }
     if (verb == "expectitems") {

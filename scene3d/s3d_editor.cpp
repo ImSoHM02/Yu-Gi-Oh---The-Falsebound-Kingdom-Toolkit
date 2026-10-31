@@ -4,6 +4,7 @@
  */
 #include "s3d_editor.h"
 
+#include "sc_readback.h"
 #include "tk_ui.h"
 
 #include <algorithm>
@@ -211,6 +212,21 @@ MvModel* Editor::model(Context& ctx, const Asset& a)
     return s.m;
 }
 
+void Editor::forget_model(const Asset& a)
+{
+    auto it = models.find(a.key());
+    if (it == models.end()) {
+        return;
+    }
+    if (it->second.mesh != nullptr) {
+        s3d_mesh_free(it->second.mesh);
+    }
+    if (it->second.m != nullptr) {
+        mv_model_free(it->second.m);
+    }
+    models.erase(it);
+}
+
 const S3dMesh* Editor::mesh(Context& ctx, const Asset& a)
 {
     if (model(ctx, a) == nullptr) {
@@ -363,6 +379,25 @@ void Editor::render(Context& ctx, int x, int y, int w, int h)
         draw_objects(ctx, eye, at, false);
         mv_stage_end();
     }
+    if (cap_state == 1 && thumb_busy.empty()) {
+        /* a picture of the view (with the battle camera: its 4:3 picture) */
+        int cx = x, cy = y, cw = w, ch = h;
+        if (look_through) {
+            if ((float)w / (float)h > look_aspect) {
+                cw = (int)std::lround(h * look_aspect);
+                cx = x + (w - cw) / 2;
+            } else {
+                ch = (int)std::lround(w / look_aspect);
+                cy = y + (h - ch) / 2;
+            }
+        }
+        std::string why;
+        if (readback_request(cx, cy, cw, ch, why)) {
+            cap_state = 2;
+            cap_w = cw, cap_h = ch;
+        }
+        return;
+    }
     thumb_render(ctx); /* last: a thumbnail drawn under the panels and read back (s3d_browser.cpp) */
 }
 
@@ -381,6 +416,24 @@ void Editor::frame(Context& ctx)
         tq.pop_front();
     }
     thumb_poll(ctx);
+    if (cap_state == 2) {
+        std::vector<uint8_t> rgba;
+        std::string why;
+        int r = readback_poll(rgba, why);
+        if (r != 0) {
+            cap_ok = r == 1 && rgba.size() >= (size_t)cap_w * cap_h * 4;
+            if (cap_ok) {
+                for (size_t i = 0; i < (size_t)cap_w * cap_h; i++) {
+                    rgba[i * 4 + 3] = 255;
+                }
+                cap_ok = mv_png_write(cap_path.c_str(), rgba.data(), cap_w, cap_h) != 0;
+            }
+            ctx.log(cap_ok ? Level::Info : Level::Error, "%s: view picture %s (%dx%d)%s.", place_label.c_str(), cap_path.c_str(), cap_w, cap_h,
+                    cap_ok ? "" : " not written");
+            cap_state = 0;
+            cap_done++;
+        }
+    }
 }
 
 /* ---- undo ---------------------------------------------------------------------------------------------------------------------- */
@@ -589,6 +642,9 @@ void Editor::apply_rules(Object& o) const
         }
         while (o.rot[k] < -180.0f) {
             o.rot[k] += 360.0f;
+        }
+        if (o.rot[k] == 0.0f) {
+            o.rot[k] = 0.0f; /* no "-0" */
         }
         if (!rules.scale) {
             o.scale[k] = 1.0f;
@@ -1389,7 +1445,7 @@ void Editor::viewport_ui(Context& ctx)
     vp = ViewProj::make(eye, at, fov, x, y, w, h);
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     dl->PushClipRect(ImVec2(x, y), ImVec2(x + w, y + h), true);
-    if (show_grid) {
+    if (show_grid && !look_through) {
         float step = std::max(10.0f, grid * 10.0f);
         int n = 20;
         V3 c(std::round(cam.target.x / step) * step, 0, std::round(cam.target.z / step) * step);
@@ -1435,27 +1491,6 @@ void Editor::viewport_ui(Context& ctx)
 void Editor::toolbar(Context& ctx)
 {
     (void)ctx;
-    static const char* const tools[] = { "Select", "Move", "Turn", "Scale" };
-    static const char* const times[] = { "Morning", "Day", "Night" };
-    ui::toolbar_cluster("Tool");
-    int t = tool;
-    if (ui::segmented("##s3dtool", &t, tools, rules.scale ? 4 : 3)) {
-        tool = t;
-    }
-    if (ImGui::IsItemHovered()) {
-        ui::tooltip("Q select, W move, E turn, R scale (over the view)");
-    }
-    ui::toolbar_cluster("Snap");
-    ui::checkbox("Grid##s3dsg", &snap_grid, "Moves snap to the grid (and scales to steps of 0.05)");
-    ImGui::SameLine();
-    ui::checkbox("Ground##s3dsgr", &snap_ground, "Moved objects stand on the surface under them");
-    ImGui::SameLine();
-    ui::checkbox("Angle##s3dsa", &snap_angle, "Turns snap to the angle step");
-    ui::toolbar_cluster("Time");
-    int tm = time;
-    if (ui::segmented("##s3dtime", &tm, times, 3)) {
-        time = tm;
-    }
     ui::toolbar_cluster("Edit");
     if (ui::icon_button("##s3dundo", ui::Icon::Undo, "Undo (Ctrl+Z)", can_undo() && !rules.read_only)) {
         undo();
@@ -1464,6 +1499,68 @@ void Editor::toolbar(Context& ctx)
     if (ui::icon_button("##s3dredo", ui::Icon::Redo, "Redo (Ctrl+Y)", can_redo() && !rules.read_only)) {
         redo();
     }
+}
+
+/* the view's own row of controls, above it: clusters with a dim caption and a 1 px divider between them, as in the toolbar row */
+void Editor::view_bar(Context& ctx)
+{
+    static const char* const tools[] = { "Select", "Move", "Turn", "Scale" };
+    static const char* const times[] = { "Morning", "Day", "Night" };
+    static const char* const cams[] = { "Orbit", "Fly" };
+    bool first = true;
+    bool caps = ImGui::GetContentRegionAvail().x >= ui::px(900); /* narrow: the captions go (they stay in the tooltips) */
+    auto cluster = [&](const char* cap) {
+        if (!first) {
+            ImGui::SameLine(0, ui::px(9));
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            float h = ImGui::GetFrameHeight();
+            ImGui::GetWindowDrawList()->AddLine(ImVec2(std::round(p.x) + 0.5f, p.y + ui::px(5)), ImVec2(std::round(p.x) + 0.5f, p.y + h - ui::px(5)),
+                                                ui::pal().line2);
+            ImGui::Dummy(ImVec2(1, h));
+            ImGui::SameLine(0, ui::px(9));
+        }
+        first = false;
+        if (!caps) {
+            return;
+        }
+        ImGui::AlignTextToFramePadding();
+        {
+            ui::FontScope fs(ui::Font::Caption);
+            ImGui::TextColored(ui::v4(ui::pal().dim), "%s", cap);
+        }
+        ImGui::SameLine(0, ui::px(6));
+    };
+    cluster("Tool");
+    int t = tool;
+    if (ui::segmented("##s3dtool", &t, tools, rules.scale ? 4 : 3)) {
+        tool = t;
+    }
+    if (ImGui::IsItemHovered()) {
+        ui::tooltip("Q select, W move, E turn, R scale (over the view)");
+    }
+    cluster("Snap");
+    ui::checkbox("Grid##s3dsg", &snap_grid, "Moves snap to the grid (and scales to steps of 0.05)");
+    ImGui::SameLine();
+    ui::checkbox("Ground##s3dsgr", &snap_ground, "Moved objects stand on the surface under them");
+    ImGui::SameLine();
+    ui::checkbox("Angle##s3dsa", &snap_angle, "Turns snap to the angle step");
+    cluster("Time");
+    int tm = time;
+    if (ui::segmented("##s3dtime", &tm, times, 3)) {
+        time = tm;
+    }
+    cluster("Camera");
+    int cm = cam_mode;
+    if (ui::segmented("##s3dcam", &cm, cams, 2)) {
+        cam_mode = cm;
+        ctx.set_setting(name + "_3d_cam", cm == 1 ? "1" : "0");
+    }
+    if (ImGui::IsItemHovered()) {
+        ui::tooltip("Right drag orbits round the target (Orbit) or looks around (Fly); W A S D, Q and E move while the right button is held; "
+                    "middle drag pans; the wheel moves in and out; F frames the selection");
+    }
+    ImGui::SameLine();
+    ui::checkbox("Grid lines##s3dgl", &show_grid, "Draw the ground grid (y = 0) over the view");
 }
 
 bool Editor::transform_fields(Context& ctx)
@@ -1620,7 +1717,7 @@ void Editor::status(std::vector<std::string>& parts) const
 
 bool Editor::idle() const
 {
-    return !mouse.busy() && tq.empty() && drag == 0 && (!wait_thumbs || (thumb_queue.empty() && thumb_busy.empty()));
+    return !mouse.busy() && tq.empty() && drag == 0 && cap_state == 0 && (!wait_thumbs || (thumb_queue.empty() && thumb_busy.empty()));
 }
 
 } // namespace tk::s3d

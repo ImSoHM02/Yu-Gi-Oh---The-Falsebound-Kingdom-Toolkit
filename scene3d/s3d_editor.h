@@ -57,6 +57,7 @@ enum Category { CatArena = 0, CatStage, CatBuildings, CatScene, CatMonsters, Cat
 struct AssetItem {
     Asset asset;
     std::string label;
+    std::string short_label;   /* under the thumbnail */
     uint32_t size = 0;         /* bytes in the scene buffer (the archive's size) */
 };
 
@@ -175,8 +176,10 @@ public:
     /* ---- the panels (call from the tab's draw_panel) ---- */
     /* the view's hole: input and the place the picture goes */
     void view(Context& ctx, const char* id, ImVec2 size);
-    /* toolbar clusters: Tool, Snap, Time, Camera (call from Tab::toolbar) */
+    /* the Edit cluster (undo, redo) for the tab's toolbar row (call from Tab::toolbar) */
     void toolbar(Context& ctx);
+    /* the view's own row above it: Tool, Snap, Time, Camera (call right before view()) */
+    void view_bar(Context& ctx);
     /* the objects as a list (multi-select with Ctrl and Shift) */
     void outliner(Context& ctx, ImVec2 size);
     /* the asset browser: categories, filter, thumbnails, the selected asset's meshes and a preview */
@@ -213,6 +216,8 @@ public:
     const S3dMesh* mesh(Context& ctx, const Asset& a);
     /* the catalogue entry of a disc asset (nullptr for files and unknown ones) */
     const MvEntry* entry(Context& ctx, const Asset& a) const;
+    /* drops a loaded model (a file of the mod that changed) */
+    void forget_model(const Asset& a);
     /* the bytes an asset takes in the scenery buffer (32-byte boundaries not added) */
     uint32_t asset_size(Context& ctx, const Asset& a);
     /* the model-space box of an object's model (or of its part) */
@@ -271,6 +276,10 @@ private:
     MouseScript mouse;
     std::deque<std::function<void()>> tq; /* test steps, one per frame (stand-in mouse drags) */
     bool wait_thumbs = false;  /* test: idle() waits for the thumbnail queue */
+    /* a picture of the view (3d.capture): 1 asked, 2 read in flight */
+    std::string cap_path;
+    int cap_state = 0, cap_w = 0, cap_h = 0, cap_done = 0;
+    bool cap_ok = false;
     bool fly_keys[6] = { false, false, false, false, false, false }; /* test: W A S D Q E held */
 
     /* the browser */
@@ -291,8 +300,9 @@ private:
     std::map<std::string, std::pair<Asset, int>> thumb_req; /* key -> the asset and mesh it shows */
     std::string thumb_busy;     /* the key being read back */
     std::string thumb_free_after; /* a model loaded only for the thumbnail in flight */
+    std::map<std::string, int> thumb_retry; /* blank pictures drawn again */
     int thumb_wait = 0;
-    int thumb_size = 96;
+    int thumb_size = 128;
     int thumbs_made = 0;
 
     /* helpers */
