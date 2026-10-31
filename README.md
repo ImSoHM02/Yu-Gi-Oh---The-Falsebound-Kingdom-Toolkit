@@ -100,8 +100,8 @@ is left alone. Tools > Open the settings folder shows it.
 
 A mod folder holds your changes as loose files and data edits, for a game that loads mods from a folder next to the unchanged disc
 (the layout is in "Patch tab", **Mod folder…**). Every tab ends in the Patch tab's list, and **Mod folder…** writes the whole list as one
-folder. Some changes exist only in a mod folder (new missions, new map stages, new monsters, effect skins); the `.fkp` patch and the
-patched image refuse those with the reason.
+folder. Some changes exist only in a mod folder (new missions, new map stages, new monsters, effect skins, enemy routes); the `.fkp` patch
+and the patched image refuse those with the reason.
 
 1. Open your disc image.
 2. Make the changes in their tabs (below) and press **Add to patch** in each. A tab's checks say at the point of editing whether the
@@ -120,6 +120,7 @@ patched image refuse those with the reason.
 | A mission script changed | Scripts | `files/y01.lsc` |
 | A mission after a story's last one | Scripts, **New mission** | `missions/y23.lsc`, `data/mission.toml`, `data/text.toml` |
 | A new map stage | Stages | `data/stage27.toml`, `files/map027_map_027.dat`, `stage27/...` |
+| Ways for a mission's enemy teams to walk (any mission, the game's or a new one) | Scripts, **Map** view, **Enemy routes** | `data/routes.toml` |
 | Cut-scenes changed or added | Cut-scenes | `data/events.bin` |
 | A monster's model replaced | Import | `files/Model/MONSTER.MRG/042.dat` |
 | A card picture replaced | Patch, **Replace record…** on `Texture/PICTURE.MRG` with a PNG or a TPL | `files/Texture/PICTURE.MRG/042.tpl` |
@@ -459,7 +460,8 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
   characters, of Backspaces or of Deletes is one step; the caret and selection come back with it).
 * **Add to patch** builds the script and puts it in the Patch tab's pending list as the replacement of the disc's file (`y01.lsc`...). The
   Patch tab then writes a patched image or an `.fkp` patch file, as for any other replacement.
-* **Map** (the fourth view): the script's sixteen units and eight bases on a top-down picture of the mission's stage: the Stages
+* **Map** (the fourth view), in its first mode **Units and bases** (the switch above the map; the second is **Enemy routes**, below):
+  the script's sixteen units and eight bases on a top-down picture of the mission's stage: the Stages
   tab's stage when it has that number (with its bases, as you paint them), else the stage of the mod folder the new missions were
   read from (its `files/mapNNN_map_NNN.dat` and the bases of `data/stageNN.toml`), else the stage's terrain file on the disc; the
   line under it names the source. Each of its 90 x 90 cells is coloured by terrain (road, field, wasteland, forest, mountains, water,
@@ -475,6 +477,41 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
   names where every unit starts. Every change is a change of the `.place` and `.node` lines of the text (one Undo step each), so
   the text, the bytes and the check follow at once. The line under the map names the cell under the pointer (its position, cell,
   terrain and battle arena, height) and the hovered base's type.
+* **Enemy routes** (the Map view's second mode): the ways the mission's enemy teams walk, for a mod folder (`SCRIPTS.md`, "Enemy
+  routes", has the file and the game's rules). The list beside the map names each enemy unit with its marshal and level; an empty slot
+  of the mission's enemy army is greyed and cannot have routes. A unit has up to 8 routes of up to 32 points, and one of them is chosen
+  at random by weight when the mission starts.
+  * **Points:** a click on the map adds a point at the end of the selected route (a unit's first click makes its route 0); a click on
+    one of the route's lines inserts a point there (a white **+** shows where); a point is dragged to move it; **Delete** (or Backspace,
+    or **Delete point**) removes the selected point. With **Snap to bases** on, a point clicked on a base's mark or dropped inside a base
+    becomes that base (`"base:<n>"`: the team walks to the base's position). The selected point's x and z (or its base) can also be typed
+    beside the map.
+  * **Routes:** **Add route** and **Delete route**; each route has a colour of its own on the map (fixed in both themes, as the
+    terrain's), a **Weight** (1 to 1000, shown as its share of the choices), **After** (AI: the unit's own AI takes over after the last
+    point; Stay: it stays at the last point; Loop: it walks the route again from point 0) and **Start** (AI: when the unit's own AI first
+    sends it out, so a garrison its AI keeps at home never starts; Mission: it leaves its base on its own when the mission's play starts).
+  * **On the map:** the selected unit's routes in their colours with arrows (the selected one thicker, its points numbered), the other
+    units' routes faint grey, dashed the way from the unit's start to point 0 (and from the last point back to point 0 for a loop); what
+    each base point does with the team: **walks through** (a base of the enemy's side at the start that is the current point, except as
+    the last point of a route that does not loop), **garrisoned** (the enemy's base as the last point), **enters** (a player's,
+    third party's or neutral base: a battle or a capture); a ring and **taken in** where a line passes a base close enough for the team
+    to be taken into it (the base's radius plus the team's, 10 times its first monster's size class); and under the unit's start
+    whether it **waits for its AI** or **leaves at the mission's start**.
+  * **Checks** (live, under the unit): what the game refuses (a point on a wall cell or past ±1408, a weight outside 1 to 1000, more
+    than 8 routes or 32 points, a route without points, an empty unit slot), the warning the game gives (a line between two `[x, z]`
+    points through a wall cell, sampled every 4 units as the game samples it), and as warnings what the game does not check: the way
+    from the unit's start, lines that end at a base point, and a line passing a base it does not name. A base point whose base the stage
+    does not have is skipped by the game (a warning). A click on a row selects the route and the point and centres the map on it.
+  * **Undo and Redo** (the toolbar's, the Edit menu's, Ctrl+Z and Ctrl+Y over the map) step through the route edits, apart from the
+    text's.
+  * **Names in the file:** a mission of the game by its script (`y04`; the story's ending has no army and no routes), a new mission by
+    its **key**. A new mission without a key offers **Set a key** (the mod's name and the mission, as the Mission view fills it in).
+  * **Mod folder** (under the checks): **Add routes to the patch** puts every mission's routes into the Patch tab's list as one entry,
+    "Enemy routes", which the mod folder writes as `data/routes.toml` (routes for the game's missions and for new ones in the same
+    file); the `.fkp` and the patched image refuse it, as they refuse new missions. It is off while a route is refused. The tab's
+    primary stays the script's **Add to patch**. **Open from a mod folder…** (here and in **New mission…**) reads the routes back with
+    the folder's new missions, from every `.toml` file of its `data/` folder; an entry for a mission that is not open is kept as read
+    and written back, and the entries the game would refuse are named in the log with their file, line and reason.
 * **New mission…** (Script cluster) adds a mission after a story's last one: pick Yugi, Seto or Joey, and the toolkit writes a
   blank skeleton (never a copy of a game script): the two empty sections, the story hub's part (the hero's portrait, a fade in, one
   line), the map's set-up (camera, fade in, the briefing), the main loop with the four conditions every mission has (the hero's
@@ -995,7 +1032,15 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `expectaddrefused`, `finder:<id>:<text>` (a message of the text bank contains the text). The Map view: `view:map`, `mapdrop:<unit>,<x>,<z>`
     (a drop at that world point: into a base when it is inside one), `mapnode:<base>,owner|kind|attitude|value,<value>`, `mapselect:place:<n>|base:<n>`,
     `mapzoom:<pixels per unit>[,<x>,<z>]` (0 fits), `mapbases` (logs the stage's bases), and the check `expectplace:<unit>,base:<b>` or
-    `expectplace:<unit>,map:<x>:<z>`. New missions: `newmission:yugi|seto|joey`, `openmission:<mod folder>`, `nmset:<member>=<value>` (and `nmsetbad:`, which must be refused)
+    `expectplace:<unit>,map:<x>:<z>`. Enemy routes (on the open mission): `mapmode:units|routes`, `rtunit:<0..7>` (an empty slot is
+    refused), `rtroute:<r>`, `rtaddroute`, `rtdelroute[:<r>]`, `rtclick:<x>,<z>` (a click on the map: on one of the selected route's
+    lines, within 12 units, inserted there; snapped to a base as the setting says), `rtpoint:<x>,<z>|base:<n>` (appended),
+    `rtinsert:<k>:<x>,<z>|<k>:base:<n>`, `rtmove:<k>:<x>,<z>|<k>:base:<n>` (a drag of point k dropped there), `rtdelpoint[:<k>]` (the
+    Delete key), `rtset:weight=<n>|after=ai|stay|loop|start=ai|mission`, `rtsnap:1|0`, `rtundo`, `rtredo`, `rtsetkey` (Set a key),
+    `rtaddpatch` and `rtaddpatchbad` (which must be refused), `rtdump` (logs the routes text, the checks and the map marks), and the
+    checks `rtexpect:<text>` / `rtexpectnot:<text>` (a check's message), `rtexpectcount:<refused>,<game warnings>,<warnings>`,
+    `rtexpectroute:<r>:<points as written>` (`[912, -700], "base:1"`), `rtexpectroutes:<n>`, `rtexpectmark:<r>,<k>,pass|garrison|enter|taken`,
+    `rtexpectsection:<name>|none` (the mission's name in the file). New missions: `newmission:yugi|seto|joey`, `openmission:<mod folder>`, `nmset:<member>=<value>` (and `nmsetbad:`, which must be refused)
     (`title`, `key`, `stage`, `deploy_max`, `allowed`, `required`, `enemy.<u>.marshal`, `.marshal_level`, `.monster.<k>.id|level|skill.<s>`,
     `icon.<20..31>.x|y|image`), `nmline:<id>=<text>` (`\n` a line break; empty removes the line), `view:mission`; `select:newmission/y23`
     picks one. The Bytes view: `view:text|bytes|both`,
@@ -1196,6 +1241,7 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `script/scripts_tab.cpp`, `script/code_edit.h`, `script/code_edit.cpp`, `script/tk_tab.cmake` | Scripts tab and its code editor (links `fks_core`) |
 | `script/placement_view.cpp/.h` | the Scripts tab's Map view: placements and bases of a script on the map view |
 | `script/new_mission.cpp/.h` | new missions: the blank skeleton, the table entry, the lines, the Mission view, reading a mod folder back |
+| `script/route_view.cpp/.h`, `script/routes.cpp/.h` | the Map view's Enemy routes mode (the route editor on the map view), and its model, the `routes.toml` text written and read back, and the checks (no ImGui) |
 | `map/map_view.cpp/.h`, `map/fkm.h`, `map/fkm_stage.c`, `map/tk_tab.cmake` | the map view, a component any tab can use (a top-down stage with zoom, pan, markers, pick and drag; its API is in `map_view.h`), and the plain C stage reader under it (terrain grid, heights, base slots; `fkm_core`) |
 | `data/data_tab.cpp`, `data/tk_tab.cmake` | Text & Data tab (links `fkd_core`) |
 | `event/events_tab.cpp`, `event/tk_tab.cmake` | Cut-scenes tab (links `fke_core`; uses the Scripts tab's code editor) |
@@ -1206,6 +1252,7 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `monsters/monsters_tab.cpp`, `monsters/newmon.cpp/.h` | New monsters tab and its engine (the set, checks, the mod-folder files, reading a folder back) |
 | `monsters/skins_tab.cpp`, `monsters/fxskin.cpp/.h`, `monsters/tk_tab.cmake` | Effect skins tab and its engine |
 | `tools/new_monster_test.py` | test of both tabs, the picture from a PNG and `fk_script --new-monster` |
+| `tools/routes_test.py` | test of the route editor (edits, the live checks, keys, the mod folder written and read back, a hand-written file's refusals) |
 | `stage/stage_tab.cpp`, `stage/tk_tab.cmake` | Stages tab (painter on the map view, bases, pieces, checks, 3D preview; links `fkst_core`) |
 | `stage/fkst*.c/.h` | the stage engine: terrain, painting, checks, generated scenery and minimap, the stage entry, the mod folder's files, the `.fkstage` project file (`fkst_core`, plain C, no disc); `stage/fk_stage.c` is the command-line tool; `STAGES.md` |
 | `scene/scene_tab.cpp`, `scene/tk_tab.cmake` | Scene tab (models, posing, backgrounds, captures, scene files, presets) |
@@ -1294,6 +1341,22 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### Enemy routes in the Scripts tab (2026-11-01)
+
+* `tools/routes_test.py <bin> <iso>`: 18 checks pass. A stage 27 with a wall painted in the Stages tab and a new mission on it: routes
+  made with the editor's actions (clicks, an insertion on a line, a drag into a base and out of it, a deleted point, a second route with
+  weight, after and start, Undo and Redo), the live checks (a wall point refused and the routes not added, a line through the wall, a
+  line passing a base, the base rules: entered, garrisoned, walked through on a loop), a new mission without a key (no routes until
+  **Set a key**), the story's ending (none), a route on mission y04; the mod folder's `data/routes.toml` read back (the new mission found
+  by its key) and written again byte for byte; a hand-written file: six refused entries named with their reasons, a section with a
+  multi-line array and comments read, an entry for a mission that is not open written back as read, the `.fkp` and the patched image
+  refused with the reason. `script_mode_test.py`, `new_mission_test.py` and `mod_folder_test.py`: 0 failed.
+* In the game (the routes debug view on): the toolkit's routes for a copy of a stage-27 test mod (y23: unit 1 with two routes of
+  weight 1 out of a walled keep's gate, unit 0 with `start = "mission"` through its own Sand Fort) and for y04's unit 1 (`start =
+  "mission"`), all in one mod folder: the Mods list shows the mod with no refusal; seed 11 took unit 1's route 0 and seed 12 its route
+  1, and the team walked each through the gate to the player's camp; unit 0 left at once, walked through the Sand Fort and attacked
+  the camp; y04's unit 1 left its base on its own and walked its points until the player's teams met it.
 
 ### The 3D editor and the New arenas tab in 3D (2026-11-01)
 
