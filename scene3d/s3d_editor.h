@@ -174,8 +174,8 @@ public:
     Rules rules;
     MvEnv env{};                    /* the place's lights and fog at `time` */
     bool has_env = false;
-    int time = 1;                   /* 0 morning, 1 day, 2 night (the toolbar's switch; the host reads it) */
-    const char* const* time_labels = nullptr; /* the switch's three names (null: Morning, Day, Night); the map's are its clock keys */
+    int time = 1;                   /* 0 day, 1 evening, 2 night (the toolbar's switch; the host reads it) */
+    const char* const* time_labels = nullptr; /* the switch's three names (null: Day, Evening, Night); the map's say their clock keys */
     const char* time_tip = nullptr;
     uint64_t budget_used = 0, budget_limit = 0; /* the scenery bytes and the host's budget (0: no meter); the arena host passes FKA_SCENE_MAX */
     std::string place_label;        /* "Arena 20" (the status line) */

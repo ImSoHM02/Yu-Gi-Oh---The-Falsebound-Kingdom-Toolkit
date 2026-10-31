@@ -61,7 +61,7 @@ const ImU32 axis[3] = { IM_COL32(240, 70, 70, 255), IM_COL32(70, 220, 90, 255), 
 const ImU32 label = IM_COL32(255, 255, 255, 255);
 } // namespace overlay
 const MvJointEdit kIdentity{ { 0, 0, 0 }, { 1, 1, 1 } };
-const char* const kTimeNames[3] = { "Morning", "Day", "Night" };
+const char* const kTimeNames[3] = { "Day", "Evening", "Night" };
 
 std::filesystem::path u8path(const std::string& s)
 {

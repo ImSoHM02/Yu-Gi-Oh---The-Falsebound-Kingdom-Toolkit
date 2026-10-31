@@ -1626,7 +1626,7 @@ void Editor::toolbar(Context& ctx)
 void Editor::view_bar(Context& ctx)
 {
     static const char* const tools[] = { "Select", "Move", "Turn", "Scale" };
-    static const char* const k_times[] = { "Morning", "Day", "Night" };
+    static const char* const k_times[] = { "Day", "Evening", "Night" }; /* the game's three environments */
     const char* const* times = time_labels != nullptr ? time_labels : k_times;
     static const char* const cams[] = { "Orbit", "Fly" };
     bool first = true;

@@ -224,9 +224,9 @@ model and joint, the scene file and the number of models.
   census below), so the tab offers none. Pose a jaw or head joint where a model has one.
 * **Background.** A solid colour, a vertical gradient, an image (PNG, JPG, BMP, TGA or GIF; fill and crop, fit with borders, or stretch;
   any size: images larger than 1024 pixels are drawn as several textures), or one of the game's own places: a **battle arena** (20) or a
-  **map stage** (27), at morning, day or night, with the lights and fog the game uses there (read from the disc's `main.dol`): the arena's
+  **map stage** (27), by day, in the evening or at night, with the lights and fog the game uses there (read from the disc's `main.dol`): the arena's
   scenery pieces placed as in a battle (with the objects shown at that time of day, and the parts of a piece a battle hides at that time
-  hidden too (the sea of arena 2 has a sunset strip only by day); Rare objects adds the ones a battle shows one time in ten), all eight of
+  hidden too (the sea of arena 2 has a sunset strip only in the evening); Rare objects adds the ones a battle shows one time in ten), all eight of
   its lights by their type, and its fog on the pieces that take fog (the models take it when any piece does); a stage as the map shows it
   (its first three lights as ambient, infinite and point light). The pieces are drawn in the battle's order: the last placement first and
   the first one last, each piece whole, then the models from the farthest to the nearest. Glows, light pools, dust and reflections (arena
@@ -1345,9 +1345,11 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   placements 1 and 2 moved and turned), written to a mod folder and played as Yugi's first mission: the game loads it with no refusal
   (Mods tab), its map opens with the camera on the player's base at turn 180, pitch -60.2 degrees, distance 500, the values the tab
   starts with; the tab's view through its map camera at that base and the game's map agree in the framing, the base's model and
-  turn, the two placements, the river and the pointer's light, by day (08:05) and at night (19:45). One difference: by day the game
-  draws the generated forts' walls brighter (cream, orange roofs) than the toolkit's model library does (grey, red roofs); at night
-  the two are close. Not followed up here (it is the toolkit's renderer, shared by the 3D tabs).
+  turn, the two placements, the river and the pointer's light, by day (08:05) and at night (19:45). The fort under the pointer looked
+  cream with orange roofs in the game and grey with red roofs in the tab: that is the game's highlight of whatever stands under the
+  pointer (a base or a unit pulses with an added colour, for a base 128, 96, 16 at full strength), not the lighting. With the pointer
+  moved off the base (the camera stays) and the tab's pointer light put at the same place (`stages.mappointer`), the two pictures
+  are the same pixel for pixel on the fort, its roofs and the ground by day (08:09), in the evening (17:39) and at night (19:49).
 
 ### The 3D editor and the New arenas tab in 3D (2026-11-01)
 
@@ -1469,17 +1471,17 @@ Not verified: real clicks and hover, the native dialogs, a system without Segoe 
 
 * **Draw order.** The arenas' torch and window glows (arena 6 at night) drew as flat grey discs and squares that came out see-through in a
   transparent capture, and with Rare objects on, arena 4's dust hid the sky or, depending on the frame of its animation, everything but a
-  few rocks (the "missing morning scenery"; it came and went because the dust pieces play an animation). Cause: those pieces write depth
+  few rocks (the "missing scenery" by day; it came and went because the dust pieces play an animation). Cause: those pieces write depth
   where they are clear, and the tab drew them before the walls and the ground behind them, which then failed the depth test and left the
   background showing. The battle puts the scenery into one bucket of its ordering table, which is drawn in the reverse order the pieces
   were put in (the last placement first), each piece whole, and the monsters after it, sorted far to near; the tab now does the same.
-  The game's own battle demo (screenshots of arena 6 at night, arenas 7 and 2 in the morning, arena 8) shows the same
+  The game's own battle demo (screenshots of arena 6 at night, arenas 7 and 2 by day, arena 8) shows the same
   pictures as the tab after the change: warm torch glows on the wall, glowing windows, coloured light pools and reflections on arena 7's
-  floor, the light shaft of arena 8. The morning arenas (4, 5, 7 to 10) draw their full scenery at all three times of day, before and after;
+  floor, the light shaft of arena 8. The arenas shown by day (4, 5, 7 to 10) draw their full scenery at all three times of day, before and after;
   arena 19 is empty in the game's data.
 * **Hidden parts.** One placement of all 20 arenas and 27 stages hides parts by time of day: arena 2's piece 1 hides its first, second and
-  fourth parts in the morning and at night and its third by day (the sunset strip on the sea). The tab hides them as the battle does
-  (counted as the game counts them); the morning and night sea now ends in blue as in the battle demo.
+  fourth parts by day and at night and its third in the evening (the sunset strip on the sea). The tab hides them as the battle does
+  (counted as the game counts them); the day and night sea now ends in blue as in the battle demo.
 * **Held items.** `--scene-joints 24 --set 1 --frame 30`: staff joint 88 is 19.0 units from the hand joint 87; with Keep held items in
   hand 1.196 (the staff's own place, as in sets 0, 2 to 4); frames 60, 106 and 110 the same; after the catch both states agree. Dark
   Magician has one held item; his root and hidden joints 127 to 129 are constrained in every set and are left alone. Flow s20.
@@ -1578,7 +1580,7 @@ the image on a console or in Dolphin were left to the user.
 See `DATA.md`, "Tested": `fk_data roundtrip` re-applies a dump of 54,832 entries to the original and to a `main.dol` with every table
 byte cleared, both rebuilt byte-identical; the 42,273 new members equal an independent typed copy of the tables; an edit of a stage's
 fog and light, an arena's camera, a mission, an enemy unit and a start unit passes `fk_isotool verify` and `fk_data diff` reads back
-exactly those six changes, with the tab's `.fkp` and image equal to `fk_data`'s; in Dolphin a red morning sun in arena 1 lights the
+exactly those six changes, with the tab's `.fkp` and image equal to `fk_data`'s; in Dolphin a red day sun in arena 1 lights the
 attract battle red. The tab through a new flow of 170 hook actions (every new view, typed values, refusals, colours, light words,
 read-only, undo, changes, export and import, the patch outputs), 0 failures; the three earlier Text & Data flows, the Scripts tab's
 flows and `fk_script roundtrip` (56/56) still pass. Real clicks (the colour picker especially) were left to the user.

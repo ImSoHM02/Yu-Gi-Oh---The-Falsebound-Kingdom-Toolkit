@@ -241,7 +241,8 @@ void StagesTab::sync_editor(Context& ctx)
     refresh_ground(false);
     uint64_t k = st3d::fnv(&version, sizeof version);
     int keys[] = { ed.time, mode, sel_base, mc_on, mc_show, env_ok, ground_builds, (int)std::lround(mc_focus[0]), (int)std::lround(mc_focus[1]),
-                   (int)std::lround(mc_yaw * 1000), (int)std::lround(mc_pitch * 1000), (int)std::lround(mc_dist) };
+                   (int)std::lround(mc_yaw * 1000), (int)std::lround(mc_pitch * 1000), (int)std::lround(mc_dist), mc_ptr_set,
+                   (int)std::lround(mc_ptr[0]), (int)std::lround(mc_ptr[1]) };
     k = st3d::fnv(keys, sizeof keys, k);
     if (k == synced) {
         return;
@@ -312,9 +313,10 @@ void StagesTab::sync_editor(Context& ctx)
             pl.type = 4;
             pl.flags = 4; /* LOBJ_DIFFUSE */
             pl.color[0] = pl.color[1] = pl.color[2] = pl.color[3] = 255;
-            pl.pos[0] = mc_focus[0];
-            pl.pos[1] = fkst_height_at(st.get(), mc_focus[0], mc_focus[1]) + 40.0f;
-            pl.pos[2] = mc_focus[1];
+            const float* pp = mc_ptr_set ? mc_ptr : mc_focus;
+            pl.pos[0] = pp[0];
+            pl.pos[1] = fkst_height_at(st.get(), pp[0], pp[1]) + 40.0f;
+            pl.pos[2] = pp[1];
             float k2 = 0.0002f;
             std::memcpy(&pl.desc[5], &k2, 4);
         }
@@ -941,6 +943,18 @@ bool StagesTab::test_3d(Context& ctx, const std::string& verb, const std::string
             mc_pitch = std::clamp(v[3] * 3.14159265f / 180.0f, st3d::k_pitch_min, st3d::k_pitch_max);
             mc_dist = std::clamp(v[4], st3d::k_dist_min, st3d::k_dist_max);
         }
+        return true;
+    }
+    if (verb == "mappointer") { /* x,z | off: where the map's pointer stands (its light goes with it; off: at the camera's point) */
+        if (arg == "off") {
+            mc_ptr_set = false;
+            return true;
+        }
+        if (!cell_arg(arg, v, 2)) {
+            return fail("x,z|off");
+        }
+        mc_ptr_set = true;
+        mc_ptr[0] = v[0], mc_ptr[1] = v[1];
         return true;
     }
     if (verb == "mapcambase") { /* n: the point at base n, the game's start angles, the unit list's distance unchanged */

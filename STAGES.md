@@ -143,7 +143,9 @@ keys, 07:00, 17:00 and 19:00. The view's row also has the editor's tool (select,
   the map and 1 unit above the ground under it. **Look through it** shows what the player sees: the game's field of view (41.5 degrees
   vertically) and its 4:3 picture. The frame warns when the ground under the eye is higher than the eye (the game puts the eye inside the
   hill) or a rise stands between the eye and the point; **Too near the ground** tints every place where this camera, looking there,
-  would end up inside the ground. A mission's map starts with the camera on a base (Yugi's first mission: the player's base, with
+  would end up inside the ground. The pointer's own light (white, 40 units above the pointer) is drawn at the camera's point, where the
+  pointer starts; the game also tints whatever stands under the pointer (a pulsing gold on a base), which the view leaves out.
+  A mission's map starts with the camera on a base (Yugi's first mission: the player's base, with
   the start values above), so **Base** under Map camera shows the opening picture of the map.
 
 ### The stage project
@@ -222,7 +224,7 @@ place them as the current tool does), `info` (logs the cell counts and the check
 `expectheight:<x>,<z>,<min>,<max>` (a vertex), `expectbase:<n>:<x>,<z>|off`, `expectpreview:<pieces>` (the pieces the 3D view draws),
 `expectundo:<steps>`. The 3D view: `mode:scenery`, `3d.<verb>` (the shared editor's verbs, README "Test hooks": objects 0 to 19 are the
 placements, the base models are 10 to 17), `paint3d:<x0>,<z0>[,<x1>,<z1>]` (a click or a stroke of the current tool on the surface,
-world units, through the view's own input), `mapcam:<x>,<z>[,<yaw>,<pitch>,<distance>]` (degrees), `mapcambase:<n>`, `mapcamstart`,
+world units, through the view's own input), `mapcam:<x>,<z>[,<yaw>,<pitch>,<distance>]` (degrees), `mapcambase:<n>`, `mapcamstart`, `mappointer:<x>,<z>|off` (where the pointer and its light stand; off: at the camera's point),
 `look:1|0`, `mapcamshow:1|0`, `mapcamscan:1|0`, `assets:1|0`, `footprint:<x>,<z>,<hx>,<hz>,<deg>[,<id>]` (wall cells, or the id, under a box
 on the ground), `footprintsel[:<id>]` (the selected object's box), `benchground:<n>` (logs how long the generated ground takes),
 `logbases` (logs the bases and the moved placements), and the checks `expectmapcam:<x>,<y>,<z>` (the camera's eye, 1 unit),

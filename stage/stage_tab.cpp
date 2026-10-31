@@ -223,6 +223,8 @@ private:
     /* the game's map camera (map.c): the point it looks at, yaw, pitch (radians), distance */
     bool mc_on = false, mc_show = true, mc_scan = false;
     float mc_focus[2] = { 0, 0 }, mc_yaw = 3.1415927f, mc_pitch = -1.05f, mc_dist = 500.0f;
+    bool mc_ptr_set = false;      /* the pointer moved off the camera's point (test hook mappointer): its light goes with it */
+    float mc_ptr[2] = { 0, 0 };
 
     std::string patch_path() const { return std::string(FK_MODONLY_PREFIX) + "stage" + std::to_string(st->id); }
     void bump();
