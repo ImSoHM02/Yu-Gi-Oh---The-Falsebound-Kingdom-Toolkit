@@ -72,6 +72,13 @@ def main():
         rc, out = run('fk_stage', 'check', path('good.fkstage'))
         check(re.search(r'stage 27: 0 error', out) is not None, 'stage: ids 16, 17 and the wall are no error', out)
 
+        # 1b. the walk check (warnings): the sample's walled compound and its mountain
+        rc, out = run('fk_stage', 'check', path('s.fkstage'))
+        rc2, out2 = run('fk_stage', 'check', path('s.fkstage'), '--console')
+        check(rc == 0 and 'the straight line between them crosses a wall' in out and 'higher than 150' in out and 'original game crashes' not in out
+              and 'original game crashes' in out2, 'stage: the walk check warns about walls between bases and tall hills; --console adds thin walls',
+              out + out2)
+
         # 2. the arena table and the duels
         bad = write('bad.toml', '[arena.5]\ncursor_mask = [1023, 0, 1023]\n[arena.6]\ncursor_mask = [0, 4, 0]\n'
                                 '[arena.7]\ncursor_mask_b = 0\n')

@@ -325,6 +325,11 @@ void fkst_check(const FkstStage* s, FkstCheck* c)
 
 void fkst_check_arenas(const FkstStage* s, const unsigned char* usable, const char* const* why, FkstCheck* c)
 {
+    fkst_check_full(s, usable, why, 0, c);
+}
+
+void fkst_check_full(const FkstStage* s, const unsigned char* usable, const char* const* why, int console, FkstCheck* c)
+{
     int* q;
     int qh = 0, qt = 0, i, j, x, z, used = 0;
     int comp[FKST_BASES];
@@ -542,6 +547,107 @@ void fkst_check_arenas(const FkstStage* s, const unsigned char* usable, const ch
         }
         if (edge_paint > 0) {
             issue(c, FKST_ISSUE_INFO, -1, -1, -1, "Walls on the border ring are not needed: units never stand on the outer ring of cells.");
+        }
+    }
+    /* the walk check (warnings): units walk in straight lines, the map camera, and (console) fights across walls */
+    for (i = 0; i < FKST_BASES; i++) {
+        for (j = i + 1; j < FKST_BASES; j++) {
+            const FkstBase* a = &s->base[i];
+            const FkstBase* b = &s->base[j];
+            float dx, dz, len;
+            int steps, k, wx = -1, wz = -1;
+
+            if (!a->used || !b->used) {
+                continue;
+            }
+            dx = b->x - a->x;
+            dz = b->z - a->z;
+            len = sqrtf(dx * dx + dz * dz);
+            steps = (int)(len / 8.0f);
+            for (k = 1; k < steps; k++) {
+                int cx, cz;
+
+                fkst_cell_of(a->x + dx * (float)k / (float)steps, a->z + dz * (float)k / (float)steps, &cx, &cz);
+                if (s->ids[cz][cx] == FKST_WALL) {
+                    wx = cx;
+                    wz = cz;
+                    break;
+                }
+            }
+            if (wx >= 0) {
+                issue(c, FKST_ISSUE_WARN, i, wx, wz,
+                      "Bases %d and %d: the straight line between them crosses a wall at cell (%d, %d). Units walk straight, so a team sent "
+                      "from one to the other stops at the wall: leave a gate on that line.", i, j, wx, wz);
+            }
+        }
+    }
+    {
+        int high = 0, hx = 0, hz = 0;
+        float top = FKST_HIGH_WARN;
+
+        for (z = 0; z < FKST_VERTS; z++) {
+            for (x = 0; x < FKST_VERTS; x++) {
+                if (s->h[z][x] > FKST_HIGH_WARN) {
+                    high++;
+                    if (s->h[z][x] > top) {
+                        top = s->h[z][x];
+                        hx = x;
+                        hz = z;
+                    }
+                }
+            }
+        }
+        if (high > 0) {
+            issue(c, FKST_ISSUE_WARN, -1, hx < FKST_CELLS ? hx : FKST_CELLS - 1, hz < FKST_CELLS ? hz : FKST_CELLS - 1,
+                  "%d point%s higher than %.0f (the highest %.0f, at vertex %d, %d): the map camera ends up inside hills that tall.", high,
+                  high == 1 ? " is" : "s are", FKST_HIGH_WARN, top, hx, hz);
+        }
+    }
+    if (console) {
+        /* two teams pressed against the two faces of a wall can touch through it (their radii reach 110 units each); the battle takes
+         * the point between them, which can be a wall cell: the original game crashes there (the PC game moves the point off the wall) */
+        static const int dir[8][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } };
+        int places = 0, fx = -1, fz = -1, d, k;
+
+        for (z = 1; z < FKST_CELLS - 1; z++) {
+            for (x = 1; x < FKST_CELLS - 1; x++) {
+                int hit = 0;
+
+                if (s->ids[z][x] == FKST_WALL || c->reach[z][x] != 1) {
+                    continue;
+                }
+                for (d = 0; d < 8 && !hit; d++) {
+                    float step = dir[d][0] != 0 && dir[d][1] != 0 ? FKST_CELL * 1.41421356f : FKST_CELL;
+
+                    for (k = 1; k < 8; k++) {
+                        int nx = x + dir[d][0] * k, nz = z + dir[d][1] * k;
+
+                        if (nx < 1 || nz < 1 || nx >= FKST_CELLS - 1 || nz >= FKST_CELLS - 1) {
+                            break;
+                        }
+                        if (s->ids[nz][nx] == FKST_WALL) {
+                            continue;
+                        }
+                        if (k >= 2 && (float)k * step <= FKST_TOUCH_ACROSS) {
+                            hit = 1;
+                        }
+                        break;
+                    }
+                }
+                if (hit) {
+                    if (places++ == 0) {
+                        fx = x;
+                        fz = z;
+                    }
+                }
+            }
+        }
+        if (places > 0) {
+            issue(c, FKST_ISSUE_WARN, -1, fx, fz,
+                  "%d open cell%s within %.0f units of open ground across a wall: on the console the original game crashes when a fight starts "
+                  "between teams on the two sides (the battle takes the point between them, a wall cell). Walls thicker than %.0f units "
+                  "avoid it; the PC game is safe at any thickness.", places, places == 1 ? " lies" : "s lie", FKST_TOUCH_ACROSS,
+                  FKST_TOUCH_ACROSS);
         }
     }
     (void)j;

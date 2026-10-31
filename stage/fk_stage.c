@@ -2,7 +2,7 @@
  * fk_stage: the Stages tab's command-line twin (STAGES.md). Makes, checks and writes new map stages without a window or a disc.
  *
  *   fk_stage new <file.fkstage> [--id 27] [--sample] [--seed N] [--mission y01] [--name NAME]
- *   fk_stage check <file.fkstage> [--arenas <mod folder> [--iso <iso>]]
+ *   fk_stage check <file.fkstage> [--arenas <mod folder> [--iso <iso>]] [--console]
  *     --arenas: judge the terrain's arena ids by that mod folder's arena view (its data/*.toml [new_arena] entries, the mods its
  *     mod.ini requires among the folders beside it); --iso reads the donors' camera masks from the disc
  *   fk_stage mod <file.fkstage> --mod-dir <folder> [--name NAME]
@@ -58,7 +58,7 @@ static int usage(void)
 {
     fprintf(stderr, "usage:\n"
                     "  fk_stage new <file.fkstage> [--id 27] [--sample] [--seed N] [--mission y01] [--name NAME]\n"
-                    "  fk_stage check <file.fkstage> [--arenas <mod folder> [--iso <iso>]]\n"
+                    "  fk_stage check <file.fkstage> [--arenas <mod folder> [--iso <iso>]] [--console]\n"
                     "  fk_stage mod <file.fkstage> --mod-dir <folder> [--name NAME]\n"
                     "  fk_stage export <file.fkstage> --out <folder>\n");
     return 2;
@@ -84,6 +84,7 @@ static int load(const char* path, FkstStage* s)
 }
 
 static FkaView* g_view;
+static int g_console; /* --console: the console's walk check too (fights across thin walls crash the original game) */
 
 static int report(const FkstStage* s)
 {
@@ -97,9 +98,9 @@ static int report(const FkstStage* s)
         for (i = 0; i < 256; i++) {
             why[i] = g_view->why[i];
         }
-        fkst_check_arenas(s, g_view->usable, why, &c);
+        fkst_check_full(s, g_view->usable, why, g_console, &c);
     } else {
-        fkst_check(s, &c);
+        fkst_check_full(s, NULL, NULL, g_console, &c);
     }
     for (i = 0; i < c.n; i++) {
         printf("%s: %s\n", lv[c.v[i].level], c.v[i].text);
@@ -140,6 +141,8 @@ int main(int argc, char** argv)
             arenas = argv[++i];
         } else if (strcmp(argv[i], "--iso") == 0 && i + 1 < argc) {
             iso = argv[++i];
+        } else if (strcmp(argv[i], "--console") == 0) {
+            g_console = 1;
         } else {
             return usage();
         }

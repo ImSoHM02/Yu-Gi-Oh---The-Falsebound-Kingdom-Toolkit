@@ -160,7 +160,7 @@ The entry in `data/stage27.toml`:
 ## fk_stage
 
     fk_stage new <file.fkstage> [--id 27] [--sample] [--seed N] [--mission y01] [--name NAME]
-    fk_stage check <file.fkstage> [--arenas <mod folder> [--iso <iso>]]
+    fk_stage check <file.fkstage> [--arenas <mod folder> [--iso <iso>]] [--console]
     fk_stage mod <file.fkstage> --mod-dir <folder> [--name NAME]
     fk_stage export <file.fkstage> --out <folder>
 
@@ -168,7 +168,8 @@ The entry in `data/stage27.toml`:
 there are errors. `mod` writes the mod folder (the same files as the tab, and `mod.ini` when the folder has none); `export` writes the
 files without `mod.ini`. No disc is needed. `--arenas` judges the terrain's ids by a mod folder's arenas (its `data/*.toml`
 `[new_arena]` entries and those of the mods its `mod.ini` requires, found beside it); `--iso` reads the donors' camera masks from the
-disc (without it a donor's masks count as passing). `mod` judges by the folder it writes into.
+disc (without it a donor's masks count as passing). `mod` judges by the folder it writes into. `--console` adds the console's walk
+check (open ground on the two sides of a wall within 220 units; "Painting a stage that plays well").
 
 ## Test hooks
 
@@ -186,24 +187,27 @@ preview), `expectundo:<steps>`. Dialog ids: `stage_open`, `stage_save`, `stage_p
 
 ## Painting a stage that plays well
 
-What the checks do not catch yet (found by playing painted stages):
+Found by playing painted stages; **Checks** warns about the first two (the walk check; warnings, never errors):
 
 * **Units walk in straight lines** between where they are and where they are sent. A gate in a wall must lie on the straight line
   between the bases on either side of it, or units bump into the wall and stay there (an enemy stood at a compound's corner for a whole
-  mission).
-* **Keep walls one cell thick.** Walls stop units, not fights: two units can meet across a wall, and a fight on a wall that is two cells
-  thick has crashed a battle. One-cell walls are safe.
+  mission). Checks names every pair of bases whose straight line crosses a wall, and the first wall cell on it.
 * **Keep heights below about 150 units.** The map camera looks down from a fixed height: on ground about 200 units high it ends up inside
-  the hill.
+  the hill. Checks counts the points above 150 and shows the highest.
+* **Walls stop units, not fights.** Two teams pressed against the two faces of a wall can touch through it (their radii reach 110 units
+  each), and the battle takes the point between them. On the PC the game moves that point off the wall, so a wall of any thickness is
+  safe. On the console the original game crashes when that point is a wall cell: a terrain meant for a patched disc needs open ground on
+  the two sides of a wall more than 220 units apart. The toolkit writes new stages to mod folders (PC only), so the Stages tab does not
+  show this one; `fk_stage check --console` does.
 * **Bases**: a blank stage starts with two bases (so the "stage without bases" error cannot come from **New > Blank**), and generated
   forts in all eight scenery slots of the bases. The scenery choice **fort** is written as `fort_large` or `fort_small` by the base's
   radius.
-* **Placing a new mission's units on a new stage**: the Scripts tab's Map view reads the stage from the disc, so for stage 27 or 28 it
-  shows plain ground without the bases. Place units by base number (mode `base`) rather than by dropping them on the map.
-* **Bases a script sets up**: give each base an owner, an attitude and its gold. A base the script sets to an owner with the attitude
-  left at 255 matches no retail script (retail neutral bases are `owner=other` with an attitude of 1 to 5; garrison healing depends on 0
-  to 5); `other`, attitude 2 and a gold value is a safe start. The Map view does not set the attitude or the gold yet: type them (`attitude=`, `value=`) on the
-  base's `.node` line of the script.
+* **Placing a new mission's units on a new stage**: the Scripts tab's Map view shows the Stages tab's stage of that number (or the
+  stage of the mod folder the missions were read from), with its bases, so units can be dropped into them.
+* **Bases a script sets up**: give each base an owner, an attitude and its gold. Retail bases in play are `owner=other` (or a side)
+  with an attitude of 1 to 5 (garrison healing depends on 0 to 5). In the Map view a base that gets an owner also gets attitude 2 and
+  kind 0 when its line had none, and its attitude and gold (`value`) can be set beside the map; the check warns about a base in play
+  whose attitude is outside 0 to 5.
 
 ## Limits
 
