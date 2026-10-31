@@ -1,0 +1,597 @@
+/*
+ * The 3D editor's test hooks (README "Test hooks", the `3d.` verbs a place tab passes on). Drags and clicks in the view go through the
+ * editor's own input code with a stand-in mouse, one step per frame (the platform layer would put the real pointer into ImGui every
+ * frame while the window has the focus).
+ */
+#include "s3d_editor.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+namespace tk::s3d {
+
+namespace {
+
+bool parse3(const std::string& s, float v[3])
+{
+    return std::sscanf(s.c_str(), "%f,%f,%f", &v[0], &v[1], &v[2]) == 3;
+}
+
+bool near3(const float* a, const float* b, float tol)
+{
+    return std::fabs(a[0] - b[0]) <= tol && std::fabs(a[1] - b[1]) <= tol && std::fabs(a[2] - b[2]) <= tol;
+}
+
+/* "<i>:<rest>" */
+int index_arg(const std::string& a, std::string& rest)
+{
+    size_t c = a.find(':');
+    rest = c == std::string::npos ? std::string() : a.substr(c + 1);
+    return std::atoi(a.substr(0, c).c_str());
+}
+
+std::string fmt3(const float* v)
+{
+    char b[96];
+    std::snprintf(b, sizeof b, "%.2f,%.2f,%.2f", v[0], v[1], v[2]);
+    return b;
+}
+
+} // namespace
+
+bool Editor::test_action(Context& ctx, const std::string& verb, const std::string& arg)
+{
+    ctx_ = &ctx;
+    auto fail = [&](const std::string& why) {
+        ctx.test_fail("3d." + verb + ": " + why);
+        return true;
+    };
+    auto obj = [&](int i) -> Object* { return i >= 0 && i < (int)objs.size() ? &objs[(size_t)i] : nullptr; };
+    std::string rest;
+
+    /* ---- selection, tools, settings ---- */
+    if (verb == "select") {
+        sel.clear();
+        marker_sel = -1;
+        if (arg != "none") {
+            for (size_t p = 0; p < arg.size();) {
+                size_t c = arg.find(',', p);
+                int i = std::atoi(arg.substr(p, c - p).c_str());
+                if (obj(i) == nullptr) {
+                    return fail("no object " + std::to_string(i));
+                }
+                sel.push_back(i);
+                p = c == std::string::npos ? arg.size() : c + 1;
+            }
+        }
+        return true;
+    }
+    if (verb == "selecttag") {
+        for (int i = 0; i < (int)objs.size(); i++) {
+            if (objs[(size_t)i].tag == std::atoi(arg.c_str())) {
+                select_only(i);
+                return true;
+            }
+        }
+        return fail("no object with tag " + arg);
+    }
+    if (verb == "selectmarker") { /* <index> or <kind>,<id> */
+        int k = 0, id = 0;
+        sel.clear();
+        if (std::sscanf(arg.c_str(), "%d,%d", &k, &id) == 2) {
+            for (int i = 0; i < (int)markers.size(); i++) {
+                if (markers[(size_t)i].kind == k && markers[(size_t)i].id == id) {
+                    marker_sel = i;
+                    return true;
+                }
+            }
+            return fail("no marker " + arg);
+        }
+        marker_sel = std::atoi(arg.c_str());
+        return (marker_sel >= 0 && marker_sel < (int)markers.size()) || fail("no marker " + arg);
+    }
+    if (verb == "tool") {
+        static const char* const n[] = { "select", "move", "turn", "scale" };
+        for (int i = 0; i < 4; i++) {
+            if (arg == n[i]) {
+                tool = i;
+                return true;
+            }
+        }
+        return fail("select|move|turn|scale");
+    }
+    if (verb == "time") {
+        time = std::clamp(std::atoi(arg.c_str()), 0, 2);
+        return true;
+    }
+    if (verb == "snap") { /* snap:grid=1 */
+        size_t eq = arg.find('=');
+        bool on = eq != std::string::npos && arg.substr(eq + 1) == "1";
+        std::string k = arg.substr(0, eq);
+        if (k == "grid") {
+            snap_grid = on;
+        } else if (k == "ground") {
+            snap_ground = on;
+        } else if (k == "angle") {
+            snap_angle = on;
+        } else {
+            return fail("grid|ground|angle=1|0");
+        }
+        return true;
+    }
+    if (verb == "grid") {
+        grid = std::max(0.1f, (float)std::atof(arg.c_str()));
+        return true;
+    }
+    if (verb == "anglestep") {
+        angle_step = std::max(0.1f, (float)std::atof(arg.c_str()));
+        return true;
+    }
+    if (verb == "showgrid") {
+        show_grid = arg == "1";
+        return true;
+    }
+    if (verb == "envlights") {
+        env_lights = arg == "1";
+        return true;
+    }
+    if (verb == "envfog") {
+        env_fog = arg == "1";
+        return true;
+    }
+    if (verb == "animate") {
+        animate = arg == "1";
+        return true;
+    }
+
+    /* ---- edits (as the fields and handles make them) ---- */
+    if (verb == "move" || verb == "setpos" || verb == "setrot" || verb == "scale" || verb == "turn") {
+        if (sel.empty() || rules.read_only) {
+            return fail(rules.read_only ? "read only" : "nothing selected");
+        }
+        float v[3] = { 0, 0, 0 };
+        int axis = 0;
+        float deg = 0;
+        if (verb == "turn") {
+            if (std::sscanf(arg.c_str(), "%d,%f", &axis, &deg) != 2 || axis < 0 || axis > 2) {
+                return fail("turn:<axis 0-2>,<degrees>");
+            }
+        } else if (verb == "scale" && arg.find(',') == std::string::npos) {
+            v[0] = v[1] = v[2] = (float)std::atof(arg.c_str());
+        } else if (!parse3(arg, v)) {
+            return fail("x,y,z");
+        }
+        push_undo();
+        V3 P(objs[(size_t)sel[0]].pos);
+        for (int i : sel) {
+            Object& o = objs[(size_t)i];
+            if (verb == "move") {
+                for (int k = 0; k < 3; k++) {
+                    o.pos[k] += v[k];
+                }
+            } else if (verb == "setpos") {
+                std::memcpy(o.pos, v, sizeof v);
+            } else if (verb == "setrot") {
+                std::memcpy(o.rot, v, sizeof v);
+            } else if (verb == "scale") {
+                std::memcpy(o.scale, v, sizeof v);
+            } else {
+                float ax[3] = { axis == 0 ? 1.0f : 0.0f, axis == 1 ? 1.0f : 0.0f, axis == 2 ? 1.0f : 0.0f }, rr[9], r0[9], r1[9];
+                mv_axis_angle_mtx(ax, deg, rr);
+                mv_euler_to_mtx(o.rot, r0);
+                mv_mtx3_mul(rr, r0, r1);
+                mv_mtx_to_euler(r1, o.rot);
+                (P + mul3(rr, V3(o.pos) - P)).to(o.pos);
+            }
+            if (snap_ground && (verb == "move" || verb == "setpos")) {
+                drop_to_ground(ctx, o);
+            }
+            apply_rules(o);
+        }
+        if (host != nullptr) {
+            host->edited(*this, true);
+        }
+        return true;
+    }
+    if (verb == "undo") {
+        return undo() || fail("nothing to undo");
+    }
+    if (verb == "redo") {
+        return redo() || fail("nothing to redo");
+    }
+    if (verb == "duplicate") {
+        return duplicate_selected(ctx) || fail(msg);
+    }
+    if (verb == "delete") {
+        return delete_selected(ctx) || fail(msg);
+    }
+
+    /* ---- camera ---- */
+    if (verb == "cam") { /* yaw deg, pitch deg, distance */
+        float v[3];
+        if (!parse3(arg, v)) {
+            return fail("yaw,pitch,dist");
+        }
+        look_through = false;
+        cam.yaw = v[0] * kDeg, cam.pitch = v[1] * kDeg, cam.dist = v[2];
+        return true;
+    }
+    if (verb == "target") {
+        float v[3];
+        if (!parse3(arg, v)) {
+            return fail("x,y,z");
+        }
+        cam.target = V3(v);
+        return true;
+    }
+    if (verb == "fov") {
+        cam.fov = std::clamp((float)std::atof(arg.c_str()), 5.0f, 120.0f);
+        return true;
+    }
+    if (verb == "cammode") {
+        cam_mode = arg == "fly" ? 1 : 0;
+        return true;
+    }
+    if (verb == "frameall") {
+        frame_all();
+        return true;
+    }
+    if (verb == "framesel") {
+        frame_selection();
+        return true;
+    }
+    if (verb == "look") {
+        look_through = arg == "1";
+        return true;
+    }
+    if (verb == "fly") { /* fly:<keys wasdqe>,<frames> (the keys held, as with the right button) */
+        size_t c = arg.find(',');
+        std::string keys = arg.substr(0, c);
+        int frames = c == std::string::npos ? 10 : std::atoi(arg.c_str() + c + 1);
+        static const char k6[] = "wasdqe";
+        tq.push_back([this, keys]() {
+            for (int i = 0; i < 6; i++) {
+                fly_keys[i] = keys.find(k6[i]) != std::string::npos;
+            }
+        });
+        for (int f = 0; f < frames; f++) {
+            tq.push_back([]() {});
+        }
+        tq.push_back([this]() {
+            for (bool& k : fly_keys) {
+                k = false;
+            }
+        });
+        return true;
+    }
+
+    /* ---- clicks and drags in the view (stand-in mouse) ---- */
+    auto stand_in_click = [&](ImVec2 at, bool ctrl) {
+        (void)ctrl;
+        tq.push_back([this, at]() {
+            tm_on = true;
+            tm_pos = at;
+            tm_down = false;
+        });
+        tq.push_back([this]() { tm_down = true; });
+        tq.push_back([this]() { tm_down = false; });
+        tq.push_back([]() {});
+        tq.push_back([this]() { tm_on = false; });
+    };
+    if (verb == "pickobj") { /* a click on the middle of the object's box, through the view's picking */
+        Object* o = obj(std::atoi(arg.c_str()));
+        V3 lo, hi;
+        if (o == nullptr || !object_box(ctx, *o, lo, hi)) {
+            return fail("no object " + arg);
+        }
+        float r[9];
+        mv_euler_to_mtx(o->rot, r);
+        V3 c = (lo + hi) * 0.5f;
+        c = mul3(r, V3(c.x * o->scale[0], c.y * o->scale[1], c.z * o->scale[2])) + V3(o->pos);
+        float sx, sy;
+        if (!vp.project(c, sx, sy)) {
+            return fail("the object is behind the camera");
+        }
+        stand_in_click(ImVec2(sx, sy), false);
+        return true;
+    }
+    if (verb == "pickat") { /* fractions of the view */
+        float fx = 0.5f, fy = 0.5f;
+        std::sscanf(arg.c_str(), "%f,%f", &fx, &fy);
+        stand_in_click(ImVec2(vp.vx + vp.vw * fx, vp.vy + vp.vh * fy), false);
+        return true;
+    }
+    if (verb == "pickmarker") {
+        int i = std::atoi(arg.c_str());
+        float sx, sy;
+        if (i < 0 || i >= (int)markers.size() || !vp.project(V3(markers[(size_t)i].pos), sx, sy)) {
+            return fail("no marker on screen");
+        }
+        stand_in_click(ImVec2(sx, sy), false);
+        return true;
+    }
+    if (verb == "handledrag") { /* handledrag:<handle 0-2 axis, 3 plane / uniform>,<dx>,<dy> pixels */
+        int h = 0;
+        float dx = 0, dy = 0;
+        if (std::sscanf(arg.c_str(), "%d,%f,%f", &h, &dx, &dy) != 3) {
+            return fail("<handle>,<dx>,<dy>");
+        }
+        V3 P = pivot();
+        float L = handle_len();
+        int t = marker_sel >= 0 ? ToolMove : tool;
+        V3 at;
+        if (t == ToolTurn) {
+            int a = std::clamp(h, 0, 2);
+            V3 u(a == 1 ? 1.0f : 0.0f, a == 2 ? 1.0f : 0.0f, a == 0 ? 1.0f : 0.0f);
+            V3 v(a == 2 ? 1.0f : 0.0f, a == 0 ? 1.0f : 0.0f, a == 1 ? 1.0f : 0.0f);
+            /* the point of the ring nearest the camera's side */
+            float best = 1e30f;
+            for (int i = 0; i < 16; i++) {
+                float ang = i / 16.0f * 2 * kPi;
+                V3 q = P + (u * std::cos(ang) + v * std::sin(ang)) * L;
+                float d = len(q - vp.eye);
+                if (d < best) {
+                    best = d;
+                    at = q;
+                }
+            }
+        } else if (h < 3) {
+            float r[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+            if (t == ToolScale && !sel.empty()) {
+                mv_euler_to_mtx(objs[(size_t)sel[0]].rot, r);
+            }
+            at = P + V3(r[h], r[3 + h], r[6 + h]) * (0.8f * L);
+        } else {
+            at = t == ToolScale ? P : P + V3(0.32f * L, 0, 0.32f * L);
+        }
+        float sx, sy;
+        if (!vp.project(at, sx, sy)) {
+            return fail("the handle is not on screen");
+        }
+        tq.push_back([this, sx, sy]() {
+            tm_on = true;
+            tm_pos = ImVec2(sx, sy);
+            tm_down = false;
+        });
+        tq.push_back([this]() { tm_down = true; });
+        for (int k = 1; k <= 8; k++) {
+            float f = k / 8.0f;
+            tq.push_back([this, sx, sy, dx, dy, f]() { tm_pos = ImVec2(sx + dx * f, sy + dy * f); });
+        }
+        tq.push_back([this]() { tm_down = false; });
+        tq.push_back([]() {});
+        tq.push_back([this]() { tm_on = false; });
+        return true;
+    }
+    if (verb == "dropasset") { /* dropasset:<fx>,<fy>: the browser's selected asset dropped at that point of the view */
+        float fx = 0.5f, fy = 0.5f;
+        std::sscanf(arg.c_str(), "%f,%f", &fx, &fy);
+        const std::vector<AssetItem>& list = items(browse_cat);
+        if (browse_sel < 0 || browse_sel >= (int)list.size() || host == nullptr) {
+            return fail("no asset picked");
+        }
+        V3 at;
+        bool g = ground_at(ctx, vp.vx + vp.vw * fx, vp.vy + vp.vh * fy, at);
+        float atv[3];
+        at.to(atv);
+        std::string why = host->refuse_asset(list[(size_t)browse_sel].asset, browse_part);
+        push_undo();
+        if (!why.empty() || !host->place_asset(*this, list[(size_t)browse_sel].asset, browse_part, g ? atv : nullptr, why)) {
+            undo_stack.pop_back();
+            return fail(why);
+        }
+        return true;
+    }
+
+    /* ---- the browser ---- */
+    if (verb == "browse") {
+        static const char* const n[] = { "arena", "stage", "buildings", "scene", "monsters", "mod" };
+        for (int i = 0; i < CatCount; i++) {
+            if (arg == n[i] || arg == std::to_string(i)) {
+                browse_cat = i;
+                browse_sel = -1;
+                browse_part = -1;
+                return true;
+            }
+        }
+        return fail("arena|stage|buildings|scene|monsters|mod");
+    }
+    if (verb == "browsesel") { /* an index of the group or an asset key */
+        const std::vector<AssetItem>& list = items(browse_cat);
+        Asset a;
+        if (Asset::parse(arg, a) && a.kind != Asset::File) {
+            for (int i = 0; i < (int)list.size(); i++) {
+                if (list[(size_t)i].asset == a) {
+                    browse_sel = i;
+                    browse_part = -1;
+                    return true;
+                }
+            }
+            return fail("not in the group: " + arg);
+        }
+        int i = std::atoi(arg.c_str());
+        if (i < 0 || i >= (int)list.size()) {
+            return fail("the group has " + std::to_string(list.size()) + " entries");
+        }
+        browse_sel = i;
+        browse_part = -1;
+        return true;
+    }
+    if (verb == "browsepart") {
+        browse_part = std::atoi(arg.c_str());
+        return true;
+    }
+    if (verb == "filter") {
+        std::snprintf(filter, sizeof filter, "%s", arg.c_str());
+        return true;
+    }
+    if (verb == "place") {
+        const std::vector<AssetItem>& list = items(browse_cat);
+        if (browse_sel < 0 || browse_sel >= (int)list.size() || host == nullptr) {
+            return fail("no asset picked");
+        }
+        float at[3];
+        bool has_at = parse3(arg, at);
+        std::string why = host->refuse_asset(list[(size_t)browse_sel].asset, browse_part);
+        push_undo();
+        if (!why.empty() || !host->place_asset(*this, list[(size_t)browse_sel].asset, browse_part, has_at ? at : nullptr, why)) {
+            undo_stack.pop_back();
+            msg = why;
+            return fail(why);
+        }
+        return true;
+    }
+    if (verb == "placebad") { /* the same, which must be refused */
+        const std::vector<AssetItem>& list = items(browse_cat);
+        if (browse_sel < 0 || browse_sel >= (int)list.size() || host == nullptr) {
+            return fail("no asset picked");
+        }
+        std::string why = host->refuse_asset(list[(size_t)browse_sel].asset, browse_part);
+        if (why.empty()) {
+            push_undo();
+            if (host->place_asset(*this, list[(size_t)browse_sel].asset, browse_part, nullptr, why)) {
+                return fail("was taken");
+            }
+            undo_stack.pop_back();
+        }
+        ctx.log(Level::Info, "%s: refused as expected: %s.", place_label.c_str(), why.c_str());
+        return true;
+    }
+    if (verb == "thumbsall") { /* every entry of the group asks for its thumbnail (not only the ones on screen) */
+        for (const AssetItem& it : items(browse_cat)) {
+            thumb(ctx, it.asset, -1);
+        }
+        return true;
+    }
+    if (verb == "waitthumbs") {
+        wait_thumbs = true;
+        tq.push_back([this]() {}); /* idle() is asked again next frame */
+        return true;
+    }
+
+    /* ---- checks ---- */
+    if (verb == "expectsel") {
+        std::string s;
+        for (size_t i = 0; i < sel.size(); i++) {
+            s += (i ? "," : "") + std::to_string(sel[i]);
+        }
+        return s == (arg == "none" ? std::string() : arg) || fail(s.empty() ? "none" : s);
+    }
+    if (verb == "expectmarkersel") {
+        return marker_sel == std::atoi(arg.c_str()) || fail(std::to_string(marker_sel));
+    }
+    if (verb == "expectpos" || verb == "expectrot" || verb == "expectscale") {
+        int i = index_arg(arg, rest);
+        float v[3];
+        Object* o = obj(i);
+        if (o == nullptr || !parse3(rest, v)) {
+            return fail("<i>:x,y,z");
+        }
+        const float* got = verb == "expectpos" ? o->pos : verb == "expectrot" ? o->rot : o->scale;
+        return near3(got, v, verb == "expectscale" ? 0.011f : 0.51f) || fail(fmt3(got));
+    }
+    if (verb == "expectobjects") {
+        return (int)objs.size() == std::atoi(arg.c_str()) || fail(std::to_string(objs.size()));
+    }
+    if (verb == "expectshown") {
+        int n = 0;
+        for (const Object& o : objs) {
+            n += o.shown && o.asset.kind != Asset::None ? 1 : 0;
+        }
+        return n == std::atoi(arg.c_str()) || fail(std::to_string(n));
+    }
+    if (verb == "expectdecor") {
+        return (int)decor.size() == std::atoi(arg.c_str()) || fail(std::to_string(decor.size()));
+    }
+    if (verb == "expectmarkers") {
+        return (int)markers.size() == std::atoi(arg.c_str()) || fail(std::to_string(markers.size()));
+    }
+    if (verb == "expectloaded") { /* objects whose model is loaded */
+        int n = 0;
+        for (const Object& o : objs) {
+            auto it = models.find(o.asset.key());
+            n += it != models.end() && it->second.m != nullptr ? 1 : 0;
+        }
+        return n == std::atoi(arg.c_str()) || fail(std::to_string(n));
+    }
+    if (verb == "expectparts") { /* meshes of the browser's selected asset, counted from the triangles and from the drawn tree */
+        const std::vector<AssetItem>& list = items(browse_cat);
+        if (browse_sel < 0 || browse_sel >= (int)list.size()) {
+            return fail("no asset picked");
+        }
+        const S3dMesh* m = mesh(ctx, list[(size_t)browse_sel].asset);
+        MvModel* mm = model(ctx, list[(size_t)browse_sel].asset);
+        int a = m != nullptr ? m->n_parts : -1, b = s3d_model_part_count(mm);
+        if (a != b) {
+            return fail("the triangles count " + std::to_string(a) + " meshes, the drawn tree " + std::to_string(b));
+        }
+        ctx.log(Level::Info, "%s: %s has %d meshes.", place_label.c_str(), list[(size_t)browse_sel].asset.key().c_str(), a);
+        return arg.empty() || a == std::atoi(arg.c_str()) || fail(std::to_string(a));
+    }
+    if (verb == "expectitems") {
+        return (int)items(browse_cat).size() == std::atoi(arg.c_str()) || fail(std::to_string(items(browse_cat).size()));
+    }
+    if (verb == "expectitem") { /* expectitem:<index>=<text in the label> */
+        size_t eq = arg.find('=');
+        int i = std::atoi(arg.substr(0, eq).c_str());
+        const std::vector<AssetItem>& list = items(browse_cat);
+        if (i < 0 || i >= (int)list.size() || eq == std::string::npos) {
+            return fail("<index>=<text>");
+        }
+        return list[(size_t)i].label.find(arg.substr(eq + 1)) != std::string::npos || fail(list[(size_t)i].label);
+    }
+    if (verb == "expectthumbs") { /* at least n thumbnails ready */
+        int n = 0;
+        for (const auto& t : thumbs) {
+            n += t.second.state == 2 ? 1 : 0;
+        }
+        ctx.log(Level::Info, "%s: %d thumbnails ready (%d made this run).", place_label.c_str(), n, thumbs_made);
+        return n >= std::atoi(arg.c_str()) || fail(std::to_string(n));
+    }
+    if (verb == "expectthumbsmade") {
+        return thumbs_made >= std::atoi(arg.c_str()) || fail(std::to_string(thumbs_made));
+    }
+    if (verb == "expectundo") {
+        return (int)undo_stack.size() == std::atoi(arg.c_str()) || fail(std::to_string(undo_stack.size()));
+    }
+    if (verb == "expectredo") {
+        return (int)redo_stack.size() == std::atoi(arg.c_str()) || fail(std::to_string(redo_stack.size()));
+    }
+    if (verb == "expectbudget") {
+        return budget_used == (uint64_t)std::strtoull(arg.c_str(), nullptr, 0) || fail(std::to_string(budget_used));
+    }
+    if (verb == "expectover") {
+        return (budget_used > budget_limit) == (arg == "1") || fail(std::to_string(budget_used));
+    }
+    if (verb == "expectlook") {
+        return look_through == (arg == "1") || fail(look_through ? "1" : "0");
+    }
+    if (verb == "expecttool") {
+        static const char* const n[] = { "select", "move", "turn", "scale" };
+        return arg == n[tool] || fail(n[tool]);
+    }
+    if (verb == "expecttime") {
+        return time == std::atoi(arg.c_str()) || fail(std::to_string(time));
+    }
+    if (verb == "expecteye") { /* the picture's eye, 1 unit */
+        V3 e, a;
+        float f, v[3];
+        current_camera(e, a, f);
+        float ev[3] = { e.x, e.y, e.z };
+        return (parse3(arg, v) && near3(ev, v, 1.0f)) || fail(fmt3(ev));
+    }
+    if (verb == "camlog") {
+        V3 e, a;
+        float f;
+        current_camera(e, a, f);
+        ctx.log(Level::Info, "%s: camera eye %.1f %.1f %.1f, target %.1f %.1f %.1f, fov %.2f%s.", place_label.c_str(), e.x, e.y, e.z, a.x, a.y, a.z, f,
+                look_through ? " (the battle camera)" : "");
+        return true;
+    }
+    return false;
+}
+
+} // namespace tk::s3d
