@@ -1683,6 +1683,9 @@ void Editor::outliner(Context& ctx, ImVec2 size)
 
 void Editor::budget_meter(float width)
 {
+    if (budget_limit == 0) {
+        return;
+    }
     float w = width > 0 ? width : ImGui::GetContentRegionAvail().x;
     bool over = budget_used > budget_limit;
     char b[96];

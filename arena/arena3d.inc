@@ -104,6 +104,33 @@ bool ArenasTab::mset_raw(const std::string& key, int32_t raw)
     return true;
 }
 
+/* Where the battle puts the eye for the chosen camera position. A grid position (cam_pos_a) gives only the direction from the centre:
+ * once the fight starts, battle_cam_fit_positions sets every grid cell's distance with battle_cam_push_out, which comes to the minimum
+ * distance plus 20 (140 + 20 = 160; 220 + 20 for an arena like 14 or 17, 500 + 20 like 18), at most cam_max, and farther only when a
+ * monster's bounding sphere reaches a plane 20 units behind the stored position. B and C are shown where they are stored. */
+void ArenasTab::battle_eye(const FkaArena* a, float eye[3])
+{
+    std::string pk = cam_kind == 0 ? "cam_pos_a." + std::to_string(cam_col) + "." + std::to_string(cam_row) + "."
+                                   : std::string(cam_kind == 1 ? "cam_pos_b." : "cam_pos_c.") + std::to_string(cam_bc) + ".";
+    for (int i = 0; i < 3; i++) {
+        eye[i] = mgetf(a, pk + std::to_string(i));
+    }
+    if (cam_kind != 0) {
+        return;
+    }
+    int like = ref_arena >= 0 ? ref_arena : fka_like(a);
+    float cc[3];
+    cam_center(like, cc);
+    float cam_min = like == 14 || like == 17 ? 220.0f : like == 18 ? 500.0f : 140.0f;
+    float cam_max = mgetf(a, "cam_max");
+    float d = std::min(std::max(cam_min + 20.0f, cam_min), cam_max); /* EFFECT_MIN(EFFECT_MAX(x, cam_min), cam_max): cam_max wins */
+    s3d::V3 v = s3d::V3(eye) - s3d::V3(cc);
+    if (s3d::len(v) < 1e-3f) {
+        v = s3d::V3(0, 0, 1);
+    }
+    (s3d::V3(cc) + s3d::norm(v) * d).to(eye);
+}
+
 void ArenasTab::cam_center(int like, float out[3]) const
 {
     out[0] = 0, out[1] = 15, out[2] = 0;
@@ -388,11 +415,7 @@ void ArenasTab::sync_editor(Context& ctx)
     /* looking through the battle camera */
     ed.look_through = look;
     if (look) {
-        std::string pk = cam_kind == 0 ? "cam_pos_a." + std::to_string(cam_col) + "." + std::to_string(cam_row) + "."
-                                       : std::string(cam_kind == 1 ? "cam_pos_b." : "cam_pos_c.") + std::to_string(cam_bc) + ".";
-        for (int i = 0; i < 3; i++) {
-            ed.look_eye[i] = mgetf(a, pk + std::to_string(i));
-        }
+        battle_eye(a, ed.look_eye);
         std::memcpy(ed.look_at, cc, sizeof cc);
         ed.look_fov = a3d::k_battle_fov;
         ed.look_aspect = 4.0f / 3.0f;
@@ -894,6 +917,16 @@ void ArenasTab::frame_camera(Context&)
             }
             ImGui::EndDisabled();
             ui::prop("Looks at", "%.0f, %.0f, %.0f", cc[0], cc[1], cc[2]);
+            if (cam_kind == 0) {
+                float be[3];
+                battle_eye(a, be);
+                ui::prop("In battle", "%.1f, %.1f, %.1f", be[0], be[1], be[2]);
+                if (ImGui::IsItemHovered()) {
+                    ui::tooltip("Where the battle puts the eye: the stored position gives the direction from the centre; the distance is the "
+                                "minimum (140, or 220 like 14 and 17, 500 like 18) plus 20, at most Max offset (cam_max), farther only when a "
+                                "monster would not fit");
+                }
+            }
             ui::end_props();
         }
         ui::text_dim(cam_kind == 0 ? "The game starts a battle at a random allowed position and may move the eye out along its line so every monster fits."
@@ -1170,6 +1203,14 @@ bool ArenasTab::test_3d(Context& ctx, const std::string& verb, const std::string
             }
         }
         return fail("no such marker");
+    }
+    if (verb == "logmember") { /* logs a member of the shown arena as the Members table shows it */
+        const FkaArena* va = view_arena();
+        if (va == nullptr) {
+            return fail("no arena");
+        }
+        ctx.log(Level::Info, "New arenas: %s = %s.", arg.c_str(), mtext(va, arg).c_str());
+        return true;
     }
     if (verb == "expectshown") { /* expectshown:<placement>=0|1 at the view's time of day */
         size_t eq = arg.find('=');

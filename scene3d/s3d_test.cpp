@@ -576,6 +576,21 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
         ctx.log(Level::Info, "%s: %d thumbnails ready (%d made this run).", place_label.c_str(), n, thumbs_made);
         return n >= std::atoi(arg.c_str()) || fail(std::to_string(n));
     }
+    if (verb == "expectgroupthumbs") { /* at least n entries of the current group have their thumbnail */
+        int n = 0, all = (int)items(browse_cat).size();
+        for (const AssetItem& it : items(browse_cat)) {
+            auto t = thumbs.find(thumb_key(it.asset, -1));
+            n += t != thumbs.end() && t->second.state == 2 ? 1 : 0;
+        }
+        ctx.log(Level::Info, "%s: %d of the group's %d thumbnails ready.", place_label.c_str(), n, all);
+        return n >= std::atoi(arg.c_str()) || fail(std::to_string(n) + " of " + std::to_string(all));
+    }
+    if (verb == "expectthumbsnew") { /* exactly n thumbnails rendered this run (the rest came from the cache) */
+        return thumbs_made == std::atoi(arg.c_str()) || fail(std::to_string(thumbs_made));
+    }
+    if (verb == "expectreadonly") {
+        return rules.read_only == (arg == "1") || fail(rules.read_only ? "1" : "0");
+    }
     if (verb == "expectthumbsmade") {
         return thumbs_made >= std::atoi(arg.c_str()) || fail(std::to_string(thumbs_made));
     }

@@ -61,9 +61,6 @@ struct AssetItem {
     uint32_t size = 0;         /* bytes in the scene buffer (the archive's size) */
 };
 
-/* The scenery buffer every piece of a place shares: one number for the meter and the checks. */
-constexpr uint32_t kSceneBudget = 0x1D0000u;
-
 /* ---- the scene ----------------------------------------------------------------------------------------------------------------- */
 
 struct Object {
@@ -154,7 +151,7 @@ public:
     MvEnv env{};                    /* the place's lights and fog at `time` */
     bool has_env = false;
     int time = 1;                   /* 0 morning, 1 day, 2 night (the toolbar's switch; the host reads it) */
-    uint64_t budget_used = 0, budget_limit = kSceneBudget;
+    uint64_t budget_used = 0, budget_limit = 0; /* the scenery bytes and the host's budget (0: no meter); the arena host passes FKA_SCENE_MAX */
     std::string place_label;        /* "Arena 20" (the status line) */
 
     /* ---- view settings ---- */

@@ -203,6 +203,7 @@ private:
     bool mset_raw(const std::string& key, int32_t raw);
     void mon_place(int side, int slot, float out[3]) const;
     void cam_center(int like, float out[3]) const;
+    void battle_eye(const FkaArena* a, float eye[3]);
     void frame_selected(Context& ctx);
     void frame_camera(Context& ctx);
     void frame_lights(Context& ctx);
