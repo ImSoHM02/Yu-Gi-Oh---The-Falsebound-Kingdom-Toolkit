@@ -440,6 +440,7 @@ private:
 
     /* disc */
     FksNames* names = nullptr;
+    std::string newmon_sig;             /* the New monsters tab's monsters with fixed ids, as last given to `names` */
     std::vector<uint8_t> dol_bytes;     /* main.dol (the stages' base table) */
     /* the Map view (placement_view.h): the stages read so far, by id */
     std::map<int, std::unique_ptr<FkmStage>> stages;
@@ -673,6 +674,7 @@ void ScriptsTab::free_names()
 void ScriptsTab::on_disc_opened(Context& ctx)
 {
     free_names();
+    newmon_sig.clear();
     editor.bind(nullptr, nullptr);
     scripts.clear();
     cur = -1;
@@ -2351,7 +2353,7 @@ bool ScriptsTab::ed_complete(const std::vector<Line>& lines, Pos caret, bool exp
                 }
             }
             if ((sem == SEM_MONSTER || sem == SEM_MARSHAL || sem == SEM_SKILL) && names != nullptr && (quoted || !bare.empty() || explicit_request)) {
-                int n = sem == SEM_MONSTER ? FKS_MONSTER_TABLE : sem == SEM_MARSHAL ? FKS_MARSHAL_COUNT : FKS_SKILL_COUNT;
+                int n = sem == SEM_MONSTER ? FKS_NEWMON_LAST + 1 : sem == SEM_MARSHAL ? FKS_MARSHAL_COUNT : FKS_SKILL_COUNT; /* new monsters: those with a fixed id */
                 const char* what = sem == SEM_MONSTER ? "monster" : sem == SEM_MARSHAL ? "marshal" : "skill card";
                 std::set<std::string> seen;
 
@@ -2536,7 +2538,11 @@ bool ScriptsTab::add_to_patch(Context& ctx)
             b.push_back(l.body);
         }
     }
-    ctx.log(Level::Info, "Scripts: %s added to the patch (Patch tab: write the patched image or an .fkp file)", s->file.c_str());
+    if (s->nm) {
+        ctx.log(Level::Info, "Scripts: %s added to the patch (a new mission: only the Patch tab's Mod folder output carries it)", s->file.c_str());
+    } else {
+        ctx.log(Level::Info, "Scripts: %s added to the patch (Patch tab: write a mod folder, the patched image or an .fkp file)", s->file.c_str());
+    }
     return true;
 }
 
@@ -6542,6 +6548,28 @@ bool ScriptsTab::queue_keys(const std::string& chord_in)
 void ScriptsTab::frame(Context& ctx)
 {
     ctxp = &ctx;
+    /* the new monsters a script may name (the New monsters tab's fixed ids): names, completion and the checker */
+    if (names != nullptr) {
+        std::vector<std::pair<std::string, std::string>> nv;
+        if (Tab* t = ctx.find_tab("monsters")) {
+            t->link_values(ctx, "new_monsters", nv);
+        }
+        std::string sig;
+        for (const auto& kv : nv) {
+            sig += kv.first + "=" + kv.second + ";";
+        }
+        if (sig != newmon_sig) {
+            std::vector<int> ids;
+            std::vector<const char*> nms;
+            for (const auto& kv : nv) {
+                ids.push_back(std::atoi(kv.first.c_str()));
+                nms.push_back(kv.second.c_str());
+            }
+            fks_names_set_new_monsters(names, ids.data(), nms.data(), (int)ids.size());
+            newmon_sig = sig;
+            refresh(ctx, false);
+        }
+    }
     if (inject.empty()) {
         return;
     }

@@ -3,8 +3,8 @@
  *
  *   fk_script list      <iso>
  *   fk_script dump      <iso|file.lsc> [--script y01|all] [-o <file|dir>] [--iso <iso>] [--no-raw] [--no-comments]
- *   fk_script build     <file.txt> -o <file.lsc> [--iso <iso>] [--strict] [--no-check] [--new-mission] [--text <text.toml>]
- *   fk_script check     <file.lsc|file.txt> [--iso <iso>] [--strict] [--new-mission] [--text <text.toml>]
+ *   fk_script build     <file.txt> -o <file.lsc> [--iso <iso>] [--strict] [--no-check] [--new-mission] [--text <text.toml>] [--new-monster <id>=<name>]
+ *   fk_script check     <file.lsc|file.txt> [--iso <iso>] [--strict] [--new-mission] [--text <text.toml>] [--new-monster <id>=<name>]
  *   fk_script roundtrip <iso> [--script y01]
  *   fk_script ops       [--markdown]
  *   fk_script hexdump   <iso|file.lsc|file.txt> [--script y01] [--annotate] [--iso-offsets] [--iso <iso>] [-o <file.txt>]
@@ -87,6 +87,8 @@ static int is_iso(const char* path)
     }
     return ok;
 }
+
+static int add_new_monster(const char* arg);
 
 typedef struct Opts {
     const char* iso;
@@ -176,7 +178,11 @@ static int parse_opts(int argc, char** argv, int first, Opts* o, const char** po
         else if (strcmp(a, "--iso-offsets") == 0) o->iso_offsets = 1;
         else if (strcmp(a, "--new-mission") == 0) o->new_mission = 1;
         else if (strcmp(a, "--text") == 0 && i + 1 < argc) o->text = argv[++i];
-        else if (a[0] == '-' && a[1] != '\0') {
+        else if (strcmp(a, "--new-monster") == 0 && i + 1 < argc) {
+            if (!add_new_monster(argv[++i])) {
+                return 0;
+            }
+        } else if (a[0] == '-' && a[1] != '\0') {
             fprintf(stderr, "unknown option %s\n", a);
             return 0;
         } else if (np < max_pos) {
@@ -189,11 +195,36 @@ static int parse_opts(int argc, char** argv, int first, Opts* o, const char** po
     return 1;
 }
 
+/* --new-monster <id>=<name>: new monsters of a mod (fixed ids) a script may name */
+static int g_newmon_ids[FKS_NEWMON_LAST - FKS_NEWMON_FIRST + 1];
+static const char* g_newmon_names[FKS_NEWMON_LAST - FKS_NEWMON_FIRST + 1];
+static char g_newmon_buf[FKS_NEWMON_LAST - FKS_NEWMON_FIRST + 1][48];
+static int g_newmon_n;
+
+static int add_new_monster(const char* arg)
+{
+    const char* eq = strchr(arg, '=');
+    char* end = NULL;
+    long id = strtol(arg, &end, 0);
+
+    if (eq == NULL || end != eq || id < FKS_NEWMON_FIRST || id > FKS_NEWMON_LAST || g_newmon_n >= FKS_NEWMON_LAST - FKS_NEWMON_FIRST + 1) {
+        fprintf(stderr, "--new-monster takes <id>=<name> with an id from 0x%02X to 0x%02X\n", FKS_NEWMON_FIRST, FKS_NEWMON_LAST);
+        return 0;
+    }
+    snprintf(g_newmon_buf[g_newmon_n], sizeof(g_newmon_buf[0]), "%s", eq + 1);
+    g_newmon_ids[g_newmon_n] = (int)id;
+    g_newmon_names[g_newmon_n] = g_newmon_buf[g_newmon_n];
+    g_newmon_n++;
+    return 1;
+}
+
 static FksNames* names_from_disc(FksDisc* d)
 {
     size_t sz;
     const uint8_t* dol = fks_disc_dol(d, &sz);
     FksNames* n = fks_names_from_dol(dol, sz);
+
+    fks_names_set_new_monsters(n, g_newmon_ids, g_newmon_names, g_newmon_n);
 
     if (n == NULL) {
         fprintf(stderr, "the text bank was not found in main.dol\n");
@@ -436,7 +467,7 @@ static int cmd_build(int argc, char** argv)
     int errs;
 
     if (!parse_opts(argc, argv, 2, &o, pos, 1) || pos[0] == NULL || o.out == NULL) {
-        fprintf(stderr, "usage: fk_script build <file.txt> -o <file.lsc> [--iso <iso>] [--strict] [--no-check] [--new-mission] [--text <text.toml>]\n");
+        fprintf(stderr, "usage: fk_script build <file.txt> -o <file.lsc> [--iso <iso>] [--strict] [--no-check] [--new-mission] [--text <text.toml>] [--new-monster <id>=<name>]\n");
         return 2;
     }
     if (o.text != NULL && load_text_ids(o.text) < 0) {
@@ -474,7 +505,7 @@ static int cmd_check(int argc, char** argv)
     uint8_t* data;
 
     if (!parse_opts(argc, argv, 2, &o, pos, 1) || pos[0] == NULL) {
-        fprintf(stderr, "usage: fk_script check <file.lsc|file.txt> [--iso <iso>] [--strict] [--new-mission] [--text <text.toml>]\n");
+        fprintf(stderr, "usage: fk_script check <file.lsc|file.txt> [--iso <iso>] [--strict] [--new-mission] [--text <text.toml>] [--new-monster <id>=<name>]\n");
         return 2;
     }
     if (o.text != NULL && load_text_ids(o.text) < 0) {
@@ -878,8 +909,8 @@ int main(int argc, char** argv)
                 "fk_script: mission script disassembler / assembler / validator (Yu-Gi-Oh! The Falsebound Kingdom, USA)\n"
                 "  fk_script list      <iso>\n"
                 "  fk_script dump      <iso|file.lsc> [--script y01|all] [-o <file|dir>] [--iso <iso>] [--no-raw] [--no-comments]\n"
-                "  fk_script build     <file.txt> -o <file.lsc> [--iso <iso>] [--strict] [--no-check] [--new-mission] [--text <text.toml>]\n"
-                "  fk_script check     <file.lsc|file.txt> [--iso <iso>] [--strict] [--new-mission] [--text <text.toml>]\n"
+                "  fk_script build     <file.txt> -o <file.lsc> [--iso <iso>] [--strict] [--no-check] [--new-mission] [--text <text.toml>] [--new-monster <id>=<name>]\n"
+                "  fk_script check     <file.lsc|file.txt> [--iso <iso>] [--strict] [--new-mission] [--text <text.toml>] [--new-monster <id>=<name>]\n"
                 "  fk_script roundtrip <iso> [--script y01]\n"
                 "  fk_script ops       [--markdown]\n"
                 "  fk_script hexdump   <iso|file.lsc|file.txt> [--script y01] [--annotate] [--iso-offsets] [--iso <iso>] [-o <file.txt>]\n"

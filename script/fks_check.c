@@ -18,6 +18,7 @@ typedef struct Chk {
     FksScan sc;
     int strict;
     const FksCheckOpts* o;
+    const FksNames* names;
 } Chk;
 
 /* Script modes the flow analysis tells apart: 0..4 exactly, and index 5 for "5 or more". Mode 4 must stay apart from the higher ones:
@@ -124,8 +125,13 @@ static void check_value(Chk* c, int slot, const FksOp* op, const FksField* f, in
         }
         break;
     case SEM_MONSTER:
-        if (!sentinel && v >= FKS_MONSTER_TABLE) {
-            slot_msg(c, 1, slot, "%s: monster 0x%02X is not in the monster table (0..0xBA)", f->name, v);
+        if (!sentinel && v >= FKS_MONSTER_TABLE && fks_is_new_monster(n, v)) {
+            if (c->o == NULL || !c->o->new_mission) {
+                slot_msg(c, 0, slot, "%s: monster 0x%02X (%s) is a new monster: only a mod folder adds it", f->name, v, fks_monster_name(n, v));
+            }
+        } else if (!sentinel && v >= FKS_MONSTER_TABLE) {
+            slot_msg(c, 1, slot, "%s: monster 0x%02X is not in the monster table (0..0xBA)%s", f->name, v,
+                     v <= FKS_NEWMON_LAST ? "; a new monster needs a fixed id in the New monsters tab for a script to name it" : "");
         }
         break;
     case SEM_MARSHAL:
@@ -189,6 +195,14 @@ static void check_op(Chk* c, int slot, const FksOp* op, const int* v)
     case 35:
         if (v[0] > 2) {
             slot_msg(c, 1, slot, "give mode %d behaves like 2 (start unit)", v[0]);
+        } else if (v[0] == 0 && fks_is_new_monster(c->names, v[1])) {
+            if (c->o == NULL || !c->o->new_mission) {
+                slot_msg(c, 0, slot, "give: monster 0x%02X (%s) is a new monster: only a mod folder adds it (on a disc the player gets nothing)", v[1],
+                         fks_monster_name(c->names, v[1]));
+            }
+            if (v[2] < 1 || v[2] > 99) {
+                slot_msg(c, 1, slot, "give: level %d (1..99 expected)", v[2]);
+            }
         } else if (v[0] == 0) {
             if (v[1] >= 0xB4 && v[1] <= 0xB6) {
                 slot_msg(c, 1, slot, "give: monster 0x%02X shares the roster entry of 0x%02X: the player gets that monster", v[1], v[1] - 0x13);
@@ -1002,6 +1016,7 @@ int fks_check_ex(const uint8_t* lsc, size_t size, const FksNames* names, const F
     c.d = d;
     c.strict = strict;
     c.o = o;
+    c.names = names;
     fks_scan(lsc, &c.sc);
 
     /* header */

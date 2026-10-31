@@ -14,6 +14,8 @@
 #include "tk_ui.h"
 
 #include "isotool/fk_mod.h"
+#include "monsters/newmon.h"
+#include "mv_texenc.h"
 
 #include <imgui.h>
 
@@ -33,6 +35,14 @@
 
 namespace tk {
 namespace {
+
+/* The card pictures (Texture/PICTURE.MRG): a record can also be replaced from a PNG, converted to the game's picture format. */
+bool is_picture_archive(const std::string& p)
+{
+    std::string l = p;
+    std::transform(l.begin(), l.end(), l.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+    return l == "texture/picture.mrg";
+}
 
 /* The list holds an entry only a mod folder can carry (a new map stage): the .fkp and the patched image refuse the whole list. */
 bool has_modonly(const FkJob& j)
@@ -326,6 +336,9 @@ void PatchTab::add_file(Context& ctx, const std::string& disc_path, int record)
     if (record >= 0) {
         std::string ext = fk_record_ext(disc_path.c_str());
         filt.push_back({ "Record (*." + ext + ")", ext });
+        if (is_picture_archive(disc_path)) {
+            filt.push_back({ "Picture (*.png)", "png" });
+        }
     }
     filt.push_back({ "All files", "*" });
     ctx.open_file_dialog("patch_repl_file", title.c_str(), filt, ctx.setting("patch_in_dir"), [this, disc_path, record](Context& c, const std::string& local) {
@@ -348,6 +361,27 @@ void PatchTab::add_file(Context& ctx, const std::string& disc_path, int record)
             return true;
         };
         s.done = [disc_path, record, local, data](Context& c2, bool ok, bool, const Report&) {
+            if (ok && record >= 0 && is_picture_archive(disc_path) && data->size() >= 8 && (*data)[0] == 0x89 && (*data)[1] == 'P') {
+                /* a PNG for a card picture: scaled to 96 x 96 and encoded as the game's pictures are, with the record's own header */
+                MvImage im{};
+                char err[200] = "";
+                if (!mv_png_read_mem(data->data(), data->size(), &im, err, sizeof err)) {
+                    c2.log(Level::Error, "%s: %s", local.c_str(), err);
+                    return;
+                }
+                size_t on = 0;
+                uint8_t* orig = c2.disc().iso != nullptr ? fk_disc_original(c2.disc().iso, disc_path.c_str(), record, &on) : nullptr;
+                std::string why;
+                std::vector<uint8_t> o(orig != nullptr ? orig : (uint8_t*)nullptr, orig != nullptr ? orig + on : (uint8_t*)nullptr);
+                std::vector<uint8_t> pic = tk::nmon_picture_from_rgba(im.rgba, im.w, im.h, tk::nmon_picture_ok(o, why) ? o.data() : nullptr);
+                if (im.w != NMON_PICTURE_SIDE || im.h != NMON_PICTURE_SIDE) {
+                    c2.log(Level::Warn, "%s is %d x %d; card pictures are 96 x 96, so it was scaled", local.c_str(), im.w, im.h);
+                }
+                mv_image_free(&im);
+                std::free(orig);
+                c2.add_pending(disc_path, record, pic.data(), pic.size(), local + " (converted)");
+                return;
+            }
             if (ok) {
                 if (record >= 0 && std::string(fk_record_ext(disc_path.c_str())) == "dat" &&
                     (data->size() < 4 || ((uint32_t)(*data)[0] << 24 | (uint32_t)(*data)[1] << 16 | (uint32_t)(*data)[2] << 8 | (*data)[3]) != data->size())) {
@@ -1384,7 +1418,7 @@ void PatchTab::draw_outputs(Context& ctx)
             /* the game on a disc has no room for more missions: these outputs refuse the list (the reason is on the row) */
             fkp_text = iso_text = "Not with a new mission in the list: the game on a disc has no room for more missions. Only the mod folder carries one.";
         } else if (modonly) {
-            fkp_text = iso_text = "Not with a new map stage in the list: the game on a disc has no room for one. Only the mod folder carries it.";
+            fkp_text = iso_text = "Not with a new map stage, new monsters or effect skins in the list: the game on a disc has no room for them. Only the mod folder carries them.";
         }
         if (row("Write .fkp patch" TK_ELLIPSIS, plain && any && !dlg && !blocked, fkp_text, blocked, false)) {
             write_fkp(ctx);
@@ -1395,8 +1429,9 @@ void PatchTab::draw_outputs(Context& ctx)
         if (FK_MOD_FOLDER_ENABLED &&
             row("Mod folder" TK_ELLIPSIS, plain && any && !dlg,
                 "The same changes as a mod folder: mod.ini, files/ for files and archive records, data/ for the tables, text and cut-scenes "
-                "of the game code, missions/ and data/mission.toml for new missions. It holds whole files (an edited script, for one): keep it "
-                "for yourself and share the .fkp.",
+                "of the game code, missions/ and data/mission.toml for new missions, and the folders of new stages, new monsters and effect "
+                "skins. It holds whole files (an edited script, for one): keep it for yourself; share the .fkp where the list allows one, "
+                "or only the files you made yourself (new missions, stages, monsters and skins exist only in a mod folder).",
                 false, true)) {
             write_mod(ctx);
         }

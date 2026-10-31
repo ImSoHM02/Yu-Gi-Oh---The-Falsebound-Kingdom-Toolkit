@@ -330,6 +330,8 @@ struct FksNames {
     char monster[FKS_MONSTER_TABLE][NAME_LEN];
     char marshal[FKS_MARSHAL_COUNT][NAME_LEN];
     char skill[FKS_SKILL_COUNT][NAME_LEN];
+    char newmon[FKS_NEWMON_LAST - FKS_NEWMON_FIRST + 1][NAME_LEN]; /* "" = not a new monster */
+    uint8_t is_newmon[FKS_NEWMON_LAST - FKS_NEWMON_FIRST + 1];
 };
 
 static const uint8_t* dol_at(const FksNames* n, uint32_t addr, size_t len)
@@ -474,7 +476,32 @@ const uint8_t* fks_names_dol_at(const FksNames* n, uint32_t addr, size_t len)
 
 const char* fks_monster_name(const FksNames* n, int id)
 {
+    if (n != NULL && id >= FKS_NEWMON_FIRST && id <= FKS_NEWMON_LAST && n->is_newmon[id - FKS_NEWMON_FIRST]) {
+        return n->newmon[id - FKS_NEWMON_FIRST];
+    }
     return n != NULL && id >= 0 && id < FKS_MONSTER_TABLE ? n->monster[id] : NULL;
+}
+
+void fks_names_set_new_monsters(FksNames* n, const int* ids, const char* const* names, int count)
+{
+    int i;
+
+    if (n == NULL) {
+        return;
+    }
+    memset(n->newmon, 0, sizeof(n->newmon));
+    memset(n->is_newmon, 0, sizeof(n->is_newmon));
+    for (i = 0; i < count; i++) {
+        if (ids[i] >= FKS_NEWMON_FIRST && ids[i] <= FKS_NEWMON_LAST) {
+            n->is_newmon[ids[i] - FKS_NEWMON_FIRST] = 1;
+            snprintf(n->newmon[ids[i] - FKS_NEWMON_FIRST], NAME_LEN, "%s", names[i] != NULL ? names[i] : "");
+        }
+    }
+}
+
+int fks_is_new_monster(const FksNames* n, int id)
+{
+    return n != NULL && id >= FKS_NEWMON_FIRST && id <= FKS_NEWMON_LAST && n->is_newmon[id - FKS_NEWMON_FIRST];
 }
 
 const char* fks_marshal_name(const FksNames* n, int id)
@@ -550,7 +577,7 @@ int fks_name_lookup(const FksNames* n, int sem, const char* name)
     }
     switch (sem) {
     case SEM_MONSTER:
-        count = FKS_MONSTER_TABLE;
+        count = FKS_NEWMON_LAST + 1; /* the table and the new monsters given to fks_names_set_new_monsters */
         get = fks_monster_name;
         break;
     case SEM_MARSHAL:

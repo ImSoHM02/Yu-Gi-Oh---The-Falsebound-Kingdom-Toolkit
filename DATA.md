@@ -796,4 +796,5 @@ How many missions each story has (22, 21, 10). Not editable: the mission arrays 
 * Shops and prices of the bases (they are in the mission scripts: the Scripts tab edits them).
 * A preview of a message in the game's own font (the font is in `main.dol` at `0x80148EBC`), with the windows' real widths.
 * Names for the debug duels' values.
-* New monsters, missions, stages and messages need larger tables than the game has: not possible by editing `main.dol` in place.
+* New monsters, missions, stages and messages need larger tables than the game has: not possible by editing `main.dol` in place. They
+  go into a mod folder instead: the New monsters tab, Scripts' **New mission**, the Stages tab (README, "Making a mod").

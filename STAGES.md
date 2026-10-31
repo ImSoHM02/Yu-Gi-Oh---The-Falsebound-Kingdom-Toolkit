@@ -176,6 +176,27 @@ place them as the current tool does), `info` (logs the cell counts and the check
 `expectheight:<x>,<z>,<min>,<max>` (a vertex), `expectbase:<n>:<x>,<z>|off`, `expectpreview:<pieces>` (after a frame in the 3D
 preview), `expectundo:<steps>`. Dialog ids: `stage_open`, `stage_save`, `stage_piece`.
 
+## Painting a stage that plays well
+
+What the checks do not catch yet (found by playing painted stages):
+
+* **Units walk in straight lines** between where they are and where they are sent. A gate in a wall must lie on the straight line
+  between the bases on either side of it, or units bump into the wall and stay there (an enemy stood at a compound's corner for a whole
+  mission).
+* **Keep walls one cell thick.** Walls stop units, not fights: two units can meet across a wall, and a fight on a wall that is two cells
+  thick has crashed a battle. One-cell walls are safe.
+* **Keep heights below about 150 units.** The map camera looks down from a fixed height: on ground about 200 units high it ends up inside
+  the hill.
+* **Bases**: a blank stage starts with two bases (so the "stage without bases" error cannot come from **New > Blank**), and generated
+  forts in all eight scenery slots of the bases. The scenery choice **fort** is written as `fort_large` or `fort_small` by the base's
+  radius.
+* **Placing a new mission's units on a new stage**: the Scripts tab's Map view reads the stage from the disc, so for stage 27 or 28 it
+  shows plain ground without the bases. Place units by base number (mode `base`) rather than by dropping them on the map.
+* **Bases a script sets up**: give each base an owner, an attitude and its gold. A base the script sets to an owner with the attitude
+  left at 255 matches no retail script (retail neutral bases are `owner=other` with an attitude of 1 to 5; garrison healing depends on 0
+  to 5); `other`, attitude 2 and a gold value is a safe start. The Map view does not set the attitude or the gold yet: type them (`attitude=`, `value=`) on the
+  base's `.node` line of the script.
+
 ## Limits
 
 * Two new ids (27, 28) and the four unused ones (23-26): six stages at most.
