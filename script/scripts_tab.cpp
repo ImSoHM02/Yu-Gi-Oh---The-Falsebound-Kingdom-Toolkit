@@ -15,6 +15,7 @@
 #include "code_edit.h"
 #include "placement_view.h"
 #include "route_view.h"
+#include "tk_modelpane.h" /* MouseScript: the route editor's real-mouse test hooks */
 #include "routes.h"
 #include "new_mission.h"
 #include "fk_mod.h"
@@ -385,7 +386,7 @@ public:
     void draw_panel(Context& ctx) override;
     bool test_action(Context& ctx, const std::string& verb, const std::string& arg) override;
     void frame(Context& ctx) override;
-    bool idle() const override { return inject.empty(); }
+    bool idle() const override { return inject.empty() && !route_mouse.busy(); }
     void toolbar(Context& ctx) override;
     void edit_menu(Context& ctx) override;
     void view_menu(Context& ctx) override;
@@ -468,6 +469,7 @@ private:
     routes::Doc routes_doc;
     std::vector<routes::Doc> routes_undo, routes_redo;
     RouteView route_view;
+    MouseScript route_mouse;            /* test hooks rtmapclick / rtmapdrag: real mouse events on the route map */
     int map_mode = 0;                   /* the Map view edits 0 the units and bases, 1 the enemy routes */
     std::string routes_built;           /* the set's text as last added to the patch */
     bool routes_active() const { return view_mode == VIEW_MAP && map_mode == 1; }
@@ -4304,6 +4306,20 @@ bool ScriptsTab::route_test_action(Context& ctx, Script& s, const std::string& v
         }
         return commit(true, "the value");
     }
+    if (verb == "rtmapclick" || verb == "rtmapdrag") { /* <x>,<z> | <x0>,<z0>,<x1>,<z1>: real mouse events on the route map (one per frame) */
+        float a[4] = {};
+        int need = verb == "rtmapclick" ? 2 : 4;
+        if (std::sscanf(arg.c_str(), "%f,%f,%f,%f", &a[0], &a[1], &a[2], &a[3]) != need || !routes_active()) {
+            return fail(verb == "rtmapclick" ? "<x>,<z>, in the Map view's Enemy routes mode" : "<x0>,<z0>,<x1>,<z1>, in the Map view's Enemy routes mode");
+        }
+        ImVec2 p0 = mapview::to_screen(place_view.view_state(), a[0], a[1]);
+        if (verb == "rtmapclick") {
+            route_mouse.click(p0, 0);
+        } else {
+            route_mouse.drag(p0, mapview::to_screen(place_view.view_state(), a[2], a[3]), 0, 16);
+        }
+        return true;
+    }
     if (verb == "rtsnap") { /* 1 | 0 */
         v.snap_bases = arg != "0";
         return true;
@@ -4385,6 +4401,31 @@ bool ScriptsTab::route_test_action(Context& ctx, Script& s, const std::string& v
         }
         if (have != arg.substr(c + 1)) {
             return fail("route " + std::to_string(r) + " is " + have);
+        }
+        return true;
+    }
+    if (verb == "rtexpectpoint") { /* <r>:<k>:<x>,<z>[,<tolerance>] | <r>:<k>:base:<n>: the selected unit's route r, point k (real-mouse checks) */
+        int r = -1, k = -1, b = -1;
+        float x = 0, z = 0, tol = 2;
+        const routes::Point* p = nullptr;
+        bool ok = std::sscanf(arg.c_str(), "%d:%d:base:%d", &r, &k, &b) == 3 || std::sscanf(arg.c_str(), "%d:%d:%f,%f,%f", &r, &k, &x, &z, &tol) >= 4;
+        if (!ok) {
+            return fail("<r>:<k>:<x>,<z>[,<tolerance>] or <r>:<k>:base:<n>");
+        }
+        if (r >= 0 && r < (int)m.unit[u].routes.size() && k >= 0 && k < (int)m.unit[u].routes[(size_t)r].pts.size()) {
+            p = &m.unit[u].routes[(size_t)r].pts[(size_t)k];
+        }
+        if (p == nullptr || (b >= 0 ? p->base != b : (p->base >= 0 || std::fabs(p->x - x) > tol || std::fabs(p->z - z) > tol))) {
+            return fail("route " + std::to_string(r) + " point " + std::to_string(k) + " is " + (p != nullptr ? routes::point_text(*p) : std::string("missing")));
+        }
+        return true;
+    }
+    if (verb == "rtexpectpoints") { /* <r>:<n>: the selected unit's route r has n points */
+        int r = -1, n = -1;
+        std::sscanf(arg.c_str(), "%d:%d", &r, &n);
+        int have = r >= 0 && r < (int)m.unit[u].routes.size() ? (int)m.unit[u].routes[(size_t)r].pts.size() : -1;
+        if (have != n) {
+            return fail("route " + std::to_string(r) + " has " + std::to_string(have) + " points");
         }
         return true;
     }
@@ -7381,6 +7422,7 @@ bool ScriptsTab::queue_keys(const std::string& chord_in)
 void ScriptsTab::frame(Context& ctx)
 {
     ctxp = &ctx;
+    route_mouse.step();
     /* the new monsters a script may name (the New monsters tab's fixed ids): names, completion and the checker */
     if (names != nullptr) {
         std::vector<std::pair<std::string, std::string>> nv;

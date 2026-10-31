@@ -10,7 +10,8 @@ In a temporary folder (deleted afterwards):
      no routes until it gets one; the story's ending has none; a route on a retail mission (y04); the .fkp and the patched image refuse
      the routes; the mod folder gets data/routes.toml;
   2. the folder read back (the mission and its routes) and written again: the same routes.toml;
-  3. a hand-written routes file with refused entries: each one refused with its reason, the good ones read, an entry for a mission that
+  3. the real mouse on the map: clicks, a click on a line, a drag into a base and out of it, the Delete key;
+  4. a hand-written routes file with refused entries: each one refused with its reason, the good ones read, an entry for a mission that
      is not open kept and written back as read.
 Exits non-zero when a check fails.
 """
@@ -148,7 +149,21 @@ def main():
               filecmp.cmp(os.path.join(mod1, 'data', 'routes.toml'), os.path.join(mod2, 'data', 'routes.toml'), shallow=False),
               'read back from the folder (the new mission matched by its key) and written again: the same routes.toml')
 
-        # 3. a hand-written file with mistakes
+        # 3. the real mouse on the map (events through the window's input queue): clicks, a click on a line, a drag into a base and out
+        # of it, the Delete key; positions come back through the screen, so they are checked within a few units
+        rc, out = toolkit(tk, iso, tmp, [
+            'tab:scripts', 'scripts.select:y04', 'scripts.view:map', 'scripts.mapmode:routes', 'wait:3', 'scripts.rtunit:2',
+            'scripts.mapzoom:0.6,-450,350', 'wait:3',
+            'scripts.rtmapclick:-200,200', 'scripts.rtmapclick:-600,400', 'scripts.rtexpectpoint:0:0:-200,200,3',
+            'scripts.rtexpectpoint:0:1:-600,400,3',
+            'scripts.rtmapclick:-400,300', 'scripts.rtexpectpoint:0:1:-400,300,3', 'scripts.rtexpectpoints:0:3',
+            'scripts.rtmapdrag:-600,400,-660,505', 'scripts.rtexpectpoint:0:2:base:5',
+            'scripts.rtmapdrag:-672,512,-500,600', 'scripts.rtexpectpoint:0:2:-500,600,4',
+            'scripts.key:delete', 'scripts.rtexpectpoints:0:2', 'scripts.rtexpectpoint:0:1:-400,300,3'], {})
+        check(rc == 0 and '0 failures' in out, 'the real mouse: clicks add, a click on a line inserts, a drop in a base snaps, a drag out of it, '
+                                               'the Delete key')
+
+        # 4. a hand-written file with mistakes
         os.makedirs(os.path.join(mod3, 'data'))
         with open(os.path.join(mod3, 'data', 'routes.toml'), 'w', encoding='utf-8') as o:
             o.write(BAD_ROUTES)

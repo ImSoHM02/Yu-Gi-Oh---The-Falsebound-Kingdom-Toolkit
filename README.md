@@ -1036,10 +1036,12 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     refused), `rtroute:<r>`, `rtaddroute`, `rtdelroute[:<r>]`, `rtclick:<x>,<z>` (a click on the map: on one of the selected route's
     lines, within 12 units, inserted there; snapped to a base as the setting says), `rtpoint:<x>,<z>|base:<n>` (appended),
     `rtinsert:<k>:<x>,<z>|<k>:base:<n>`, `rtmove:<k>:<x>,<z>|<k>:base:<n>` (a drag of point k dropped there), `rtdelpoint[:<k>]` (the
-    Delete key), `rtset:weight=<n>|after=ai|stay|loop|start=ai|mission`, `rtsnap:1|0`, `rtundo`, `rtredo`, `rtsetkey` (Set a key),
+    Delete key), `rtmapclick:<x>,<z>` and `rtmapdrag:<x0>,<z0>,<x1>,<z1>` (real mouse events on the route map, one per frame; the
+    point must be in view, `mapzoom` places it), `rtset:weight=<n>|after=ai|stay|loop|start=ai|mission`, `rtsnap:1|0`, `rtundo`, `rtredo`, `rtsetkey` (Set a key),
     `rtaddpatch` and `rtaddpatchbad` (which must be refused), `rtdump` (logs the routes text, the checks and the map marks), and the
     checks `rtexpect:<text>` / `rtexpectnot:<text>` (a check's message), `rtexpectcount:<refused>,<game warnings>,<warnings>`,
-    `rtexpectroute:<r>:<points as written>` (`[912, -700], "base:1"`), `rtexpectroutes:<n>`, `rtexpectmark:<r>,<k>,pass|garrison|enter|taken`,
+    `rtexpectroute:<r>:<points as written>` (`[912, -700], "base:1"`), `rtexpectpoint:<r>:<k>:<x>,<z>[,<tolerance>]|<r>:<k>:base:<n>`,
+    `rtexpectpoints:<r>:<n>`, `rtexpectroutes:<n>`, `rtexpectmark:<r>,<k>,pass|garrison|enter|taken`,
     `rtexpectsection:<name>|none` (the mission's name in the file). New missions: `newmission:yugi|seto|joey`, `openmission:<mod folder>`, `nmset:<member>=<value>` (and `nmsetbad:`, which must be refused)
     (`title`, `key`, `stage`, `deploy_max`, `allowed`, `required`, `enemy.<u>.marshal`, `.marshal_level`, `.monster.<k>.id|level|skill.<s>`,
     `icon.<20..31>.x|y|image`), `nmline:<id>=<text>` (`\n` a line break; empty removes the line), `view:mission`; `select:newmission/y23`
@@ -1344,12 +1346,13 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
 
 ### Enemy routes in the Scripts tab (2026-11-01)
 
-* `tools/routes_test.py <bin> <iso>`: 18 checks pass. A stage 27 with a wall painted in the Stages tab and a new mission on it: routes
+* `tools/routes_test.py <bin> <iso>`: 19 checks pass. A stage 27 with a wall painted in the Stages tab and a new mission on it: routes
   made with the editor's actions (clicks, an insertion on a line, a drag into a base and out of it, a deleted point, a second route with
   weight, after and start, Undo and Redo), the live checks (a wall point refused and the routes not added, a line through the wall, a
   line passing a base, the base rules: entered, garrisoned, walked through on a loop), a new mission without a key (no routes until
   **Set a key**), the story's ending (none), a route on mission y04; the mod folder's `data/routes.toml` read back (the new mission found
-  by its key) and written again byte for byte; a hand-written file: six refused entries named with their reasons, a section with a
+  by its key) and written again byte for byte; the real mouse on the map (clicks add points, a click on a line inserts one, a point
+  dropped in a base snaps to it and dragged out again, the Delete key); a hand-written file: six refused entries named with their reasons, a section with a
   multi-line array and comments read, an entry for a mission that is not open written back as read, the `.fkp` and the patched image
   refused with the reason. `script_mode_test.py`, `new_mission_test.py` and `mod_folder_test.py`: 0 failed.
 * In the game (the routes debug view on): the toolkit's routes for a copy of a stage-27 test mod (y23: unit 1 with two routes of
