@@ -1328,6 +1328,27 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
 
 ## Verification
 
+### The Stages tab in 3D (2026-11-01)
+
+* `tools/stage3d_test.py`: 154 actions through the view's own input plus 15 checks of the results, the written files and a read-back,
+  all pass: hills raised and smoothed with strokes on the surface, a river with the brush and the line tool (one undo step a stroke,
+  undo and redo), the generated ground rebuilt as the strokes paint (it takes about 1 ms to generate and 4 ms to load with its
+  triangles, so it is rebuilt at most 30 times a second while painting); the 2D map painting the same stage; base 0 moved with the
+  fields and turned past 180 degrees, then dragged with the move handle and turned with the vertical ring; two building pieces placed
+  from the browser, one moved and turned with the fields (340, 10, 180; 30 degrees), one with the handles; the ground and the sky not
+  selectable; scatter into the free placements and refused past them; a footprint written as wall cells and undone; the map camera's
+  eye at base 0 against the game's formula (900, 248.8, -466.4), its warning inside a tall hill and the cells where it ends in the
+  ground; pictures through it by day and by night; the stage entry with `place.<n>.pos.<k>` and `rot_deg`, read back by the tab and
+  written the same by `fk_stage export`. `arena3d_test.py`, `new_arena_test.py`, `arena_check_test.py`, `new_mission_test.py`,
+  `mod_folder_test.py` and `script_mode_test.py` still pass.
+* In the game: a stage edited only in 3D (hills, a river, both headquarters dragged and turned with the handles, two disc buildings in
+  placements 1 and 2 moved and turned), written to a mod folder and played as Yugi's first mission: the game loads it with no refusal
+  (Mods tab), its map opens with the camera on the player's base at turn 180, pitch -60.2 degrees, distance 500, the values the tab
+  starts with; the tab's view through its map camera at that base and the game's map agree in the framing, the base's model and
+  turn, the two placements, the river and the pointer's light, by day (08:05) and at night (19:45). One difference: by day the game
+  draws the generated forts' walls brighter (cream, orange roofs) than the toolkit's model library does (grey, red roofs); at night
+  the two are close. Not followed up here (it is the toolkit's renderer, shared by the 3D tabs).
+
 ### The 3D editor and the New arenas tab in 3D (2026-11-01)
 
 * `tools/arena3d_test.py`: 126 actions plus 21 checks of the results and the written files, then the read-back: all pass. The move handle moved a

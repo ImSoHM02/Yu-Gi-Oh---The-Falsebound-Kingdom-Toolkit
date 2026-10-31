@@ -304,6 +304,20 @@ void StagesTab::sync_editor(Context& ctx)
         for (int l = 0; l < 8; l++) {
             ed.env.light[l].type = l < 3 ? types[l] : 0;
         }
+        if (mc_show) {
+            /* light 3: the pointer's own light (map_pointer_init, map_pointer_update): white, 40 units above the pointer, distance
+             * attenuation k2 = 0.0002; the pointer stands at the camera's point when a map starts */
+            MvEnvLight& pl = ed.env.light[3];
+            std::memset(&pl, 0, sizeof pl);
+            pl.type = 4;
+            pl.flags = 4; /* LOBJ_DIFFUSE */
+            pl.color[0] = pl.color[1] = pl.color[2] = pl.color[3] = 255;
+            pl.pos[0] = mc_focus[0];
+            pl.pos[1] = fkst_height_at(st.get(), mc_focus[0], mc_focus[1]) + 40.0f;
+            pl.pos[2] = mc_focus[1];
+            float k2 = 0.0002f;
+            std::memcpy(&pl.desc[5], &k2, 4);
+        }
     }
     /* markers: a base without a model, the map camera */
     std::vector<s3d::Marker> mk;
@@ -810,7 +824,7 @@ void StagesTab::frame_mapcam(Context& ctx)
             ImGui::EndCombo();
         }
         if (ImGui::IsItemHovered()) {
-            ui::tooltip("Look at a base (the unit list's base tab moves the game's camera there)");
+            ui::tooltip("Look at a base (a mission's map opens with the camera on one of them)");
         }
         ui::prop_label("Turn");
         float yd = mc_yaw * 180.0f / 3.14159265f;
@@ -1034,6 +1048,20 @@ bool StagesTab::test_3d(Context& ctx, const std::string& verb, const std::string
         bump();
         ctx.log(Level::Info, "[test-ui] ground: %zu bytes; generated in %.1f ms, loaded with its triangles in %.1f ms (mean of %d)", bytes, t_gen * 1000.0 / n,
                 t_load * 1000.0 / n, n);
+        return true;
+    }
+    if (verb == "logenv") { /* the lights and fog the view uses at its time of day */
+        sync_editor(ctx);
+        const MvEnv& e = ed.env;
+        ctx.log(Level::Info, "[test-ui] env time %d: fog type %d #%02X%02X%02X%02X %.1f..%.1f", ed.time, e.fog_type, e.fog_color[0], e.fog_color[1], e.fog_color[2],
+                e.fog_color[3], e.fog_start, e.fog_end);
+        for (int l = 0; l < 8; l++) {
+            const MvEnvLight& li = e.light[l];
+            float d[6];
+            std::memcpy(d, li.desc, sizeof d);
+            ctx.log(Level::Info, "[test-ui]   light %d: type %d flags %x #%02X%02X%02X%02X pos %.1f %.1f %.1f desc %g %g %g %g %g %g", l, li.type, li.flags, li.color[0],
+                    li.color[1], li.color[2], li.color[3], li.pos[0], li.pos[1], li.pos[2], d[0], d[1], d[2], d[3], d[4], d[5]);
+        }
         return true;
     }
     if (verb == "logbases") { /* one line per used base: position, heading */

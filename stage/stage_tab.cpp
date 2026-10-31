@@ -1569,6 +1569,8 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
         htool = arg == "lower" ? FKST_LOWER : arg == "smooth" ? FKST_SMOOTH : arg == "flatten" ? FKST_FLATTEN : FKST_RAISE;
     } else if (verb == "brush") {
         brush = std::strtof(arg.c_str(), nullptr);
+    } else if (verb == "rate") { /* the height tools' strength (5 to 240) */
+        rate = std::clamp(std::strtof(arg.c_str(), nullptr), 5.0f, 240.0f);
     } else if (verb == "paint") { /* x,z cell coordinates: one dab of the brush with the current kind */
         if (!cell_arg(arg, v, 2)) {
             return false;

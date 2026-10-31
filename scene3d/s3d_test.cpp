@@ -387,8 +387,9 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
             return fail("x0,y0,z0[,x1,y1,z1[,steps]]");
         }
         float sx, sy, ex = 0, ey = 0;
-        if (!vp.project(V3(v), sx, sy) || (n >= 6 && !vp.project(V3(&v[3]), ex, ey))) {
-            return fail("the point is not on screen");
+        auto in_view = [&](float x, float y) { return x >= vp.vx && y >= vp.vy && x < vp.vx + vp.vw && y < vp.vy + vp.vh; };
+        if (!vp.project(V3(v), sx, sy) || (n >= 6 && !vp.project(V3(&v[3]), ex, ey)) || !in_view(sx, sy) || (n >= 6 && !in_view(ex, ey))) {
+            return fail("the point is not in the view");
         }
         if (n < 6) {
             stand_in_click(ImVec2(sx, sy), false);

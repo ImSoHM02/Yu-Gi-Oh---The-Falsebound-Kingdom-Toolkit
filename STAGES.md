@@ -143,7 +143,8 @@ keys, 07:00, 17:00 and 19:00. The view's row also has the editor's tool (select,
   the map and 1 unit above the ground under it. **Look through it** shows what the player sees: the game's field of view (41.5 degrees
   vertically) and its 4:3 picture. The frame warns when the ground under the eye is higher than the eye (the game puts the eye inside the
   hill) or a rise stands between the eye and the point; **Too near the ground** tints every place where this camera, looking there,
-  would end up inside the ground. In the game, the unit list's base tab moves the camera to a base: pick the same base here to compare.
+  would end up inside the ground. A mission's map starts with the camera on a base (Yugi's first mission: the player's base, with
+  the start values above), so **Base** under Map camera shows the opening picture of the map.
 
 ### The stage project
 
@@ -211,7 +212,7 @@ check (open ground on the two sides of a wall within 220 units; "Painting a stag
 
 `stages.<verb>` (README, "Test hooks"): `new:blank|sample[:seed]`, `id:<n>`, `donor:<n>`, `name:<text>`, `mission:<y01|none>`,
 `open:<path>`, `save:<path>`, `mode:paint|height|bases`, `shape:brush|line|fill`, `kind:<id>`, `htool:raise|lower|smooth|flatten`,
-`brush:<cells>`, `paint:<x>,<z>` (one dab at a cell), `line:<x0>,<z0>,<x1>,<z1>`, `rect:<x0>,<z0>,<x1>,<z1>`, `fill:<x>,<z>`,
+`brush:<cells>`, `rate:<strength>`, `paint:<x>,<z>` (one dab at a cell), `line:<x0>,<z0>,<x1>,<z1>`, `rect:<x0>,<z0>,<x1>,<z1>`, `fill:<x>,<z>`,
 `height:<x>,<z>,<amount>[,<level>]` (the height tool at a vertex), `base:<n>:<x>,<z>[,<radius>,<type>,<heading>]` (world units),
 `basename:<n>:<text>`, `basedesc:<n>:<text>`, `baseoff:<n>`, `selectbase:<n>`, `piece:<n>:gen:<ground|sky|fort|fort_large|fort_small>|file:<path>|ref:<local:S:P>|none`, `undo`,
 `redo`, `view:map|3d`, `tod:<0..2>`, `cam:<yaw deg>,<pitch deg>,<distance>`, `camtarget:<x>,<y>,<z>`, `ref:<stage>|none`, `fit`,
