@@ -1094,7 +1094,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `expectnewrefused:<group>/<number>`, `removescript` (the selected new one, the last), `undopatch`, `expectscripts:<n>` (scripts with an
     id), `expectextended:1|0` (the build needs the code patch), `expectdiscpatched:1|0`. Scripts tab: `openevent` (the caret's `event`
     line opens its cut-scene).
-  * Stages (`stages.`): painting, bases, pieces, the 3D preview, real mouse drags on the map and their checks; the list is in
+  * Stages (`stages.`): painting, bases, pieces, the 3D view (strokes on the surface, bases and scenery with the handles, the map camera), real mouse drags on the map and their checks; the list is in
     `STAGES.md`, "Test hooks";
   * New monsters (`monsters.`): `new:<donor>`, `select:<key>|<index>`, `set:<entry>=<value>` (`key`, `id` (`auto` or a number),
     `donor`, `basic_effect`, `effect_skin`, a member or a text, as typed; `\n` in a text is a line break) and `setbad:` (the same, which

@@ -195,7 +195,7 @@ private:
     bool stroke = false;
     int line_x = -1, line_z = -1, line_x1 = -1, line_z1 = -1;
     int sel_base = 0, sel_piece = 0, sel_issue = -1;
-    int view_mode = 0; /* 0 the map, 1 the 3D preview */
+    int view_mode = 0; /* 0 the map, 1 the 3D view */
     bool base_drag = false;
     char other_id[8] = "10";
     /* the New arenas tab's arena view (link_values "arena_view"): which ids a battle can use, their labels, why not */
