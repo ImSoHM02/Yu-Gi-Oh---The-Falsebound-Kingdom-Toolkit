@@ -549,6 +549,7 @@ void Editor::browser(Context& ctx, ImVec2 size)
         float list_h = std::max(ui::px(40), body_h - pv - ImGui::GetFrameHeightWithSpacing() * 2.6f);
         if (ui::begin_well("##s3dparts", ImVec2(right_w, list_h))) {
             int np = m != nullptr ? m->n_parts : 0;
+            const ArcInfo* ai = np > 0 ? arc_info(ctx, it.asset) : nullptr;
             if (ui::selectable_row("##pw", browse_part < 0)) {
                 browse_part = -1;
             }
@@ -559,10 +560,20 @@ void Editor::browser(Context& ctx, ImVec2 size)
                 if (ui::selectable_row("##p", browse_part == i)) {
                     browse_part = i;
                 }
+                /* a mesh that cannot stand alone (skinned, under an IK joint, on an instance joint) is greyed, with the reason */
+                std::string pwhy;
+                if (ai != nullptr && i < (int)ai->parts.size() && !ai->parts[(size_t)i].ok) {
+                    pwhy = "Cannot stand alone as a prop: it " + ai->parts[(size_t)i].why + ".";
+                } else if (ai != nullptr && i >= (int)ai->parts.size()) {
+                    pwhy = "The archive's own numbering has no mesh " + std::to_string(i) + ".";
+                }
+                if (!pwhy.empty() && ImGui::IsItemHovered()) {
+                    ui::tooltip(pwhy.c_str());
+                }
                 ImGui::SameLine();
                 char b[96];
                 std::snprintf(b, sizeof b, "Mesh %d   joint %d, %d polygon object%s", i, m->joint[i], m->pobjs[i], m->pobjs[i] == 1 ? "" : "s");
-                ui::text_fit(b);
+                ui::text_fit(b, 0, pwhy.empty() ? 0 : ui::pal().dim);
                 ImGui::PopID();
             }
         }

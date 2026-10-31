@@ -1,5 +1,5 @@
 /*
- * The 3D scene editor the place tabs share (New arenas now; the Stages tab and props later). It knows nothing about arenas or stages:
+ * The 3D scene editor the place tabs share (New arenas now, with props; the Stages tab next). It knows nothing about arenas or stages:
  * a tab (the host) gives it objects (an asset, an optional single mesh, a free transform), markers (points it may drag: lights, camera
  * positions), models to stand in the view (decor), the place's lights and fog for the time of day and the scenery bytes against the
  * budget; the editor draws them with the game's model library, picks, moves, turns and scales with handles, snaps, keeps an undo list,
@@ -27,6 +27,7 @@
 #include <imgui.h>
 
 #include "mv_stage.h"
+#include "s3d_arcinfo.h"
 #include "s3d_gfx.h"
 #include "s3d_math.h"
 #include "tk_modelpane.h"
@@ -77,6 +78,20 @@ struct Object {
     uint32_t pobj_mask = 0;    /* hidden polygon objects at the current time of day */
     bool selectable = true;
     int anim_set = 0;          /* the animation set it plays (the scenery's water and scrolls), -1 the rest pose */
+    /* per object (props next to placements in one view) */
+    bool whole = true;         /* Rules::whole_units and whole_degrees apply to it (false: free values, as props have) */
+    bool scalable = true;      /* it can be scaled where Rules::scale allows (a placement cannot) */
+    bool locked = false;       /* selectable to look at, but not moved, turned, scaled or removed (a retail place's own pieces) */
+    float pivot[3] = { 0, 0, 0 }; /* model-space point the handles stand on and turns go round (props: the middle of the model's box) */
+    float foot[3] = { 0, 0, 0 };  /* model-space point that stands on the ground (a drop, ground snapping; props: the box's bottom middle) */
+};
+
+/* A heading of the outliner: the objects whose `group` is `id` are listed under it (props in their groups). */
+struct OutlinerGroup {
+    int id = 0;
+    std::string label;
+    std::string note;          /* dim text after the label ("placement 5") */
+    bool dim = false;          /* not drawn at the view's time of day */
 };
 
 /* A point the host shows and may let the user drag (a light, a camera position, where a monster stands). */
@@ -147,6 +162,8 @@ public:
     std::vector<Object> decor;      /* drawn after the objects, far to near; never selected */
     std::vector<Marker> markers;
     std::vector<AssetItem> mod_assets; /* the mod's own files (the Mod category) */
+    std::vector<OutlinerGroup> groups; /* outliner headings; objects with group -1 come first, ungrouped */
+    int active_group = -1;          /* the group whose heading was clicked last, or the main selected object's group (the host reads it) */
     Rules rules;
     MvEnv env{};                    /* the place's lights and fog at `time` */
     bool has_env = false;
@@ -177,8 +194,10 @@ public:
     void toolbar(Context& ctx);
     /* the view's own row above it: Tool, Snap, Time, Camera (call right before view()) */
     void view_bar(Context& ctx);
-    /* the objects as a list (multi-select with Ctrl and Shift) */
+    /* the objects as a list (multi-select with Ctrl and Shift), under the host's group headings (a heading's click selects its objects) */
     void outliner(Context& ctx, ImVec2 size);
+    /* select every object of a group (add: keep the selection) */
+    void select_group(int group, bool add = false);
     /* the asset browser: categories, filter, thumbnails, the selected asset's meshes and a preview */
     void browser(Context& ctx, ImVec2 size);
     /* the selected object's place, turn and scale as fields (in a property sheet) */
@@ -217,6 +236,16 @@ public:
     void forget_model(const Asset& a);
     /* the bytes an asset takes in the scenery buffer (32-byte boundaries not added) */
     uint32_t asset_size(Context& ctx, const Asset& a);
+    /* the asset's archive as the game reads a prop's asset (its meshes numbered and checked; s3d_arcinfo.h); cached until forget_model.
+     * NULL (and why) when it cannot be read; a refused archive gives its ArcInfo with ok false. */
+    const ArcInfo* arc_info(Context& ctx, const Asset& a, std::string* why = nullptr);
+    /* the raw bytes of an asset (a disc member as stored, a file of the mod from the host) */
+    bool asset_raw(Context& ctx, const Asset& a, std::vector<uint8_t>& out);
+    /* the world position of a model-space point of an object (its transform) */
+    static V3 world_point(const Object& o, const float local[3]);
+    static V3 world_pivot(const Object& o) { return world_point(o, o.pivot); }
+    /* the ground under the middle of the view (the nearest object triangle, else y = 0) */
+    bool ground_at_center(Context& ctx, V3& out);
     /* the model-space box of an object's model (or of its part) */
     bool object_box(Context& ctx, const Object& o, V3& lo, V3& hi);
     /* the ground point under a window pixel (the nearest object triangle, else the plane y = 0) */
@@ -247,6 +276,12 @@ private:
     std::string name = "s3d";
     Context* ctx_ = nullptr;
     std::map<std::string, ModelSlot> models;
+    struct InfoSlot {
+        bool read = false;
+        ArcInfo info;
+        std::string err;
+    };
+    std::map<std::string, InfoSlot> infos;
     std::vector<AssetItem> cats[CatCount];
     std::vector<Snap> undo_stack, redo_stack;
 
@@ -316,6 +351,7 @@ private:
     float handle_len() const;
     void apply_snap_pos(Object& o) const;
     void apply_rules(Object& o) const;
+    bool editable(int i) const { return i >= 0 && i < (int)objs.size() && !objs[(size_t)i].locked; }
     void drop_to_ground(Context& ctx, Object& o);
     void draw_handles(ImDrawList* dl) const;
     void draw_markers(ImDrawList* dl) const;

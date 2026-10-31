@@ -1,0 +1,908 @@
+/*
+ * Props in the shared 3D editor (s3d_props.h PropsEdit): objects, edits, placing, the Props frame, the selected prop's fields, the
+ * meters and the "props." test actions. Where a prop stands: arena pieces are modelled where they stand in their own arena (far from
+ * their origin), buildings and monsters round their own middle; so a prop's handles stand on the middle of its model's box (or of its
+ * mesh's box) and a drop puts the bottom middle of that box on the ground under the pointer; the offset goes into the prop's position.
+ */
+#include "s3d_props.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+
+#include "tk_modelpane.h"
+#include "tk_ui.h"
+
+namespace tk::s3d {
+
+namespace {
+
+const char* const k_times[3] = { "Morning", "Day", "Night" };
+
+std::string thousands(int v)
+{
+    return ui::thousands((unsigned long long)std::max(0, v));
+}
+
+bool read_file(const std::string& path, std::vector<uint8_t>& out)
+{
+    std::ifstream f(std::filesystem::path(std::u8string(path.begin(), path.end())), std::ios::binary);
+    if (!f) {
+        return false;
+    }
+    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    return true;
+}
+
+} // namespace
+
+std::string PropsEdit::group_label(const PropGroup& g)
+{
+    return g.name.empty() ? "Group " + std::to_string(g.id) : g.name;
+}
+
+void PropsEdit::edit(const std::function<void()>& f)
+{
+    if (changing) {
+        changing();
+    }
+    f();
+    if (changed) {
+        changed();
+    }
+}
+
+void PropsEdit::apply(const std::function<void()>& f)
+{
+    f();
+    if (changed) {
+        changed();
+    }
+}
+
+int PropsEdit::group_for_new(const Editor& ed, const PropsPlace& pl) const
+{
+    if (ed.active_group >= 0 && pl.group(ed.active_group) != nullptr) {
+        return ed.active_group;
+    }
+    return pl.groups.empty() ? 0 : pl.groups.front().id;
+}
+
+/* ---- objects ----------------------------------------------------------------------------------------------------------------------- */
+
+void PropsEdit::fill(Editor& ed, Context& ctx, const PropsPlace* pl, const PropsReport* rep)
+{
+    ed.groups.clear();
+    if (pl == nullptr) {
+        return;
+    }
+    int t = std::clamp(ed.time, 0, 2);
+    for (const PropGroup& g : pl->groups) {
+        OutlinerGroup h;
+        h.id = g.id;
+        h.label = group_label(g);
+        h.dim = !g.show[t];
+        if (rep != nullptr) {
+            auto it = rep->placement.find(g.id);
+            auto np = rep->group_props.find(g.id);
+            int n = np != rep->group_props.end() ? np->second : 0;
+            if (n == 0) {
+                h.note = "no props";
+            } else if (it != rep->placement.end() && it->second >= 0) {
+                h.note = "placement " + std::to_string(it->second);
+            } else {
+                h.note = "left out";
+            }
+        }
+        ed.groups.push_back(h);
+    }
+    for (const Prop& p : pl->props) {
+        Object o;
+        Asset::parse(p.asset, o.asset);
+        o.part = p.part;
+        o.tag = kPropTag + p.id;
+        o.group = p.group;
+        o.name = "Prop " + std::to_string(p.id);
+        std::memcpy(o.pos, p.pos, sizeof o.pos);
+        std::memcpy(o.rot, p.rot, sizeof o.rot);
+        for (int k = 0; k < 3; k++) {
+            o.scale[k] = p.scale[k] * world_scale;
+        }
+        const PropGroup* g = pl->group(p.group);
+        o.shown = g == nullptr || g->show[t];
+        o.fog = g == nullptr || g->fog;
+        o.whole = false;
+        o.scalable = true;
+        o.anim_set = 0;
+        V3 lo, hi;
+        if (o.asset.kind != Asset::None && ed.object_box(ctx, o, lo, hi)) {
+            V3 c = (lo + hi) * 0.5f;
+            c.to(o.pivot);
+            o.foot[0] = c.x, o.foot[1] = lo.y, o.foot[2] = c.z;
+        }
+        ed.objs.push_back(o);
+    }
+}
+
+bool PropsEdit::take_edits(const Editor& ed, PropsPlace& pl) const
+{
+    bool any = false;
+    for (const Object& o : ed.objs) {
+        if (!is_prop(o)) {
+            continue;
+        }
+        Prop* p = pl.prop(o.tag - kPropTag);
+        if (p == nullptr) {
+            continue;
+        }
+        for (int k = 0; k < 3; k++) {
+            float sc = o.scale[k] / world_scale;
+            if (p->pos[k] != o.pos[k] || p->rot[k] != o.rot[k] || p->scale[k] != sc) {
+                any = true;
+            }
+            p->pos[k] = o.pos[k];
+            p->rot[k] = o.rot[k];
+            p->scale[k] = sc;
+        }
+    }
+    return any;
+}
+
+void PropsEdit::check(Editor& ed, Context& ctx, const PropsPlace* pl, const PropsBase& base, PropsReport& out)
+{
+    props_check(pl, base,
+                [&](const std::string& asset, std::string& why) -> const ArcInfo* {
+                    Asset a;
+                    if (!Asset::parse(asset, a)) {
+                        why = "not a reference";
+                        return nullptr;
+                    }
+                    if (a.kind == Asset::File && doc.files.count(a.file) == 0) {
+                        why = "the file " + a.file + " is not in the mod";
+                        return nullptr;
+                    }
+                    return ed.arc_info(ctx, a, &why);
+                },
+                out);
+}
+
+/* ---- placing and editing ----------------------------------------------------------------------------------------------------------- */
+
+std::string PropsEdit::refuse(Editor& ed, Context& ctx, const Asset& a, int part)
+{
+    std::string why;
+    if (!props_asset_ok(a.key(), why)) {
+        return why;
+    }
+    const ArcInfo* ai = ed.arc_info(ctx, a, &why);
+    if (ai == nullptr) {
+        return "The asset cannot be read (" + why + ").";
+    }
+    if (!ai->ok) {
+        return "Not a prop's archive: " + ai->why + ".";
+    }
+    if (part >= (int)ai->parts.size()) {
+        return "The asset has no mesh " + std::to_string(part) + ".";
+    }
+    if (part >= 0 && !ai->parts[(size_t)part].ok) {
+        return "Mesh " + std::to_string(part) + " cannot stand alone as a prop: it " + ai->parts[(size_t)part].why + ".";
+    }
+    return std::string();
+}
+
+bool PropsEdit::place(Editor& ed, Context& ctx, PropsPlace& pl, const Asset& a0, int part, const float* at, std::string& why)
+{
+    Asset a = a0;
+    why = refuse(ed, ctx, a, part);
+    if (!why.empty()) {
+        return false;
+    }
+    int id = pl.new_prop_id();
+    if (id < 0) {
+        why = "Every prop number (0 to 4095) is taken on this place.";
+        return false;
+    }
+    if (a.kind == Asset::File && doc.files.count(a.file) == 0) {
+        /* a file of the mod that is not a prop's yet (an arena's own piece): copied as props/<name> */
+        std::vector<uint8_t> b;
+        if (!ed.asset_raw(ctx, a, b)) {
+            why = "the file is not read";
+            return false;
+        }
+        a.file = doc.add_file(a.file, b);
+    }
+    Prop p;
+    p.id = id;
+    p.asset = a.key();
+    p.part = part;
+    p.group = group_for_new(ed, pl);
+    for (int k = 0; k < 3; k++) {
+        p.scale[k] = 1.0f;
+    }
+    /* the bottom middle of the model's box onto the ground point (drop where you click) */
+    Object o;
+    o.asset = a;
+    o.part = part;
+    for (int k = 0; k < 3; k++) {
+        o.scale[k] = world_scale;
+    }
+    V3 lo, hi, g;
+    float foot[3] = { 0, 0, 0 };
+    if (ed.object_box(ctx, o, lo, hi)) {
+        V3 c = (lo + hi) * 0.5f;
+        foot[0] = c.x, foot[1] = lo.y, foot[2] = c.z;
+    }
+    if (at != nullptr) {
+        g = V3(at);
+    } else {
+        ed.ground_at_center(ctx, g);
+    }
+    if (ed.snap_grid && ed.grid > 0) {
+        g.x = std::round(g.x / ed.grid) * ed.grid;
+        g.z = std::round(g.z / ed.grid) * ed.grid;
+    }
+    for (int k = 0; k < 3; k++) {
+        p.pos[k] = g[k] - foot[k] * world_scale;
+    }
+    apply([&]() {
+        pl.need_group(p.group);
+        pl.props.push_back(p);
+        pl.tidy();
+    });
+    ed.sel.clear();
+    ed.marker_sel = -1;
+    ed.active_group = p.group;
+    /* the host rebuilds its objects on `changed`; select the new prop there */
+    for (int i = 0; i < (int)ed.objs.size(); i++) {
+        if (ed.objs[(size_t)i].tag == kPropTag + id) {
+            ed.sel.push_back(i);
+        }
+    }
+    ctx.log(Level::Info, "%s: prop %d shows %s%s in %s.", ed.place_label.c_str(), id, p.asset.c_str(), part >= 0 ? (" mesh " + std::to_string(part)).c_str() : "",
+            group_label(*pl.group(p.group)).c_str());
+    return true;
+}
+
+bool PropsEdit::duplicate(Editor& ed, PropsPlace& pl, const std::vector<int>& sel, std::string& why)
+{
+    std::vector<Prop> copies;
+    std::vector<int> ids;
+    int next = pl.new_prop_id();
+    for (int i : sel) {
+        if (i < 0 || i >= (int)ed.objs.size() || !is_prop(ed.objs[(size_t)i])) {
+            continue;
+        }
+        const Prop* p = pl.prop(ed.objs[(size_t)i].tag - kPropTag);
+        if (p == nullptr) {
+            continue;
+        }
+        if (next < 0 || next > FK_PROPS_INDEX_MAX) {
+            why = "Every prop number (0 to 4095) is taken on this place.";
+            break;
+        }
+        Prop c = *p;
+        c.id = next++;
+        c.pos[0] += 40.0f; /* beside the original */
+        copies.push_back(c);
+        ids.push_back(c.id);
+    }
+    if (copies.empty()) {
+        if (why.empty()) {
+            why = "Select props to duplicate.";
+        }
+        return false;
+    }
+    apply([&]() {
+        for (const Prop& c : copies) {
+            pl.props.push_back(c);
+        }
+        pl.tidy();
+    });
+    ed.sel.clear();
+    ed.marker_sel = -1;
+    for (int i = 0; i < (int)ed.objs.size(); i++) {
+        for (int id : ids) {
+            if (ed.objs[(size_t)i].tag == kPropTag + id) {
+                ed.sel.push_back(i);
+            }
+        }
+    }
+    return true;
+}
+
+bool PropsEdit::remove(Editor& ed, PropsPlace& pl, const std::vector<int>& sel)
+{
+    std::vector<int> ids;
+    for (int i : sel) {
+        if (i >= 0 && i < (int)ed.objs.size() && is_prop(ed.objs[(size_t)i])) {
+            ids.push_back(ed.objs[(size_t)i].tag - kPropTag);
+        }
+    }
+    if (ids.empty()) {
+        return false;
+    }
+    apply([&]() {
+        pl.props.erase(std::remove_if(pl.props.begin(), pl.props.end(), [&](const Prop& p) { return std::find(ids.begin(), ids.end(), p.id) != ids.end(); }),
+                       pl.props.end());
+    });
+    ed.sel.clear();
+    return true;
+}
+
+bool PropsEdit::add_file(Editor& ed, Context& ctx, PropsPlace& pl, const std::string& path, std::string& why)
+{
+    std::vector<uint8_t> b;
+    if (!read_file(path, b)) {
+        why = "cannot be read";
+        return false;
+    }
+    ArcInfo ai;
+    if (!arc_info(b.data(), b.size(), ai)) {
+        why = "not a prop's archive: " + ai.why;
+        return false;
+    }
+    if (b.size() > FK_SCENE_ROOM) {
+        why = "larger than the scene buffer";
+        return false;
+    }
+    std::string p = doc.add_file(path, b);
+    Asset a;
+    a.kind = Asset::File;
+    a.file = p;
+    ed.forget_model(a);
+    return place(ed, ctx, pl, a, -1, nullptr, why);
+}
+
+void PropsEdit::mod_assets(std::vector<AssetItem>& out) const
+{
+    for (const auto& f : doc.files) {
+        bool have = false;
+        for (const AssetItem& it : out) {
+            have = have || (it.asset.kind == Asset::File && it.asset.file == f.first);
+        }
+        if (have) {
+            continue;
+        }
+        AssetItem it;
+        it.asset.kind = Asset::File;
+        it.asset.file = f.first;
+        auto fr = doc.file_from.find(f.first);
+        it.label = fr != doc.file_from.end() ? fr->second : f.first;
+        it.short_label = it.label;
+        it.size = (uint32_t)f.second.size();
+        out.push_back(it);
+    }
+}
+
+bool PropsEdit::asset_bytes(const Asset& a, std::vector<uint8_t>& out) const
+{
+    auto it = doc.files.find(a.file);
+    if (a.kind != Asset::File || it == doc.files.end()) {
+        return false;
+    }
+    out = it->second;
+    return true;
+}
+
+/* ---- panels ------------------------------------------------------------------------------------------------------------------------ */
+
+void PropsEdit::meters(const PropsReport& rep, float width)
+{
+    struct M {
+        const char* name;
+        long long v, lim;
+    } ms[4] = { { "Props", rep.props, FK_PROPS_PER_PLACE }, { "Monsters", rep.monsters, FK_PROPS_MONSTERS }, { "Meshes", rep.meshes, FK_PROPS_MESHES },
+                { "Joints", rep.joints, FK_PROPS_JOINTS } };
+    float w = width > 0 ? width : ImGui::GetContentRegionAvail().x;
+    float gap = std::round(ui::px(12)), cw = std::floor((w - gap * 3) / 4);
+    ImVec2 start = ImGui::GetCursorScreenPos();
+    float h = std::round(ui::px(4));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    for (int i = 0; i < 4; i++) {
+        float x = start.x + i * (cw + gap);
+        ImGui::SetCursorScreenPos(ImVec2(x, start.y));
+        char b[80];
+        std::snprintf(b, sizeof b, "%s %s of %s", ms[i].name, thousands((int)ms[i].v).c_str(), thousands((int)ms[i].lim).c_str());
+        bool full = ms[i].v >= ms[i].lim;
+        ui::text_fit(b, cw, full ? ui::status_color(ui::Status::Warn) : ui::pal().dim);
+        if (ImGui::IsItemHovered()) {
+            static const char* const tips[4] = { "Props on this place, all mods together (the game leaves the props past the limit out)",
+                                                 "Monster props on this place (each animates its own skeleton)",
+                                                 "Meshes of every prop (each is drawn every frame); a single mesh counts one",
+                                                 "Joints of every prop (each copy builds its own); a single mesh counts eight" };
+            ui::tooltip(tips[i]);
+        }
+        ImVec2 p(x, ImGui::GetCursorScreenPos().y);
+        dl->AddRectFilled(p, ImVec2(p.x + cw, p.y + h), ui::pal().well, 2.0f);
+        dl->AddRect(p, ImVec2(p.x + cw, p.y + h), ui::pal().line, 2.0f);
+        float f = std::min(1.0f, (float)ms[i].v / (float)ms[i].lim);
+        dl->AddRectFilled(p, ImVec2(p.x + cw * f, p.y + h), full ? ui::status_color(ui::Status::Warn) : ui::pal().dim, 2.0f);
+    }
+    ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + ImGui::GetTextLineHeightWithSpacing() + h));
+    ImGui::Dummy(ImVec2(w, ui::px(2)));
+}
+
+void PropsEdit::frame(Context& ctx, Editor& ed, PropsPlace& pl, const PropsBase& base, const PropsReport& rep, bool* fold, bool can_edit)
+{
+    std::string sub = std::to_string(pl.props.size()) + " prop" + (pl.props.size() == 1 ? "" : "s") + ", " + std::to_string(pl.groups.size()) + " group" +
+                      (pl.groups.size() == 1 ? "" : "s");
+    if (!begin_fold("Props", fold, sub.c_str())) {
+        end_fold();
+        return;
+    }
+    ui::rich("~~Free placements: " + props_free_text(base) + ". Each group of props fills one.~~");
+    int ag = ed.active_group >= 0 && pl.group(ed.active_group) != nullptr ? ed.active_group : (pl.groups.empty() ? -1 : pl.groups.front().id);
+    /* the groups */
+    if (ui::begin_table("##pgroups", 3, ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("Group");
+        ImGui::TableSetupColumn("Props", ImGuiTableColumnFlags_WidthFixed, ui::px(44));
+        ImGui::TableSetupColumn("Placement", ImGuiTableColumnFlags_WidthFixed, ui::px(84));
+        static const char* const hd[] = { "Group", "Props", "Placement" };
+        static const bool right[] = { false, true, false };
+        ui::table_headers(hd, 3, right);
+        for (const PropGroup& g : pl.groups) {
+            ImGui::PushID(g.id);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            if (ui::selectable_row("##g", g.id == ag)) {
+                ed.select_group(g.id, ImGui::GetIO().KeyCtrl);
+            }
+            ImGui::SameLine();
+            ui::text_fit(group_label(g), 0, g.show[std::clamp(ed.time, 0, 2)] ? 0 : ui::pal().dim);
+            ImGui::TableNextColumn();
+            int n = 0;
+            for (const Prop& p : pl.props) {
+                n += p.group == g.id ? 1 : 0;
+            }
+            ui::cell_right(std::to_string(n).c_str(), ui::Font::MonoCaption);
+            ImGui::TableNextColumn();
+            auto it = rep.placement.find(g.id);
+            if (n == 0) {
+                ui::text_fit("none", 0, ui::pal().dim);
+            } else if (it != rep.placement.end() && it->second >= 0) {
+                ui::text_mono("%d", it->second);
+            } else {
+                ui::text_fit("left out", 0, ui::status_color(ui::Status::Error));
+            }
+            ImGui::PopID();
+        }
+        ui::end_table();
+    }
+    ImGui::BeginDisabled(!can_edit);
+    if (ui::button("New group", ui::Button_Small, nullptr, "A group of its own (it fills a placement of its own; its props share their models)",
+                   pl.new_group_id() >= 0)) {
+        int g = pl.new_group_id();
+        edit([&]() { pl.need_group(g).name = "Group " + std::to_string(g); });
+        ed.active_group = g;
+        ed.sel.clear();
+    }
+    ImGui::SameLine();
+    if (ui::button("Move selected here", ui::Button_Small, nullptr, "Put the selected props into this group", ag >= 0 && !ed.sel.empty())) {
+        edit([&]() {
+            for (int i : ed.sel) {
+                if (i >= 0 && i < (int)ed.objs.size() && is_prop(ed.objs[(size_t)i])) {
+                    if (Prop* p = pl.prop(ed.objs[(size_t)i].tag - kPropTag)) {
+                        p->group = ag;
+                    }
+                }
+            }
+        });
+    }
+    ImGui::SameLine();
+    if (ui::button("Add file" TK_ELLIPSIS, ui::Button_Small, nullptr, "A model archive of your own (.dat) as a prop: copied into the mod folder's props/",
+                   !ctx.dialog_open())) {
+        PropsEdit* self = this;
+        Editor* e = &ed;
+        bool battle = pl.battle;
+        int pid = pl.id;
+        ctx.open_file_dialog("props_file", "Choose a model archive for a prop", { { "HSD archive", "dat" } }, ctx.setting("props_file_dir"),
+                             [self, e, battle, pid](Context& c, const std::string& path) {
+                                 std::string why;
+                                 size_t sl = path.find_last_of("/\\");
+                                 c.set_setting("props_file_dir", sl == std::string::npos ? std::string() : path.substr(0, sl));
+                                 self->changing ? self->changing() : (void)0;
+                                 if (!self->add_file(*e, c, self->doc.get(battle, pid), path, why)) {
+                                     c.log(Level::Error, "Props: %s: %s.", path.c_str(), why.c_str());
+                                 }
+                             });
+    }
+    ImGui::EndDisabled();
+    /* the active group's settings */
+    PropGroup* g = ag >= 0 ? pl.group(ag) : nullptr;
+    if (g != nullptr) {
+        ui::prop_heading(group_label(*g).c_str());
+        if (ui::begin_props("##pgrp", 84)) {
+            ImGui::BeginDisabled(!can_edit);
+            ui::prop_label("Name");
+            char buf[64];
+            std::snprintf(buf, sizeof buf, "%s", name_edit == g->id ? name_buf : g->name.c_str());
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+            if (ImGui::InputText("##pgname", buf, sizeof buf)) {
+                std::snprintf(name_buf, sizeof name_buf, "%s", buf);
+                name_edit = g->id;
+            }
+            if (ImGui::IsItemDeactivated() && name_edit == g->id) {
+                std::string nn = name_buf;
+                name_edit = -1;
+                if (nn != g->name) {
+                    edit([&]() { g->name = nn; });
+                    g = pl.group(ag);
+                }
+            }
+            ui::prop_label("Placement");
+            std::string pv = g->place < 0 ? "The first free one" : std::to_string(g->place);
+            if (ui::begin_combo("##pgplace", pv.c_str(), ImGui::GetContentRegionAvail().x)) {
+                if (ImGui::Selectable("The first free one", g->place < 0)) {
+                    edit([&]() { g->place = -1; });
+                }
+                for (int i = 0; i < 20; i++) {
+                    std::string why;
+                    bool ok = props_placement_usable(base, i, &why);
+                    std::string l = std::to_string(i) + (!ok ? "  (" + why + ")" : base.piece[i] ? "  holds a piece (replace it)" : "  free");
+                    if (ImGui::Selectable((l + "##pp" + std::to_string(i)).c_str(), g->place == i, ok ? 0 : ImGuiSelectableFlags_Disabled)) {
+                        int v = i;
+                        edit([&]() { g->place = v; });
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered()) {
+                ui::tooltip("The scenery placement the group's props fill. A placement that holds a piece of the place needs Replace.");
+            }
+            ui::prop_label("Replace");
+            bool rp = g->replace;
+            if (ui::checkbox("##pgrep", &rp, "The group may take a placement that holds a piece (the piece is left out)")) {
+                edit([&]() { g->replace = rp; });
+            }
+            ui::prop_label("Shown");
+            for (int t = 0; t < 3; t++) {
+                if (t > 0) {
+                    ImGui::SameLine();
+                }
+                bool v = g->show[t];
+                if (ui::checkbox((std::string(k_times[t]) + "##pgs" + std::to_string(t)).c_str(), &v, "Shown at this time of day")) {
+                    int tt = t;
+                    edit([&]() { g->show[tt] = v; });
+                }
+            }
+            ui::prop_label("Fog, shadow");
+            bool fg = g->fog, sh = g->shadow;
+            if (ui::checkbox("Fog##pgfog", &fg, "The props take the place's fog")) {
+                edit([&]() { g->fog = fg; });
+            }
+            ImGui::SameLine();
+            if (ui::checkbox("Shadow##pgsh", &sh, "The props go into the shadow pass")) {
+                edit([&]() { g->shadow = sh; });
+            }
+            ImGui::EndDisabled();
+            ui::end_props();
+        }
+        if (ui::button("Select its props", ui::Button_Small, nullptr, "Select every prop of the group in the view")) {
+            ed.select_group(g->id);
+        }
+        ImGui::SameLine();
+        int gid = g->id;
+        bool has = false;
+        for (const Prop& p : pl.props) {
+            has = has || p.group == gid;
+        }
+        if (ui::button("Remove group", ui::Button_Small, nullptr, has ? "Its props go to the first other group" : "Take the empty group out", can_edit &&
+                                                                                                                                           (pl.groups.size() > 1 || !has))) {
+            edit([&]() {
+                int to = -1;
+                for (const PropGroup& o : pl.groups) {
+                    if (o.id != gid && to < 0) {
+                        to = o.id;
+                    }
+                }
+                for (Prop& p : pl.props) {
+                    if (p.group == gid) {
+                        p.group = to;
+                    }
+                }
+                pl.groups.erase(std::remove_if(pl.groups.begin(), pl.groups.end(), [&](const PropGroup& x) { return x.id == gid; }), pl.groups.end());
+            });
+            ed.active_group = -1;
+        }
+    } else {
+        ui::empty_state("No props yet", "Switch the asset browser to **Props** and place any model: whole pieces, single meshes, monsters, cut-scene models "
+                                        "or a file of your own.");
+    }
+    end_fold();
+}
+
+void PropsEdit::selected(Context& ctx, Editor& ed, PropsPlace& pl, const Prop& p0, const PropsReport& rep)
+{
+    Prop p = p0;
+    if (ui::begin_props("##propsel", 70)) {
+        ui::prop_label("Asset");
+        {
+            ui::FontScope fs(ui::Font::Mono);
+            ui::text_fit(p.asset + (p.part >= 0 ? "  mesh " + std::to_string(p.part) : std::string()));
+        }
+        ui::prop_label("Group");
+        const PropGroup* g = pl.group(p.group);
+        std::string gv = g != nullptr ? group_label(*g) : "Group " + std::to_string(p.group);
+        if (ui::begin_combo("##propgrp", gv.c_str(), ImGui::GetContentRegionAvail().x)) {
+            for (const PropGroup& o : pl.groups) {
+                if (ImGui::Selectable((group_label(o) + "##pg" + std::to_string(o.id)).c_str(), o.id == p.group)) {
+                    int to = o.id;
+                    edit([&]() {
+                        for (int i : ed.sel) {
+                            if (i >= 0 && i < (int)ed.objs.size() && is_prop(ed.objs[(size_t)i])) {
+                                if (Prop* q = pl.prop(ed.objs[(size_t)i].tag - kPropTag)) {
+                                    q->group = to;
+                                }
+                            }
+                        }
+                    });
+                    ed.active_group = to;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ed.transform_fields(ctx);
+        ui::end_props();
+    }
+    for (const PropsReport::Line& l : rep.lines) {
+        if (l.prop == p.id) {
+            ImGui::PushTextWrapPos(ImGui::GetContentRegionMax().x);
+            ui::status(l.level >= 2 ? ui::Status::Error : ui::Status::Warn, l.text.c_str());
+            ImGui::PopTextWrapPos();
+        }
+    }
+}
+
+/* ---- test hooks -------------------------------------------------------------------------------------------------------------------- */
+
+bool PropsEdit::test_action(Context& ctx, Editor& ed, PropsPlace& pl, const PropsBase& base, const std::string& verb, const std::string& arg)
+{
+    auto fail = [&](const std::string& why) {
+        ctx.test_fail("props." + verb + ": " + why);
+        return true;
+    };
+    size_t eq = arg.find('=');
+    std::string a = arg.substr(0, eq), b = eq == std::string::npos ? std::string() : arg.substr(eq + 1);
+    auto parse3 = [](const std::string& s, float v[3]) { return std::sscanf(s.c_str(), "%f,%f,%f", &v[0], &v[1], &v[2]) == 3; };
+    PropsReport rep;
+    if (verb.rfind("expect", 0) == 0 || verb == "log") {
+        check(ed, ctx, &pl, base, rep);
+    }
+    if (verb == "place") { /* place:<asset>[,<part>][=x,y,z]: a prop of the asset with its foot at the point (else the middle of the view) */
+        Asset as;
+        int part = -1;
+        std::string ref = a;
+        size_t c = a.rfind(',');
+        if (c != std::string::npos) {
+            ref = a.substr(0, c), part = std::atoi(a.c_str() + c + 1);
+        }
+        if (!Asset::parse(ref, as)) {
+            return fail("<asset>[,<part>][=x,y,z]");
+        }
+        float at[3];
+        bool has = parse3(b, at);
+        std::string why;
+        ed.push_undo();
+        if (!place(ed, ctx, pl, as, part, has ? at : nullptr, why)) {
+            ed.undo();
+            return fail(why);
+        }
+        return true;
+    }
+    if (verb == "placebad") { /* the same, which must be refused */
+        Asset as;
+        int part = -1;
+        std::string ref = a;
+        size_t c = a.rfind(',');
+        if (c != std::string::npos) {
+            ref = a.substr(0, c), part = std::atoi(a.c_str() + c + 1);
+        }
+        std::string why = Asset::parse(ref, as) ? refuse(ed, ctx, as, part) : std::string("not a reference");
+        if (why.empty()) {
+            return fail("was taken");
+        }
+        ctx.log(Level::Info, "Props: refused as expected: %s", why.c_str());
+        return true;
+    }
+    if (verb == "addfile") {
+        std::string why;
+        ed.push_undo();
+        return add_file(ed, ctx, pl, arg, why) || fail(why);
+    }
+    if (verb == "newgroup") { /* newgroup:<name> */
+        int g = pl.new_group_id();
+        if (g < 0) {
+            return fail("20 groups");
+        }
+        edit([&]() { pl.need_group(g).name = arg.empty() ? "Group " + std::to_string(g) : arg; });
+        ed.active_group = g;
+        ed.sel.clear();
+        return true;
+    }
+    if (verb == "group") { /* group:<g>,<member>=<value>: name, place (-1 the first free), replace, show (1,1,0), fog, shadow */
+        int g = -1;
+        char m[16] = "";
+        if (std::sscanf(a.c_str(), "%d,%15s", &g, m) != 2 || pl.group(g) == nullptr) {
+            return fail("<g>,<member>=<value> on an existing group");
+        }
+        std::string mm = m;
+        PropGroup* G = pl.group(g);
+        if (mm == "name") {
+            edit([&]() { G->name = b; });
+        } else if (mm == "place") {
+            edit([&]() { G->place = std::atoi(b.c_str()); });
+        } else if (mm == "replace" || mm == "fog" || mm == "shadow") {
+            bool v = b == "1" || b == "true";
+            edit([&]() { (mm == "replace" ? G->replace : mm == "fog" ? G->fog : G->shadow) = v; });
+        } else if (mm == "show") {
+            int s[3] = { 1, 1, 1 };
+            if (std::sscanf(b.c_str(), "%d,%d,%d", &s[0], &s[1], &s[2]) != 3) {
+                return fail("show=<0|1>,<0|1>,<0|1>");
+            }
+            edit([&]() {
+                for (int k = 0; k < 3; k++) {
+                    G->show[k] = s[k] != 0;
+                }
+            });
+        } else {
+            return fail("name|place|replace|show|fog|shadow");
+        }
+        return true;
+    }
+    if (verb == "selectgroup") {
+        ed.select_group(std::atoi(arg.c_str()));
+        return true;
+    }
+    if (verb == "togroup") { /* the selected props into group g (made when missing) */
+        int g = std::atoi(arg.c_str());
+        if (g < 0 || g >= FK_PROPS_GROUPS) {
+            return fail("a group, 0 to 19");
+        }
+        int n = 0;
+        edit([&]() {
+            pl.need_group(g);
+            for (int i : ed.sel) {
+                if (i >= 0 && i < (int)ed.objs.size() && is_prop(ed.objs[(size_t)i])) {
+                    if (Prop* p = pl.prop(ed.objs[(size_t)i].tag - kPropTag)) {
+                        p->group = g;
+                        n++;
+                    }
+                }
+            }
+        });
+        return n > 0 || fail("no prop selected");
+    }
+    if (verb == "removegroup") {
+        int g = std::atoi(arg.c_str());
+        if (pl.group(g) == nullptr) {
+            return fail("no group " + arg);
+        }
+        edit([&]() {
+            int to = -1;
+            for (const PropGroup& o : pl.groups) {
+                if (o.id != g && to < 0) {
+                    to = o.id;
+                }
+            }
+            for (Prop& p : pl.props) {
+                if (p.group == g) {
+                    p.group = to < 0 ? 0 : to;
+                }
+            }
+            pl.groups.erase(std::remove_if(pl.groups.begin(), pl.groups.end(), [&](const PropGroup& x) { return x.id == g; }), pl.groups.end());
+            pl.tidy();
+        });
+        return true;
+    }
+    if (verb == "selectprop") { /* selectprop:<number>[,<number>...] */
+        ed.sel.clear();
+        ed.marker_sel = -1;
+        for (size_t p = 0; p < arg.size();) {
+            size_t c = arg.find(',', p);
+            int id = std::atoi(arg.substr(p, c - p).c_str());
+            bool found = false;
+            for (int i = 0; i < (int)ed.objs.size(); i++) {
+                if (ed.objs[(size_t)i].tag == kPropTag + id) {
+                    ed.sel.push_back(i);
+                    found = true;
+                }
+            }
+            if (!found) {
+                return fail("no prop " + std::to_string(id) + " in the view");
+            }
+            p = c == std::string::npos ? arg.size() : c + 1;
+        }
+        return true;
+    }
+    if (verb == "log") {
+        ctx.log(Level::Info, "Props: %s: %d props, %d monsters, %d meshes, %d joints, scenery %llu bytes; %d error(s), %d warning(s).", pl.key().c_str(), rep.props,
+                rep.monsters, rep.meshes, rep.joints, (unsigned long long)rep.scene, rep.errors(), rep.warnings());
+        for (const auto& l : rep.lines) {
+            ctx.log(l.level >= 2 ? Level::Warn : Level::Info, "Props: %s.", l.text.c_str());
+        }
+        for (const auto& g : rep.placement) {
+            ctx.log(Level::Info, "Props: %s group %d fills placement %d (about %llu bytes).", pl.key().c_str(), g.first, g.second,
+                    (unsigned long long)rep.group_bytes[g.first]);
+        }
+        for (const Prop& p : pl.props) {
+            ctx.log(Level::Info, "Props: prop %d %s%s group %d pos %.2f %.2f %.2f rot %.1f %.1f %.1f scale %.3f %.3f %.3f.", p.id, p.asset.c_str(),
+                    p.part >= 0 ? (" part " + std::to_string(p.part)).c_str() : "", p.group, p.pos[0], p.pos[1], p.pos[2], p.rot[0], p.rot[1], p.rot[2],
+                    p.scale[0], p.scale[1], p.scale[2]);
+        }
+        return true;
+    }
+    if (verb == "expectcount") {
+        return (int)pl.props.size() == std::atoi(arg.c_str()) || fail(std::to_string(pl.props.size()));
+    }
+    if (verb == "expectgroups") {
+        return (int)pl.groups.size() == std::atoi(arg.c_str()) || fail(std::to_string(pl.groups.size()));
+    }
+    if (verb == "expectprop") { /* expectprop:<n>=<asset>[,<part>][,g<group>] */
+        const Prop* p = pl.prop(std::atoi(a.c_str()));
+        if (p == nullptr) {
+            return fail("no prop " + a);
+        }
+        std::string got = p->asset + (p->part >= 0 ? "," + std::to_string(p->part) : std::string());
+        if (b.find(",g") != std::string::npos) {
+            got += ",g" + std::to_string(p->group);
+        }
+        return got == b || fail(got);
+    }
+    if (verb == "expectpos" || verb == "expectrot" || verb == "expectscale") { /* <n>=x,y,z */
+        const Prop* p = pl.prop(std::atoi(a.c_str()));
+        float v[3];
+        if (p == nullptr || !parse3(b, v)) {
+            return fail("<n>=x,y,z");
+        }
+        const float* w = verb == "expectpos" ? p->pos : verb == "expectrot" ? p->rot : p->scale;
+        char t[96];
+        std::snprintf(t, sizeof t, "%.3f,%.3f,%.3f", w[0], w[1], w[2]);
+        float tol = verb == "expectscale" ? 0.002f : 0.6f;
+        return (std::fabs(w[0] - v[0]) <= tol && std::fabs(w[1] - v[1]) <= tol && std::fabs(w[2] - v[2]) <= tol) || fail(t);
+    }
+    if (verb == "expectplacement") { /* <g>=<placement or -1> */
+        auto it = rep.placement.find(std::atoi(a.c_str()));
+        int got = it != rep.placement.end() ? it->second : -2;
+        return got == std::atoi(b.c_str()) || fail(std::to_string(got));
+    }
+    if (verb == "expectmeters") { /* props,monsters,meshes,joints */
+        char t[64];
+        std::snprintf(t, sizeof t, "%d,%d,%d,%d", rep.props, rep.monsters, rep.meshes, rep.joints);
+        return arg == t || fail(t);
+    }
+    if (verb == "expecterrors" || verb == "expectwarnings") {
+        int n = verb == "expecterrors" ? rep.errors() : rep.warnings();
+        return n == std::atoi(arg.c_str()) || fail(std::to_string(n) + (rep.lines.empty() ? std::string() : ": " + rep.lines[0].text));
+    }
+    if (verb == "expectline") { /* a report line holds the text */
+        for (const auto& l : rep.lines) {
+            if (l.text.find(arg) != std::string::npos) {
+                return true;
+            }
+        }
+        return fail(rep.lines.empty() ? std::string("no lines") : rep.lines[0].text);
+    }
+    if (verb == "expectfree") {
+        std::string f = props_free_text(base);
+        return f == arg || fail(f);
+    }
+    if (verb == "expectshown") { /* expectshown:<n>=0|1 at the view's time of day */
+        for (const Object& o : ed.objs) {
+            if (o.tag == kPropTag + std::atoi(a.c_str())) {
+                return (int)o.shown == std::atoi(b.c_str()) || fail(o.shown ? "1" : "0");
+            }
+        }
+        return fail("no prop " + a + " in the view");
+    }
+    if (verb == "expectfile") { /* a model file of the mod's own is held under this path */
+        return doc.files.count(arg) != 0 || fail("not held");
+    }
+    return false;
+}
+
+} // namespace tk::s3d

@@ -174,11 +174,11 @@ void ArenasTab::mon_place(int side, int slot, float out[3]) const
 void ArenasTab::sync_editor(Context& ctx)
 {
     const FkaArena* a = view_arena();
-    ed.rules.whole_units = true;
+    ed.rules.whole_units = true;   /* the placements' s16 values (props are free: Object::whole false) */
     ed.rules.whole_degrees = true;
-    ed.rules.scale = false;
+    ed.rules.scale = true;         /* props scale; a placement is never scaled (Object::scalable false) */
     ed.rules.reverse_order = true; /* the battle draws the last placement first */
-    ed.rules.read_only = ref_arena >= 0;
+    ed.rules.read_only = false;    /* the game's arenas: their own pieces are locked, props can be placed */
     /* what the view is built from */
     uint64_t k = 1469598103934665603ull;
     auto mix = [&](uint64_t v) { k = (k ^ v) * 1099511628211ull; };
@@ -219,13 +219,16 @@ void ArenasTab::sync_editor(Context& ctx)
         it.size = (uint32_t)f.second.size();
         ed.mod_assets.push_back(it);
     }
+    pe.mod_assets(ed.mod_assets);
     if (a == nullptr) {
         ed.objs.clear();
+        ed.groups.clear();
         ed.markers.clear();
         ed.decor.clear();
         ed.has_env = false;
         ed.budget_used = 0;
         ed.place_label = "New arenas";
+        prep = s3d::PropsReport();
         return;
     }
     ed.place_label = ref_arena >= 0 ? "Arena " + std::to_string(ref_arena) + " (the game's)" : "Arena " + std::to_string(a->id);
@@ -265,13 +268,20 @@ void ArenasTab::sync_editor(Context& ctx)
         o.shown = p != 19 && ((v & (1 << (t * 2))) || (v & (2 << (t * 2))));
         o.fog = ((((fe << 8) | ff) >> 6) & 7 & (1 << t)) != 0;
         o.pobj_mask = (uint32_t)mget(a, pre + "joint_mask." + std::to_string(t));
-        o.selectable = o.asset.kind != s3d::Asset::None;
+        o.scalable = false;
+        o.locked = ref_arena >= 0; /* the game's own pieces: looked at, never edited */
+        o.selectable = o.asset.kind != s3d::Asset::None && ref_arena < 0;
         if (o.asset.kind != s3d::Asset::None) {
             used += (ed.asset_size(ctx, o.asset) + 31u) & ~31u;
         }
     }
     ed.objs = objs;
-    ed.budget_used = used;
+    /* the props of the place, checked as the game checks them, after the placements */
+    props_base(ctx, a, pbase);
+    s3d::PropsPlace* ppl = props_place(false);
+    pe.check(ed, ctx, ppl, pbase, prep);
+    pe.fill(ed, ctx, ppl, &prep);
+    ed.budget_used = ppl != nullptr ? prep.scene : used;
     ed.budget_limit = FKA_SCENE_MAX;
     /* the lights and fog of the time of day */
     MvEnv& e = ed.env;
@@ -405,6 +415,11 @@ void ArenasTab::sync_editor(Context& ctx)
             }
         }
     }
+    if (ref_arena >= 0) {
+        for (s3d::Marker& m : mk) {
+            m.movable = false; /* the game's lights and camera stay as they are */
+        }
+    }
     ed.markers = mk;
     ed.marker_sel = -1;
     for (int i = 0; i < (int)mk.size(); i++) {
@@ -432,8 +447,79 @@ void ArenasTab::sync_editor(Context& ctx)
 
 /* ---- s3d::Host --------------------------------------------------------------------------------------------------------------- */
 
+/* What the shown place has for props: its pieces per placement (and their bytes) and the arena it behaves like. */
+void ArenasTab::props_base(Context& ctx, const FkaArena* a, s3d::PropsBase& b)
+{
+    b = s3d::PropsBase();
+    b.battle = true;
+    if (a == nullptr) {
+        return;
+    }
+    b.id = a->id;
+    b.like = a->id <= FKA_DONOR_LAST ? a->id : fka_like(a); /* the game's arenas are themselves */
+    for (int k = 0; k < FKA_PLACES; k++) {
+        const FkaPiece& p = a->piece[k];
+        s3d::Asset as;
+        if (p.kind == FKA_PIECE_BATTLE) {
+            as.kind = s3d::Asset::Battle, as.a = p.a, as.p = p.p;
+        } else if (p.kind == FKA_PIECE_LOCAL) {
+            as.kind = s3d::Asset::Local, as.a = p.a, as.p = p.p;
+        } else if (p.kind == FKA_PIECE_FILE) {
+            as.kind = s3d::Asset::File, as.file = p.path;
+        } else {
+            continue;
+        }
+        b.piece[k] = true;
+        b.piece_size[k] = ed.asset_size(ctx, as);
+    }
+}
+
+/* Every place's props checked (the shown one and the others), for Checks; rebuilt when the tab's data changes. */
+const std::vector<std::pair<int, std::string>>& ArenasTab::props_issues()
+{
+    if (pissues_version == version || ctx_ == nullptr || ctx_->engine_busy()) {
+        return pissues;
+    }
+    pissues_version = version;
+    pissues.clear();
+    sync_view();
+    for (const s3d::PropsPlace& pl : pe.doc.places) {
+        if (!pl.battle || pl.props.empty()) {
+            continue;
+        }
+        FkaArena tmp{};
+        const FkaArena* a = fka_find_c(&set, pl.id);
+        if (a == nullptr && pl.id <= FKA_DONOR_LAST) {
+            tmp.id = pl.id;
+            tmp.like = -1;
+            fka_set_donor(db, &tmp, pl.id);
+            a = &tmp;
+        }
+        if (a == nullptr) {
+            /* a new arena this mod does not define: another mod's (it must be required), else the game leaves the props out */
+            bool usable = pl.id < 256 && view->usable[pl.id];
+            pissues.emplace_back(usable ? 1 : 2, pl.key() + ": arena " + std::to_string(pl.id) +
+                                                     (usable ? " is another mod's; its pieces are not known here, so the placements are not checked"
+                                                             : " is not defined by this mod or a mod it requires; the game leaves these props out"));
+            continue;
+        }
+        s3d::PropsBase b;
+        props_base(*ctx_, a, b);
+        s3d::PropsReport r;
+        pe.check(ed, *ctx_, &pl, b, r);
+        for (const auto& l : r.lines) {
+            pissues.emplace_back(l.level, l.text);
+        }
+        free(tmp.edit);
+    }
+    return pissues;
+}
+
 bool ArenasTab::asset_bytes(const s3d::Asset& a, std::vector<uint8_t>& out)
 {
+    if (pe.asset_bytes(a, out)) {
+        return true;
+    }
     for (int i = 0; i < set.n; i++) {
         for (int k = 0; k < FKA_PLACES; k++) {
             if (set.v[i].piece[k].kind == FKA_PIECE_FILE && a.file == set.v[i].piece[k].path) {
@@ -450,6 +536,11 @@ bool ArenasTab::asset_bytes(const s3d::Asset& a, std::vector<uint8_t>& out)
 
 void ArenasTab::edited(s3d::Editor& e, bool)
 {
+    if (s3d::PropsPlace* pl = props_place(false)) {
+        if (pe.take_edits(e, *pl)) {
+            bump();
+        }
+    }
     FkaArena* a = cur();
     if (a == nullptr || ref_arena >= 0) {
         return;
@@ -472,11 +563,13 @@ void ArenasTab::edited(s3d::Editor& e, bool)
     }
 }
 
+/* undo text: the selected arena (when one is edited), then every place's props after a "@props" line */
 std::string ArenasTab::snapshot()
 {
     FkaArena* a = cur();
-    if (a == nullptr) {
-        return std::string();
+    std::string props = "@props\n" + pe.doc.snapshot();
+    if (a == nullptr || ref_arena >= 0) {
+        return props;
     }
     std::string s = "arena=" + std::to_string(a->id) + "\ndonor=" + std::to_string(a->donor) + "\nlike=" + std::to_string(a->like) + "\n";
     for (int k = 0; k < FKA_PLACES; k++) {
@@ -488,13 +581,19 @@ std::string ArenasTab::snapshot()
     for (int i = 0; i < a->nedit; i++) {
         s += std::string("edit=") + a->edit[i].key + "=" + std::to_string(a->edit[i].v) + "\n";
     }
-    return s;
+    return s + props;
 }
 
-void ArenasTab::restore(s3d::Editor&, const std::string& s)
+void ArenasTab::restore(s3d::Editor&, const std::string& s0)
 {
+    size_t at = s0.rfind("@props\n");
+    if (at != std::string::npos) {
+        pe.doc.restore(s0.substr(at + 7));
+        bump();
+    }
+    std::string s = at == std::string::npos ? s0 : s0.substr(0, at);
     FkaArena* a = cur();
-    if (a == nullptr || s.empty()) {
+    if (a == nullptr || ref_arena >= 0 || s.empty() || s.rfind("arena=" + std::to_string(a->id) + "\n", 0) != 0) {
         return;
     }
     int k = 0;
@@ -549,23 +648,31 @@ void ArenasTab::marker_moved(s3d::Editor& e, int index, const float pos[3], bool
 
 std::string ArenasTab::refuse_asset(const s3d::Asset& a, int part)
 {
-    if (ref_arena >= 0) {
-        return "The game's arenas are shown for reference only.";
+    if (view_id() < 0) {
+        return "Make or select a new arena first (or show one of the game's).";
     }
-    if (cur() == nullptr) {
-        return "Make or select a new arena first.";
+    if (props_mode()) {
+        return ctx_ != nullptr ? pe.refuse(ed, *ctx_, a, part) : std::string("not ready");
     }
     if (part >= 0) {
-        return "A placement takes a whole piece; single meshes come with props.";
+        return "A placement takes a whole piece; switch Assets to Props to place a single mesh.";
     }
     if (!a.scenery()) {
-        return "A placement takes a scenery piece (an arena or stage piece, or a file of the mod); other models come with props.";
+        return "A placement takes a scenery piece (an arena or stage piece, or a file of the mod); switch Assets to Props to place other models.";
     }
     return std::string();
 }
 
 bool ArenasTab::place_asset(s3d::Editor& e, const s3d::Asset& as, int part, const float* at, std::string& why)
 {
+    if (props_mode()) {
+        s3d::PropsPlace* pl = props_place(true);
+        if (pl == nullptr || ctx_ == nullptr) {
+            why = "Make or select a new arena first (or show one of the game's).";
+            return false;
+        }
+        return pe.place(e, *ctx_, *pl, as, part, at, why);
+    }
     FkaArena* a = cur();
     why = refuse_asset(as, part);
     if (!why.empty() || a == nullptr) {
@@ -626,6 +733,12 @@ bool ArenasTab::place_asset(s3d::Editor& e, const s3d::Asset& as, int part, cons
 
 bool ArenasTab::duplicate(s3d::Editor& e, const std::vector<int>& selv, std::string& why)
 {
+    for (int i : selv) {
+        if (i >= 0 && i < (int)e.objs.size() && s3d::PropsEdit::is_prop(e.objs[(size_t)i])) {
+            s3d::PropsPlace* pl = props_place(true);
+            return pl != nullptr && pe.duplicate(e, *pl, selv, why); /* props selected: the props are copied */
+        }
+    }
     FkaArena* a = cur();
     if (a == nullptr || ref_arena >= 0) {
         why = "Nothing to duplicate here.";
@@ -685,11 +798,19 @@ bool ArenasTab::duplicate(s3d::Editor& e, const std::vector<int>& selv, std::str
     return true;
 }
 
-bool ArenasTab::remove(s3d::Editor&, const std::vector<int>& selv, std::string& why)
+bool ArenasTab::remove(s3d::Editor& e, const std::vector<int>& selv, std::string& why)
 {
+    bool props = false;
+    for (int i : selv) {
+        props = props || (i >= 0 && i < (int)e.objs.size() && s3d::PropsEdit::is_prop(e.objs[(size_t)i]));
+    }
+    if (props) {
+        s3d::PropsPlace* pl = props_place(true);
+        return pl != nullptr && pe.remove(e, *pl, selv);
+    }
     FkaArena* a = cur();
     if (a == nullptr || ref_arena >= 0) {
-        why = "Nothing to remove here.";
+        why = ref_arena >= 0 ? "The game's own pieces stay; only props can be removed here." : "Nothing to remove here.";
         return false;
     }
     for (int k : selv) {
@@ -708,13 +829,19 @@ void ArenasTab::frame_selected(Context& ctx)
     const FkaArena* a = view_arena();
     bool ro = ref_arena >= 0;
     std::string sub;
+    const s3d::Object* so = !ed.sel.empty() && ed.sel[0] >= 0 && ed.sel[0] < (int)ed.objs.size() ? &ed.objs[(size_t)ed.sel[0]] : nullptr;
+    bool is_prop = so != nullptr && s3d::PropsEdit::is_prop(*so);
     if (ed.marker_sel >= 0 && ed.marker_sel < (int)ed.markers.size()) {
         sub = ed.markers[(size_t)ed.marker_sel].label;
     } else if (!ed.sel.empty()) {
-        sub = "placement " + std::to_string(ed.sel[0]) + (ed.sel.size() > 1 ? " and " + std::to_string(ed.sel.size() - 1) + " more" : "");
+        sub = (is_prop ? so->name : "placement " + std::to_string(ed.sel[0])) + (ed.sel.size() > 1 ? " and " + std::to_string(ed.sel.size() - 1) + " more" : "");
     }
     if (begin_fold("Selected", &fold_sel, sub.empty() ? nullptr : sub.c_str())) {
-        if (ed.marker_sel >= 0 && ed.marker_sel < (int)ed.markers.size()) {
+        s3d::PropsPlace* ppl = is_prop ? props_place(false) : nullptr;
+        const s3d::Prop* sp = ppl != nullptr ? ppl->prop(so->tag - s3d::kPropTag) : nullptr;
+        if (sp != nullptr && ed.marker_sel < 0) {
+            pe.selected(ctx, ed, *ppl, *sp, prep);
+        } else if (ed.marker_sel >= 0 && ed.marker_sel < (int)ed.markers.size()) {
             const s3d::Marker& m = ed.markers[(size_t)ed.marker_sel];
             if (m.kind == a3d::MK_LIGHT) {
                 ui::text_dim("Light %d of the %s. Drag it in the view, or set it under Lights.", m.id, a3d::k_times[ed.time]);

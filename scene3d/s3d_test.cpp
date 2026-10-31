@@ -541,6 +541,99 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
         }
         return n == std::atoi(arg.c_str()) || fail(std::to_string(n));
     }
+    if (verb == "checkparts" || verb == "checkpartsall") {
+        /* checkparts:<asset>, checkpartsall:<group>: the meshes as the archive numbers them (the game's numbering of a prop's part,
+         * s3d_arcinfo.h) against the drawn tree's numbering (s3d_gfx.h): the same count and, mesh by mesh, the same polygon objects */
+        std::vector<Asset> list;
+        if (verb == "checkparts") {
+            Asset a;
+            if (!Asset::parse(arg, a)) {
+                return fail("an asset reference");
+            }
+            list.push_back(a);
+        } else {
+            static const char* const n[] = { "arena", "stage", "buildings", "scene", "monsters", "mod" };
+            int c = -1;
+            for (int i = 0; i < CatCount; i++) {
+                c = arg == n[i] ? i : c;
+            }
+            if (c < 0) {
+                return fail("arena|stage|buildings|scene|monsters|mod");
+            }
+            for (const AssetItem& it : items(c)) {
+                list.push_back(it.asset);
+            }
+        }
+        int checked = 0, meshes = 0, alone = 0;
+        for (const Asset& a : list) {
+            std::string why;
+            const ArcInfo* ai = arc_info(ctx, a, &why);
+            const S3dMesh* m = mesh(ctx, a);
+            if (ai == nullptr || !ai->ok) {
+                continue; /* not a prop's asset (the archive says why) */
+            }
+            int np = m != nullptr ? m->n_parts : 0;
+            if (np != ai->dobjs) {
+                return fail(a.key() + ": the archive numbers " + std::to_string(ai->dobjs) + " meshes, the drawn tree " + std::to_string(np));
+            }
+            for (int i = 0; i < np; i++) {
+                if (m->pobjs[i] != ai->parts[(size_t)i].pobjs) {
+                    return fail(a.key() + " mesh " + std::to_string(i) + ": " + std::to_string(ai->parts[(size_t)i].pobjs) + " polygon objects in the archive, " +
+                                std::to_string(m->pobjs[i]) + " in the drawn tree");
+                }
+                alone += ai->parts[(size_t)i].ok ? 1 : 0;
+            }
+            checked++;
+            meshes += np;
+            if (verb == "checkparts") {
+                std::string bad;
+                for (int i = 0; i < np; i++) {
+                    if (!ai->parts[(size_t)i].ok) {
+                        bad += " " + std::to_string(i);
+                    }
+                }
+                ctx.log(Level::Info, "%s: %s: %d meshes numbered alike (archive and drawn tree), %d joints, %d model set%s; cannot stand alone:%s.",
+                        place_label.c_str(), a.key().c_str(), np, ai->joints, ai->model_sets, ai->model_sets == 1 ? "" : "s", bad.empty() ? " none" : bad.c_str());
+            }
+        }
+        ctx.log(Level::Info, "%s: %d asset%s, %d meshes numbered alike; %d can stand alone.", place_label.c_str(), checked, checked == 1 ? "" : "s", meshes, alone);
+        return checked > 0 || fail("no asset read");
+    }
+    if (verb == "expectpartok") { /* expectpartok:<asset>,<part>=0|1 (can the mesh stand alone as a prop) */
+        size_t c = arg.rfind(','), eq = arg.find('=');
+        Asset a;
+        if (c == std::string::npos || eq == std::string::npos || !Asset::parse(arg.substr(0, c), a)) {
+            return fail("<asset>,<part>=0|1");
+        }
+        int part = std::atoi(arg.c_str() + c + 1);
+        std::string why;
+        const ArcInfo* ai = arc_info(ctx, a, &why);
+        if (ai == nullptr || part < 0 || part >= (int)ai->parts.size()) {
+            return fail("no mesh " + std::to_string(part) + (why.empty() ? std::string() : ": " + why));
+        }
+        bool ok = ai->parts[(size_t)part].ok;
+        ctx.log(Level::Info, "%s: %s mesh %d %s%s.", place_label.c_str(), a.key().c_str(), part, ok ? "can stand alone" : "cannot stand alone: it ",
+                ok ? "" : ai->parts[(size_t)part].why.c_str());
+        return (int)ok == std::atoi(arg.c_str() + eq + 1) || fail(ok ? "1" : "0: " + ai->parts[(size_t)part].why);
+    }
+    if (verb == "expectpivot") { /* the main selected object's pivot in the world */
+        float v[3];
+        if (!parse3(arg, v) || sel.empty()) {
+            return fail("x,y,z and a selection");
+        }
+        float w[3];
+        world_pivot(objs[(size_t)sel[0]]).to(w);
+        return near3(w, v, 0.6f) || fail(fmt3(w));
+    }
+    if (verb == "selectgroup") {
+        select_group(std::atoi(arg.c_str()));
+        return true;
+    }
+    if (verb == "expectlocked") { /* expectlocked:<object>=0|1 */
+        size_t eq = arg.find('=');
+        Object* o = obj(std::atoi(arg.c_str()));
+        return (o != nullptr && eq != std::string::npos && (int)o->locked == std::atoi(arg.c_str() + eq + 1)) || fail(o == nullptr ? "no object" : o->locked ? "1" : "0");
+    }
     if (verb == "expectparts") { /* meshes of the browser's selected asset, counted from the triangles and from the drawn tree */
         const std::vector<AssetItem>& list = items(browse_cat);
         if (browse_sel < 0 || browse_sel >= (int)list.size()) {

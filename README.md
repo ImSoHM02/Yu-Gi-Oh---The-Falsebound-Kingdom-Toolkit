@@ -719,8 +719,8 @@ Duplicate, Open mod folder…), Edit (undo, redo), View (**Battle camera**: look
 * **Members**: every `[arena.N]` member by group (**Camera**, **Fog**, **Lights**, **Placements**), the value (click to edit) and the
   value it starts with; edited ones are tinted teal. **Camera** shows the cursor mask rule's verdict as you edit.
 * **Scenery**: the twenty placements, each with its piece (`battle:<arena>:<piece>`, `local:<stage>:<piece>`, read from the player's
-  disc, nothing copied; **File…** for a scene archive of your own; **Clear** for none), its size, and the total against the 0x1D0000-byte
-  scene buffer (pieces past it are left out by the game). The same total is the meter under the view.
+  disc, nothing copied; **File…** for a scene archive of your own; **Clear** for none), its size, and the total against the scene buffer
+  of a mod folder's place (32 MB, 0x2000000 bytes; pieces past it are left out by the game). The same total is the meter under the view.
 
 In the mod folder: `data/arena.toml` (one `[new_arena.<id>]` section per arena: `donor`, `like` when set, `scenery.<n>`, and every
 member that differs from the start) and `arena/<id>/piece<n>.dat` for the pieces of your own. The arena view (the game's arenas 0 to 18,
