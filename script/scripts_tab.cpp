@@ -14,6 +14,8 @@
 #include "tk_ui.h"
 #include "code_edit.h"
 #include "placement_view.h"
+#include "route_view.h"
+#include "routes.h"
 #include "new_mission.h"
 #include "fk_mod.h"
 #include "fkm.h"
@@ -43,6 +45,8 @@
 
 extern "C" {
 #include "fks.h"
+
+#define ROUTES_PATH "mod:routes" /* the pending entry of the enemy routes (fk_iso.h FK_MODONLY_PREFIX): data/routes.toml */
 }
 
 namespace tk {
@@ -459,6 +463,25 @@ private:
     std::map<int, std::string> stage_src; /* where each cached map came from ("disc", "stages:<version>", "mod:<folder>") */
     std::string mission_dir;              /* the mod folder the new missions were read from (its stages for the Map view) */
     PlacementView place_view;
+    /* enemy routes (routes.h, route_view.h): every mission's routes as one set (one pending entry, data/routes.toml), its own Undo
+     * steps, and the Map view's mode */
+    routes::Doc routes_doc;
+    std::vector<routes::Doc> routes_undo, routes_redo;
+    RouteView route_view;
+    int map_mode = 0;                   /* the Map view edits 0 the units and bases, 1 the enemy routes */
+    std::string routes_built;           /* the set's text as last added to the patch */
+    bool routes_active() const { return view_mode == VIEW_MAP && map_mode == 1; }
+    static std::string route_id(const Script& s) { return lower(s.file); }
+    std::string route_section(const Script& s, std::string* why = nullptr) const;
+    std::map<std::string, std::string> route_sections() const;
+    void route_info(Context& ctx, const Script& s, routes::MissionInfo& mi, RouteCtx& rc);
+    void routes_step(bool redo);
+    void routes_set(const std::string& id, const routes::Mission& m, bool undo_step);
+    bool add_routes_to_patch(Context& ctx);
+    bool routes_text(std::string& text, std::string& why) const;
+    int read_routes_folder(Context& ctx, const std::string& dir);
+    std::string set_default_key(Context& ctx, Script& s);
+    bool route_test_action(Context& ctx, Script& s, const std::string& verb, const std::string& arg);
     /* new missions (new_mission.h) */
     bool new_mission_open = false;
     int new_mission_story = 0;
@@ -790,6 +813,23 @@ void ScriptsTab::on_disc_closing(Context& ctx)
         ctx.log(Level::Warn, "Scripts: %d edited %s lost when the disc closed. To keep edits, use Save text%s before closing.",
                 edited, edited == 1 ? "script was" : "scripts were", TK_ELLIPSIS);
     }
+    if (!routes_doc.m.empty()) {
+        std::string t, why;
+        bool kept = routes_text(t, why) && t == routes_built && !t.empty();
+        bool out = false;
+        for (const auto& w : written) {
+            out = out || w.first == ROUTES_PATH;
+        }
+        if (!(kept && out)) {
+            ctx.log(Level::Warn, "Scripts: the enemy routes were lost when the disc closed. To keep them, add them to the patch and write a mod folder "
+                                 "before closing.");
+        }
+    }
+    routes_doc.m.clear();
+    routes_undo.clear();
+    routes_redo.clear();
+    routes_built.clear();
+    route_view.sel_unit = -1;
     editor.bind(nullptr, nullptr);
     editor.unfocus();
     scripts.clear();
@@ -957,6 +997,8 @@ void ScriptsTab::select_script(Context& ctx, int index)
     load_script(ctx, s);
     ctx.set_setting("scripts_last", s.file);
     place_view.reset();
+    route_view.sel_unit = route_view.sel_point = -1;
+    route_view.sel_route = 0;
     back_stack.clear();
     scroll_to = s.sel >= 0 ? s.sel : 0;
     undo_merge_ok = false;
@@ -2608,6 +2650,17 @@ int ScriptsTab::script_index(const std::string& disc_path) const
 
 bool ScriptsTab::patch_version(Context&, const std::string& disc_path, int record, uint64_t& version)
 {
+    if (disc_path == ROUTES_PATH) {
+        /* the enemy routes: the text the set would write */
+        auto& c = pv_cache[ROUTES_PATH];
+        if (c.first != edit_version || c.second == 0) {
+            std::string t, why;
+            routes_text(t, why);
+            c = { edit_version, text_hash(t + "|" + why) | 2u };
+        }
+        version = c.second;
+        return true;
+    }
     int i = record < 0 ? script_index(disc_path) : -1;
     if (i < 0) {
         return false;
@@ -2635,6 +2688,9 @@ bool ScriptsTab::patch_version(Context&, const std::string& disc_path, int recor
 
 bool ScriptsTab::patch_rebuild(Context& ctx, const std::string& disc_path, int record)
 {
+    if (disc_path == ROUTES_PATH) {
+        return add_routes_to_patch(ctx);
+    }
     int i = record < 0 ? script_index(disc_path) : -1;
     if (i < 0) {
         return false;
@@ -2652,6 +2708,9 @@ bool ScriptsTab::patch_rebuild(Context& ctx, const std::string& disc_path, int r
 
 std::string ScriptsTab::patch_stale_note(Context&, const std::string& disc_path, int record)
 {
+    if (disc_path == ROUTES_PATH) {
+        return "Scripts has newer route edits";
+    }
     int i = record < 0 ? script_index(disc_path) : -1;
     if (i < 0) {
         return std::string();
@@ -3159,14 +3218,25 @@ void ScriptsTab::toolbar(Context& ctx)
         save_lsc_dialog(ctx);
     }
     ui::toolbar_cluster("Edit");
-    if (ui::icon_button("##undo", ui::Icon::Undo, "Undo (Ctrl+Z)", on && !s->undo.empty())) {
-        do_undo(ctx, false);
-        want_editor_focus = true;
-    }
-    ImGui::SameLine();
-    if (ui::icon_button("##redo", ui::Icon::Redo, "Redo (Ctrl+Y)", on && !s->redo.empty())) {
-        do_undo(ctx, true);
-        want_editor_focus = true;
+    if (on && routes_active()) {
+        /* the Map view's Enemy routes mode: Undo and Redo step through the route edits */
+        if (ui::icon_button("##undo", ui::Icon::Undo, "Undo the last route edit (Ctrl+Z)", !routes_undo.empty())) {
+            routes_step(false);
+        }
+        ImGui::SameLine();
+        if (ui::icon_button("##redo", ui::Icon::Redo, "Redo the route edit (Ctrl+Y)", !routes_redo.empty())) {
+            routes_step(true);
+        }
+    } else {
+        if (ui::icon_button("##undo", ui::Icon::Undo, "Undo (Ctrl+Z)", on && !s->undo.empty())) {
+            do_undo(ctx, false);
+            want_editor_focus = true;
+        }
+        ImGui::SameLine();
+        if (ui::icon_button("##redo", ui::Icon::Redo, "Redo (Ctrl+Y)", on && !s->redo.empty())) {
+            do_undo(ctx, true);
+            want_editor_focus = true;
+        }
     }
     ImGui::SameLine();
     if (ui::button("Duplicate", 0, nullptr, "Duplicate the caret's line or the selected lines (Ctrl+D)", on)) {
@@ -3233,13 +3303,22 @@ void ScriptsTab::edit_menu(Context& ctx)
     editor.bind(&s->lines, &s->ed);
     const int ln = s->ed.caret.line;
 
-    if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !s->undo.empty())) {
-        do_undo(ctx, false);
-        want_editor_focus = true;
-    }
-    if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !s->redo.empty())) {
-        do_undo(ctx, true);
-        want_editor_focus = true;
+    if (routes_active()) {
+        if (ImGui::MenuItem("Undo route edit", "Ctrl+Z", false, !routes_undo.empty())) {
+            routes_step(false);
+        }
+        if (ImGui::MenuItem("Redo route edit", "Ctrl+Y", false, !routes_redo.empty())) {
+            routes_step(true);
+        }
+    } else {
+        if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !s->undo.empty())) {
+            do_undo(ctx, false);
+            want_editor_focus = true;
+        }
+        if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !s->redo.empty())) {
+            do_undo(ctx, true);
+            want_editor_focus = true;
+        }
     }
     ImGui::Separator();
     if (ImGui::MenuItem("Find", "Ctrl+F")) {
@@ -3705,8 +3784,624 @@ void ScriptsTab::draw_map(Context& ctx, float width, float height)
             present[u] = s->nm->def[6 + NM_UNIT_SIZE * u + 1] < FKS_MARSHAL_COUNT;
         }
     }
+    /* the mode: the units' start places and the bases, or the enemy routes */
+    static const char* const modes[] = { "Units and bases", "Enemy routes" };
+    ui::segmented("##mapmode", &map_mode, modes, 2);
+    if (ImGui::IsItemHovered()) {
+        ui::tooltip("Units and bases: where the script's units start and who owns its bases. Enemy routes: the ways the mission's enemy teams "
+                    "walk (for a mod folder)");
+    }
+    height = std::max(ui::px(120), height - ImGui::GetFrameHeightWithSpacing());
+    if (map_mode == 1) {
+        routes::MissionInfo mi;
+        RouteCtx rc;
+        RouteOut ro;
+        route_info(ctx, *s, mi, rc);
+        auto it = routes_doc.m.find(route_id(*s));
+        static const routes::Mission empty;
+        route_view.draw(it != routes_doc.m.end() ? it->second : empty, mi, rc, place_view.view_state(), width, height, ro);
+        if (ro.changed) {
+            routes_set(route_id(*s), ro.edited, ro.begin);
+        }
+        if (ro.undo || ro.redo) {
+            routes_step(ro.redo);
+        }
+        if (ro.add_to_patch) {
+            add_routes_to_patch(ctx);
+        }
+        if (ro.set_key && s->nm) {
+            if (!set_default_key(ctx, *s).empty()) {
+                nm_changed(*s);
+            }
+        }
+        if (ro.open_folder) {
+            ctx.folder_dialog("scripts_open_mission", "Open the routes and new missions of a mod folder", ctx.setting("patch_mod_dir"),
+                              [this](Context& c, const std::string& dir) { open_mission_folder(c, dir); });
+        }
+        return;
+    }
     place_view.draw(s->lines, st, s->stage, note, names, s->nm ? present : nullptr, width, height, out);
     apply_place(ctx, out);
+}
+
+/* ---- enemy routes ----------------------------------------------------------------------------------------------------------- */
+std::string ScriptsTab::set_default_key(Context& ctx, Script& s)
+{
+    if (!s.nm) {
+        return std::string();
+    }
+    std::string mod = ctx.setting("patch_mod_name", "");
+    if (Tab* pt = ctx.find_tab("patch")) {
+        std::vector<std::pair<std::string, std::string>> mv;
+        pt->link_values(ctx, "mod_name", mv);
+        if (!mv.empty() && !mv[0].first.empty()) {
+            mod = mv[0].first;
+        }
+    }
+    std::string key;
+    for (char c : mod) {
+        if (std::isalnum((unsigned char)c) || c == '_' || c == '-') {
+            key += c;
+        }
+    }
+    if (key.empty()) {
+        key = "MyMod";
+    }
+    std::string nm = nm_name(s.nm->story, s.nm->index);
+    key = key.substr(0, NM_KEY_MAX - 1 - nm.size()) + "-" + nm;
+    std::string why;
+    if (!nm_key_ok(key, why)) {
+        return std::string();
+    }
+    s.nm->key = key;
+    return key;
+}
+
+std::string ScriptsTab::route_section(const Script& s, std::string* why) const
+{
+    int st = -1, ix = -1;
+
+    if (s.nm) {
+        std::string w;
+        if (s.nm->key.empty() || !nm_key_ok(s.nm->key, w)) {
+            if (why != nullptr) {
+                *why = "Routes name a new mission by its key, and this one has none: give it a key (Set a key, or the Mission view).";
+            }
+            return std::string();
+        }
+        if (routes::parse_mission_name(s.nm->key, st, ix) && st >= 0) {
+            if (why != nullptr) {
+                *why = "The key \"" + s.nm->key + "\" has the form of a mission's number, which always means the story's mission: give it another key.";
+            }
+            return std::string();
+        }
+        return s.nm->key;
+    }
+    const int story = s.story == 'y' ? 0 : s.story == 's' ? 1 : 2;
+    if (s.number < 1 || s.number > nm_retail_count(story)) {
+        if (why != nullptr) {
+            *why = "The story's ending is not a mission: it has no enemy army to send on routes.";
+        }
+        return std::string();
+    }
+    char b[8];
+    std::snprintf(b, sizeof b, "%c%02d", s.story, s.number);
+    return b;
+}
+
+std::map<std::string, std::string> ScriptsTab::route_sections() const
+{
+    std::map<std::string, std::string> m;
+
+    for (const Script& s : scripts) {
+        m[route_id(s)] = route_section(s);
+    }
+    for (const auto& kv : routes_doc.m) {
+        if (!kv.first.empty() && kv.first[0] == '?') {
+            m[kv.first] = kv.first.substr(1);
+        }
+    }
+    return m;
+}
+
+void ScriptsTab::route_info(Context& ctx, const Script& s, routes::MissionInfo& mi, RouteCtx& rc)
+{
+    std::string note;
+    const int story = s.story == 'y' ? 0 : s.story == 's' ? 1 : 2;
+    static const uint32_t base[3] = { 0x80159118u, 0x80159D4Cu, 0x8015A8F4u };
+    const uint8_t* def = nullptr;
+
+    mi.stage = stage_of(ctx, s.stage, note);
+    mi.stage_id = s.stage;
+    rc.stage_note = note;
+    rc.section = route_section(s, &rc.no_routes_why);
+    rc.offer_key = s.nm && rc.section.empty();
+    if (s.nm) {
+        def = s.nm->def;
+    } else if (s.number >= 1 && s.number <= nm_retail_count(story) && names != nullptr) {
+        def = fks_names_dol_at(names, base[story] + (uint32_t)(s.number - 1) * NM_DEF_SIZE, NM_DEF_SIZE);
+    }
+    if (def != nullptr) {
+        mi.present_known = true;
+        for (int u = 0; u < RT_UNITS; u++) {
+            const uint8_t* p = def + 6 + NM_UNIT_SIZE * u;
+            mi.present[u] = p[1] < FKS_MARSHAL_COUNT;
+            if (mi.present[u] && names != nullptr) {
+                const char* n = fks_marshal_name(names, p[1]);
+                rc.unit_name[u] = std::string(n != nullptr ? n : "?") + " (level " + std::to_string(p[0]) + ")";
+            }
+            /* the team's radius: 10 x its first monster's size class (the high nibble) */
+            int mon = s.nm ? nm_enemy_monster(*s.nm, u, 0) : p[3];
+            const uint8_t* md =
+                mon >= 0 && mon < FKS_MONSTER_TABLE && names != nullptr ? fks_names_dol_at(names, 0x80175540u + (uint32_t)mon * 0x3Au, 0x3A) : nullptr;
+            if (md != nullptr && (md[3] >> 4) > 0) {
+                mi.team_radius[u] = (float)((md[3] >> 4) * 10);
+                mi.radius_known[u] = true;
+            }
+        }
+    }
+    PlaceRow place[FKS_PLACE_COUNT];
+    NodeRow node[FKS_NODE_COUNT];
+    PlacementView::parse(s.lines, place, node);
+    for (int b = 0; b < FKM_BASES; b++) {
+        mi.owner[b] = node[b].line >= 0 ? node[b].owner : 0xFF;
+    }
+    for (int u = 0; u < RT_UNITS; u++) {
+        const PlaceRow& p = place[8 + u];
+        if (p.line < 0) {
+            continue;
+        }
+        mi.start_mode[u] = p.mode == 0 || p.mode == 1 ? p.mode : -1;
+        mi.start_base[u] = p.base;
+        mi.start_x[u] = (float)p.x;
+        mi.start_z[u] = (float)p.z;
+    }
+    PatchState ps = ctx.patch_state(this, ROUTES_PATH, -1);
+    rc.patch_state = ps == PatchState::InPatch ? 1 : ps == PatchState::OutOfDate ? 2 : 0;
+    rc.can_undo = !routes_undo.empty();
+    rc.can_redo = !routes_redo.empty();
+    for (const auto& kv : routes_doc.m) {
+        rc.other_missions += kv.first != route_id(s) && !kv.second.empty() ? 1 : 0;
+    }
+}
+
+void ScriptsTab::routes_set(const std::string& id, const routes::Mission& m, bool undo_step)
+{
+    if (undo_step) {
+        routes_undo.push_back(routes_doc);
+        if (routes_undo.size() > 200) {
+            routes_undo.erase(routes_undo.begin());
+        }
+        routes_redo.clear();
+    }
+    routes_doc.m[id] = m;
+    routes_doc.prune();
+    edit_version++;
+}
+
+void ScriptsTab::routes_step(bool redo)
+{
+    std::vector<routes::Doc>& from = redo ? routes_redo : routes_undo;
+    std::vector<routes::Doc>& to = redo ? routes_undo : routes_redo;
+
+    if (from.empty()) {
+        return;
+    }
+    to.push_back(routes_doc);
+    routes_doc = from.back();
+    from.pop_back();
+    edit_version++;
+}
+
+bool ScriptsTab::routes_text(std::string& text, std::string& why) const
+{
+    std::map<std::string, std::string> sec = route_sections();
+
+    for (const auto& kv : routes_doc.m) {
+        if (kv.second.empty()) {
+            continue;
+        }
+        auto it = sec.find(kv.first);
+        if (it == sec.end() || it->second.empty()) {
+            std::string w;
+            for (const Script& s : scripts) {
+                if (route_id(s) == kv.first) {
+                    route_section(s, &w);
+                    why = file_label(s) + ": " + w;
+                }
+            }
+            if (why.empty()) {
+                why = kv.first + ": the mission is not open";
+            }
+            return false;
+        }
+    }
+    text = routes::to_toml(routes_doc, sec);
+    return true;
+}
+
+bool ScriptsTab::add_routes_to_patch(Context& ctx)
+{
+    std::string text, why;
+
+    if (routes_doc.m.empty()) {
+        ctx.log(Level::Error, "Scripts: no enemy routes to add");
+        return false;
+    }
+    if (!routes_text(text, why)) {
+        ctx.log(Level::Error, "Scripts: the routes were not added: %s", why.c_str());
+        return false;
+    }
+    /* the refusals of every mission's routes, as the game would leave them out */
+    int refused = 0;
+    for (const auto& kv : routes_doc.m) {
+        for (size_t i = 0; i < scripts.size(); i++) {
+            if (route_id(scripts[i]) != kv.first) {
+                continue;
+            }
+            if (!scripts[i].loaded) {
+                load_script(ctx, scripts[i]);
+            }
+            routes::MissionInfo mi;
+            RouteCtx rc;
+            std::vector<routes::Diag> d;
+            std::vector<routes::Mark> mk;
+            route_info(ctx, scripts[i], mi, rc);
+            routes::check(kv.second, mi, d, mk);
+            for (const routes::Diag& x : d) {
+                if (x.level == routes::LV_REFUSED) {
+                    ctx.log(Level::Error, "Scripts: %s E%d%s: %s", rc.section.c_str(), x.unit, x.route >= 0 ? (", route " + std::to_string(x.route)).c_str() : "",
+                            x.msg.c_str());
+                    refused++;
+                }
+            }
+        }
+    }
+    if (refused > 0) {
+        ctx.log(Level::Error, "Scripts: the routes were not added: %d refused by the game's checks (mend them first)", refused);
+        return false;
+    }
+    std::vector<uint8_t> b = { 'F', 'K', 'M', 'B', 0, 0, 0, 1 };
+    const std::string path = RT_FILE;
+    b.push_back((uint8_t)(path.size() >> 8));
+    b.push_back((uint8_t)path.size());
+    b.insert(b.end(), path.begin(), path.end());
+    uint32_t n = (uint32_t)text.size();
+    b.push_back((uint8_t)(n >> 24));
+    b.push_back((uint8_t)(n >> 16));
+    b.push_back((uint8_t)(n >> 8));
+    b.push_back((uint8_t)n);
+    b.insert(b.end(), text.begin(), text.end());
+    if (!ctx.add_pending(ROUTES_PATH, -1, b.data(), b.size(), "Scripts tab: enemy routes")) {
+        return false;
+    }
+    routes_built = text;
+    int units = 0;
+    for (const auto& kv : routes_doc.m) {
+        for (const routes::Unit& u : kv.second.unit) {
+            units += u.routes.empty() ? 0 : 1;
+        }
+    }
+    ctx.log(Level::Info, "Scripts: enemy routes of %d unit%s in %d mission%s added to the patch (only the Patch tab's Mod folder output carries them: %s)",
+            units, units == 1 ? "" : "s", (int)routes_doc.m.size(), routes_doc.m.size() == 1 ? "" : "s", RT_FILE);
+    return true;
+}
+
+/* The enemy routes of a mod folder's data/ *.toml files, matched to the open missions (a retail mission by its name, a new one by its
+ * number or key); a section whose mission is not open is kept as read and written back. Returns how many entries were read. */
+int ScriptsTab::read_routes_folder(Context& ctx, const std::string& dir)
+{
+    namespace fs = std::filesystem;
+    std::vector<routes::Entry> entries;
+    std::vector<std::string> refused;
+    std::error_code ec;
+    std::vector<fs::path> files;
+
+    for (const auto& e : fs::directory_iterator(fs::u8path(dir) / "data", ec)) {
+        if (e.is_regular_file() && lower(e.path().extension().string()) == ".toml") {
+            files.push_back(e.path());
+        }
+    }
+    std::sort(files.begin(), files.end());
+    for (const fs::path& f : files) {
+        std::ifstream in(f, std::ios::binary);
+        std::string t((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (t.find("enemy_route") == std::string::npos) {
+            continue;
+        }
+        routes::from_toml(t, "data/" + f.filename().string(), entries, refused);
+    }
+    for (const std::string& r : refused) {
+        ctx.log(Level::Warn, "Scripts: %s", r.c_str());
+    }
+    if (entries.empty()) {
+        return 0;
+    }
+    routes_undo.push_back(routes_doc);
+    routes_redo.clear();
+    for (const routes::Entry& e : entries) {
+        int st = -1, ix = -1;
+        std::string id;
+        routes::parse_mission_name(e.mission, st, ix);
+        for (const Script& s : scripts) {
+            if (st >= 0) {
+                const int sst = s.story == 'y' ? 0 : s.story == 's' ? 1 : 2;
+                if (sst == st && s.number == ix + 1 && (s.nm || s.number <= nm_retail_count(st))) {
+                    id = route_id(s);
+                }
+            } else if (s.nm && lower(s.nm->key) == lower(e.mission)) {
+                id = route_id(s);
+            }
+        }
+        if (id.empty()) {
+            id = "?" + e.mission;
+            ctx.log(Level::Warn, "Scripts: enemy_route.%s.%d: no mission %s is open here; its routes are kept as read and written back", e.mission.c_str(),
+                    e.unit, e.mission.c_str());
+        }
+        routes_doc.m[id].unit[e.unit] = e.routes;
+    }
+    routes_doc.prune();
+    edit_version++;
+    ctx.log(Level::Info, "Scripts: %d enemy route entr%s read from %s", (int)entries.size(), entries.size() == 1 ? "y" : "ies", dir.c_str());
+    return (int)entries.size();
+}
+
+/* The route editor's test hooks (README "Test hooks"): the edits a click, a drag, a key or a field makes, on the open mission. */
+bool ScriptsTab::route_test_action(Context& ctx, Script& s, const std::string& verb, const std::string& arg)
+{
+    const std::string id = route_id(s);
+    routes::MissionInfo mi;
+    RouteCtx rc;
+    route_info(ctx, s, mi, rc);
+    routes::Mission m = routes_doc.m.count(id) ? routes_doc.m[id] : routes::Mission();
+    RouteView& v = route_view;
+    auto fail = [&](const std::string& why) {
+        ctx.test_fail("scripts." + verb + ": " + why);
+        return true;
+    };
+    /* "base:<n>" or "<x>,<z>" */
+    auto point_of = [&](const std::string& a, routes::Point& p) {
+        int b = -1;
+        float x = 0, z = 0;
+        if (std::sscanf(a.c_str(), "base:%d", &b) == 1) {
+            p = routes::Point();
+            p.base = b;
+            return true;
+        }
+        if (std::sscanf(a.c_str(), "%f,%f", &x, &z) == 2) {
+            p = RouteView::point_at(mi.stage, x, z, false);
+            return true;
+        }
+        return false;
+    };
+    auto commit = [&](bool ok, const char* what) {
+        if (!ok) {
+            return fail(std::string(what) + " was refused");
+        }
+        if (rc.section.empty()) {
+            return fail("this mission cannot have routes: " + rc.no_routes_why);
+        }
+        routes_set(id, m, true);
+        return true;
+    };
+    const int u = v.sel_unit;
+
+    if (verb == "rtunit") { /* <unit 0..7>: selects it (an empty slot is refused) */
+        int n = std::atoi(arg.c_str());
+        if (n < 0 || n >= RT_UNITS || (mi.present_known && !mi.present[n])) {
+            return fail("no enemy unit " + arg + " in this mission");
+        }
+        v.sel_unit = n;
+        v.sel_route = 0;
+        v.sel_point = -1;
+        return true;
+    }
+    if (u < 0 && verb != "rtexpect" && verb != "rtexpectnot" && verb != "rtdump" && verb != "rtundo" && verb != "rtredo" && verb != "rtaddpatch" &&
+        verb != "rtsetkey" && verb != "rtexpectcount") {
+        return fail("select a unit first (rtunit)");
+    }
+    if (verb == "rtroute") { /* <r> */
+        v.sel_route = std::atoi(arg.c_str());
+        v.sel_point = -1;
+        return true;
+    }
+    if (verb == "rtaddroute") {
+        int r = -1;
+        bool ok = RouteView::add_route(m, u, r);
+        if (ok) {
+            v.sel_route = r;
+            v.sel_point = -1;
+        }
+        return commit(ok, "a new route");
+    }
+    if (verb == "rtdelroute") { /* [<r>] (the selected one) */
+        int r = arg.empty() ? v.sel_route : std::atoi(arg.c_str());
+        return commit(RouteView::delete_route(m, u, r), "deleting the route");
+    }
+    if (verb == "rtpoint") { /* <x>,<z> | base:<n>: appended to the selected route, as a click there (no line insertion) */
+        routes::Point p;
+        if (!point_of(arg, p)) {
+            return fail("<x>,<z> or base:<n>");
+        }
+        if (p.base < 0 && v.snap_bases) {
+            p = RouteView::point_at(mi.stage, p.x, p.z, true);
+        }
+        if (m.unit[u].routes.empty()) {
+            int r;
+            RouteView::add_route(m, u, r);
+            v.sel_route = r;
+        }
+        bool ok = RouteView::add_point(m, u, v.sel_route, p);
+        v.sel_point = ok ? (int)m.unit[u].routes[(size_t)v.sel_route].pts.size() - 1 : v.sel_point;
+        return commit(ok, "the point");
+    }
+    if (verb == "rtclick") { /* <x>,<z>: a click on the map there (on one of the selected route's lines: inserted, within 12 units) */
+        float x = 0, z = 0;
+        if (std::sscanf(arg.c_str(), "%f,%f", &x, &z) != 2) {
+            return fail("<x>,<z>");
+        }
+        if (m.unit[u].routes.empty()) {
+            int r;
+            RouteView::add_route(m, u, r);
+            v.sel_route = r;
+        }
+        if (v.sel_route < 0 || v.sel_route >= (int)m.unit[u].routes.size()) {
+            return fail("no route selected");
+        }
+        int at = RouteView::insert_index(m.unit[u].routes[(size_t)v.sel_route], mi, x, z, 12.0f);
+        routes::Point p = RouteView::point_at(mi.stage, x, z, v.snap_bases);
+        bool ok = RouteView::add_point(m, u, v.sel_route, p, at);
+        v.sel_point = ok ? (at >= 0 ? at : (int)m.unit[u].routes[(size_t)v.sel_route].pts.size() - 1) : v.sel_point;
+        return commit(ok, "the point");
+    }
+    if (verb == "rtinsert") { /* <k>:<x>,<z> | <k>:base:<n>: inserted before point k */
+        int k = -1;
+        size_t c = arg.find(':');
+        routes::Point p;
+        if (c == std::string::npos || std::sscanf(arg.c_str(), "%d", &k) != 1 || !point_of(arg.substr(c + 1), p)) {
+            return fail("<k>:<x>,<z> or <k>:base:<n>");
+        }
+        return commit(RouteView::add_point(m, u, v.sel_route, p, k), "the point");
+    }
+    if (verb == "rtmove") { /* <k>:<x>,<z> | <k>:base:<n>: a drag of point k dropped there (into a base: snapped when snapping is on) */
+        int k = -1;
+        size_t c = arg.find(':');
+        routes::Point p;
+        if (c == std::string::npos || std::sscanf(arg.c_str(), "%d", &k) != 1 || !point_of(arg.substr(c + 1), p)) {
+            return fail("<k>:<x>,<z> or <k>:base:<n>");
+        }
+        if (p.base < 0 && v.snap_bases) {
+            p = RouteView::point_at(mi.stage, p.x, p.z, true);
+        }
+        v.sel_point = k;
+        return commit(RouteView::move_point(m, u, v.sel_route, k, p), "moving the point");
+    }
+    if (verb == "rtdelpoint") { /* [<k>] (the selected one, as the Delete key) */
+        int k = arg.empty() ? v.sel_point : std::atoi(arg.c_str());
+        return commit(RouteView::delete_point(m, u, v.sel_route, k), "deleting the point");
+    }
+    if (verb == "rtset") { /* weight=<n> | after=ai|stay|loop | start=ai|mission (the selected route) */
+        if (v.sel_route < 0 || v.sel_route >= (int)m.unit[u].routes.size()) {
+            return fail("no route selected");
+        }
+        routes::Route& r = m.unit[u].routes[(size_t)v.sel_route];
+        size_t eq = arg.find('=');
+        std::string k = arg.substr(0, eq), val = eq == std::string::npos ? std::string() : arg.substr(eq + 1);
+        if (k == "weight") {
+            r.weight = std::atoi(val.c_str());
+        } else if (k == "after" && (val == "ai" || val == "stay" || val == "loop")) {
+            r.after = val == "stay" ? routes::AFTER_STAY : val == "loop" ? routes::AFTER_LOOP : routes::AFTER_AI;
+        } else if (k == "start" && (val == "ai" || val == "mission")) {
+            r.start = val == "mission" ? routes::START_MISSION : routes::START_AI;
+        } else {
+            return fail("weight=<n>, after=ai|stay|loop or start=ai|mission");
+        }
+        return commit(true, "the value");
+    }
+    if (verb == "rtsnap") { /* 1 | 0 */
+        v.snap_bases = arg != "0";
+        return true;
+    }
+    if (verb == "rtundo" || verb == "rtredo") {
+        routes_step(verb == "rtredo");
+        return true;
+    }
+    if (verb == "rtaddpatch") {
+        if (!add_routes_to_patch(ctx)) {
+            return fail("the routes were not added");
+        }
+        return true;
+    }
+    if (verb == "rtaddpatchbad") { /* the routes must be refused */
+        if (add_routes_to_patch(ctx)) {
+            return fail("the routes were added");
+        }
+        return true;
+    }
+    if (verb == "rtsetkey") { /* a new mission: the default key, as the Set a key button */
+        if (!s.nm || set_default_key(ctx, s).empty()) {
+            return fail("not a new mission, or no key could be made");
+        }
+        nm_changed(s);
+        ctx.log(Level::Info, "Scripts test: key %s", s.nm->key.c_str());
+        return true;
+    }
+    std::vector<routes::Diag> d;
+    std::vector<routes::Mark> mk;
+    routes::check(m, mi, d, mk);
+    if (verb == "rtdump") { /* logs the set's text and the open mission's checks */
+        std::string t, why;
+        routes_text(t, why);
+        ctx.log(Level::Info, "Scripts test: routes text%s%s:\n%s", why.empty() ? "" : " (not writable: ", why.empty() ? "" : (why + ")").c_str(), t.c_str());
+        static const char* const lv[] = { "refused", "game warning", "warning", "info" };
+        for (const routes::Diag& x : d) {
+            ctx.log(Level::Info, "Scripts test: check E%d route %d [%s] %s", x.unit, x.route, lv[x.level], x.msg.c_str());
+        }
+        for (const routes::Mark& x : mk) {
+            ctx.log(Level::Info, "Scripts test: mark E%d route %d point %d base %d kind %d at %.0f, %.0f", x.unit, x.route, x.point, x.base, x.kind, x.x, x.z);
+        }
+        return true;
+    }
+    if (verb == "rtexpect" || verb == "rtexpectnot") { /* <text>: a check of the open mission's routes contains it (or none does) */
+        bool found = false;
+        for (const routes::Diag& x : d) {
+            found = found || x.msg.find(arg) != std::string::npos;
+        }
+        if (found != (verb == "rtexpect")) {
+            return fail(std::string(found ? "a check says \"" : "no check says \"") + arg + "\"");
+        }
+        return true;
+    }
+    if (verb == "rtexpectcount") { /* <refused>,<game warnings>,<toolkit warnings> of the open mission */
+        int want[3] = { -1, -1, -1 }, have[4];
+        std::sscanf(arg.c_str(), "%d,%d,%d", &want[0], &want[1], &want[2]);
+        routes::count_levels(d, have);
+        if (have[0] != want[0] || have[1] != want[1] || have[2] != want[2]) {
+            char b[120];
+            std::snprintf(b, sizeof b, "%d refused, %d game warnings, %d warnings (want %d, %d, %d)", have[0], have[1], have[2], want[0], want[1], want[2]);
+            return fail(b);
+        }
+        return true;
+    }
+    if (verb == "rtexpectroute") { /* <r>:<points as written> (the selected unit's route r: `[912, -700], "base:1"`) */
+        int r = -1;
+        size_t c = arg.find(':');
+        if (c == std::string::npos || std::sscanf(arg.c_str(), "%d", &r) != 1) {
+            return fail("<r>:<points>");
+        }
+        std::string have;
+        if (r >= 0 && r < (int)m.unit[u].routes.size()) {
+            for (const routes::Point& p : m.unit[u].routes[(size_t)r].pts) {
+                have += (have.empty() ? "" : ", ") + routes::point_text(p);
+            }
+        } else {
+            have = "(no route)";
+        }
+        if (have != arg.substr(c + 1)) {
+            return fail("route " + std::to_string(r) + " is " + have);
+        }
+        return true;
+    }
+    if (verb == "rtexpectroutes") { /* <n>: the selected unit's route count */
+        if ((int)m.unit[u].routes.size() != std::atoi(arg.c_str())) {
+            return fail("the unit has " + std::to_string(m.unit[u].routes.size()) + " routes");
+        }
+        return true;
+    }
+    if (verb == "rtexpectmark") { /* <route>,<point>,pass|garrison|enter|taken */
+        int r = -1, k = -1;
+        char w[16] = "";
+        std::sscanf(arg.c_str(), "%d,%d,%15[a-z]", &r, &k, w);
+        const int kind = std::strcmp(w, "pass") == 0 ? routes::MK_PASS : std::strcmp(w, "garrison") == 0 ? routes::MK_GARRISON
+                       : std::strcmp(w, "enter") == 0 ? routes::MK_ENTER : std::strcmp(w, "taken") == 0 ? routes::MK_TAKEN : -1;
+        for (const routes::Mark& x : mk) {
+            if (x.unit == u && x.route == r && x.point == k && x.kind == kind) {
+                return true;
+            }
+        }
+        return fail("no such mark");
+    }
+    return fail("unknown route action");
 }
 
 /* ---- new missions ------------------------------------------------------------------------------------------------------------ */
@@ -3739,29 +4434,7 @@ Script* ScriptsTab::create_new_mission(Context& ctx, int story, std::shared_ptr<
         nm_blank_def(s.nm->def);
         nm_skeleton_lines(*s.nm);
         /* the save key, pre-filled from the mod's name (the Patch tab's) and the mission ("Riverlands-y23"); editable in the Mission view */
-        std::string mod = ctx.setting("patch_mod_name", "");
-        if (Tab* pt = ctx.find_tab("patch")) {
-            std::vector<std::pair<std::string, std::string>> mv;
-            pt->link_values(ctx, "mod_name", mv);
-            if (!mv.empty() && !mv[0].first.empty()) {
-                mod = mv[0].first;
-            }
-        }
-        std::string key;
-        for (char c : mod) {
-            if (std::isalnum((unsigned char)c) || c == '_' || c == '-') {
-                key += c;
-            }
-        }
-        if (key.empty()) {
-            key = "MyMod";
-        }
-        std::string nm = nm_name(story, s.nm->index);
-        key = key.substr(0, NM_KEY_MAX - 1 - nm.size()) + "-" + nm;
-        std::string why;
-        if (nm_key_ok(key, why)) {
-            s.nm->key = key;
-        }
+        set_default_key(ctx, s);
     }
     fk_newmission_path(story, s.nm->index, path, sizeof path);
     s.file = path;
@@ -3797,10 +4470,8 @@ void ScriptsTab::open_mission_folder(Context& ctx, const std::string& dir)
     std::vector<NmLoaded> v;
     std::string why;
 
-    if (!nm_read_mod(dir, v, why)) {
-        ctx.log(Level::Error, "Scripts: %s: %s", dir.c_str(), why.c_str());
-        return;
-    }
+    const bool missions = nm_read_mod(dir, v, why);
+
     mission_dir = dir; /* its own stages feed the Map view */
     std::sort(v.begin(), v.end(), [](const NmLoaded& a, const NmLoaded& b) { return a.m.story != b.m.story ? a.m.story < b.m.story : a.m.index < b.m.index; });
     for (NmLoaded& n : v) {
@@ -3813,8 +4484,12 @@ void ScriptsTab::open_mission_folder(Context& ctx, const std::string& dir)
         fks_buf_free(&out);
         fks_diag_free(&d);
         if (create_new_mission(ctx, m->story, m) == nullptr) {
-            return;
+            break;
         }
+    }
+    /* the enemy routes after the missions they may name (data/routes.toml, or any data file with enemy_route entries) */
+    if (read_routes_folder(ctx, dir) == 0 && !missions) {
+        ctx.log(Level::Error, "Scripts: %s: %s, and no enemy routes", dir.c_str(), why.c_str());
     }
 }
 
@@ -7574,6 +8249,14 @@ bool ScriptsTab::test_action(Context& ctx, const std::string& verb, const std::s
             ctx.test_fail("scripts.expectplace: <placement>,base:<b> or <placement>,map:<x>:<z>");
         }
         return true;
+    }
+    /* ---- the Map view's Enemy routes mode ---- */
+    if (verb == "mapmode") { /* units | routes */
+        map_mode = arg == "routes" ? 1 : 0;
+        return true;
+    }
+    if (verb.size() > 2 && verb.compare(0, 2, "rt") == 0) {
+        return route_test_action(ctx, *s, verb, arg);
     }
     if (verb == "offsets") { /* file | iso */
         iso_offsets = arg == "iso";

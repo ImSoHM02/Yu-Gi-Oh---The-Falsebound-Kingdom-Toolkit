@@ -12,6 +12,7 @@
  *       data/mission.toml          the new missions' table entries: [mission.yugi.22] script = "missions/y23.lsc", title, stage, ...
  *       data/text.toml             the new missions' own lines: [text] 0x4000 = "..."
  *       data/stageNN.toml, files/mapNNN_map_NNN.dat, stageNN/... a new map stage (a mod-only entry: the files of its bundle)
+ *       data/routes.toml           the enemy routes of the missions (a mod-only entry, "mod:routes")
  *
  * main.dol itself never goes into the folder: its changes are read back as table, text and cut-scene edits (the Text & Data and
  * Cut-scenes tabs write nothing else there). An entry the folder cannot carry (code modules, a file of the wrong size for the game's
