@@ -4,7 +4,8 @@
  *
  *   - the stage: a 90 x 90 grid of terrain ids, 91 x 91 vertex heights (world units), 8 bases, 20 scenery pieces, the donor stage
  *     whose lights and fog it starts from;
- *   - painting: terrain ids with a round brush, heights (raise, lower, smooth, flatten), all on the grid the game walks on;
+ *   - painting: terrain ids with a round brush (a rough edge if wanted), heights (raise, lower, smooth, flatten), all on the grid the game
+ *     walks on; roads, rivers and coasts drawn as curves whose cells are derived (fkst_curve.c);
  *   - checks, the way the map reads the grid: a base on a wall, a base outside the walkable area, bases walls cut off, ground no unit
  *     can reach, wall corners units may slip through;
  *   - generated scenery: the ground mesh coloured by terrain id with its walls and trees, a sky dome, forts for the bases, written as

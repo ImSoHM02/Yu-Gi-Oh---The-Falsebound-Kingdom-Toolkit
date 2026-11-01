@@ -24,7 +24,7 @@ changes ("A stage started from a game stage" below).
 | Id | 27 and 28 are free. 23 to 26 are stages the game has but never uses; a new stage with one of those ids replaces it. |
 | Tiles | The game stage (0 to 22 but 16 and 17, whose grounds are modelled corridors) whose ground tiles, forest, river and sea the ground is made with. |
 | Lights and fog | Copied from a retail stage (the donor): its lights and fog at the three times of day. It starts as the tiles' stage. |
-| Terrain | 90 x 90 cells of 32 world units (the map runs from -1440 to 1440 on x and z) and 91 x 91 vertex heights. |
+| Terrain | 90 x 90 cells of 32 world units (the map runs from -1440 to 1440 on x and z) and 91 x 91 vertex heights. You paint the cells with round brushes, or draw roads, rivers and coasts as curves whose cells follow from them ("Curves"); the game reads the cells. |
 | Bases | Up to 8: position, radius, node type, heading. The list ends at the first unused slot. |
 | Scenery | 20 placements with fixed jobs (below). |
 | Minimap | 90 x 90 pixels, one per cell, made from the terrain in the game's minimap colours. |
@@ -150,6 +150,38 @@ The shapes follow the game's own, measured on its stages: smooth lines over the 
   water lighter near the coast and darker further out. Water counts as the beach on the tile sets of stages 0 and 4; on the others
   paint wasteland along the coast for a sandy beach. A narrow inlet (under about six cells) fills with surf from both sides.
 
+### Curves
+
+The game reads a map as a grid of cells, but roads, rivers and coasts are drawn as **curves** (Tool: **Curves**): smooth lines through
+points you place, saved in the project as your own data. The cells under them follow from them, and the river and the sea are made
+from the lines themselves.
+
+* **Road**: a line of road cells, its **width** in cells (2 to 6, 3 by default). The ground shows the tile set's road squares there, as
+  the game's roads are tile-based; a road shows about a cell narrower than its cells (each grid point takes the material most of its
+  four cells have), so it needs two cells at least.
+* **River**: the game's river water along the line, its **width** the water's (1 to 9 cells). Its cells reach a little wider (the water
+  is 0.82 of them, as on the game's stages, so the outer cells show their ground at the banks). The strip follows the drawn middle line
+  and width, with a cross-section a cell apart square to it. A river that ends on another (its end within the other's water and a
+  cell) makes a fork, closed with a fan; one that ends in the sea keeps its width; one that ends on dry land narrows.
+* **Coast**: a closed shape of sea or lake, or of land (**Island**): its line is the shoreline. The surf's first line lies on it and the
+  sea's edge, the sunk ground's rim and the surf's outer edge a cell, a cell and three cells out, as on the game's coasts. A sea that
+  meets the map's edge is a shape that runs past it: points may lie up to 8 cells beyond the edge, and only the line inside the map
+  makes a shore. A closed shape reads better than an open shoreline with a sea side: its inside is never in doubt, and an island or a
+  lake is the same tool.
+
+**Drawing.** Click points on the map or on the ground in 3D, then Enter or a double click (Esc cancels; clicking a coast's first point
+closes it); or drag freehand: the stroke is simplified to a few points of a smooth line. **Editing.** Click a curve's line to select it
+(the Inspector shows it under Selected: its kind, width or inside, its cells and points): drag its points, double-click its line to
+add a point, Delete removes the selected point (or the curve when none is selected). Every edit is one undo step. While a curve is
+drawn or selected the cells it takes are tinted (**Show the cells a curve takes**).
+
+**Curves and painted cells.** A curve's cells are those whose middle lies inside the coast's shape, or within half the road's or river's
+cell width of its line (made 4-connected: a diagonal step takes the cell nearer the line). They sit over the painted cells, in this order:
+coasts (water), islands (land: the painted ground comes back, or field over painted water), rivers, roads on top (a road across a river
+takes those cells: units cross there). **A wall painted by hand stays a wall** under any curve. The painted cell under a curve is kept:
+painting there changes the kept cell (the curve's stays shown), and it comes back when the curve moves away or goes. Fill fills the
+cells as shown and stops at curves. Cell-painted rivers and coasts (no curves) are made as before, from their cells.
+
 ### A stage started from a game stage
 
 **New > From a game stage…** (0 to 22) opens that stage as the new one: its terrain, bases (with their names and descriptions, shown as
@@ -176,14 +208,19 @@ The tab has the toolkit's editor layout (README, "Editor layout"): the view bar 
 or the 3D view in the middle with the **Assets** tray under it, and the **Inspector** on the right with its pages **Tool**, **Selected**
 and **Stage**. Each dock folds to a thin rail (`[`, `]` and `\`, or the chevrons) and keeps its size and state between runs.
 
-* **The map** (the middle): the terrain coloured by kind and shaded by height, or its ground (the toolbar's **Ground**), the border (the
-  map's edge, and dashed, the line units stay inside), the bases. The wheel zooms about the pointer, a right or middle drag pans, `0`
-  fits the whole map. Cells no unit can reach are tinted red. Under the map: what is under the pointer, or the legend.
+* **The map** (the middle): the ground as the game draws it (the toolbar's **Ground**, the default: each cell's tile, the sea up to the
+  shoreline the pieces use with a light line on it, the river strips along their lines, the forests darker inside the canopy's outline,
+  the cells that block units darker), or the terrain coloured by kind and shaded by height (**Kinds**); the curves (white lines, the
+  selected one yellow with its points), the brush (a circle, or its rough outline), the border (the map's edge, and dashed, the line
+  units stay inside), the bases. **Grid** draws the cell grid over either view (every cell when cells are 5 pixels or more, else every
+  tenth). The wheel zooms about the pointer (Ctrl + the wheel sizes the brush), a right or middle drag pans, `0` fits the whole map.
+  Cells no unit can reach are tinted red. Under the map: what is under the pointer, or the legend.
 * **3D** (View): the stage in 3D, edited with the same tools (below, "The 3D view"). Map and 3D are two views of one stage, wrapped by
   the same docks: switch whenever you like; undo covers both.
 * **Scene** (the left dock): **Reference**, a retail stage on the map, read only, with its bases; in 3D its pieces, bases and terrain,
   read only but for props on stages 0 to 22 ("Props" below); **None: your stage** returns to yours. Under it the outliner: the twenty
-  placements and what fills each, the eight bases with their names, and the props under their groups, with a filter. A click selects
+  placements and what fills each, the eight bases with their names, the curves (when there are any; a click takes the Curves tool),
+  and the props under their groups, with a filter. A click selects
   (the Inspector shows it under Selected; in 3D the object too, when the active tool lets it be picked), a double click shows it on the
   map or frames it in 3D.
 * **Checks** (the summary at the right end of the view bar: "No problems", or the count of errors and warnings with their icon; a click
@@ -198,8 +235,12 @@ and **Stage**. Each dock folds to a thin rail (`[`, `]` and `\`, or the chevrons
   while there are errors.
 * **Tool** (the Inspector's first page):
   * **Terrain**: pick a kind (its swatch is the tile set's square, the game's water and river, the forest's canopy), then **Brush**
-    (paints while you drag), **Line** (from where you press to where you let go; a line of one cell's width is 4-connected, so a wall
-    drawn with it has no corner gaps) or **Fill** (the connected area of one kind).
+    (a round brush that paints while you drag: a cell is painted when its middle lies inside the circle; **Rough edge** makes its
+    outline wander like the game's own field and forest edges, the same noise along a stroke so dabs join), **Line** (from where you
+    press to where you let go; a line of one cell's width is 4-connected, so a wall drawn with it has no corner gaps) or **Fill** (the
+    connected area of one kind as shown; it stops at curves).
+  * **Curves**: **Road**, **River** or **Coast**, its width (roads and rivers) or **Water** | **Island** (coasts), **Show the cells a
+    curve takes**, and the list of curves ("Curves" above).
   * **Height**: **Raise**, **Lower**, **Smooth**, **Flatten** (to the height where the stroke starts) on the vertices under the brush,
     with a soft edge. **Strength** sets how fast. **Carve river beds** lowers the river cells' ground into a bed.
   * **Tiles**: the tile set's squares by hand ("The ground: the game's tiles").
@@ -208,12 +249,13 @@ and **Stage**. Each dock folds to a thin rail (`[`, `]` and `\`, or the chevrons
   * **Scenery** (3D): move and turn placements 1 to 8.
   * **Props** (3D): any model on the stage, as many as the limits allow ("Props" below): **Place** puts one from Assets, **Scatter**
     paints many with a brush; the **Props** frame with the groups follows.
-  * **Brush**: its radius in cells.
+  * **Brush**: its radius in cells (0.5 to 12, fractional; Ctrl + the wheel over the map or the 3D view), for Terrain, Height and Tiles.
   * **Map camera** (3D, "The 3D view" below).
-  When the Inspector is narrow the six tools (and the other wide switches) become a drop-down.
+  When the Inspector is narrow the seven tools (and the other wide switches) become a drop-down.
 * **Selected** (the second page): the selected base (its position, height from the terrain, type, radius, heading, name and description:
   plain letters, digits and punctuation; Checks warns about other characters), the selected placement (what fills it; in 3D placements
-  1 to 8 also their place and turn), the selected prop, or the selected group.
+  1 to 8 also their place and turn), the selected prop, the selected group, or the selected curve (Road | River or Water | Island, its
+  width, its cells, its points with the selected one's column and row, **Delete point**, **Delete curve**).
 * **Stage** (the third page): the id, the mod's name, the donor (on a stage started from a game stage: that stage and a count of your
   changes), the **Tiles**, the **Overview**, **Try it with**, the seed of New > Generated landscape, the minimap (Automatic, Made from
   the terrain or the stage's own on a stage started from a game stage); then **Bases**, the eight slots with their names, types and
@@ -222,8 +264,8 @@ and **Stage**. Each dock folds to a thin rail (`[`, `]` and `\`, or the chevrons
   meshes, joints), which stay when the tray is folded.
 * **Toolbar**: **New** (a blank stage; a generated landscape from the seed: hills, a river in its bed, forests, roads, a walled compound
   with a gate, four bases; or **From a game stage…**), **Open…**, **Save** (`Ctrl+S`), **Save as…**, Undo and Redo (`Ctrl+Z`, `Ctrl+Y`;
-  every stroke and change is one step, in the map and in 3D), Map or 3D, on the map **Kinds** or **Ground** (the ground as the game draws
-  it: each cell's tile, the sea, the river's water, the forests darker, the cells that block units darker), and the patch slot.
+  every stroke and change is one step, in the map and in 3D), Map or 3D, on the map **Kinds** or **Ground** (the default) and **No
+  grid** or **Grid**, and the patch slot.
 
 ### The 3D view
 
@@ -235,7 +277,8 @@ keys, 07:00, 17:00 and 19:00 (the view opens on Day). The view bar also has the 
 
 * **Painting on the ground.** With **Terrain** or **Height** the left button paints on the surface under the pointer: the terrain's own
   heights, the ground units walk on. A ring on the ground shows the brush; the Line tool draws its line on the ground while you drag.
-  The ground follows every stroke as you paint. Each stroke is one undo step.
+  The ground follows every stroke as you paint. Each stroke is one undo step. **Curves** are drawn and edited on the ground the same
+  way as on the map (their lines and points on the surface, the cells a curve takes tinted).
 * **Bases.** With **Bases** a click on a base's model selects it. The move handle (W) drags it on the ground, the turn ring (E, only the
   vertical one) turns its heading, in whole units and degrees; its model follows, standing on the terrain. Every base's radius is drawn
   as a ring on the ground, with a line for the way it faces. Checks follow every move.
@@ -297,7 +340,9 @@ is drawn at the map's size, as the stage's own pieces are (the map draws scenery
 
 **Save** writes a `.fkstage` file: a text file with the id, donor, tile set, overview and minimap choices, bases, pieces, the placements
 moved in 3D (`[place.<n>]` with `pos` and `rot`), the ground looks of battle ids (`[look]`), the hand-picked tiles (`[tiles]`, `cell = row
-column square turn`) and the whole terrain (90 rows of ids in hex, 91 rows of heights); a stage started from a game stage keeps only its
+column square turn`), the curves (`[curve.<n>]` with `kind = road|river|coast`, `width` or `land`, `points = column,row ...` in cells)
+and the whole terrain (90 rows of ids in hex: the painted cells, the curves' cells follow from the curves; 91 rows of heights). Projects
+without curves open and save as before. A stage started from a game stage keeps only its
 changes there (`cell = row column id`, `height = row column value`) and its changed bases. It holds only your own work. Projects of
 earlier versions open with their generated pieces (coloured ground, generated sky and forts) replaced by the game's, with a note in the
 log. The stage's props
@@ -400,7 +445,10 @@ from the default, read back by the toolkit, skipped by the game):
     fk_stage export <file.fkstage> --out <folder> --iso <iso>
 
 `new` writes a blank stage project, with `--sample` the generated landscape, with `--tiles` another tile set, with `--vanilla` a stage
-started from a game stage. `check` prints every check and ends with status 1 when there are errors (with `--iso`, the tile checks too).
+started from a game stage. `check` prints every check and ends with status 1 when there are errors (with `--iso`, the tile checks too);
+with curves it counts them and the cells they take, and checks them: a point more than 8 cells past the map's edge (an error), a curve
+wholly off the map, a road or river ending less than 1.5 cells short of the edge, a curve crossing itself, two rivers crossing without
+a fork, a river turning tighter than its water's half-width. `mod` and `export` make the curves' cells, rivers and coasts as the tab does.
 `mod` writes the mod folder (the same files as the tab, and `mod.ini` when the folder has none); `export` writes the files without
 `mod.ini`. The pieces made from the tiles, the game's buildings and a stage started from a game stage are read from your disc: `--iso`
 names it (`mod` without it refuses them). `--arenas` judges the terrain's ids by a mod folder's arenas (its `data/*.toml`
@@ -442,8 +490,20 @@ surface through the view's own input), `logfeet` (the footprint cells by row and
 `logbases` logs the bases of the stage shown (a retail one too). The 3D objects 20 on are the props. The layout (README "Test hooks",
 "The editor layout"): `dock:`, `dockkey:`, `docksize:`, `page:<tool|selected|stage>`, `checks:`, `goto:`, `gototext:`, `docklog`,
 `outlfilter:<text>`, `outllog`, and the checks `expectdock:`, `expectpage:`, `expectchecks:`, `expectproblem:`, `expectgo:`,
-`expectpopup:`, `expectoutl:<rows>`, `expectpick:<none|base|piece|prop|group|marker>[:<id>]`; `assets:1|0` folds or opens the Assets tray. Dialog ids: `stage_open`,
+`expectpopup:`, `expectoutl:<rows>`, `expectpick:<none|base|piece|prop|group|marker|curve>[:<id>]`; `assets:1|0` folds or opens the Assets tray. Dialog ids: `stage_open`,
 `stage_save`, `stage_piece`, `props_file`. `tools/stage3d_test.py` and `tools/stageprops_test.py` drive all of it.
+
+Curves, brushes and the map (cells: column and row, 0 to 90 across the map): `mode:curves`, `ckind:road|river|coast`, `cwidth:<cells>`,
+`cland:0|1`, `ctint:0|1`, `curve:<kind>[,w=<cells>][,land]:<x,z x,z ...>` (a curve added, one undo step), `selectcurve:<i>[,<point>]|none`,
+`curveclick:<x>,<z>` and `curvedblclick:<x>,<z>` (a real click or double click on the view shown, map or 3D, with the current tool),
+`curvedrag:<x,z x,z ...>` (a real press at the first point, moved through the others, let go at the last), `curvekey:enter|escape|delete`,
+`curvepoint:<i>,<k>,<x>,<z>`, `curvewidth:<i>,<w>`, `curvedelete:<i>`, `rough:<0..1>`, `paintrough:<x>,<z>` (one dab with the rough
+edge), `brushwheel:<amount>` (Ctrl + the wheel over the view), `grid:0|1`, `logcurves`, `logwater` (the river lines and sea points the
+map's Ground view draws), and the checks `expectcurves:<n>`, `expectcurve:<i>,<kind>,<points>[,<width>]` (points 0: any),
+`expectcurvepoints:<i>,<min>,<max>`, `expectcovered:<x>,<z>,<0|curve + 1>`, `expecthand:<x>,<z>,<id>` (the painted cell, under a curve the
+kept one), `expectsel:<curve>[,<point>]`, `expectdrawing:<points>`, `expectkindcount:<id>,<min>,<max>`, `expectbrush:<min>,<max>`,
+`expectmapshow:kinds|ground`, `expectgrid:0|1`, `expectshore:<gx>,<gz>,<min>,<max>` (the shore field at a grid point),
+`expectriverlines:<min>[,<max>]`. `tools/paint_test.py` drives them.
 
 ## Painting a stage that plays well
 

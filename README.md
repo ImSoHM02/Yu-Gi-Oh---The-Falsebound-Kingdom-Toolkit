@@ -896,13 +896,17 @@ as the game's: smooth rivers with forks, smooth shorelines with the surf's three
 game's sky, pointer and base buildings, every one by reference to your disc (nothing of the game goes into the mod folder; the swatches,
 the map's ground and the 3D view are read from your disc into memory). **New > From a game stage…** starts from one of the game's stages
 0 to 22 and keeps only your changes as a patch (`vanilla = <stage>`, the changed cells and heights, moved bases, replaced pieces, props).
-The tab uses the editor layout ("Editor layout" under "The 3D editor"). The middle is the **Map** (the stage's terrain by kind, or its
-ground as the game draws it, for precise painting) or the stage in **3D** (the toolbar's View; both edit the same stage, and the same
+The tab uses the editor layout ("Editor layout" under "The 3D editor"). The middle is the **Map** (the stage's ground as the game draws
+it, by default, with the sea to its shoreline, the river strips and the forests' outlines; or its terrain by kind; the cell grid an
+overlay of its own) or the stage in **3D** (the toolbar's View; both edit the same stage, and the same
 docks wrap both). The **Scene** dock on the left has **Reference** (a retail stage on the map, read only) and the outliner: the twenty
 placements with what fills each, the eight bases with their names, and the props under their groups, with a filter (a click selects, a
 double click shows it on the map or frames it in 3D). The **Inspector** on the right has three pages. **Tool**: **Terrain** paints kinds
-with a brush, a line or a fill (the palette offers the kinds the tile set has a look for, with its squares as swatches; the wall is a layer
-that blocks units over its neighbours' ground; a battle id the set has no square for gets a ground look), **Height** raises, lowers,
+with a round brush (a size in cells, fractional, also on Ctrl + the wheel; an optional rough edge), a line or a fill (the palette offers
+the kinds the tile set has a look for, with its squares as swatches; the wall is a layer that blocks units over its neighbours' ground; a
+battle id the set has no square for gets a ground look), **Curves** draws roads, rivers and coasts as smooth lines, with clicks or
+freehand, on the map or on the ground in 3D (the cells under them are derived and sit over the painted ones; the river's water and the
+shoreline follow the drawn line; `STAGES.md` "Curves"), **Height** raises, lowers,
 smooths and flattens the vertex heights (and carves river beds), **Tiles** picks a cell's square of the tile set by hand, **Bases** drags
 the eight bases, **Scenery** moves and turns placements 1 to 8 (in 3D), **Props** places any model on the stage (in 3D: one at a time, or
 many with the scatter brush; buildings block units with their footprint; "Props on a stage" below), then the **Props** groups and the
@@ -927,6 +931,8 @@ its files; the patched image and the `.fkp` refuse it (a patched disc has no roo
   19:00) as the map makes them (lights 0 to 2 as ambient, infinite and point);
 * **Terrain** and **Height** paint on the surface under the pointer (the terrain's own heights, where units walk) with a ring for the
   brush drawn on the ground; every stroke is one undo step, as on the map; the Line tool shows its line on the ground;
+* **Curves** draw and edit roads, rivers and coasts on the surface as on the map (clicks or a freehand drag; a click on a curve selects
+  it and shows its points; the cells it takes tinted); the river and the sea follow when an edit ends;
 * **Bases**: a click on a base's model selects it; the move handle drags it on the ground (its height is the terrain's), the turn ring
   (only the vertical one) turns its heading; the fields under Selected do the same. Every base's radius is a ring on the ground with a line
   for its heading. A base without a model has a marker to drag;
@@ -1264,7 +1270,8 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `expectnewrefused:<group>/<number>`, `removescript` (the selected new one, the last), `undopatch`, `expectscripts:<n>` (scripts with an
     id), `expectextended:1|0` (the build needs the code patch), `expectdiscpatched:1|0`. Scripts tab: `openevent` (the caret's `event`
     line opens its cut-scene).
-  * Stages (`stages.`): painting, bases, pieces, the tile set and tiles by hand, stages started from a game stage, the mod folder's files and entry, the 3D view (strokes on the surface, bases and scenery with the handles, the map camera), props (`props.<verb>` as in New arenas, the scatter brush, footprints), real mouse drags on the map and their checks; the list is in
+  * Stages (`stages.`): painting, bases, pieces, the tile set and tiles by hand, stages started from a game stage, the mod folder's files and entry, the 3D view (strokes on the surface, bases and scenery with the handles, the map camera), props (`props.<verb>` as in New arenas, the scatter brush, footprints), real mouse drags on the map and their checks, curves (real
+    clicks, drags, double clicks and keys on the map and in 3D, the derived cells), the rough brush and Ctrl + the wheel; the list is in
     `STAGES.md`, "Test hooks";
   * New monsters (`monsters.`): `new:<donor>`, `select:<key>|<index>`, `set:<entry>=<value>` (`key`, `id` (`auto` or a number),
     `donor`, `basic_effect`, `effect_skin`, a member or a text, as typed; `\n` in a text is a line break) and `setbad:` (the same, which
@@ -1543,6 +1550,21 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### Painting stages without squares: curves, round brushes, the smooth map (2026-11-01)
+
+* `tools/paint_test.py`: about 200 actions in the tab plus fk_stage, all pass. Through real clicks, drags, double clicks and keys: a
+  river drawn point by point (Enter), a road freehand across it (simplified to a few points; its cells over the river's at the
+  crossing), a lake clicked and closed on its first point, a curve picked on its line, a point dragged (the cells follow; undo and redo),
+  a point added by a double click and removed with Delete, Escape; a wall painted under the road stays a wall, forest painted under the
+  river is kept and saved; Fill stops at curves; Ctrl + the wheel sizes the brush on the map and in 3D; the plain brush paints exactly
+  the cells whose middles lie in its circle, the rough edge wanders (cells outside, gaps inside); in 3D a river freehand and a road by
+  clicks on the ground; the project saved and read back identical, a project without curves saved again unchanged.
+* fk_stage writes the same 11 files as the tab for the same project. The river strip's sections lie on the drawn line (centre within
+  0.01 cells) and square to it (89 to 90 degrees), its water 3.00 cells for a width of 3; the surf's line 0 lies within 0.05 cells of the
+  drawn coast (90th percentile); a river ending on another is one mesh with a fan. `check` reports a curve off the map, a point past the
+  margin (an error), a coast crossing itself, rivers crossing without a fork, a river tighter than its width and a road ending a cell
+  short of the edge.
 
 ### The display-list budget of props (2026-11-01)
 
