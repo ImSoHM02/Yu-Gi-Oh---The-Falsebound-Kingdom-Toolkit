@@ -94,6 +94,34 @@ int vg_river(FkstVg* vg, const FkstStage* s, int layer, FkstBuf* out, char* why,
 int vg_sea(FkstVg* vg, const FkstStage* s, int layer, FkstBuf* out, char* why, size_t why_size);
 int vg_surf(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, size_t why_size);
 int vg_is_river(int id);
+
+/* ---- the smooth shapes (fkst_vshape.c) ---- */
+#define VG_RN 4 /* raster samples a cell */
+#define VG_RIVER_NODES 128
+#define VG_RIVER_LINES 64
+/* the signed distance in cells from the smooth shoreline at every grid point, seaward positive (land cells' points never above 0);
+ * 0 (and -99 everywhere) when the stage has no water */
+int vg_shore(const FkstStage* s, float S[FKST_VERTS][FKST_VERTS]);
+/* the forest cells blurred by a cell, at every grid point (0..1) */
+void vg_forest_field(const FkstStage* s, float f[FKST_VERTS][FKST_VERTS]);
+/* a river's smoothed centre line between two nodes (forks or free ends), points a cell apart, in cells, with its half-width */
+typedef struct VgRLine {
+    int n, closed, node[2]; /* node at the first and the last point (-1: a free end) */
+    float* p;               /* n x (x, z) */
+    float* hw;              /* n half-widths (cells) */
+} VgRLine;
+typedef struct VgRNode {
+    float x, z;
+    int deg;
+} VgRNode;
+typedef struct VgRiverNet {
+    int nl, nn;
+    VgRLine l[VG_RIVER_LINES];
+    VgRNode node[VG_RIVER_NODES];
+} VgRiverNet;
+int vg_river_net(const FkstStage* s, VgRiverNet* net);
+void vg_river_net_free(VgRiverNet* net);
+float vg_river_dist(const VgRiverNet* net, float x, float z, float* hw);
 /* the river beds: whether the water of a river cell lies over the ground there (a bed not lowered) */
 int vg_river_unlowered(const FkstStage* s, int* cx, int* cz);
 
