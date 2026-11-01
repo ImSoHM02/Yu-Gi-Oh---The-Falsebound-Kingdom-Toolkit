@@ -940,6 +940,24 @@ its files; the patched image and the `.fkp` refuse it (a patched disc has no roo
   vertically, its 4:3 picture framed); the frame warns when the ground under the eye is above it (the game puts the eye inside the hill)
   or a rise hides the point, and **Too near the ground** tints every place where this camera, looking there, would end inside the ground.
 
+**Beaches and bridges** (`STAGES.md`, "Beaches and bridges"), as the game's own stages have them, both on for new stages:
+
+* **Sand beach** (the Stage page, Beaches and bridges): wasteland cells along every coast, the way the game's sea stages paint their
+  beaches (stages 0, 3 and 10: on almost every coastal cell, 2 to 3 cells deep with a wandering inner edge), with a width in cells
+  (2.5 by default, measured on the game's). Only field cells become sand, and never beside a road or a mountain (the game's beaches meet
+  only plain ground), so the kinds you paint win; the Terrain tool's **Sand beach** brush erases the sand where you do not want it, or
+  gives it back. The sand plays as wasteland (battles there are fought in arena 4). It is made, not painted: the ground, the overview,
+  the minimap, the checks and the terrain file see it; switching it off gives your cells back. A tile set without a sand square (stages
+  7, 8, 11, 13, 14 among others) makes no beach, with a note.
+* **Bridges**: a road painted across a river gets the game's own bridge (stage 14's piece 8, by reference), one per crossing, turned along
+  the road, stretched along its length to reach both banks (the game stretches its own up to 1.5 times), standing at the banks' height;
+  the road's cells under it become river cells, as under every bridge of the game, so the river runs on under it with no taper. They are
+  the stage's props, written into the stage's own entry (`[props.stage.<id>]`, group 19 in placement 8, props 4032 on). They show on the
+  map, in 3D, and in the outliner under **Bridges**; **Selected** shows one (the crossing, the river's width and angle, its length) with
+  a nudge, a turn, **Remove** and **Reset**; in 3D Scenery and Props pick them, the handles move and turn them, Delete removes one. A
+  nudge or a removal stays with its crossing as you paint. Checks warns about a crossing at more than 30 degrees from square and one too
+  wide for the bridge (more than 1.5 times its length; stretched at most twice).
+
 **Props on a stage** (`STAGES.md`, "Props", has the details):
 
 * **Props** (the Tool page, in 3D) places props as the New arenas tab does ("Props" above): the same browser, handles, snapping,
@@ -1264,7 +1282,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `expectnewrefused:<group>/<number>`, `removescript` (the selected new one, the last), `undopatch`, `expectscripts:<n>` (scripts with an
     id), `expectextended:1|0` (the build needs the code patch), `expectdiscpatched:1|0`. Scripts tab: `openevent` (the caret's `event`
     line opens its cut-scene).
-  * Stages (`stages.`): painting, bases, pieces, the tile set and tiles by hand, stages started from a game stage, the mod folder's files and entry, the 3D view (strokes on the surface, bases and scenery with the handles, the map camera), props (`props.<verb>` as in New arenas, the scatter brush, footprints), real mouse drags on the map and their checks; the list is in
+  * Stages (`stages.`): painting, bases, pieces, the tile set and tiles by hand, stages started from a game stage, the mod folder's files and entry, the 3D view (strokes on the surface, bases and scenery with the handles, the map camera), props (`props.<verb>` as in New arenas, the scatter brush, footprints), the automatic beach and bridges, real mouse drags on the map and their checks; the list is in
     `STAGES.md`, "Test hooks";
   * New monsters (`monsters.`): `new:<donor>`, `select:<key>|<index>`, `set:<entry>=<value>` (`key`, `id` (`auto` or a number),
     `donor`, `basic_effect`, `effect_skin`, a member or a text, as typed; `\n` in a text is a line break) and `setbad:` (the same, which
@@ -1449,6 +1467,7 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `monsters/skins_tab.cpp`, `monsters/fxskin.cpp/.h`, `monsters/tk_tab.cmake` | Effect skins tab and its engine |
 | `tools/new_monster_test.py` | test of both tabs, the picture from a PNG and `fk_script --new-monster` |
 | `stage/stage_tab.cpp`, `stage/stage3d.inc`, `stage/tk_tab.cmake` | Stages tab (painter on the map view, bases, pieces, checks; links `fkst_core`); `stage3d.inc` is its 3D view (the host of the shared editor: the terrain painted on the surface, bases and scenery moved, the map camera) |
+| `stage/fkst_coast.c/.h`, `stage/stage_coast.inc` | the automatic sand beach and the bridges where roads cross rivers: the derived terrain, the crossings, the bridges' place and props, their checks and project lines (`fkst_coast`, in `fkst_core`); the tab's side (the Stage page's settings, the beach brush, the bridges on the map, in 3D, in the outliner and under Selected, test hooks) |
 | `tools/stage3d_test.py` | test of the Stages tab in 3D (strokes on the surface, bases and placements with the handles, the map camera, the mod folder and the project read back) |
 | `tools/routes_test.py` | test of the route editor (edits, the live checks, keys, the mod folder written and read back, a hand-written file's refusals) |
 | `stage/fkst*.c/.h` | the stage engine: terrain, painting, checks, generated scenery and minimap, the stage entry, the mod folder's files, the `.fkstage` project file (`fkst_core`, plain C, no disc); `stage/fk_stage.c` is the command-line tool; `STAGES.md` |
@@ -1543,6 +1562,23 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### Beaches and bridges in the Stages tab (2026-11-01)
+
+* `tools/vground_test.py` (part 6, 14 checks; all 30 pass): a stage written by `fk_stage` with a sea, a winding river, a road across it
+  square, one at about 45 degrees and one ending at its bank. The sand covers 100% of the coastal cells, 91% two cells in and none four
+  cells in, 2.5 cells deep on average (the game's stage 3: 100%, 87%, 0%, 2.6), and never touches a road; the river has river cells on
+  every row; two bridges of `local:14:8` in placement 8, one square across the road (scale 1.004), one turned along the angled road; the
+  road ending at the bank gets none; the river's water runs on under the square bridge; the angled crossing and a river 12 cells wide
+  warn; a project of an earlier version writes no sand and no bridges; sand erased on two rows, the angled bridge removed and the other
+  turned by hand; a stage started from stage 7 with a road over its river gets one bridge in the first free placement. The tab: the same
+  stage, the brush (erase, give back), a bridge removed (its warning goes) and undone, a nudge and a turn, the bridge picked in 3D, the
+  settings off and on, saved and opened again with the erased sand and the edits; the tab writes the same files as `fk_stage`.
+* In the game (the proof stage 27, by day and at night; retail stage 3's beach and stage 7's bridge beside it): the sand along the coast,
+  both bridges standing where the tab shows them, the river running under them, and a team of Yugi's first mission walking over the
+  angled bridge along the road (14 units from its middle at the nearest).
+* The other suites (`stage3d`, `stageprops`, `props`, `arena3d`, `new_arena`, `mod_folder`, `routes`, `script_mode`, `layout`,
+  `dlmeter`) pass unchanged.
 
 ### The display-list budget of props (2026-11-01)
 

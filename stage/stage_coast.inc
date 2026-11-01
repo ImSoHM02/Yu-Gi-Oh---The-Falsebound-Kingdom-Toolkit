@@ -92,7 +92,8 @@ void StagesTab::frame_coast(Context&)
     sync_coast();
     std::string sub;
     if (st->coast.beach || st->coast.bridges) {
-        sub = std::to_string(coast_->beach_cells) + " sand, " + std::to_string(bridges_standing()) + " bridges";
+        int nb = bridges_standing();
+        sub = std::to_string(coast_->beach_cells) + " sand, " + std::to_string(nb) + (nb == 1 ? " bridge" : " bridges");
     }
     if (!begin_fold("Beaches and bridges", &fold_coast, sub.empty() ? nullptr : sub.c_str())) {
         end_fold();
@@ -282,15 +283,14 @@ void StagesTab::frame_selected_bridge(Context&)
     if (begin_fold("Selected", &fold_selected, sub.c_str())) {
         if (ui::begin_props("##bridge", 80)) {
             ui::prop_label("Model");
-            {
-                ui::FontScope fs(ui::Font::Mono);
-                ui::text_fit(std::string(FKST_BRIDGE_ASSET) + " (the game's bridge)");
-            }
+            ui::text_mono("%s", FKST_BRIDGE_ASSET);
+            ImGui::SameLine();
+            ui::text_dim("the game's bridge");
             ui::prop("Crossing", "cell %d, %d", b.cx, b.cz);
             ui::prop("River", "%.0f units wide, %.0f degrees from square", b.river_w, b.angle);
             ui::prop("Length", "%.2f times the game's (%.0f units)", b.scale, (bmodel_.ok ? bmodel_.len * 2.0f : 180.0f) * b.scale);
             ui::prop("Height", "%.1f (the banks')", b.y);
-            ui::prop_label("Nudge");
+            ui::prop_label("Nudge x, z");
             float d[2] = { b.px - b.x, b.pz - b.z };
             if (ui::drag_floatn("##bnudge", d, 2, 1.0f, -320.0f, 320.0f, "%.0f", ImGui::GetContentRegionAvail().x)) {
                 bridge_edit(pick_bridge, [&](FkstBridgeEdit& e) { e.dx = std::round(d[0]), e.dz = std::round(d[1]); }, false);
