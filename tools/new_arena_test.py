@@ -85,7 +85,7 @@ def main():
             'arenas.set:cursor_mask.1=revert', 'arenas.set:cursor_mask.2=revert', 'arenas.expecterrors:0',
             'arenas.piecefile:5=' + piece, 'arenas.set:scenery.6=local:5:3', 'arenas.setbad:scenery.7=battle:19:0', 'arenas.setbad:id=50',
             'arenas.new:21,-1', 'arenas.expecterrors:1', 'arenas.set:donor=3', 'arenas.expecterrors:0', 'arenas.expectusable:21=1',
-            'arenas.addpatch', 'arenas.page:arena', 'wait:1', 'scroll:##arenas_insp,end',
+            'arenas.addpatch', 'arenas.page:arena', 'wait:1',
             'tab:patch', 'patch.name:ArenaPack', 'patch.writefkp', 'expect:can only go into a mod folder', 'patch.writemod',
             'expect:wrote the mod folder'],
             {'TK_TEST_PICK_PATCH_EXTRACT': piece, 'TK_TEST_PICK_PATCH_MOD_DIR': pack, 'TK_TEST_PICK_PATCH_FKP_SAVE': os.path.join(tmp, 'x.fkp')})

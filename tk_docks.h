@@ -3,7 +3,7 @@
  * tk_ui.h components and ui::pal() colours; README.md "The 3D editor" shows where things sit.
  *
  *   +---------------------------------------------------------------------------------------------+
- *   | [<] view bar: the tab's own clusters ....................  Checks summary  [v] [>]            |
+ *   | [<] view bar: the tab's own clusters ...................................  Checks summary [v] [>] |
  *   +-------------+-----------------------------------------------------------+-------------------+
  *   | Scene       | the view (3D or map)                                      | Inspector         |
  *   | (left dock) |                                                           | Tool|Selected|... |
@@ -12,6 +12,7 @@
  *   |             | the tray's content (the asset browser)                    |                   |
  *   +-------------+-----------------------------------------------------------+-------------------+
  *
+ * - The view bar runs across the top of all three (its fold buttons stand over their docks); the docks fill the height under it.
  * - Each dock has a splitter (sizes in CSS pixels, so a text size keeps the proportions) and folds to a thin rail (24 px; the tray to
  *   its one top line) with a ghost chevron; a click on the rail, its fold button at the end of the view bar or its key opens it again.
  * - Keys: `[` the left dock, `]` the right dock, `\` the tray, when no text field has the keyboard focus and no popup is open.
@@ -67,7 +68,7 @@ public:
     /* id: the tab's ("arenas"), part of the panels' names (`##arenas_insp` scrolls the Inspector's page); titles of the three docks;
      * default sizes in CSS pixels */
     Docks(const char* id, const char* left_title, const char* right_title, const char* tray_title, float left_css = 300, float right_css = 340,
-          float tray_css = 240);
+          float tray_css = 240, bool tray_open = true);
 
     /* ---- settings: the tab keeps the text under its own key (sizes and folded states), loads it once and saves it when take_dirty ---- */
     void load(const std::string& text);
@@ -79,8 +80,9 @@ public:
     bool left_begin();
     void left_end();
     /* the view bar: the left fold button, middle(width) in a child of that width, the Checks summary, the tray's and the right dock's
-     * fold buttons; ok_text is the popup's line when there is no problem */
-    void bar(const std::function<void(float)>& middle, const char* ok_text);
+     * fold buttons; ok_text is the popup's line when there is no problem; middle_natural: the middle's width without its captions (the
+     * summary shortens when the middle would get less) */
+    void bar(const std::function<void(float)>& middle, const char* ok_text, float middle_natural = 0);
     ImVec2 view_pos() const { return view_pos_; }
     ImVec2 view_size() const { return view_size_; }
     bool tray_begin(const std::vector<Meter>& meters);
@@ -128,6 +130,7 @@ private:
     /* this frame's geometry */
     ImVec2 o_{ 0, 0 }, s_{ 0, 0 };
     float lw_ = 0, rw_ = 0, th_ = 0, mid_x0_ = 0, mid_w_ = 0, view_h_ = 0, bar_h_ = 0;
+    float by_ = 0, bh_ = 0; /* the docks' top (under the view bar) and height */
     ImVec2 view_pos_{ 0, 0 }, view_size_{ 0, 0 };
     std::vector<Problem> problems_;
     bool popup_open_ = false, popup_req_ = false, popup_close_ = false;

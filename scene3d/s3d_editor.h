@@ -226,6 +226,8 @@ public:
     void toolbar(Context& ctx);
     /* the view's own row above it: Tool, Snap, Time, Camera (call right before view()) */
     void view_bar(Context& ctx);
+    /* its natural width with the clusters' captions, or without them (below that the clusters turn into drop-downs) */
+    float view_bar_width(bool captions) const;
     /* the objects as a list (multi-select with Ctrl and Shift), under the host's group headings (a heading's click selects its objects) */
     void outliner(Context& ctx, ImVec2 size, const char* filter = nullptr); /* filter: names or references holding it (any case) */
     /* select every object of a group (add: keep the selection) */

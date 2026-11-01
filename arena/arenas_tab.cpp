@@ -1411,7 +1411,7 @@ void ArenasTab::draw_panel(Context& ctx)
         draw_left(ctx, a.x, a.y);
     }
     docks.left_end();
-    docks.bar([&](float) { ed.view_bar(ctx); }, set.n == 0 ? "Nothing yet." : "Battles can use these arenas.");
+    docks.bar([&](float) { ed.view_bar(ctx); }, set.n == 0 ? "Nothing yet." : "Battles can use these arenas.", ed.view_bar_width(false));
     ImGui::SetCursorScreenPos(docks.view_pos());
     ed.view(ctx, "##arview", docks.view_size());
     std::vector<ui::Meter> ms;

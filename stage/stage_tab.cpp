@@ -18,6 +18,7 @@
 #include "mv_stage.h"
 #include "s3d_editor.h"
 #include "s3d_props.h"
+#include "tk_docks.h"
 #include "tk_modelpane.h"
 #include "tk_ui.h"
 
@@ -307,7 +308,7 @@ private:
     s3d::Editor ed;
     Context* ctx_ = nullptr;
     uint64_t synced = 0;
-    bool frame_after_sync = true, show_assets = false, snap_pushed = false;
+    bool frame_after_sync = true, snap_pushed = false;
     MvEnvDef envdef{};
     bool env_ok = false;
     int env_donor = -2;
@@ -328,6 +329,29 @@ private:
     s3d::PropsReport prep;
     s3d::PropsBase pbase;
     bool fold_props = true;
+    /* the layout (tk_docks.h): Scene on the left, the Inspector on the right, Assets under the view */
+    ui::Docks docks{ "stages", "Scene", "Inspector", "Assets", 300, 340, 240, false }; /* Assets folded at first: the map opens */
+    bool docks_loaded = false;
+    bool fold_tool = true, fold_stage = true, fold_baselist = true, fold_mapcam = true, fold_selected = true;
+    char outl_filter[64] = "";
+    /* what the Inspector's Selected page shows: the last thing picked in the Scene list, on the map, in the bases list or in 3D */
+    enum { PICK_NONE = 0, PICK_BASE, PICK_PIECE, PICK_PROP, PICK_GROUP, PICK_MARKER };
+    int pick_kind = PICK_NONE, pick_prop = -1, pick_group = -1;
+    unsigned picks = 0, ed_picks_seen = 0;
+    struct GoTo {
+        int issue = -1, base = -1, cx = -1, cz = -1, prop = -1, group = -1;
+    };
+    std::vector<GoTo> go_list; /* the Checks list as last drawn (Go to) */
+    void go_to(int n);
+    void pick(int kind, int id, bool frame);
+    void center_on_world(float x, float z);
+    void draw_scene(Context& ctx);
+    void page_tool(Context& ctx);
+    void page_selected(Context& ctx);
+    void page_stage(Context& ctx);
+    void frame_base_sheet(Context& ctx);
+    void frame_piece_sheet(Context& ctx);
+    void frame_selected_prop(Context& ctx);
     int props_tool = 0;           /* in Props: 0 place and edit, 1 the scatter brush */
     bool scatter_stroke = false;  /* the brush has the left button */
     uint32_t stroke_seed = 1;
@@ -421,12 +445,9 @@ private:
     std::string pending_note;        /* a note of the last open (pieces of an earlier version replaced) */
 
     void draw_map(Context& ctx, ImVec2 size);
-    void draw_side(Context& ctx);
     void frame_stage(Context& ctx);
     void frame_tool(Context& ctx);
-    void frame_bases(Context& ctx);
-    void frame_pieces(Context& ctx);
-    void frame_checks(Context& ctx);
+    void frame_base_list(Context& ctx);
     bool cell_arg(const std::string& a, float* v, int n);
 };
 
@@ -1440,7 +1461,7 @@ void StagesTab::draw_map(Context& ctx, ImVec2 size)
             bump();
         }
         if (r.clicked_marker >= 0) {
-            sel_base = r.clicked_marker;
+            pick(PICK_BASE, r.clicked_marker, false);
         }
         if (mode == MODE_BASES && r.clicked_ground && !st->base[sel_base].used) {
             push_undo();
@@ -1492,8 +1513,9 @@ void StagesTab::draw_map(Context& ctx, ImVec2 size)
 
 void StagesTab::frame_stage(Context& ctx)
 {
-    if (!ui::begin_frame("Stage")) {
-        ui::end_frame();
+    std::string ssub = "stage " + std::to_string(st->id);
+    if (!begin_fold("Stage", &fold_stage, ssub.c_str())) {
+        end_fold();
         return;
     }
     const bool van = st->vanilla >= 0;
@@ -1596,7 +1618,7 @@ void StagesTab::frame_stage(Context& ctx)
         ui::prop_label("Overview");
         int ov = st->overview_mode;
         static const char* const ovs[] = { "Made from the terrain", "The stage's own" };
-        if (ui::segmented("##ov", &ov, ovs, 2) && ov != st->overview_mode) {
+        if (ui::segmented_fit("##ov", &ov, ovs, 2) && ov != st->overview_mode) {
             push_undo();
             st->overview_mode = ov;
             bump();
@@ -1637,7 +1659,7 @@ void StagesTab::frame_stage(Context& ctx)
         if (van) {
             int mm = st->minimap_mode;
             static const char* const mms[] = { "Automatic", "Made from the terrain", "The stage's own" };
-            if (ui::segmented("##mm", &mm, mms, 3) && mm != st->minimap_mode) {
+            if (ui::segmented_fit("##mm", &mm, mms, 3) && mm != st->minimap_mode) {
                 push_undo();
                 st->minimap_mode = mm;
                 bump();
@@ -1671,7 +1693,7 @@ void StagesTab::frame_stage(Context& ctx)
         }
         ui::end_props();
     }
-    ui::end_frame();
+    end_fold();
 }
 
 /* A swatch of a terrain kind: the tile set's own square (the game's tiles, read from your disc), the game's water and river textures, the
@@ -1761,15 +1783,15 @@ static const char* palette_what(int id)
 
 void StagesTab::frame_tool(Context& ctx)
 {
-    ui::FrameOpts fo;
-    if (!ui::begin_frame("Tool", fo)) {
-        ui::end_frame();
+    static const char* const mode_names[] = { "Terrain", "Height", "Tiles", "Bases", "Scenery", "Props" };
+    if (!begin_fold("Tool", &fold_tool, mode_names[std::clamp(props_mode() ? (int)MODE_PROPS : mode, 0, 5)])) {
+        end_fold();
         return;
     }
     bool retail = ref_stage >= 0 && refst != nullptr;
     if (!retail) {
         static const char* const modes[] = { "Terrain", "Height", "Tiles", "Bases", "Scenery", "Props" };
-        ui::segmented("##mode", &mode, modes, 6);
+        ui::segmented_fit("##mode", &mode, modes, 6); /* a drop-down when the Inspector is narrow */
         if (ImGui::IsItemHovered()) {
             ui::tooltip("Terrain and Height paint on the map or on the ground in 3D; Tiles picks the ground's square of a cell by hand; Bases drags "
                         "the bases; Scenery moves and turns placements 1-8 (in 3D); Props places any model on the stage, as many as the limits "
@@ -1797,7 +1819,7 @@ void StagesTab::frame_tool(Context& ctx)
                                ref_stage, ref_stage);
             ImGui::PopStyleColor();
         }
-        ui::end_frame();
+        end_fold();
         return;
     }
     if (mode == MODE_PAINT) {
@@ -1927,7 +1949,7 @@ void StagesTab::frame_tool(Context& ctx)
         }
     } else if (mode == MODE_HEIGHT) {
         static const char* const tools[] = { "Raise", "Lower", "Smooth", "Flatten" };
-        ui::segmented("##htool", &htool, tools, 4);
+        ui::segmented_fit("##htool", &htool, tools, 4);
         if (ui::button("Carve river beds", 0, nullptr,
                        "Lowers the ground under the river cells into a bed 8 units below the banks, as the game's rivers lie, so the river's water "
                        "sits between its banks")) {
@@ -1957,10 +1979,11 @@ void StagesTab::frame_tool(Context& ctx)
                                      ? "In 3D, click a piece of placements 1-8 and move or turn it with the handles (whole units and degrees; the map draws "
                                        "it at scale 2). The sky (9) stays where the donor has it; 10-17 follow the bases."
                                  : view_mode == 1 ? "In 3D, click a base's model and drag it on the ground; Turn (E) turns its heading. The ring is its radius."
-                                                  : "Drag a base on the map. Select an unused slot below, then click the map to place it.");
+                                                  : "Drag a base on the map. Select an unused base in the Scene list (or under Stage), then click the map "
+                                                    "to place it.");
         ImGui::PopStyleColor();
     }
-    ui::end_frame();
+    end_fold();
 }
 
 /* Tiles: the atlas of the tile set (the game's squares, read from your disc), a turn, and Automatic (the rule's square again). */
@@ -2020,27 +2043,25 @@ void StagesTab::frame_tiles(Context&)
     ui::text_dim("%d cell%s picked by hand", hand, hand == 1 ? "" : "s");
 }
 
-void StagesTab::frame_bases(Context&)
+void StagesTab::frame_base_list(Context&)
 {
-    ui::FrameOpts fo;
     int used = 0;
     for (const FkstBase& b : st->base) {
         used += b.used;
     }
     char sub[16];
     std::snprintf(sub, sizeof(sub), "%d", used);
-    fo.sub = sub;
-    if (!ui::begin_frame("Bases", fo)) {
-        ui::end_frame();
+    if (!begin_fold("Bases", &fold_baselist, sub)) {
+        end_fold();
         return;
     }
     bool bw = ui::begin_well("##basesw", ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 9.6f));
     if (bw && ui::begin_table("##bases", 4)) {
         ImGui::TableSetupColumn("Base", ImGuiTableColumnFlags_WidthFixed, ui::px(44));
-        ImGui::TableSetupColumn("Position", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, ui::px(38));
         ImGui::TableSetupColumn("Radius", ImGuiTableColumnFlags_WidthFixed, ui::px(46));
-        static const char* const names[] = { "Base", "Position", "Type", "Radius" };
+        static const char* const names[] = { "Base", "Name", "Type", "Radius" };
         static const bool right[] = { false, false, true, true };
         ui::table_headers(names, 4, right);
         for (int i = 0; i < FKST_BASES; i++) {
@@ -2048,17 +2069,28 @@ void StagesTab::frame_bases(Context&)
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
             ImGui::PushID(i);
-            if (ui::selectable_row("##b", sel_base == i)) {
-                sel_base = i;
-                if (b.used) {
-                    mapview::center_on(mv, b.x, b.z);
-                }
+            if (ui::selectable_row("##b", pick_kind == PICK_BASE && sel_base == i)) {
+                pick(PICK_BASE, i, true);
+            }
+            if (ImGui::IsItemHovered() && b.used) {
+                char t[64];
+                std::snprintf(t, sizeof(t), "Base %d at %.0f, %.0f", i, b.x, b.z);
+                ui::tooltip(t);
             }
             ImGui::SameLine(0, 0);
             ui::text_mono("%d", i);
             ImGui::TableSetColumnIndex(1);
             if (b.used) {
-                ui::text_mono("%.0f, %.0f", b.x, b.z);
+                std::string nm;
+                bool own = false;
+#if FKST_BASE_TEXTS
+                own = b.name[0] != 0;
+                nm = own ? std::string(b.name)
+                         : st->vanilla >= 0 && st->have_retail && st->rbase[i].name[0] ? std::string(st->rbase[i].name) : "Base " + std::to_string(i + 1);
+#else
+                nm = "Base " + std::to_string(i + 1);
+#endif
+                ui::text_fit(nm, 0, own ? 0 : ui::pal().dim);
                 ImGui::TableSetColumnIndex(2);
                 char t[8];
                 std::snprintf(t, sizeof(t), "%d", b.type);
@@ -2074,9 +2106,20 @@ void StagesTab::frame_bases(Context&)
         ui::end_table();
     }
     ui::end_well();
+    ui::text_dim("A click shows the base under Selected.");
+    end_fold();
+}
+
+/* The selected base's settings (the Inspector's Selected page). */
+void StagesTab::frame_base_sheet(Context&)
+{
+    std::string bsub = "base " + std::to_string(sel_base);
+    if (!begin_fold("Selected", &fold_selected, bsub.c_str())) {
+        end_fold();
+        return;
+    }
     FkstBase& b = st->base[sel_base];
     if (ui::begin_props("##baseprops", 80)) {
-        ui::prop_heading(("Base " + std::to_string(sel_base)).c_str());
         ui::prop_label("Used");
         bool u = b.used != 0;
         if (ui::checkbox("In the stage", &u, "The game's list of bases ends at the first unused slot")) {
@@ -2177,7 +2220,7 @@ void StagesTab::frame_bases(Context&)
         }
         ui::end_props();
     }
-    ui::end_frame();
+    end_fold();
 }
 
 /* What a placement holds, in words (the table and the selected piece). */
@@ -2229,49 +2272,18 @@ std::string StagesTab::piece_text(int i)
     }
 }
 
-void StagesTab::frame_pieces(Context& ctx)
+/* The selected placement's model (the Inspector's Selected page); in 3D, placements 1-8 also get their place and turn as fields. */
+void StagesTab::frame_piece_sheet(Context& ctx)
 {
-    ui::FrameOpts fo;
-    if (!ui::begin_frame("Scenery", fo)) {
-        ui::end_frame();
+    std::string psub = std::string("placement ") + std::to_string(sel_piece) + ": " + k_job[sel_piece];
+    if (!begin_fold("Selected", &fold_selected, psub.c_str())) {
+        end_fold();
         return;
     }
     const bool van = st->vanilla >= 0;
-    bool pw = ui::begin_well("##piecesw", ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 8.5f));
-    if (pw && ui::begin_table("##pieces", 2)) {
-        ImGui::TableSetupColumn("Placement", ImGuiTableColumnFlags_WidthFixed, ui::px(96));
-        ImGui::TableSetupColumn("Model", ImGuiTableColumnFlags_WidthStretch);
-        static const char* const names[] = { "Placement", "Model" };
-        ui::table_headers(names, 2);
-        for (int i = 0; i < FKST_PIECES; i++) {
-            const FkstPiece& p = st->piece[i];
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::PushID(i);
-            if (ui::selectable_row("##p", sel_piece == i)) {
-                sel_piece = i;
-            }
-            if (ImGui::IsItemHovered()) {
-                ui::tooltip(k_job_tip[i]);
-            }
-            ImGui::SameLine(0, 0);
-            ImGui::TextUnformatted(k_job[i]);
-            ImGui::TableSetColumnIndex(1);
-            bool dead = i >= 10 && i <= 17 && !st->base[i - 10].used;
-            std::string what = piece_text(i);
-            if (dead) {
-                what += ", no base";
-            }
-            bool dim = p.kind == FKST_PIECE_NONE || dead || p.kind == FKST_PIECE_VANILLA || fkst_piece_empty_gen(st.get(), i);
-            ui::text_fit(what, 0, dim ? ui::pal().dim : 0);
-            ImGui::PopID();
-        }
-        ui::end_table();
-    }
-    ui::end_well();
+    ui::text_dim("%s", k_job_tip[sel_piece]);
     FkstPiece& p = st->piece[sel_piece];
     if (ui::begin_props("##pieceprops", 80)) {
-        ui::prop_heading(k_job[sel_piece]);
         ui::prop_label("Model");
         /* the choices: the game's (made from the tile set, or the stage's own on a vanilla start), a piece of the disc, a file of your own */
         const int role = role_of(sel_piece);
@@ -2342,128 +2354,12 @@ void StagesTab::frame_pieces(Context& ctx)
         }
         ui::end_props();
     }
-    ui::end_frame();
-}
-
-void StagesTab::frame_checks(Context&)
-{
-    sync_checks();
-    ui::FrameOpts fo;
-    char sub[48];
-    std::snprintf(sub, sizeof(sub), "%d errors, %d warnings", chk.errors, chk.warnings);
-    fo.sub = sub;
-    if (!ui::begin_frame("Checks", fo)) {
-        ui::end_frame();
-        return;
+    if (view_mode == 1 && sel_piece >= FKST_PLACE_FIRST && sel_piece <= FKST_PLACE_LAST && !ed.sel.empty() && ed.sel[0] == sel_piece &&
+        ui::begin_props("##piecexf", 80)) {
+        ed.transform_fields(ctx);
+        ui::end_props();
     }
-    if (chk.n == 0) {
-        ui::status(ui::Status::Ok, "The game can play this stage.");
-    }
-    for (int i = 0; i < chk.n; i++) {
-        const FkstIssue& is = chk.v[i];
-        ui::Status s = is.level == FKST_ISSUE_ERROR ? ui::Status::Error : is.level == FKST_ISSUE_WARN ? ui::Status::Warn : ui::Status::Info;
-        ImGui::PushID(i);
-        ImVec2 p = ImGui::GetCursorPos();
-        if (ImGui::Selectable("##is", sel_issue == i, 0, ImVec2(0, ImGui::GetTextLineHeight() * 2.2f))) {
-            sel_issue = i;
-            if (is.base >= 0) {
-                sel_base = is.base;
-            }
-            if (is.cx >= 0) {
-                mapview::center_on(mv, fkst_world(is.cx) + 16.0f, fkst_world(is.cz) + 16.0f);
-            }
-        }
-        ImGui::SetCursorPos(p);
-        ui::icon(s == ui::Status::Error ? ui::Icon::Error : s == ui::Status::Warn ? ui::Icon::Warning : ui::Icon::Info, ui::status_color(s));
-        ImGui::SameLine();
-        ImGui::PushTextWrapPos(ImGui::GetContentRegionMax().x);
-        ImGui::TextWrapped("%s", is.text);
-        ImGui::PopTextWrapPos();
-        ImGui::PopID();
-    }
-    ui::end_frame();
-}
-
-void StagesTab::draw_side(Context& ctx)
-{
-    bool retail = ref_stage >= 0 && refst != nullptr;
-    if (!retail) {
-        frame_checks(ctx);
-    }
-    frame_tool(ctx);
-    if (props_mode()) {
-        frame_props(ctx);
-    }
-    if (!retail) {
-        frame_bases(ctx);
-        frame_pieces(ctx);
-    }
-    if (view_mode == 1) {
-        frame_mapcam(ctx);
-    }
-    if (!retail) {
-        frame_stage(ctx);
-    }
-}
-
-void StagesTab::draw_panel(Context& ctx)
-{
-    ImVec2 avail = ImGui::GetContentRegionAvail();
-    float right_w = std::round(std::min(ui::px(380), std::max(ui::px(300), avail.x * 0.3f)));
-    float gap = ui::px(8);
-    float lw = std::max(ui::px(200), avail.x - right_w - gap);
-
-    ImGui::BeginChild("##stageleft", ImVec2(lw, avail.y), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    if (ref_stage >= 0 && ref != nullptr) {
-        ui::banner(ui::Status::Info, ("Retail stage " + std::to_string(ref_stage) + ", read only").c_str(),
-                   ref_stage <= 22 ? "Shown from your disc: its pieces and terrain stay as they are; props placed on it go into the mod folder's "
-                                     "**[props.stage." + std::to_string(ref_stage) + "]**. **Reference: none** returns to your stage."
-                                   : std::string("Shown from your disc for reference. Nothing of it goes into your stage; **Reference: none** returns to it."));
-    }
-    if (!ref_msg.empty()) {
-        ui::banner(ui::Status::Warn, "No reference", ref_msg);
-    }
-    ImVec2 a = ImGui::GetContentRegionAvail();
-    float foot = ImGui::GetTextLineHeightWithSpacing() * 1.2f;
-    if (view_mode == 0) {
-        draw_map(ctx, ImVec2(a.x, a.y - foot));
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ui::px(2));
-        if (!last_hover.empty()) {
-            ui::text_dim("%s", last_hover.c_str());
-        } else {
-            mapview::legend(ref_stage >= 0 && ref != nullptr ? ref.get() : view.get());
-        }
-    } else {
-        draw_view3d(ctx, a);
-    }
-    ImGui::EndChild();
-    ImGui::SameLine(0, gap);
-    ctx_ = &ctx;
-    ImGui::BeginChild("##stageright", ImVec2(right_w, avail.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_None);
-    {
-        /* the reference picker sits at the top of the side column */
-        if (ui::begin_props("##refprops", 80)) {
-            ui::prop_label("Reference");
-            char cur[48];
-            std::snprintf(cur, sizeof(cur), ref_stage >= 0 ? "Retail stage %d (read only)" : "None: your stage", ref_stage);
-            if (ui::begin_combo("##ref", cur, ImGui::GetContentRegionAvail().x)) {
-                if (ImGui::Selectable("None: your stage", ref_stage < 0)) {
-                    load_ref(ctx, -1);
-                }
-                for (int v = 0; v <= 25; v++) {
-                    char l[40];
-                    std::snprintf(l, sizeof(l), "Retail stage %d", v);
-                    if (ImGui::Selectable(l, v == ref_stage)) {
-                        load_ref(ctx, v);
-                    }
-                }
-                ImGui::EndCombo();
-            }
-            ui::end_props();
-        }
-        draw_side(ctx);
-    }
-    ImGui::EndChild();
+    end_fold();
 }
 
 /* ---- test hooks -------------------------------------------------------------------------------------------------------------- */
@@ -2493,6 +2389,20 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
 {
     float v[6];
     ctx_ = &ctx;
+    {
+        std::string msg;
+        int r = docks.test_action(verb, arg, msg);
+        if (r == -1) {
+            ctx.test_fail("stages." + verb + ": " + msg);
+            return true;
+        }
+        if (r == 2) {
+            ctx.log(Level::Info, "[test-ui] %s", msg.c_str());
+        }
+        if (r != 0) {
+            return true;
+        }
+    }
     if (verb.rfind("3d.", 0) == 0) {
         sync_editor(ctx);
         bool r = ed.test_action(ctx, verb.substr(3), arg);
@@ -2970,6 +2880,495 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
         return false;
     }
     return true;
+}
+
+/* ---- the layout: Scene, the view, Assets, the Inspector (tk_docks.h) -------------------------------------------------------------- */
+
+void StagesTab::center_on_world(float x, float z)
+{
+    if (view_mode == 0) {
+        mapview::center_on(mv, x, z);
+    } else {
+        float y = fkst_height_at(shown(), x, z);
+        ed.frame_box(s3d::V3(x - 96, y - 24, z - 96), s3d::V3(x + 96, y + 72, z + 96));
+    }
+}
+
+/* A pick in the Scene list, on the map or in the bases list: what the Selected page shows; in 3D also the editor's selection (when the
+ * active tool lets that object be picked). frame: show it (the map centres on it, the 3D view frames it). */
+void StagesTab::pick(int kind, int id, bool frame)
+{
+    picks++;
+    pick_kind = kind;
+    const bool retail = ref_stage >= 0 && refst != nullptr;
+    float wx = 0, wz = 0;
+    bool at = false;
+    s3d::PropsPlace* pl = props_refusal().empty() ? props_place(false) : nullptr;
+    if (kind == PICK_BASE && id >= 0 && id < FKST_BASES) {
+        sel_base = id;
+        const FkstBase& b = shown()->base[id];
+        wx = b.x, wz = b.z, at = b.used != 0;
+    } else if (kind == PICK_PIECE && id >= 0 && id < FKST_PIECES) {
+        sel_piece = id;
+        if (!retail && id >= 10 && id <= 17) {
+            const FkstBase& b = st->base[id - 10];
+            wx = b.x, wz = b.z, at = b.used != 0;
+        } else if (!retail && st->place_set[id]) {
+            wx = (float)st->place_pos[id][0], wz = (float)st->place_pos[id][2], at = true;
+        } else if (!retail && env_ok && id < 10) {
+            wx = envdef.place[id].pos[0], wz = envdef.place[id].pos[2], at = true;
+        }
+    } else if (kind == PICK_PROP) {
+        pick_prop = id;
+        if (const s3d::Prop* p = pl != nullptr ? pl->prop(id) : nullptr) {
+            wx = p->pos[0], wz = p->pos[2], at = true;
+        }
+    } else if (kind == PICK_GROUP) {
+        pick_group = id;
+    }
+    if (view_mode == 1) {
+        int obj = kind == PICK_BASE ? 10 + id : kind == PICK_PIECE ? id : -1;
+        if (kind == PICK_PROP) {
+            for (int i = FKST_PIECES; i < (int)ed.objs.size(); i++) {
+                obj = ed.objs[(size_t)i].tag == s3d::kPropTag + id ? i : obj;
+            }
+        }
+        ed.marker_sel = -1;
+        if (kind == PICK_GROUP) {
+            if (props_mode()) {
+                ed.select_group(id);
+            } else {
+                ed.sel.clear();
+            }
+        } else if (obj >= 0 && obj < (int)ed.objs.size() && ed.objs[(size_t)obj].selectable) {
+            ed.sel.assign(1, obj);
+        } else {
+            ed.sel.clear();
+        }
+        if (frame) {
+            if (!ed.sel.empty()) {
+                ed.frame_selection();
+            } else if (at) {
+                center_on_world(wx, wz);
+            }
+        }
+    } else if (frame && at) {
+        center_on_world(wx, wz);
+    }
+}
+
+/* Go to (the Checks popup): the problem's base, cell, prop or group */
+void StagesTab::go_to(int n)
+{
+    if (n < 0 || n >= (int)go_list.size()) {
+        return;
+    }
+    const GoTo g = go_list[(size_t)n];
+    if (g.issue >= 0) {
+        sel_issue = g.issue;
+    }
+    if (g.prop >= 0) {
+        pick(PICK_PROP, g.prop, true);
+    } else if (g.group >= 0) {
+        pick(PICK_GROUP, g.group, true);
+    } else if (g.base >= 0) {
+        pick(PICK_BASE, g.base, true);
+    } else if (g.cx >= 0) {
+        center_on_world(fkst_world(g.cx) + 16.0f, fkst_world(g.cz) + 16.0f);
+    }
+}
+
+/* The left dock: the reference picker and the outliner (placements, bases, prop groups and props) with a filter; only the rows in sight
+ * are drawn, so hundreds of props stay quick. */
+void StagesTab::draw_scene(Context& ctx)
+{
+    const bool retail = ref_stage >= 0 && refst != nullptr;
+    if (ui::begin_props("##refprops", 80)) {
+        ui::prop_label("Reference");
+        char cur[48];
+        std::snprintf(cur, sizeof(cur), ref_stage >= 0 ? "Retail stage %d (read only)" : "None: your stage", ref_stage);
+        if (ui::begin_combo("##ref", cur, ImGui::GetContentRegionAvail().x)) {
+            if (ImGui::Selectable("None: your stage", ref_stage < 0)) {
+                load_ref(ctx, -1);
+            }
+            for (int v = 0; v <= 25; v++) {
+                char l[40];
+                std::snprintf(l, sizeof(l), "Retail stage %d", v);
+                if (ImGui::Selectable(l, v == ref_stage)) {
+                    load_ref(ctx, v);
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("Show one of the game's stages, read only, for reference (props can be placed on stages 0 to 22)");
+        }
+        ui::end_props();
+    }
+    const s3d::PropsPlace* pl = props_refusal().empty() ? props_place(false) : nullptr;
+    size_t nprops = pl != nullptr ? pl->props.size() : 0;
+    std::string sub = "20 placements, 8 bases" + (nprops > 0 ? ", " + std::to_string(nprops) + " props" : std::string());
+    ui::FrameOpts fo;
+    fo.sub = sub.c_str();
+    fo.height = -1;
+    if (ui::begin_frame("Outliner", fo)) {
+        ui::input_filter("##stoutlf", "Filter", outl_filter, sizeof outl_filter);
+        if (ui::begin_well("##stoutl", ImVec2(0, ImGui::GetContentRegionAvail().y))) {
+            enum { R_HEAD_PLACE, R_PLACE, R_HEAD_BASE, R_BASE, R_GROUP, R_PROP };
+            struct Row {
+                int kind, id;
+            };
+            std::string f = outl_filter;
+            auto holds = [&](const std::string& t) {
+                if (f.empty()) {
+                    return true;
+                }
+                auto it = std::search(t.begin(), t.end(), f.begin(), f.end(),
+                                      [](char a, char b) { return std::tolower((unsigned char)a) == std::tolower((unsigned char)b); });
+                return it != t.end();
+            };
+            auto base_name = [&](int b) -> std::string {
+                const FkstStage* s = shown();
+                if (!s->base[b].used) {
+                    return "not used";
+                }
+#if FKST_BASE_TEXTS
+                if (s->base[b].name[0]) {
+                    return s->base[b].name;
+                }
+                if (s->vanilla >= 0 && s->have_retail && s->rbase[b].name[0]) {
+                    return s->rbase[b].name;
+                }
+#endif
+                return "Base " + std::to_string(b + 1);
+            };
+            auto place_text = [&](int i) { return retail ? std::string("the game's") : piece_text(i); };
+            auto prop_text = [&](const s3d::Prop& p) { return p.asset + (p.part >= 0 ? " mesh " + std::to_string(p.part) : std::string()); };
+            std::vector<Row> rows;
+            rows.reserve(32 + nprops + (pl != nullptr ? pl->groups.size() : 0));
+            rows.push_back({ R_HEAD_PLACE, 0 });
+            for (int i = 0; i < FKST_PIECES; i++) {
+                if (f.empty() || holds(k_job[i]) || holds(place_text(i))) {
+                    rows.push_back({ R_PLACE, i });
+                }
+            }
+            rows.push_back({ R_HEAD_BASE, 0 });
+            for (int b = 0; b < FKST_BASES; b++) {
+                if (f.empty() || holds("Base " + std::to_string(b)) || holds(base_name(b))) {
+                    rows.push_back({ R_BASE, b });
+                }
+            }
+            if (pl != nullptr) {
+                for (const s3d::PropGroup& g : pl->groups) {
+                    bool head = holds(s3d::PropsEdit::group_label(g));
+                    size_t at = rows.size();
+                    rows.push_back({ R_GROUP, g.id });
+                    for (const s3d::Prop& p : pl->props) {
+                        if (p.group == g.id && (head || holds("Prop " + std::to_string(p.id)) || holds(prop_text(p)))) {
+                            rows.push_back({ R_PROP, p.id });
+                        }
+                    }
+                    if (!head && rows.size() == at + 1) {
+                        rows.pop_back();
+                    }
+                }
+            }
+            /* what is selected: the Selected page's pick, and in 3D every selected prop */
+            std::vector<int> sel_props;
+            if (view_mode == 1) {
+                for (int i : ed.sel) {
+                    if (i >= 0 && i < (int)ed.objs.size() && s3d::PropsEdit::is_prop(ed.objs[(size_t)i])) {
+                        sel_props.push_back(ed.objs[(size_t)i].tag - s3d::kPropTag);
+                    }
+                }
+            } else if (pick_kind == PICK_PROP) {
+                sel_props.push_back(pick_prop);
+            }
+            ImGuiListClipper clip;
+            clip.Begin((int)rows.size());
+            while (clip.Step()) {
+                for (int r = clip.DisplayStart; r < clip.DisplayEnd; r++) {
+                    const Row& row = rows[(size_t)r];
+                    ImGui::PushID(r);
+                    if (row.kind == R_HEAD_PLACE || row.kind == R_HEAD_BASE) {
+                        ui::FontScope fs(ui::Font::CaptionBold);
+                        ImGui::TextColored(ui::v4(ui::pal().dim), "%s", row.kind == R_HEAD_PLACE ? "Placements" : "Bases");
+                        ImGui::PopID();
+                        continue;
+                    }
+                    bool on = row.kind == R_PLACE   ? pick_kind == PICK_PIECE && sel_piece == row.id
+                            : row.kind == R_BASE    ? pick_kind == PICK_BASE && sel_base == row.id
+                            : row.kind == R_GROUP   ? pick_kind == PICK_GROUP && pick_group == row.id
+                                                    : std::find(sel_props.begin(), sel_props.end(), row.id) != sel_props.end();
+                    if (row.kind == R_PROP) {
+                        ImGui::Indent(ui::px(18));
+                    }
+                    if (ui::selectable_row("##r", on)) {
+                        pick(row.kind == R_PLACE ? PICK_PIECE : row.kind == R_BASE ? PICK_BASE : row.kind == R_GROUP ? PICK_GROUP : PICK_PROP, row.id, false);
+                    }
+                    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                        pick(row.kind == R_PLACE ? PICK_PIECE : row.kind == R_BASE ? PICK_BASE : row.kind == R_GROUP ? PICK_GROUP : PICK_PROP, row.id, true);
+                    }
+                    if (row.kind == R_PLACE && ImGui::IsItemHovered()) {
+                        ui::tooltip(k_job_tip[row.id]);
+                    }
+                    ImGui::SameLine();
+                    float wl = ImGui::GetContentRegionAvail().x * 0.42f;
+                    if (row.kind == R_PLACE) {
+                        bool dead = !retail && row.id >= 10 && row.id <= 17 && !st->base[row.id - 10].used;
+                        bool dim = retail || dead || st->piece[row.id].kind == FKST_PIECE_NONE || st->piece[row.id].kind == FKST_PIECE_VANILLA ||
+                                   fkst_piece_empty_gen(st.get(), row.id);
+                        ui::text_fit(k_job[row.id], wl);
+                        ImGui::SameLine(0, ui::px(8));
+                        ui::text_fit(place_text(row.id) + (dead ? ", no base" : ""), ImGui::GetContentRegionAvail().x, dim ? ui::pal().dim : 0);
+                    } else if (row.kind == R_BASE) {
+                        ui::text_fit("Base " + std::to_string(row.id), wl);
+                        ImGui::SameLine(0, ui::px(8));
+                        ui::text_fit(base_name(row.id), ImGui::GetContentRegionAvail().x, shown()->base[row.id].used ? 0 : ui::pal().dim);
+                    } else if (row.kind == R_GROUP) {
+                        const s3d::PropGroup* g = pl->group(row.id);
+                        ui::draw_icon(ImGui::GetWindowDrawList(), ui::Icon::ChevronDown, ImGui::GetCursorScreenPos(), ImGui::GetTextLineHeight(), ui::pal().dim);
+                        ImGui::Dummy(ImVec2(ImGui::GetTextLineHeight(), ImGui::GetTextLineHeight()));
+                        ImGui::SameLine(0, ui::px(4));
+                        {
+                            ui::FontScope fs(ui::Font::BodyBold);
+                            ui::text_fit(g != nullptr ? s3d::PropsEdit::group_label(*g) : std::string("Group"), ImGui::GetContentRegionAvail().x * 0.6f);
+                        }
+                        auto it = prep.placement.find(row.id);
+                        if (it != prep.placement.end()) {
+                            ImGui::SameLine(0, ui::px(8));
+                            ui::text_fit(it->second >= 0 ? "placement " + std::to_string(it->second) : std::string("left out"), ImGui::GetContentRegionAvail().x,
+                                         ui::pal().dim);
+                        }
+                    } else {
+                        const s3d::Prop* p = pl->prop(row.id);
+                        ui::text_fit("Prop " + std::to_string(row.id), wl * 0.8f);
+                        ImGui::SameLine(0, ui::px(8));
+                        ui::FontScope fs(ui::Font::MonoCaption);
+                        ui::text_fit(p != nullptr ? prop_text(*p) : std::string(), ImGui::GetContentRegionAvail().x, ui::pal().dim);
+                    }
+                    if (row.kind == R_PROP) {
+                        ImGui::Unindent(ui::px(18));
+                    }
+                    ImGui::PopID();
+                }
+            }
+        }
+        ui::end_well();
+    }
+    ui::end_frame();
+}
+
+/* The Inspector's Tool page: the tool and its options, the props' groups and brush, the map camera (3D) */
+void StagesTab::page_tool(Context& ctx)
+{
+    const bool retail = ref_stage >= 0 && refst != nullptr;
+    if (retail) {
+        ui::status(ui::Status::Info, ("The game's stage " + std::to_string(ref_stage) + ": read only; props stay editable.").c_str());
+    }
+    frame_tool(ctx);
+    if (props_mode()) {
+        frame_props(ctx);
+    }
+    if (view_mode == 1) {
+        frame_mapcam(ctx);
+    }
+}
+
+/* The Inspector's Selected page */
+void StagesTab::page_selected(Context& ctx)
+{
+    const bool retail = ref_stage >= 0 && refst != nullptr;
+    if (retail && pick_kind != PICK_PROP && pick_kind != PICK_GROUP && pick_kind != PICK_NONE) {
+        ui::status(ui::Status::Info, "The game's pieces, bases and terrain are locked; its props stay editable.");
+        return;
+    }
+    switch (pick_kind) {
+    case PICK_BASE:
+        frame_base_sheet(ctx);
+        break;
+    case PICK_PIECE:
+        frame_piece_sheet(ctx);
+        break;
+    case PICK_PROP:
+        frame_selected_prop(ctx);
+        break;
+    case PICK_GROUP: {
+        const s3d::PropsPlace* pl = props_refusal().empty() ? props_place(false) : nullptr;
+        const s3d::PropGroup* g = pl != nullptr ? pl->group(pick_group) : nullptr;
+        if (g == nullptr) {
+            ui::empty_state("Nothing selected", "Click a group or a prop in the Scene list.");
+            break;
+        }
+        std::string sub = s3d::PropsEdit::group_label(*g);
+        if (begin_fold("Selected", &fold_selected, sub.c_str())) {
+            int n = 0;
+            for (const s3d::Prop& p : pl->props) {
+                n += p.group == g->id ? 1 : 0;
+            }
+            auto it = prep.placement.find(g->id);
+            if (ui::begin_props("##selgrp", 80)) {
+                ui::prop("Props", "%d", n);
+                ui::prop("Placement", "%s", it == prep.placement.end() ? "-" : it->second >= 0 ? std::to_string(it->second).c_str() : "left out");
+                ui::end_props();
+            }
+            ui::rich("~~Its name, placement, times of day, fog and shadow are under **Tool**, Props.~~");
+        }
+        end_fold();
+        break;
+    }
+    case PICK_MARKER:
+        ui::rich("~~The map camera's point: drag it in the view, or set it under **Tool**, Map camera.~~");
+        break;
+    default:
+        ui::empty_state("Nothing selected", "Click a base or a placement in the **Scene** list or a base on the map; in 3D, click a model (the Bases, "
+                                            "Scenery and Props tools make theirs pickable).");
+        break;
+    }
+}
+
+/* The Inspector's Stage page: the stage's own settings and its bases */
+void StagesTab::page_stage(Context& ctx)
+{
+    if (ref_stage >= 0 && refst != nullptr) {
+        ui::status(ui::Status::Info, ("The game's stage " + std::to_string(ref_stage) + " is shown read only (Reference: none returns to your stage).").c_str());
+        return;
+    }
+    if (ref_stage >= 0) {
+        ui::status(ui::Status::Info, "A retail stage is shown on the map for reference; Reference: none returns to your stage.");
+    }
+    frame_stage(ctx);
+    frame_base_list(ctx);
+}
+
+void StagesTab::draw_panel(Context& ctx)
+{
+    ctx_ = &ctx;
+    if (!docks_loaded) {
+        static const char* const pages[] = { "Tool", "Selected", "Stage" };
+        docks.page_labels = pages;
+        docks.page_count = 3;
+        docks.load(ctx.setting("stages_docks"));
+        docks.on_goto = [this](int n) { go_to(n); };
+        docks_loaded = true;
+    }
+    const bool retail = ref_stage >= 0 && refst != nullptr;
+    /* the 3D view's selection is what the Selected page shows (a pick there, a placed or scattered prop, a test hook's selection) */
+    if (view_mode == 1 && (ed.picks != ed_picks_seen || !ed.sel.empty() || ed.marker_sel >= 0)) {
+        ed_picks_seen = ed.picks;
+        if (ed.marker_sel >= 0 && ed.marker_sel < (int)ed.markers.size()) {
+            const s3d::Marker& m = ed.markers[(size_t)ed.marker_sel];
+            if (m.kind == st3d::MK_BASE) {
+                pick_kind = PICK_BASE, sel_base = m.id;
+            } else {
+                pick_kind = PICK_MARKER;
+            }
+        } else if (!ed.sel.empty() && ed.sel[0] >= 0 && ed.sel[0] < (int)ed.objs.size()) {
+            int i = ed.sel[0];
+            if (s3d::PropsEdit::is_prop(ed.objs[(size_t)i])) {
+                pick_kind = PICK_PROP, pick_prop = ed.objs[(size_t)i].tag - s3d::kPropTag;
+            } else if (i >= 10 && i <= 17) {
+                pick_kind = PICK_BASE, sel_base = i - 10;
+            } else if (i < FKST_PIECES) {
+                pick_kind = PICK_PIECE, sel_piece = i;
+            }
+        }
+    }
+    /* the Checks list: the stage's checks and the props' */
+    sync_checks();
+    std::vector<ui::Problem> pr;
+    go_list.clear();
+    if (!retail && ref_stage < 0) {
+        for (int i = 0; i < chk.n; i++) {
+            const FkstIssue& is = chk.v[i];
+            ui::Problem q;
+            q.level = is.level == FKST_ISSUE_ERROR ? ui::Status::Error : is.level == FKST_ISSUE_WARN ? ui::Status::Warn : ui::Status::Info;
+            q.text = is.text;
+            q.can_go = is.base >= 0 || is.cx >= 0;
+            GoTo g;
+            g.issue = i, g.base = is.base, g.cx = is.cx, g.cz = is.cz;
+            pr.push_back(q);
+            go_list.push_back(g);
+        }
+    }
+    if (props_refusal().empty() && props_place(false) != nullptr) {
+        for (const auto& l : prep.lines) {
+            ui::Problem q;
+            q.level = l.level >= 2 ? ui::Status::Error : ui::Status::Warn;
+            q.text = l.text;
+            q.can_go = l.prop >= 0 || l.group >= 0;
+            GoTo g;
+            g.prop = l.prop, g.group = l.group;
+            pr.push_back(q);
+            go_list.push_back(g);
+        }
+    }
+    docks.follow_picks(ed.picks + picks);
+    docks.begin(pr);
+    if (docks.left_begin()) {
+        draw_scene(ctx);
+    }
+    docks.left_end();
+    docks.bar(
+        [&](float) {
+            if (view_mode == 1) {
+                ed.view_bar(ctx);
+            } else {
+                ImGui::AlignTextToFramePadding();
+                ui::text_dim("%s", retail ? "The game's stage on the map, read only" : "The map: paint, drag bases, check the walk");
+            }
+        },
+        retail ? "No problems with the props." : "The game can play this stage.", view_mode == 1 ? ed.view_bar_width(false) : 0.0f);
+    /* the view: the map or the 3D view */
+    ImGui::SetCursorScreenPos(docks.view_pos());
+    ImVec2 vs = docks.view_size();
+    ImGui::BeginChild("##stageview", vs, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    if (!ref_msg.empty()) {
+        ui::banner(ui::Status::Warn, "No reference", ref_msg);
+    }
+    ImVec2 a = ImGui::GetContentRegionAvail();
+    if (view_mode == 0) {
+        float foot = ImGui::GetTextLineHeightWithSpacing() * 1.2f;
+        draw_map(ctx, ImVec2(a.x, a.y - foot));
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ui::px(2));
+        if (!last_hover.empty()) {
+            ui::text_dim("%s", last_hover.c_str());
+        } else {
+            mapview::legend(ref_stage >= 0 && ref != nullptr ? ref.get() : view.get());
+        }
+    } else {
+        draw_view3d(ctx, a);
+    }
+    ImGui::EndChild();
+    /* Assets: the browser (3D) and the meters */
+    std::vector<ui::Meter> ms;
+    ed.budget_meter_item(ms);
+    if (props_mode()) {
+        s3d::PropsEdit::meter_items(prep, ms);
+    }
+    if (docks.tray_begin(ms)) {
+        if (view_mode == 1) {
+            ed.browser(ctx, ImVec2(0, 0));
+        } else {
+            ui::empty_state("Assets go into the 3D view", "Switch the toolbar's **View** to **3D** to put the disc's pieces into placements 1 to 8 "
+                                                          "or to place props.");
+        }
+    }
+    docks.tray_end();
+    if (docks.right_begin()) {
+        if (docks.page == ui::Docks::PageTool) {
+            page_tool(ctx);
+        } else if (docks.page == ui::Docks::PageSelected) {
+            page_selected(ctx);
+        } else {
+            page_stage(ctx);
+        }
+    }
+    docks.right_end();
+    docks.end();
+    if (docks.take_dirty()) {
+        ctx.set_setting("stages_docks", docks.save());
+    }
 }
 
 } // namespace

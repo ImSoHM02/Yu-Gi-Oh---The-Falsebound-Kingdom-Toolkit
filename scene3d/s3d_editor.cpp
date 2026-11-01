@@ -1735,23 +1735,47 @@ void Editor::toolbar(Context& ctx)
 }
 
 /* the view's own row of controls, above it: clusters with a dim caption and a 1 px divider between them, as in the toolbar row */
+namespace {
+const char* const k_vb_tools[] = { "Select", "Move", "Turn", "Scale" };
+const char* const k_vb_times[] = { "Day", "Evening", "Night" }; /* the game's three environments */
+const char* const k_vb_cams[] = { "Orbit", "Fly" };
+} // namespace
+
+float Editor::view_bar_width(bool captions) const
+{
+    const char* const* times = time_labels != nullptr ? time_labels : k_vb_times;
+    float sp = ImGui::GetStyle().ItemSpacing.x;
+    float w = ui::segmented_width(k_vb_tools, rules.scale ? 4 : 3) + ui::checkbox_width("Grid") + ui::checkbox_width("Ground") +
+              ui::checkbox_width("Angle") + sp * 2 + ui::segmented_width(times, 3) + ui::segmented_width(k_vb_cams, 2) + sp +
+              ui::checkbox_width("Grid lines") + 3 * (ui::px(9) * 2 + 1);
+    if (captions) {
+        ui::FontScope fs(ui::Font::Caption);
+        for (const char* c : { "Tool", "Snap", "Time", "Camera" }) {
+            w += ImGui::CalcTextSize(c).x + ui::px(6);
+        }
+    }
+    return std::ceil(w);
+}
+
+/* The view's own row. Three levels by the width it has: the clusters with their captions; without the captions (they stay in the
+ * tooltips); then each cluster as a drop-down (Tool, Snap with the grid lines, Time, Camera), so every control stays reachable. */
 void Editor::view_bar(Context& ctx)
 {
-    static const char* const tools[] = { "Select", "Move", "Turn", "Scale" };
-    static const char* const k_times[] = { "Day", "Evening", "Night" }; /* the game's three environments */
-    const char* const* times = time_labels != nullptr ? time_labels : k_times;
-    static const char* const cams[] = { "Orbit", "Fly" };
+    const char* const* times = time_labels != nullptr ? time_labels : k_vb_times;
     bool first = true;
-    bool caps = ImGui::GetContentRegionAvail().x >= ui::px(900); /* narrow: the captions go (they stay in the tooltips) */
+    float avail = ImGui::GetContentRegionAvail().x;
+    bool caps = avail >= view_bar_width(true);
+    bool compact = !caps && avail < view_bar_width(false);
+    float gapx = compact ? ui::px(5) : ui::px(9);
     auto cluster = [&](const char* cap) {
         if (!first) {
-            ImGui::SameLine(0, ui::px(9));
+            ImGui::SameLine(0, gapx);
             ImVec2 p = ImGui::GetCursorScreenPos();
             float h = ImGui::GetFrameHeight();
             ImGui::GetWindowDrawList()->AddLine(ImVec2(std::round(p.x) + 0.5f, p.y + ui::px(5)), ImVec2(std::round(p.x) + 0.5f, p.y + h - ui::px(5)),
                                                 ui::pal().line2);
             ImGui::Dummy(ImVec2(1, h));
-            ImGui::SameLine(0, ui::px(9));
+            ImGui::SameLine(0, gapx);
         }
         first = false;
         if (!caps) {
@@ -1764,23 +1788,55 @@ void Editor::view_bar(Context& ctx)
         }
         ImGui::SameLine(0, ui::px(6));
     };
+    /* a drop-down of one cluster (the compact level) */
+    auto pick_combo = [&](const char* id, int* v, const char* const* labels, int n) {
+        float w = 0;
+        for (int i = 0; i < n; i++) {
+            w = std::max(w, ImGui::CalcTextSize(labels[i]).x);
+        }
+        bool changed = false;
+        if (ui::begin_combo(id, labels[std::clamp(*v, 0, n - 1)], std::round(w + ui::px(54)))) {
+            for (int i = 0; i < n; i++) {
+                if (ImGui::Selectable(labels[i], *v == i) && *v != i) {
+                    *v = i;
+                    changed = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        return changed;
+    };
     cluster("Tool");
     int t = tool;
-    if (ui::segmented("##s3dtool", &t, tools, rules.scale ? 4 : 3)) {
+    if (compact ? pick_combo("##s3dtoolc", &t, k_vb_tools, rules.scale ? 4 : 3) : ui::segmented("##s3dtool", &t, k_vb_tools, rules.scale ? 4 : 3)) {
         tool = t;
     }
     if (ImGui::IsItemHovered()) {
-        ui::tooltip("Q select, W move, E turn, R scale (over the view)");
+        ui::tooltip("Tool: Q select, W move, E turn, R scale (over the view)");
     }
     cluster("Snap");
-    ui::checkbox("Grid##s3dsg", &snap_grid, "Moves snap to the grid (and scales to steps of 0.05)");
-    ImGui::SameLine();
-    ui::checkbox("Ground##s3dsgr", &snap_ground, "Moved objects stand on the surface under them");
-    ImGui::SameLine();
-    ui::checkbox("Angle##s3dsa", &snap_angle, "Turns snap to the angle step");
+    if (compact) {
+        std::string pv = "Snap";
+        if (ui::begin_combo("##s3dsnapc", pv.c_str(), std::round(ImGui::CalcTextSize("Snap").x + ui::px(54)))) {
+            ui::checkbox("Grid##s3dsg", &snap_grid, "Moves snap to the grid (and scales to steps of 0.05)");
+            ui::checkbox("Ground##s3dsgr", &snap_ground, "Moved objects stand on the surface under them");
+            ui::checkbox("Angle##s3dsa", &snap_angle, "Turns snap to the angle step");
+            ui::checkbox("Grid lines##s3dgl", &show_grid, "Draw the ground grid (y = 0) over the view");
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("Snap: the grid, the ground and the angle step; and the ground grid's lines");
+        }
+    } else {
+        ui::checkbox("Grid##s3dsg", &snap_grid, "Moves snap to the grid (and scales to steps of 0.05)");
+        ImGui::SameLine();
+        ui::checkbox("Ground##s3dsgr", &snap_ground, "Moved objects stand on the surface under them");
+        ImGui::SameLine();
+        ui::checkbox("Angle##s3dsa", &snap_angle, "Turns snap to the angle step");
+    }
     cluster("Time");
     int tm = time;
-    if (ui::segmented("##s3dtime", &tm, times, 3)) {
+    if (compact ? pick_combo("##s3dtimec", &tm, times, 3) : ui::segmented("##s3dtime", &tm, times, 3)) {
         time = tm;
     }
     if (time_tip != nullptr && ImGui::IsItemHovered()) {
@@ -1788,16 +1844,18 @@ void Editor::view_bar(Context& ctx)
     }
     cluster("Camera");
     int cm = cam_mode;
-    if (ui::segmented("##s3dcam", &cm, cams, 2)) {
+    if (compact ? pick_combo("##s3dcamc", &cm, k_vb_cams, 2) : ui::segmented("##s3dcam", &cm, k_vb_cams, 2)) {
         cam_mode = cm;
         ctx.set_setting(name + "_3d_cam", cm == 1 ? "1" : "0");
     }
     if (ImGui::IsItemHovered()) {
-        ui::tooltip("Right drag orbits round the target (Orbit) or looks around (Fly); W A S D, Q and E move while the right button is held; "
-                    "middle drag pans; the wheel moves in and out; F frames the selection");
+        ui::tooltip("Camera: right drag orbits round the target (Orbit) or looks around (Fly); W A S D, Q and E move while the right button is "
+                    "held; middle drag pans; the wheel moves in and out; F frames the selection");
     }
-    ImGui::SameLine();
-    ui::checkbox("Grid lines##s3dgl", &show_grid, "Draw the ground grid (y = 0) over the view");
+    if (!compact) {
+        ImGui::SameLine();
+        ui::checkbox("Grid lines##s3dgl", &show_grid, "Draw the ground grid (y = 0) over the view");
+    }
 }
 
 bool Editor::transform_fields(Context& ctx)

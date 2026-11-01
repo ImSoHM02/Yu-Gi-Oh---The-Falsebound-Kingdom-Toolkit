@@ -31,9 +31,11 @@ int part_of(const std::string& s)
 
 } // namespace
 
-Docks::Docks(const char* id, const char* left_title, const char* right_title, const char* tray_title, float left_css, float right_css, float tray_css)
+Docks::Docks(const char* id, const char* left_title, const char* right_title, const char* tray_title, float left_css, float right_css, float tray_css,
+             bool tray_open)
     : id_(id)
 {
+    want_[Tray] = open_[Tray] = tray_open;
     title_[Left] = left_title, title_[Right] = right_title, title_[Tray] = tray_title;
     def_css_[Left] = css_[Left] = left_css;
     def_css_[Right] = css_[Right] = right_css;
@@ -113,7 +115,7 @@ float Docks::px_size(Part p) const
 {
     float v = std::round(px(css_[p]));
     if (p == Tray) {
-        return std::clamp(v, std::round(px(120)), std::max(std::round(px(120)), std::round(s_.y * 0.6f)));
+        return std::clamp(v, std::round(px(120)), std::max(std::round(px(120)), std::round(bh_ * 0.6f)));
     }
     float lo = std::round(px(p == Left ? 200.0f : 260.0f));
     return std::clamp(v, lo, std::max(lo, std::round(s_.x * 0.42f)));
@@ -125,6 +127,8 @@ void Docks::layout(bool fold_now)
     float sp = std::round(px(8)), gap = std::round(px(4));
     float line = std::round(ImGui::GetFrameHeight() + px(4));
     bar_h_ = std::round(ImGui::GetFrameHeight() + px(2));
+    by_ = std::round(o_.y + bar_h_ + px(4));
+    bh_ = std::max(1.0f, o_.y + s_.y - by_);
     for (int pass = 0; pass < 4; pass++) {
         lw_ = open_[Left] ? px_size(Left) : rail;
         rw_ = open_[Right] ? px_size(Right) : rail;
@@ -133,12 +137,12 @@ void Docks::layout(bool fold_now)
         mid_w_ = std::max(1.0f, std::round(o_.x + s_.x - rw_ - gr) - mid_x0_);
         th_ = open_[Tray] ? px_size(Tray) : line;
         float gt = open_[Tray] ? sp : gap;
-        view_h_ = std::max(1.0f, std::round(s_.y - th_ - gt));
+        view_h_ = std::max(1.0f, std::round(bh_ - th_ - gt));
         if (!fold_now) {
             break;
         }
         /* the narrow-window rule: the left dock, then the tray, then the right dock, each only for the side it helps */
-        bool narrow = mid_w_ < px(k_min_view_w), short_ = view_h_ - bar_h_ < px(k_min_view_h);
+        bool narrow = mid_w_ < px(k_min_view_w), short_ = view_h_ < px(k_min_view_h);
         if (narrow && open_[Left]) {
             open_[Left] = false;
         } else if (short_ && open_[Tray]) {
@@ -149,8 +153,8 @@ void Docks::layout(bool fold_now)
             break;
         }
     }
-    view_pos_ = ImVec2(mid_x0_, std::round(o_.y + bar_h_ + px(4)));
-    view_size_ = ImVec2(mid_w_, std::max(1.0f, view_h_ - (view_pos_.y - o_.y)));
+    view_pos_ = ImVec2(mid_x0_, by_);
+    view_size_ = ImVec2(mid_w_, view_h_);
 }
 
 void Docks::begin(const std::vector<Problem>& problems)
@@ -247,9 +251,9 @@ void Docks::rail(Part p)
 
 bool Docks::left_begin()
 {
-    ImGui::SetCursorScreenPos(o_);
+    ImGui::SetCursorScreenPos(ImVec2(o_.x, by_));
     std::string id = "##" + id_ + (open_[Left] ? "_scene" : "_lrail");
-    ImGui::BeginChild(id.c_str(), ImVec2(lw_, s_.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::BeginChild(id.c_str(), ImVec2(lw_, bh_), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     if (!open_[Left]) {
         rail(Left);
         return false;
@@ -263,11 +267,11 @@ void Docks::left_end()
     if (!open_[Left]) {
         return;
     }
-    ImGui::SetCursorScreenPos(ImVec2(o_.x + lw_, o_.y));
+    ImGui::SetCursorScreenPos(ImVec2(o_.x + lw_, by_));
     float w = std::round(px(css_[Left]));
     float lo = std::round(px(200)), hi = std::max(lo, std::round(s_.x * 0.42f));
     w = std::clamp(w, lo, hi);
-    if (splitter(("##" + id_ + "_lsplit").c_str(), &w, lo, hi, s_.y)) {
+    if (splitter(("##" + id_ + "_lsplit").c_str(), &w, lo, hi, bh_)) {
         css_[Left] = w / scale();
     }
     if (ImGui::IsItemDeactivated()) {
@@ -281,20 +285,20 @@ bool Docks::right_begin()
     if (open_[Right]) {
         /* the splitter on the dock's left edge: dragging left makes it wider */
         float sp = std::round(px(8));
-        ImGui::SetCursorScreenPos(ImVec2(x - sp, o_.y));
+        ImGui::SetCursorScreenPos(ImVec2(x - sp, by_));
         float lo = std::round(px(260)), hi = std::max(lo, std::round(s_.x * 0.42f));
         float w = std::clamp(std::round(px(css_[Right])), lo, hi);
         float t = -w;
-        if (splitter(("##" + id_ + "_rsplit").c_str(), &t, -hi, -lo, s_.y)) {
+        if (splitter(("##" + id_ + "_rsplit").c_str(), &t, -hi, -lo, bh_)) {
             css_[Right] = -t / scale();
         }
         if (ImGui::IsItemDeactivated()) {
             dirty_ = true;
         }
     }
-    ImGui::SetCursorScreenPos(ImVec2(x, o_.y));
+    ImGui::SetCursorScreenPos(ImVec2(x, by_));
     std::string id = "##" + id_ + (open_[Right] ? "_inspector" : "_rrail");
-    ImGui::BeginChild(id.c_str(), ImVec2(rw_, s_.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::BeginChild(id.c_str(), ImVec2(rw_, bh_), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     if (!open_[Right]) {
         rail(Right);
         return false;
@@ -380,7 +384,7 @@ void Docks::checks_popup(const char* ok_text)
         ImGui::OpenPopup(pid.c_str());
         popup_req_ = false;
     }
-    ImVec2 anchor(mid_x0_ + mid_w_, o_.y + bar_h_ + px(2));
+    ImVec2 anchor(o_.x + s_.x, o_.y + bar_h_ + px(2));
     float w = std::min(std::round(px(560)), std::max(std::round(px(320)), s_.x - px(40)));
     ImGui::SetNextWindowPos(anchor, ImGuiCond_Appearing, ImVec2(1.0f, 0.0f));
     ImGui::SetNextWindowSize(ImVec2(w, 0));
@@ -439,18 +443,16 @@ void Docks::checks_popup(const char* ok_text)
     ImGui::EndPopup();
 }
 
-void Docks::bar(const std::function<void(float)>& middle, const char* ok_text)
+void Docks::bar(const std::function<void(float)>& middle, const char* ok_text, float middle_natural)
 {
-    ImGui::SetCursorScreenPos(ImVec2(mid_x0_, o_.y));
-    ImGui::BeginChild(("##" + id_ + "_bar").c_str(), ImVec2(mid_w_, bar_h_), ImGuiChildFlags_NavFlattened,
+    ImGui::SetCursorScreenPos(o_);
+    ImGui::BeginChild(("##" + id_ + "_bar").c_str(), ImVec2(s_.x, bar_h_), ImGuiChildFlags_NavFlattened,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     float bw = std::round(ImGui::GetFrameHeight());
     float sp = std::round(px(4));
-    /* a folded side dock's own rail holds its button, right beside the bar */
-    if (open_[Left]) {
-        fold_button(Left);
-        ImGui::SameLine(0, std::round(px(9)));
-    }
+    float x1 = o_.x + s_.x;
+    fold_button(Left);
+    ImGui::SameLine(0, std::round(px(9)));
     /* the right end: the summary (full or short) and two fold buttons */
     ImFont* f = font(Font::BodyBold);
     auto sum_w = [&](bool compact) {
@@ -458,13 +460,12 @@ void Docks::bar(const std::function<void(float)>& middle, const char* ok_text)
         float tw = t.empty() ? 0.0f : std::round(f->CalcTextSizeA(f->FontSize, FLT_MAX, 0, t.c_str()).x) + px(5);
         return std::round(px(7) + px(13) + tw + px(5) + px(12) + px(7));
     };
-    float nb = open_[Right] ? 2.0f : 1.0f;
-    float right_full = sum_w(false) + sp + bw * nb + sp;
+    float right_full = sum_w(false) + sp + bw * 2;
     float x0 = ImGui::GetCursorScreenPos().x;
-    float room = mid_x0_ + mid_w_ - x0 - right_full - px(9);
-    bool compact = room < px(520);
-    float right_w = (compact ? sum_w(true) : sum_w(false)) + sp + bw * nb + sp;
-    room = std::max(1.0f, std::round(mid_x0_ + mid_w_ - x0 - right_w - px(9)));
+    float room = x1 - x0 - right_full - px(9);
+    bool compact = room < (middle_natural > 0 ? middle_natural : px(520));
+    float right_w = (compact ? sum_w(true) : sum_w(false)) + sp + bw * 2;
+    room = std::max(1.0f, std::round(x1 - x0 - right_w - px(9)));
     ImGui::BeginChild(("##" + id_ + "_barmid").c_str(), ImVec2(room, bar_h_), ImGuiChildFlags_NavFlattened,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     if (middle) {
@@ -472,14 +473,12 @@ void Docks::bar(const std::function<void(float)>& middle, const char* ok_text)
     }
     ImGui::EndChild();
     ImGui::SameLine(0, 0);
-    ImGui::SetCursorScreenPos(ImVec2(std::round(mid_x0_ + mid_w_ - right_w), ImGui::GetCursorScreenPos().y));
+    ImGui::SetCursorScreenPos(ImVec2(std::round(x1 - right_w), ImGui::GetCursorScreenPos().y));
     summary(compact);
     ImGui::SameLine(0, sp);
     fold_button(Tray);
-    if (open_[Right]) {
-        ImGui::SameLine(0, 0);
-        fold_button(Right);
-    }
+    ImGui::SameLine(0, 0);
+    fold_button(Right);
     checks_popup(ok_text);
     ImGui::EndChild();
 }
@@ -515,11 +514,11 @@ void Docks::meters_line(const std::vector<Meter>& meters, float x0, float x1, fl
 
 bool Docks::tray_begin(const std::vector<Meter>& meters)
 {
-    float y = o_.y + view_h_;
+    float y = by_ + view_h_;
     float sp = std::round(px(8)), gap = std::round(px(4));
     if (open_[Tray]) {
         ImGui::SetCursorScreenPos(ImVec2(mid_x0_, y));
-        float lo = std::round(px(120)), hi = std::max(lo, std::round(s_.y * 0.6f));
+        float lo = std::round(px(120)), hi = std::max(lo, std::round(bh_ * 0.6f));
         float h = std::clamp(std::round(px(css_[Tray])), lo, hi);
         if (splitter_h(("##" + id_ + "_tsplit").c_str(), &h, lo, hi, mid_w_)) {
             css_[Tray] = h / scale();

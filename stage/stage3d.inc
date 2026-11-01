@@ -1166,24 +1166,49 @@ void StagesTab::frame_props(Context& ctx)
         ImGui::PopTextWrapPos();
     };
     pe.frame(ctx, ed, *pl, pbase, prep, &fold_props, true);
-    if (!fold_props) {
+}
+
+/* The selected prop (the Inspector's Selected page): its settings in 3D; on the map where it stands. */
+void StagesTab::frame_selected_prop(Context& ctx)
+{
+    std::string why = props_refusal();
+    s3d::PropsPlace* pl = why.empty() ? props_place(true) : nullptr;
+    if (pl == nullptr) {
+        ui::empty_state("No props here", why.empty() ? std::string("Open a disc first.") : why);
         return;
     }
-    /* the selected prop */
     const s3d::Prop* sp = nullptr;
-    if (!ed.sel.empty() && ed.sel[0] >= 0 && ed.sel[0] < (int)ed.objs.size() && s3d::PropsEdit::is_prop(ed.objs[(size_t)ed.sel[0]])) {
+    if (view_mode == 1 && !ed.sel.empty() && ed.sel[0] >= 0 && ed.sel[0] < (int)ed.objs.size() && s3d::PropsEdit::is_prop(ed.objs[(size_t)ed.sel[0]])) {
         sp = pl->prop(ed.objs[(size_t)ed.sel[0]].tag - s3d::kPropTag);
     }
     if (sp != nullptr) {
-        std::string sub = "Prop " + std::to_string(sp->id) + (ed.sel.size() > 1 ? " and " + std::to_string(ed.sel.size() - 1) + " more" : std::string());
-        ui::FrameOpts fo;
-        fo.sub = sub.c_str();
-        if (ui::begin_frame("Selected", fo)) {
+        std::string sub = "prop " + std::to_string(sp->id) + (ed.sel.size() > 1 ? " and " + std::to_string(ed.sel.size() - 1) + " more" : std::string());
+        if (begin_fold("Selected", &fold_selected, sub.c_str())) {
             s3d::Prop copy = *sp;
             pe.selected(ctx, ed, *pl, copy, prep);
         }
-        ui::end_frame();
+        end_fold();
+        return;
     }
+    const s3d::Prop* mp = pl->prop(pick_prop);
+    if (mp == nullptr) {
+        ui::empty_state("Nothing selected", "Click a prop in the Scene list, or in the 3D view with the Props tool.");
+        return;
+    }
+    std::string sub = "prop " + std::to_string(mp->id);
+    if (begin_fold("Selected", &fold_selected, sub.c_str())) {
+        if (ui::begin_props("##mprop", 80)) {
+            ui::prop_label("Asset");
+            {
+                ui::FontScope fs(ui::Font::Mono);
+                ui::text_fit(mp->asset + (mp->part >= 0 ? " mesh " + std::to_string(mp->part) : std::string()));
+            }
+            ui::prop("Position", "%.0f, %.0f, %.0f", mp->pos[0], mp->pos[1], mp->pos[2]);
+            ui::end_props();
+        }
+        ui::rich("~~Props are moved, turned and scaled in the 3D view (the toolbar's View: 3D).~~");
+    }
+    end_fold();
 }
 
 /* ---- the panels -------------------------------------------------------------------------------------------------------------- */
@@ -1191,8 +1216,8 @@ void StagesTab::frame_props(Context& ctx)
 void StagesTab::frame_mapcam(Context& ctx)
 {
     std::string note = map_cam_note();
-    if (!ui::begin_frame("Map camera")) {
-        ui::end_frame();
+    if (!begin_fold("Map camera", &fold_mapcam, mc_on ? "looking through it" : nullptr)) {
+        end_fold();
         return;
     }
     ui::checkbox("Look through it", &mc_on, "The view becomes the game's map camera: its eye, its field of view (41.5 degrees vertically) and its 4:3 picture");
@@ -1263,7 +1288,7 @@ void StagesTab::frame_mapcam(Context& ctx)
                          : "This camera stays above the ground everywhere");
     }
     (void)ctx;
-    ui::end_frame();
+    end_fold();
 }
 
 void StagesTab::draw_view3d(Context& ctx, ImVec2 a)
@@ -1272,47 +1297,18 @@ void StagesTab::draw_view3d(Context& ctx, ImVec2 a)
         sync_editor(ctx);
     }
     ImVec2 c = ImGui::GetCursorScreenPos();
-    ImGui::BeginChild("##stbar", ImVec2(a.x, ImGui::GetFrameHeight() + ui::px(2)), ImGuiChildFlags_NavFlattened,
-                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    ed.view_bar(ctx);
-    ImGui::EndChild();
-    float top = ImGui::GetFrameHeight() + ui::px(6);
-    float assets_h = show_assets ? std::round(std::max(ui::px(150), (a.y - top) * 0.3f)) : 0.0f;
-    bool pm = props_mode();
-    float meters_h = pm ? ImGui::GetTextLineHeightWithSpacing() + ui::px(8) : 0.0f;
-    float foot = ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetFrameHeight() + ui::px(14) + meters_h;
-    float vh = std::max(ui::px(120), a.y - top - foot - assets_h);
-    ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + top));
+    float foot = ImGui::GetTextLineHeightWithSpacing() + ui::px(4);
+    float vh = std::max(ui::px(120), a.y - foot);
     ed.view(ctx, "##stage3d", ImVec2(a.x, vh));
-    ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + top + vh + ui::px(4)));
-    ed.budget_meter(a.x);
-    if (pm) {
-        pe.meters(prep, a.x);
-    }
-    ImGui::Dummy(ImVec2(1, ui::px(2)));
+    ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + vh + ui::px(4)));
+    bool pm = props_mode();
     const char* hint = pm && props_tool == 1 ? "Left drag scatters the brush's assets on the ground (Erase takes them out); right drag orbits."
-                     : pm                    ? "Drop an asset on the ground, then move, turn and scale it with the handles. Right drag orbits."
+                     : pm                    ? "Drop an asset from Assets on the ground, then move, turn and scale it with the handles. Right drag orbits."
                      : mode == MODE_PAINT || mode == MODE_HEIGHT ? "Left drag paints on the ground; right drag orbits, middle drag pans, the wheel zooms."
                      : mode == MODE_BASES ? "Click a base's model, then drag its handles: on the ground, and its heading (Turn). Right drag orbits."
                                           : "Click scenery 1-8, then move and turn it with the handles (whole units and degrees). Right drag orbits.";
-    ui::checkbox("Assets", &show_assets, pm ? "Models to place as props (double-click, Place, or drag into the view) and to put on the scatter brush"
-                                            : "The disc's pieces to put into placements 1-8 (double-click, Place, or drag into the view)");
-    ImGui::SameLine(0, ui::px(12));
-    if (!last_hover.empty() && (mode == MODE_PAINT || mode == MODE_HEIGHT) && !pm) {
-        ui::text_dim("%s", last_hover.c_str());
-    } else {
-        ui::text_dim("%s", hint);
-    }
-    if (show_assets) {
-        ui::FrameOpts fo;
-        fo.height = -1;
-        std::string sub = pm ? std::string("as props") : std::to_string(ed.items(0).size() + ed.items(1).size()) + " pieces on the disc";
-        fo.sub = sub.c_str();
-        if (ui::begin_frame("Assets", fo)) {
-            ed.browser(ctx, ImVec2(0, 0));
-        }
-        ui::end_frame();
-    }
+    std::string line = !last_hover.empty() && (mode == MODE_PAINT || mode == MODE_HEIGHT) && !pm ? last_hover : std::string(hint);
+    ui::text_fit(line, a.x, ui::pal().dim);
 }
 
 /* the "3d." test verbs are the editor's; these are the tab's own for the view */
@@ -1383,8 +1379,8 @@ bool StagesTab::test_3d(Context& ctx, const std::string& verb, const std::string
         (verb == "mapcamshow" ? mc_show : mc_scan) = arg == "1";
         return true;
     }
-    if (verb == "assets") {
-        show_assets = arg == "1";
+    if (verb == "assets") { /* the Assets tray (as its fold button) */
+        docks.set_open(ui::Docks::Tray, arg == "1");
         return true;
     }
     if (verb == "expectmapcam") { /* x,y,z: the eye (1 unit) */

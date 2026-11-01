@@ -1497,6 +1497,42 @@ bool segmented(const char* id_str, int* current, const char* const* labels, int 
     return changed;
 }
 
+float segmented_width(const char* const* labels, int n)
+{
+    ImFont* fb = font(Font::BodyBold);
+    float total = 0;
+    for (int i = 0; i < n; i++) {
+        total += std::round(fb->CalcTextSizeA(fb->FontSize, FLT_MAX, 0, labels[i]).x + px(11) * 2.0f);
+    }
+    return total;
+}
+
+bool segmented_fit(const char* id, int* current, const char* const* labels, int n)
+{
+    float avail = ImGui::GetContentRegionAvail().x;
+    if (segmented_width(labels, n) <= avail || n <= 0) {
+        return segmented(id, current, labels, n);
+    }
+    bool changed = false;
+    std::string cid = std::string(id) + "_c";
+    if (begin_combo(cid.c_str(), labels[std::clamp(*current, 0, n - 1)], avail)) {
+        for (int i = 0; i < n; i++) {
+            if (ImGui::Selectable(labels[i], *current == i) && *current != i) {
+                *current = i;
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
+float checkbox_width(const char* label)
+{
+    ImVec2 ts = ImGui::CalcTextSize(label, nullptr, true);
+    return std::round(px(14)) + (ts.x > 0 ? px(6) : 0.0f) + ts.x;
+}
+
 bool input_filter(const char* id, const char* hint, char* buf, size_t n, float width, bool search_icon)
 {
     ImGuiStyle& st = ImGui::GetStyle();

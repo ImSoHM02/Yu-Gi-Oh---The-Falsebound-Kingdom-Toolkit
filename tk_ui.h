@@ -173,6 +173,11 @@ int split_button(const char* label, const char* const* items, int n, const char*
 bool checkbox(const char* label, bool* v, const char* tooltip = nullptr, bool enabled = true);
 /* Text | Bytes | Both. Returns true when *current changed. width > 0: the segments share that width (at least their natural one). */
 bool segmented(const char* id, int* current, const char* const* labels, int n, float width = 0);
+/* Natural widths (rows that pick a level by what fits): a segmented control, a checkbox with its label. */
+float segmented_width(const char* const* labels, int n);
+/* A segmented control when it fits the width left on the line, else the same choices as a drop-down (narrow docks, large text). */
+bool segmented_fit(const char* id, int* current, const char* const* labels, int n);
+float checkbox_width(const char* label);
 /* An input with a dim hint inside and an optional search icon (filters). Width < 0: to the right edge minus -w. */
 bool input_filter(const char* id, const char* hint, char* buf, size_t buf_size, float width = -1.0f, bool search_icon = true);
 
