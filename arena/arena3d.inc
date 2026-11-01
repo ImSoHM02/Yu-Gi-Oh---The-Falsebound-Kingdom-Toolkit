@@ -475,7 +475,7 @@ void ArenasTab::props_base(Context& ctx, const FkaArena* a, s3d::PropsBase& b)
 }
 
 /* Every place's props checked (the shown one and the others), for Checks; rebuilt when the tab's data changes. */
-const std::vector<std::pair<int, std::string>>& ArenasTab::props_issues()
+const std::vector<ArenasTab::Issue>& ArenasTab::props_issues()
 {
     if (pissues_version == version || ctx_ == nullptr || ctx_->engine_busy()) {
         return pissues;
@@ -508,7 +508,7 @@ const std::vector<std::pair<int, std::string>>& ArenasTab::props_issues()
         s3d::PropsReport r;
         pe.check(ed, *ctx_, &pl, b, r);
         for (const auto& l : r.lines) {
-            pissues.emplace_back(l.level, l.text);
+            pissues.emplace_back(l.level, l.text, pl.id, -1, l.prop, l.group);
         }
         /* another mod folder (beside it, or required) whose group fills the same placement of this place: the game gives it to the mod
          * earlier in the load order and the other group takes the next free placement, with a conflict line in the Mods tab */
@@ -541,7 +541,8 @@ const std::vector<std::pair<int, std::string>>& ArenasTab::props_issues()
                         pissues.emplace_back(1, pl.key() + ": group " + std::to_string(mine.first) + " and group " + std::to_string(theirs.first) +
                                                     " of \"" + o.mod + "\"" + (required ? " (required)" : "") + " both fill placement " +
                                                     std::to_string(mine.second) + "; with both installed the group of the mod later in the load "
-                                                    "order takes the next free placement, with a conflict line in the Mods tab");
+                                                    "order takes the next free placement, with a conflict line in the Mods tab",
+                                         pl.id, -1, -1, mine.first);
                     }
                 }
             }
@@ -1092,8 +1093,8 @@ void ArenasTab::frame_camera(Context&)
             }
             ui::end_props();
         }
-        ui::text_dim(cam_kind == 0 ? "The game starts a battle at a random allowed position and may move the eye out along its line so every monster fits."
-                                   : "B and C are used while a target is chosen; the game turns them towards the targets.");
+        ui::rich(std::string("~~") + (cam_kind == 0 ? "The game starts a battle at a random allowed position and may move the eye out along its line so every monster fits."
+                                                    : "B and C are used while a target is chosen; the game turns them towards the targets.") + "~~");
     }
     end_fold();
 }

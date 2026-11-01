@@ -16,6 +16,7 @@
 #include <iterator>
 
 #include "tk_modelpane.h"
+#include "tk_docks.h"
 #include "tk_ui.h"
 
 namespace tk::s3d {
@@ -426,6 +427,26 @@ void PropsEdit::meters(const PropsReport& rep, float width)
     }
     ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + ImGui::GetTextLineHeightWithSpacing() + h));
     ImGui::Dummy(ImVec2(w, ui::px(2)));
+}
+
+void PropsEdit::meter_items(const PropsReport& rep, std::vector<ui::Meter>& out)
+{
+    struct M {
+        const char* name;
+        long long v, lim;
+        const char* tip;
+    } ms[4] = { { "Props", rep.props, FK_PROPS_PER_PLACE, "Props on this place, all mods together (the game leaves the props past the limit out)" },
+                { "Monsters", rep.monsters, FK_PROPS_MONSTERS, "Monster props on this place (each animates its own skeleton)" },
+                { "Meshes", rep.meshes, FK_PROPS_MESHES, "Meshes of every prop (each is drawn every frame); a single mesh counts one" },
+                { "Joints", rep.joints, FK_PROPS_JOINTS, "Joints of every prop (each copy builds its own); a single mesh counts eight" } };
+    for (const M& m : ms) {
+        ui::Meter o;
+        o.text = std::string(m.name) + " " + ui::thousands((unsigned long long)m.v) + " of " + ui::thousands((unsigned long long)m.lim);
+        o.frac = (float)m.v / (float)m.lim;
+        o.limit = m.v >= m.lim;
+        o.tip = m.tip;
+        out.push_back(o);
+    }
 }
 
 void PropsEdit::frame(Context& ctx, Editor& ed, PropsPlace& pl, const PropsBase& base, const PropsReport& rep, bool* fold, bool can_edit)

@@ -33,6 +33,10 @@
 #include "tk_modelpane.h"
 #include "tk_tab.h"
 
+namespace tk::ui {
+struct Meter;
+}
+
 namespace tk::s3d {
 
 /* ---- assets -------------------------------------------------------------------------------------------------------------------- */
@@ -209,6 +213,7 @@ public:
 
     /* ---- selection and tools ---- */
     std::vector<int> sel;           /* objects, the first is the main one */
+    unsigned picks = 0;             /* bumped by every pick of the user in the view or the outliner (the Inspector shows Selected) */
     int marker_sel = -1;
     int tool = ToolMove;
     bool snap_grid = true, snap_ground = false, snap_angle = true;
@@ -221,8 +226,10 @@ public:
     void toolbar(Context& ctx);
     /* the view's own row above it: Tool, Snap, Time, Camera (call right before view()) */
     void view_bar(Context& ctx);
+    /* its natural width with the clusters' captions, or without them (below that the clusters turn into drop-downs) */
+    float view_bar_width(bool captions) const;
     /* the objects as a list (multi-select with Ctrl and Shift), under the host's group headings (a heading's click selects its objects) */
-    void outliner(Context& ctx, ImVec2 size);
+    void outliner(Context& ctx, ImVec2 size, const char* filter = nullptr); /* filter: names or references holding it (any case) */
     /* select every object of a group (add: keep the selection) */
     void select_group(int group, bool add = false);
     /* the asset browser: categories, filter, thumbnails, the selected asset's meshes and a preview */
@@ -231,6 +238,8 @@ public:
     bool transform_fields(Context& ctx);
     /* the scenery memory meter (one line) */
     void budget_meter(float width = 0);
+    /* the same as a meter of the editor layout's tray line (tk_docks.h); nothing without a budget */
+    void budget_meter_item(std::vector<ui::Meter>& out) const;
 
     /* ---- the tab's hooks ---- */
     void viewport_ui(Context& ctx);   /* Tab::draw_viewport_ui */

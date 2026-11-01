@@ -5,9 +5,11 @@
 #include "s3d_editor.h"
 
 #include "sc_readback.h"
+#include "tk_docks.h"
 #include "tk_ui.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -1409,6 +1411,7 @@ bool Editor::handle_input(Context& ctx, bool inside)
     if (mk >= 0) {
         marker_sel = mk;
         sel.clear();
+        picks++;
         return true;
     }
     int i = pick(ctx, m.x, m.y);
@@ -1430,6 +1433,7 @@ bool Editor::handle_input(Context& ctx, bool inside)
     } else {
         sel.assign(1, i);
     }
+    picks++;
     return true;
 }
 
@@ -1731,23 +1735,47 @@ void Editor::toolbar(Context& ctx)
 }
 
 /* the view's own row of controls, above it: clusters with a dim caption and a 1 px divider between them, as in the toolbar row */
+namespace {
+const char* const k_vb_tools[] = { "Select", "Move", "Turn", "Scale" };
+const char* const k_vb_times[] = { "Day", "Evening", "Night" }; /* the game's three environments */
+const char* const k_vb_cams[] = { "Orbit", "Fly" };
+} // namespace
+
+float Editor::view_bar_width(bool captions) const
+{
+    const char* const* times = time_labels != nullptr ? time_labels : k_vb_times;
+    float sp = ImGui::GetStyle().ItemSpacing.x;
+    float w = ui::segmented_width(k_vb_tools, rules.scale ? 4 : 3) + ui::checkbox_width("Grid") + ui::checkbox_width("Ground") +
+              ui::checkbox_width("Angle") + sp * 2 + ui::segmented_width(times, 3) + ui::segmented_width(k_vb_cams, 2) + sp +
+              ui::checkbox_width("Grid lines") + 3 * (ui::px(9) * 2 + 1);
+    if (captions) {
+        ui::FontScope fs(ui::Font::Caption);
+        for (const char* c : { "Tool", "Snap", "Time", "Camera" }) {
+            w += ImGui::CalcTextSize(c).x + ui::px(6);
+        }
+    }
+    return std::ceil(w);
+}
+
+/* The view's own row. Three levels by the width it has: the clusters with their captions; without the captions (they stay in the
+ * tooltips); then each cluster as a drop-down (Tool, Snap with the grid lines, Time, Camera), so every control stays reachable. */
 void Editor::view_bar(Context& ctx)
 {
-    static const char* const tools[] = { "Select", "Move", "Turn", "Scale" };
-    static const char* const k_times[] = { "Day", "Evening", "Night" }; /* the game's three environments */
-    const char* const* times = time_labels != nullptr ? time_labels : k_times;
-    static const char* const cams[] = { "Orbit", "Fly" };
+    const char* const* times = time_labels != nullptr ? time_labels : k_vb_times;
     bool first = true;
-    bool caps = ImGui::GetContentRegionAvail().x >= ui::px(900); /* narrow: the captions go (they stay in the tooltips) */
+    float avail = ImGui::GetContentRegionAvail().x;
+    bool caps = avail >= view_bar_width(true);
+    bool compact = !caps && avail < view_bar_width(false);
+    float gapx = compact ? ui::px(5) : ui::px(9);
     auto cluster = [&](const char* cap) {
         if (!first) {
-            ImGui::SameLine(0, ui::px(9));
+            ImGui::SameLine(0, gapx);
             ImVec2 p = ImGui::GetCursorScreenPos();
             float h = ImGui::GetFrameHeight();
             ImGui::GetWindowDrawList()->AddLine(ImVec2(std::round(p.x) + 0.5f, p.y + ui::px(5)), ImVec2(std::round(p.x) + 0.5f, p.y + h - ui::px(5)),
                                                 ui::pal().line2);
             ImGui::Dummy(ImVec2(1, h));
-            ImGui::SameLine(0, ui::px(9));
+            ImGui::SameLine(0, gapx);
         }
         first = false;
         if (!caps) {
@@ -1760,23 +1788,55 @@ void Editor::view_bar(Context& ctx)
         }
         ImGui::SameLine(0, ui::px(6));
     };
+    /* a drop-down of one cluster (the compact level) */
+    auto pick_combo = [&](const char* id, int* v, const char* const* labels, int n) {
+        float w = 0;
+        for (int i = 0; i < n; i++) {
+            w = std::max(w, ImGui::CalcTextSize(labels[i]).x);
+        }
+        bool changed = false;
+        if (ui::begin_combo(id, labels[std::clamp(*v, 0, n - 1)], std::round(w + ui::px(54)))) {
+            for (int i = 0; i < n; i++) {
+                if (ImGui::Selectable(labels[i], *v == i) && *v != i) {
+                    *v = i;
+                    changed = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        return changed;
+    };
     cluster("Tool");
     int t = tool;
-    if (ui::segmented("##s3dtool", &t, tools, rules.scale ? 4 : 3)) {
+    if (compact ? pick_combo("##s3dtoolc", &t, k_vb_tools, rules.scale ? 4 : 3) : ui::segmented("##s3dtool", &t, k_vb_tools, rules.scale ? 4 : 3)) {
         tool = t;
     }
     if (ImGui::IsItemHovered()) {
-        ui::tooltip("Q select, W move, E turn, R scale (over the view)");
+        ui::tooltip("Tool: Q select, W move, E turn, R scale (over the view)");
     }
     cluster("Snap");
-    ui::checkbox("Grid##s3dsg", &snap_grid, "Moves snap to the grid (and scales to steps of 0.05)");
-    ImGui::SameLine();
-    ui::checkbox("Ground##s3dsgr", &snap_ground, "Moved objects stand on the surface under them");
-    ImGui::SameLine();
-    ui::checkbox("Angle##s3dsa", &snap_angle, "Turns snap to the angle step");
+    if (compact) {
+        std::string pv = "Snap";
+        if (ui::begin_combo("##s3dsnapc", pv.c_str(), std::round(ImGui::CalcTextSize("Snap").x + ui::px(54)))) {
+            ui::checkbox("Grid##s3dsg", &snap_grid, "Moves snap to the grid (and scales to steps of 0.05)");
+            ui::checkbox("Ground##s3dsgr", &snap_ground, "Moved objects stand on the surface under them");
+            ui::checkbox("Angle##s3dsa", &snap_angle, "Turns snap to the angle step");
+            ui::checkbox("Grid lines##s3dgl", &show_grid, "Draw the ground grid (y = 0) over the view");
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("Snap: the grid, the ground and the angle step; and the ground grid's lines");
+        }
+    } else {
+        ui::checkbox("Grid##s3dsg", &snap_grid, "Moves snap to the grid (and scales to steps of 0.05)");
+        ImGui::SameLine();
+        ui::checkbox("Ground##s3dsgr", &snap_ground, "Moved objects stand on the surface under them");
+        ImGui::SameLine();
+        ui::checkbox("Angle##s3dsa", &snap_angle, "Turns snap to the angle step");
+    }
     cluster("Time");
     int tm = time;
-    if (ui::segmented("##s3dtime", &tm, times, 3)) {
+    if (compact ? pick_combo("##s3dtimec", &tm, times, 3) : ui::segmented("##s3dtime", &tm, times, 3)) {
         time = tm;
     }
     if (time_tip != nullptr && ImGui::IsItemHovered()) {
@@ -1784,16 +1844,18 @@ void Editor::view_bar(Context& ctx)
     }
     cluster("Camera");
     int cm = cam_mode;
-    if (ui::segmented("##s3dcam", &cm, cams, 2)) {
+    if (compact ? pick_combo("##s3dcamc", &cm, k_vb_cams, 2) : ui::segmented("##s3dcam", &cm, k_vb_cams, 2)) {
         cam_mode = cm;
         ctx.set_setting(name + "_3d_cam", cm == 1 ? "1" : "0");
     }
     if (ImGui::IsItemHovered()) {
-        ui::tooltip("Right drag orbits round the target (Orbit) or looks around (Fly); W A S D, Q and E move while the right button is held; "
-                    "middle drag pans; the wheel moves in and out; F frames the selection");
+        ui::tooltip("Camera: right drag orbits round the target (Orbit) or looks around (Fly); W A S D, Q and E move while the right button is "
+                    "held; middle drag pans; the wheel moves in and out; F frames the selection");
     }
-    ImGui::SameLine();
-    ui::checkbox("Grid lines##s3dgl", &show_grid, "Draw the ground grid (y = 0) over the view");
+    if (!compact) {
+        ImGui::SameLine();
+        ui::checkbox("Grid lines##s3dgl", &show_grid, "Draw the ground grid (y = 0) over the view");
+    }
 }
 
 bool Editor::transform_fields(Context& ctx)
@@ -1874,105 +1936,139 @@ bool Editor::transform_fields(Context& ctx)
     return changed;
 }
 
-void Editor::outliner(Context& ctx, ImVec2 size)
+namespace {
+bool holds_ci(const std::string& hay, const char* needle)
+{
+    if (needle == nullptr || needle[0] == '\0') {
+        return true;
+    }
+    auto it = std::search(hay.begin(), hay.end(), needle, needle + std::strlen(needle),
+                          [](char a, char b) { return std::tolower((unsigned char)a) == std::tolower((unsigned char)b); });
+    return it != hay.end();
+}
+} // namespace
+
+void Editor::outliner(Context& ctx, ImVec2 size, const char* filter)
 {
     if (ui::begin_well("##s3doutl", size)) {
         if (objs.empty() && groups.empty()) {
             ui::text_dim("Nothing placed.");
         }
-        /* the ungrouped objects first, then each heading with its objects (indented) */
-        std::vector<std::pair<int, int>> rows; /* (object, -1) or (-1 - heading, 0) */
-        for (int i = 0; i < (int)objs.size(); i++) {
-            if (objs[(size_t)i].group < 0) {
-                rows.push_back({ i, -1 });
-            }
-        }
-        for (int g = 0; g < (int)groups.size(); g++) {
-            rows.push_back({ -1 - g, 0 });
-            for (int i = 0; i < (int)objs.size(); i++) {
-                if (objs[(size_t)i].group == groups[(size_t)g].id) {
-                    rows.push_back({ i, groups[(size_t)g].id });
-                }
-            }
-        }
-        for (const auto& row : rows) {
-            if (row.first < 0) {
-                const OutlinerGroup& g = groups[(size_t)(-1 - row.first)];
-                ImGui::PushID(100000 + g.id);
-                bool on = active_group == g.id;
-                if (ui::selectable_row("##g", on && sel.empty())) {
-                    select_group(g.id, ImGui::GetIO().KeyCtrl);
-                }
-                if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                    select_group(g.id);
-                    frame_selection();
-                }
-                ImGui::SameLine();
-                ui::draw_icon(ImGui::GetWindowDrawList(), ui::Icon::ChevronDown, ImGui::GetCursorScreenPos(), ImGui::GetTextLineHeight(), ui::pal().dim);
-                ImGui::Dummy(ImVec2(ImGui::GetTextLineHeight(), ImGui::GetTextLineHeight()));
-                ImGui::SameLine(0, ui::px(4));
-                {
-                    ui::FontScope fs(ui::Font::BodyBold);
-                    ui::text_fit(g.label, ImGui::GetContentRegionAvail().x * 0.55f, g.dim ? ui::pal().dim : 0);
-                }
-                if (!g.note.empty()) {
-                    ImGui::SameLine(0, ui::px(8));
-                    ui::text_fit(g.note, ImGui::GetContentRegionAvail().x, ui::pal().dim);
-                }
-                ImGui::PopID();
-                continue;
-            }
-            int i = row.first;
-            const Object& o = objs[(size_t)i];
-            bool is_sel = std::find(sel.begin(), sel.end(), i) != sel.end();
-            ImGui::PushID(i);
-            if (row.second >= 0) {
-                ImGui::Indent(ui::px(18));
-            }
-            if (ui::selectable_row("##o", is_sel)) {
-                ImGuiIO& io = ImGui::GetIO();
-                marker_sel = -1;
-                if (io.KeyCtrl) {
-                    auto it = std::find(sel.begin(), sel.end(), i);
-                    if (it != sel.end()) {
-                        sel.erase(it);
-                    } else {
-                        sel.insert(sel.begin(), i);
-                    }
-                } else if (io.KeyShift && !sel.empty()) {
-                    int a = std::min(sel[0], i), b = std::max(sel[0], i);
-                    int main = sel[0];
-                    sel.assign(1, main);
-                    for (int k = a; k <= b; k++) {
-                        if (k != main) {
-                            sel.push_back(k);
-                        }
-                    }
-                } else {
-                    sel.assign(1, i);
-                }
-            }
-            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                sel.assign(1, i);
-                frame_selection();
-            }
-            ImGui::SameLine();
+        auto key_of = [&](const Object& o) {
             std::string k = o.asset.key();
             if (o.part >= 0) {
                 k += " mesh " + std::to_string(o.part);
             }
-            ImU32 col = o.shown && o.asset.kind != Asset::None ? 0 : ui::pal().dim;
-            float wname = ImGui::GetContentRegionAvail().x * 0.45f;
-            ui::text_fit(o.name, wname, col);
-            ImGui::SameLine(0, ui::px(8));
-            {
-                ui::FontScope fs(ui::Font::MonoCaption);
-                ui::text_fit(k.empty() ? std::string("(empty)") : k, ImGui::GetContentRegionAvail().x, ui::pal().dim);
+            return k;
+        };
+        auto shows = [&](const Object& o) { return holds_ci(o.name, filter) || holds_ci(key_of(o), filter); };
+        /* the ungrouped objects first, then each heading with its objects (indented); a heading stays when its label or one of its
+         * objects holds the filter */
+        std::vector<std::pair<int, int>> rows; /* (object, -1) or (-1 - heading, 0) */
+        rows.reserve(objs.size() + groups.size());
+        for (int i = 0; i < (int)objs.size(); i++) {
+            if (objs[(size_t)i].group < 0 && shows(objs[(size_t)i])) {
+                rows.push_back({ i, -1 });
             }
-            if (row.second >= 0) {
-                ImGui::Unindent(ui::px(18));
+        }
+        for (int g = 0; g < (int)groups.size(); g++) {
+            size_t at = rows.size();
+            bool head = holds_ci(groups[(size_t)g].label, filter);
+            rows.push_back({ -1 - g, 0 });
+            for (int i = 0; i < (int)objs.size(); i++) {
+                if (objs[(size_t)i].group == groups[(size_t)g].id && (head || shows(objs[(size_t)i]))) {
+                    rows.push_back({ i, groups[(size_t)g].id });
+                }
             }
-            ImGui::PopID();
+            if (!head && rows.size() == at + 1) {
+                rows.pop_back();
+            }
+        }
+        if (rows.empty() && !(objs.empty() && groups.empty())) {
+            ui::text_dim("Nothing holds \"%s\".", filter != nullptr ? filter : "");
+        }
+        ImGuiListClipper clip;
+        clip.Begin((int)rows.size());
+        while (clip.Step()) {
+            for (int r = clip.DisplayStart; r < clip.DisplayEnd; r++) {
+                const auto& row = rows[(size_t)r];
+                if (row.first < 0) {
+                    const OutlinerGroup& g = groups[(size_t)(-1 - row.first)];
+                    ImGui::PushID(100000 + g.id);
+                    bool on = active_group == g.id;
+                    if (ui::selectable_row("##g", on && sel.empty())) {
+                        select_group(g.id, ImGui::GetIO().KeyCtrl);
+                        picks++;
+                    }
+                    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                        select_group(g.id);
+                        frame_selection();
+                    }
+                    ImGui::SameLine();
+                    ui::draw_icon(ImGui::GetWindowDrawList(), ui::Icon::ChevronDown, ImGui::GetCursorScreenPos(), ImGui::GetTextLineHeight(), ui::pal().dim);
+                    ImGui::Dummy(ImVec2(ImGui::GetTextLineHeight(), ImGui::GetTextLineHeight()));
+                    ImGui::SameLine(0, ui::px(4));
+                    {
+                        ui::FontScope fs(ui::Font::BodyBold);
+                        ui::text_fit(g.label, ImGui::GetContentRegionAvail().x * 0.55f, g.dim ? ui::pal().dim : 0);
+                    }
+                    if (!g.note.empty()) {
+                        ImGui::SameLine(0, ui::px(8));
+                        ui::text_fit(g.note, ImGui::GetContentRegionAvail().x, ui::pal().dim);
+                    }
+                    ImGui::PopID();
+                    continue;
+                }
+                int i = row.first;
+                const Object& o = objs[(size_t)i];
+                bool is_sel = std::find(sel.begin(), sel.end(), i) != sel.end();
+                ImGui::PushID(i);
+                if (row.second >= 0) {
+                    ImGui::Indent(ui::px(18));
+                }
+                if (ui::selectable_row("##o", is_sel)) {
+                    ImGuiIO& io = ImGui::GetIO();
+                    marker_sel = -1;
+                    if (io.KeyCtrl) {
+                        auto it = std::find(sel.begin(), sel.end(), i);
+                        if (it != sel.end()) {
+                            sel.erase(it);
+                        } else {
+                            sel.insert(sel.begin(), i);
+                        }
+                    } else if (io.KeyShift && !sel.empty()) {
+                        int a = std::min(sel[0], i), b = std::max(sel[0], i);
+                        int main = sel[0];
+                        sel.assign(1, main);
+                        for (int k = a; k <= b; k++) {
+                            if (k != main) {
+                                sel.push_back(k);
+                            }
+                        }
+                    } else {
+                        sel.assign(1, i);
+                    }
+                    picks++;
+                }
+                if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    sel.assign(1, i);
+                    frame_selection();
+                }
+                ImGui::SameLine();
+                std::string k = key_of(o);
+                ImU32 col = o.shown && o.asset.kind != Asset::None ? 0 : ui::pal().dim;
+                float wname = ImGui::GetContentRegionAvail().x * 0.45f;
+                ui::text_fit(o.name, wname, col);
+                ImGui::SameLine(0, ui::px(8));
+                {
+                    ui::FontScope fs(ui::Font::MonoCaption);
+                    ui::text_fit(k.empty() ? std::string("(empty)") : k, ImGui::GetContentRegionAvail().x, ui::pal().dim);
+                }
+                if (row.second >= 0) {
+                    ImGui::Unindent(ui::px(18));
+                }
+                ImGui::PopID();
+            }
         }
     }
     ui::end_well();
@@ -2016,6 +2112,37 @@ void Editor::budget_meter(float width)
     float f = budget_limit > 0 ? std::min(1.0f, (float)budget_used / (float)budget_limit) : 0;
     dl->AddRectFilled(p, ImVec2(p.x + w * f, p.y + h), over ? ui::pal().err : ui::pal().dim, 2.0f);
     ImGui::Dummy(ImVec2(w, h));
+}
+
+void Editor::budget_meter_item(std::vector<ui::Meter>& out) const
+{
+    if (budget_limit == 0) {
+        return;
+    }
+    ui::Meter m;
+    char b[96];
+    auto mb = [](uint64_t v) { /* binary units, as the docs give the buffers (32 MB = 0x2000000 bytes) */
+        char t[32];
+        if (v >= (1ull << 20)) {
+            std::snprintf(t, sizeof t, "%.1f MB", (double)v / (double)(1ull << 20));
+        } else {
+            std::snprintf(t, sizeof t, "%llu KB", (unsigned long long)((v + 1023) >> 10));
+        }
+        std::string r = t;
+        if (r.size() > 5 && r.compare(r.size() - 5, 5, ".0 MB") == 0) {
+            r = r.substr(0, r.size() - 5) + " MB";
+        }
+        return r;
+    };
+    std::snprintf(b, sizeof b, "Scenery %s of %s", mb(budget_used).c_str(), mb(budget_limit).c_str());
+    m.text = b;
+    m.frac = (float)((double)budget_used / (double)budget_limit);
+    m.limit = budget_used >= budget_limit;
+    std::snprintf(b, sizeof b, "0x%llX of 0x%llX bytes (%d%%)", (unsigned long long)budget_used, (unsigned long long)budget_limit,
+                  (int)(budget_used * 100 / budget_limit));
+    m.tip = std::string(b) + ": the pieces' bytes (each rounded up to 32, prop groups included) against the place's scenery buffer; "
+                             "the game leaves the pieces past it out";
+    out.push_back(m);
 }
 
 void Editor::status(std::vector<std::string>& parts) const

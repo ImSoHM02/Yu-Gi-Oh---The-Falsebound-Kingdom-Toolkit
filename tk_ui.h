@@ -51,12 +51,14 @@
  *   toolbar_cluster / toolbar_right / primary_slot   the tab toolbar row (the app opens and closes it around Tab::toolbar).
  *   button / icon_button / split_button / checkbox / segmented / link   controls with hover, active, focus and disabled states.
  *   status(Status, text)       icon plus coloured semibold text, no pill.
- *   icon / draw_icon           the stroke icons (check, warning, info, error, superseded, chevrons, undo, redo, search, close).
+ *   icon / draw_icon           the stroke icons (check, warning, info, error, superseded, chevrons in four directions, undo, redo,
+ *                              search, close).
  *   rich(markup)               wrapped text with **bold**, `mono` and ~~dim~~ runs (status bar, report lines, values).
  *   edited_bar / edited_cell / was   the edited markers: a teal gutter bar, a teal-tinted table cell with a corner mark, "was N".
  *   banner                     a warning (or error) line in a frame: icon, bold title, then the sentence. Text only.
  *   empty_state                a block that teaches what to do when a list is empty.
- *   splitter                   a draggable divider between a side list and the main area.
+ *   splitter / splitter_h      a draggable divider between a side list and the main area (or above a bottom panel).
+ *   badge                      a count in the Patch badge's look (the folded Inspector's problem count).
  *   text_fit / fit             text cut with an ellipsis to its cell, the full text in a tooltip (every list and table cell that
  *                              can overflow uses it; fit(.., words) cuts sentences at a word).
  *   slider_float / slider_int  a thin track with a round grab and the value in a field beside it (never under the grab).
@@ -121,7 +123,7 @@ const char* mono_face_name(); /* "Cascadia Mono" or what stood in */
 
 /* ---- icons ----------------------------------------------------------------------------------------------------------------- */
 
-enum class Icon { Check, Warning, Info, Error, Superseded, ChevronDown, ChevronRight, Undo, Redo, Search, Close };
+enum class Icon { Check, Warning, Info, Error, Superseded, ChevronDown, ChevronRight, Undo, Redo, Search, Close, ChevronLeft, ChevronUp };
 /* Draws into `dl` with its top-left corner at `pos`, `size` pixels square, one stroke weight. */
 void draw_icon(ImDrawList* dl, Icon ic, ImVec2 pos, float size, ImU32 col);
 /* As an item on the current text line (size 0 = the 13 px icon size). */
@@ -169,8 +171,13 @@ bool icon_button(const char* id, Icon ic, const char* tooltip, bool enabled = tr
 int split_button(const char* label, const char* const* items, int n, const char* chevron_tooltip = nullptr, bool enabled = true,
                  const bool* disabled_items = nullptr, const char* const* item_hints = nullptr);
 bool checkbox(const char* label, bool* v, const char* tooltip = nullptr, bool enabled = true);
-/* Text | Bytes | Both. Returns true when *current changed. */
-bool segmented(const char* id, int* current, const char* const* labels, int n);
+/* Text | Bytes | Both. Returns true when *current changed. width > 0: the segments share that width (at least their natural one). */
+bool segmented(const char* id, int* current, const char* const* labels, int n, float width = 0);
+/* Natural widths (rows that pick a level by what fits): a segmented control, a checkbox with its label. */
+float segmented_width(const char* const* labels, int n);
+/* A segmented control when it fits the width left on the line, else the same choices as a drop-down (narrow docks, large text). */
+bool segmented_fit(const char* id, int* current, const char* const* labels, int n);
+float checkbox_width(const char* label);
 /* An input with a dim hint inside and an optional search icon (filters). Width < 0: to the right edge minus -w. */
 bool input_filter(const char* id, const char* hint, char* buf, size_t buf_size, float width = -1.0f, bool search_icon = true);
 
@@ -251,6 +258,12 @@ void empty_state(const char* title, const std::string& markup);
 /* A vertical divider between a side list and the main area: drag changes *size (clamped). Draw it where the divider goes, between
  * the two children (it takes `thickness` px of width and the full available height). Returns true while it changed this frame. */
 bool splitter(const char* id, float* size, float min_size, float max_size, float height = 0);
+/* The same divider lying across, above a bottom panel: dragging it up makes *size (the panel's height) bigger. It takes 8 px of
+ * height and `width` px (0: the available width). */
+bool splitter_h(const char* id, float* size, float min_size, float max_size, float width = 0);
+/* A count in the Patch badge's look (a small well rectangle, 1 px line, 3 px corners, semibold caption text) as an item on the line. */
+void badge(const char* text);
+float badge_width(const char* text);
 
 /* Every component in one window, in the current theme (the test action `uigallery:1`; a reference for new layouts). */
 void gallery(bool* open);
