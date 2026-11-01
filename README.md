@@ -853,24 +853,32 @@ model library, its lights and fog, and edits what the tab gives it.
 
 ## Stages tab
 
-A painter for new map stages (`STAGES.md` is the guide; `fk_stage` is the command-line twin). The left side is the **Map** (the stage's
-terrain by kind and height, for precise painting) or the stage in **3D** (the toolbar's View; both edit the same stage): **Terrain** paints
-kinds with a brush, a line or a fill, **Height** raises, lowers, smooths and flattens the vertex heights, **Bases** drags the eight bases
+A painter for new map stages that look like the game's own (`STAGES.md` is the guide; `fk_stage` is the command-line twin). The ground
+is made from a game stage's **tiles** by the rule the game's grounds follow, with the game's forest, river, sea and surf over it, the
+game's sky, pointer and base buildings, every one by reference to your disc (nothing of the game goes into the mod folder; the swatches,
+the map's ground and the 3D view are read from your disc into memory). **New > From a game stage…** starts from one of the game's stages
+0 to 22 and keeps only your changes as a patch (`vanilla = <stage>`, the changed cells and heights, moved bases, replaced pieces, props).
+The left side is the **Map** (the stage's terrain by kind, or its ground as the game draws it, for precise painting) or the stage in
+**3D** (the toolbar's View; both edit the same stage): **Terrain** paints kinds with a brush, a line or a fill (the palette offers the
+kinds the tile set has a look for, with its squares as swatches; the wall is a layer that blocks units over its neighbours' ground; a
+battle id the set has no square for gets a ground look), **Height** raises, lowers, smooths and flattens the vertex heights (and carves
+river beds), **Tiles** picks a cell's square of the tile set by hand, **Bases** drags the eight bases
 (each with a name and a description), **Scenery** moves and turns placements 1 to 8 (in 3D), **Props** places any model on the stage
 (in 3D: one at a time, or many with the scatter brush; buildings block units with their footprint; "Props on a stage" below). On the right: **Checks** (live: a base on a wall or outside the walkable area, bases walls
 cut off, ground no unit reaches, wall corners units can slip through; the walk check: a wall on the straight line between two bases,
-ground higher than 150 units), the tool, the bases, the twenty scenery placements (generated,
-your own model file, or a reference to a piece on your disc), the **Map camera** (in 3D) and the stage (id 27 or 28, or 23-26; the donor
-stage of the lights and fog; an optional mission to try it with; the minimap). **Reference** shows a
+ground higher than 150 units; the tiles: patterns the tile set lacks, river cells as high as their banks), the tool, the bases, the twenty
+scenery placements (the game's, a reference to a piece on your disc, or your own model file), the **Map camera** (in 3D) and the stage
+(id 27 or 28, or 23-26; the donor stage of the lights and fog; the tile set; the overview; an optional mission to try it with; the
+minimap). **Reference** shows a
 retail stage on the map, read only. The terrain kinds also list the mod's own arenas and those of the mods it requires (New arenas
-tab); another mod's arenas are shown unavailable with the hint to require it. **New** (blank or a generated landscape), **Open…**, **Save**, **Save as…** (`.fkstage`, text),
+tab); another mod's arenas are shown unavailable with the hint to require it. **New** (blank, a generated landscape, or from a game stage), **Open…**, **Save**, **Save as…** (`.fkstage`, text),
 Undo and Redo. The primary slot adds the stage as one entry, "New stage 27 (mod folder only)": the Patch tab's **Mod folder…** writes
 its files; the patched image and the `.fkp` refuse it (a patched disc has no room for a new map stage: its stage, base and minimap tables are full).
 
 **The 3D view** is the shared editor ("The 3D editor" above) with the stage in it, drawn the way the map draws it:
 
-* the ground (generated from the terrain, rebuilt as you paint, or a file of yours or a piece of the disc), the scenery of placements
-  1 to 8, the sky and the base models, every piece at the map's scale 2 (the sky at 2, 3, 2); a base's model stands at the base on the
+* the ground (made from the tile set, rebuilt as you paint, with its textures filled from your disc as the game fills them), the forest,
+  river and sea (following each stroke when it ends), the scenery of placements 1 to 8, the sky and the base models, every piece at the map's scale 2 (the sky at 2, 3, 2); a base's model stands at the base on the
   terrain, turned by the base's heading; placements 1 to 8 stand where the stage places them (the donor's place until moved), the ground
   and the sky where the donor has them; the donor's lights and fog of the clock key (**Day**, **Evening**, **Night**: 07:00, 17:00,
   19:00) as the map makes them (lights 0 to 2 as ambient, infinite and point);
@@ -1213,7 +1221,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `expectnewrefused:<group>/<number>`, `removescript` (the selected new one, the last), `undopatch`, `expectscripts:<n>` (scripts with an
     id), `expectextended:1|0` (the build needs the code patch), `expectdiscpatched:1|0`. Scripts tab: `openevent` (the caret's `event`
     line opens its cut-scene).
-  * Stages (`stages.`): painting, bases, pieces, the 3D view (strokes on the surface, bases and scenery with the handles, the map camera), props (`props.<verb>` as in New arenas, the scatter brush, footprints), real mouse drags on the map and their checks; the list is in
+  * Stages (`stages.`): painting, bases, pieces, the tile set and tiles by hand, stages started from a game stage, the mod folder's files and entry, the 3D view (strokes on the surface, bases and scenery with the handles, the map camera), props (`props.<verb>` as in New arenas, the scatter brush, footprints), real mouse drags on the map and their checks; the list is in
     `STAGES.md`, "Test hooks";
   * New monsters (`monsters.`): `new:<donor>`, `select:<key>|<index>`, `set:<entry>=<value>` (`key`, `id` (`auto` or a number),
     `donor`, `basic_effect`, `effect_skin`, a member or a text, as typed; `\n` in a text is a line break) and `setbad:` (the same, which

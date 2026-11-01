@@ -4,6 +4,7 @@
  */
 #define _CRT_SECURE_NO_WARNINGS
 #include "fkst.h"
+#include "fkst_vg.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -23,6 +24,7 @@ const FkstKind fkst_kinds[] = {
     { FKST_WASTE, "Wasteland", "Arena 4, a wasteland.", { 156, 128, 86 } },
     { FKST_FOREST, "Forest", "Arena 1, a forest. The map shows falling leaves over it.", { 52, 104, 44 } },
     { FKST_MOUNTAIN, "Mountain", "Arena 5, the mountains. The map shows sparks of rock over it.", { 132, 122, 112 } },
+    { FKST_RIVER, "River", "Fought in arena 3, the forest river. A vanilla-style ground runs the game's river water along these cells.", { 111, 105, 95 } },
     { FKST_WATER, "Water", "Arena 2, water. The map shows splashes over it and keeps the unit rings at height 0.", { 56, 104, 176 } },
     { FKST_CASTLE, "Castle or town", "Arena 6, a castle courtyard (the castle and town terrain).", { 168, 112, 150 } },
     { FKST_WALL, "Wall", "Units cannot stand here: a move that would put a unit's middle on it is refused.", { 112, 108, 102 } },
@@ -96,17 +98,51 @@ void fkst_default_pieces(FkstStage* s)
 {
     int i;
 
+    static const int roles[7][2] = { { 5, FKST_GEN_VGROUND }, { 6, FKST_GEN_VFOREST }, { 2, FKST_GEN_VRIVER }, { 4, FKST_GEN_VRIVER2 },
+                                     { 1, FKST_GEN_VSEA },    { 3, FKST_GEN_VSEA2 },   { 0, FKST_GEN_VSURF } };
+    int t = s->tiles >= 0 ? s->tiles : 3;
+
+    /* every piece is the game's: the vanilla-style ground, forest, river and sea at the placements the game's stages use for them (a
+     * piece with nothing to cover writes nothing), the tile set's stage's sky and pointer, the game's building of each base's type */
     memset(s->piece, 0, sizeof(s->piece));
-    s->piece[0].kind = FKST_PIECE_GEN;
-    s->piece[0].gen = FKST_GEN_GROUND;
-    s->piece[9].kind = FKST_PIECE_GEN;
-    s->piece[9].gen = FKST_GEN_SKY;
+    for (i = 0; i < 7; i++) {
+        s->piece[roles[i][0]].kind = FKST_PIECE_GEN;
+        s->piece[roles[i][0]].gen = roles[i][1];
+    }
+    s->piece[9].kind = FKST_PIECE_REF;
+    snprintf(s->piece[9].ref, sizeof(s->piece[9].ref), "local:%d:9", t);
     for (i = 0; i < FKST_BASES; i++) {
         s->piece[10 + i].kind = FKST_PIECE_GEN;
-        s->piece[10 + i].gen = FKST_GEN_FORT_AUTO;
+        s->piece[10 + i].gen = FKST_GEN_BUILDING;
     }
     s->piece[19].kind = FKST_PIECE_REF;
-    snprintf(s->piece[19].ref, sizeof(s->piece[19].ref), "local:0:19");
+    snprintf(s->piece[19].ref, sizeof(s->piece[19].ref), "local:%d:19", t);
+}
+
+int fkst_piece_empty_gen(const FkstStage* s, int i)
+{
+    const FkstPiece* p = &s->piece[i];
+    int r, c, need = -1;
+
+    if (p->kind != FKST_PIECE_GEN) {
+        return 0;
+    }
+    switch (p->gen) {
+    case FKST_GEN_VFOREST: need = FKST_FOREST; break;
+    case FKST_GEN_VRIVER: case FKST_GEN_VRIVER2: need = FKST_RIVER; break;
+    case FKST_GEN_VSEA: case FKST_GEN_VSEA2: case FKST_GEN_VSURF: need = FKST_WATER; break;
+    default: return 0;
+    }
+    for (r = 0; r < FKST_CELLS; r++) {
+        for (c = 0; c < FKST_CELLS; c++) {
+            int id = s->ids[r][c];
+
+            if (id == need || (need == FKST_RIVER && id == 3)) {
+                return 0;
+            }
+        }
+    }
+    return 1;
 }
 
 static void base_set(FkstBase* b, float x, float z, int r, int type)
@@ -125,7 +161,10 @@ void fkst_init_blank(FkstStage* s, int id)
 
     memset(s, 0, sizeof(*s));
     s->id = id;
-    s->donor = 0;
+    s->donor = 3;
+    s->tiles = 3;
+    s->vanilla = -1;
+    memset(s->look, 0xFF, sizeof(s->look));
     s->mission = -1;
     s->trees = 1;
     s->seed = 1;
@@ -830,69 +869,119 @@ static void toml_str(FkstBuf* b, const char* s)
 }
 
 static const char* k_piece_job[FKST_PIECES] = {
-    "the ground",  "scenery", "scenery", "scenery", "scenery", "scenery", "scenery", "scenery", "scenery", "the sky",
+    "the surf",    "the sea", "the river's ripples", "the sea's lower layer", "the river's water", "the ground", "the forests", "scenery", "scenery", "the sky",
     "base 0",      "base 1",  "base 2",  "base 3",  "base 4",  "base 5",  "base 6",  "base 7",  "unused",  "the map's pointer",
 };
 
-void fkst_toml(const FkstStage* s, const char* const piece_path[FKST_PIECES], FkstBuf* b)
+/* the entry; `res` are the pieces as the mod writes them (fkst_vg_piece), `pp` their files, `vgen` 1 for a vanilla-style piece */
+static void toml_write(const FkstStage* s, const FkstStage* eff, const FkstPiece* res, const char* const pp[FKST_PIECES], const int* vgen,
+                       FkstBuf* b)
 {
     int i;
+    const int van = s->vanilla >= 0;
 
     buf_printf(b, "# A map stage made with the Falsebound Kingdom Toolkit.\n\n[new_stage.%d]\n", s->id);
-    if (s->donor >= 0) {
+    if (van) {
+        buf_printf(b, "vanilla = %d                            # starts as stage %d: its terrain, bases, texts and pieces, read from the disc\n",
+                   s->vanilla, s->vanilla);
+    } else if (s->donor >= 0) {
         buf_printf(b, "donor = %d                              # the lights and fog of the three times of day come from stage %d\n", s->donor, s->donor);
     }
     for (i = 0; i < FKST_PIECES; i++) {
-        const FkstPiece* p = &s->piece[i];
+        const FkstPiece* p = &res[i];
 
         if (p->kind == FKST_PIECE_REF && p->ref[0]) {
             buf_printf(b, "scenery.%d = ", i);
             toml_str(b, p->ref);
             buf_printf(b, "   # %s, read from the disc\n", k_piece_job[i]);
-        } else if (piece_path != NULL && piece_path[i] != NULL) {
+        } else if (pp != NULL && pp[i] != NULL) {
             buf_printf(b, "scenery.%d = ", i);
-            toml_str(b, piece_path[i]);
+            toml_str(b, pp[i]);
             buf_printf(b, "   # %s\n", k_piece_job[i]);
         }
     }
     for (i = 0; i < FKST_PIECES; i++) {
         int k;
 
-        if (!s->place_set[i]) {
-            continue;
+        if (s->place_set[i]) {
+            for (k = 0; k < 3; k++) {
+                buf_printf(b, "place.%d.pos.%d = %d\n", i, k, s->place_pos[i][k]);
+            }
+            for (k = 0; k < 3; k++) {
+                buf_printf(b, "place.%d.rot_deg.%d = %d\n", i, k, s->place_rot[i][k]);
+            }
+        } else if (!van && vgen != NULL && vgen[i] && i <= 8) {
+            /* a vanilla-style piece stands where the game's stages put theirs: at the middle, unturned */
+            for (k = 0; k < 3; k++) {
+                buf_printf(b, "place.%d.pos.%d = 0\n", i, k);
+            }
+            for (k = 0; k < 3; k++) {
+                buf_printf(b, "place.%d.rot_deg.%d = 0\n", i, k);
+            }
         }
-        for (k = 0; k < 3; k++) {
-            buf_printf(b, "place.%d.pos.%d = %d\n", i, k, s->place_pos[i][k]);
-        }
-        for (k = 0; k < 3; k++) {
-            buf_printf(b, "place.%d.rot_deg.%d = %d\n", i, k, s->place_rot[i][k]);
+        if (!van && vgen != NULL && vgen[i] && i <= 8) {
+            buf_printf(b, "place.%d.flags_e = 43                  # shown at every time of day, with fog\nplace.%d.flags_f = 192\n", i, i);
+            for (k = 0; k < 3; k++) {
+                buf_printf(b, "place.%d.joint_mask.%d = 0\n", i, k);
+            }
         }
     }
-    if (piece_path != NULL && piece_path[9] != NULL && s->piece[9].kind == FKST_PIECE_GEN) {
+    if (!van && pp != NULL && pp[9] != NULL && s->piece[9].kind == FKST_PIECE_GEN) {
         buf_printf(b, "place.9.flags_f = 0                    # the generated sky takes no fog\n");
     }
-    if (s->piece[19].kind != FKST_PIECE_NONE) {
+    if (!van && res[19].kind != FKST_PIECE_NONE) {
         buf_printf(b, "place.19.flags_e = 0                   # the pointer: the map shows and moves it itself\nplace.19.flags_f = 0\n");
     }
     for (i = 0; i < FKST_BASES; i++) {
         const FkstBase* bs = &s->base[i];
+        float y = fkst_height_at(eff, bs->x, bs->z);
+        int changed = !van || fkst_base_changed(s, i);
 
-        if (!bs->used) {
+        if (van && !changed && bs->used) {
+            /* the game's base, unmoved: its height follows the patched heights */
+            FkstStage* r = (FkstStage*)malloc(sizeof(FkstStage));
+
+            memcpy(r->h, s->rh, sizeof(r->h));
+            if (fabsf(fkst_height_at(r, bs->x, bs->z) - y) > 0.01f) {
+                buf_printf(b, "base.%d.y = %.2f\n", i, y);
+            }
+            free(r);
+        }
+        if (changed && !bs->used) {
             buf_printf(b, "base.%d.type = 255                      # no base %d\n", i, i);
             continue;
         }
-        buf_printf(b, "base.%d.x = %.2f\nbase.%d.z = %.2f\nbase.%d.y = %.2f\nbase.%d.radius = %d\nbase.%d.type = %d\nbase.%d.heading = %d\n", i,
-                   bs->x / 2.0f, i, bs->z / 2.0f, i, fkst_height_at(s, bs->x, bs->z), i, bs->radius, i, bs->type, i, bs->heading);
-        if (FKST_BASE_TEXTS && bs->name[0]) {
+        if (changed) {
+            buf_printf(b, "base.%d.x = %.2f\nbase.%d.z = %.2f\nbase.%d.y = %.2f\nbase.%d.radius = %d\nbase.%d.type = %d\nbase.%d.heading = %d\n", i,
+                       bs->x / 2.0f, i, bs->z / 2.0f, i, y, i, bs->radius, i, bs->type, i, bs->heading);
+        }
+        if (FKST_BASE_TEXTS && bs->used && bs->name[0]) {
             buf_printf(b, "base.%d.name = ", i);
             toml_str(b, bs->name);
             buf_put(b, "\n", 1);
         }
-        if (FKST_BASE_TEXTS && bs->desc[0]) {
+        if (FKST_BASE_TEXTS && bs->used && bs->desc[0]) {
             buf_printf(b, "base.%d.desc = ", i);
             toml_str(b, bs->desc);
             buf_put(b, "\n", 1);
         }
+    }
+    if (van && s->have_retail) {
+        FkstBuf pc = { 0 }, ph = { 0 };
+        int nc = fkst_patch_cells(s, eff->ids, &pc), nh = fkst_patch_heights(s, &ph);
+
+        if (nc > 0) {
+            buf_printf(b, "terrain.cells = ");
+            buf_put(b, pc.p, pc.n);
+            buf_printf(b, "   # [row, column, id] or [row0, column0, row1, column1, id]\n");
+        }
+        if (nh > 0) {
+            buf_printf(b, "terrain.heights = ");
+            buf_put(b, ph.p, ph.n);
+            buf_printf(b, "   # grid points, world units\n");
+        }
+        fkst_buf_free(&pc);
+        fkst_buf_free(&ph);
     }
     if (s->mission >= 0) {
         char m[8];
@@ -900,6 +989,11 @@ void fkst_toml(const FkstStage* s, const char* const piece_path[FKST_PIECES], Fk
         fkst_mission_name(s->mission, m);
         buf_printf(b, "\n[mission.%d.%d]\nstage = %d                             # %s is played on this map\n", s->mission / 100, s->mission % 100, s->id, m);
     }
+}
+
+void fkst_toml(const FkstStage* s, const char* const piece_path[FKST_PIECES], FkstBuf* b)
+{
+    toml_write(s, s, s->piece, piece_path, NULL, b);
 }
 
 /* ---- the mod folder's files ------------------------------------------------------------------------------------------------ */
@@ -939,32 +1033,81 @@ static const char* base_name_of(const char* p)
     return b;
 }
 
-static const char* k_gen_file[FKST_GEN_COUNT] = { "ground.dat", "sky.dat", "fort.dat", "fort_large.dat", "fort_small.dat" };
+static const char* k_gen_file[FKST_GEN_COUNT] = { "ground_coloured.dat", "sky_generated.dat", "fort.dat", "fort_large.dat", "fort_small.dat",
+                                                  "ground.dat",          "forest.dat",        "river.dat", "river_body.dat", "sea.dat",
+                                                  "sea_lower.dat",       "surf.dat",          "building.dat" };
 
 int fkst_build(const FkstStage* s, FkstReadFile read_file, FkstOutput* o, char* why, size_t why_size)
 {
+    return fkst_build_vg(s, s, read_file, NULL, o, why, why_size);
+}
+
+int fkst_build_vg(const FkstStage* s, const FkstStage* eff, FkstReadFile read_file, FkstVg* vg, FkstOutput* o, char* why, size_t why_size)
+{
     char path[FKST_PIECES][160];
     const char* pp[FKST_PIECES];
+    FkstPiece res[FKST_PIECES];
+    int vgen[FKST_PIECES];
     char p[200];
     int i, j, gen_done[FKST_GEN_COUNT];
     size_t total = 0;
     FkstBuf t = { 0 };
     uint8_t* b;
 
+    if (eff == NULL) {
+        eff = s;
+    }
     memset(o, 0, sizeof(*o));
     memset(gen_done, -1, sizeof(gen_done));
+    memset(vgen, 0, sizeof(vgen));
     if (s->id < 23 || s->id > 28) {
         snprintf(why, why_size, "the stage id is %d; a new stage is 27 or 28, or one of the unused stages 23 to 26", s->id);
         return 0;
     }
+    if (s->vanilla >= 0 && !s->have_retail) {
+        snprintf(why, why_size, "the stage starts from stage %d, which is read from the disc: open the disc (fk_stage: --iso)", s->vanilla);
+        return 0;
+    }
     for (i = 0; i < FKST_PIECES; i++) {
-        const FkstPiece* pc = &s->piece[i];
+        char ref[32];
+        const FkstPiece* pc;
 
+        if (vg != NULL) {
+            fkst_vg_piece(vg, s, i, &res[i], ref);
+        } else {
+            res[i] = s->piece[i];
+            if (res[i].kind == FKST_PIECE_VANILLA) {
+                res[i].kind = FKST_PIECE_NONE;
+            }
+        }
+        pc = &res[i];
         pp[i] = NULL;
         if (i >= 10 && i <= 17 && !s->base[i - 10].used) {
-            continue; /* a base model without its base is never shown */
+            res[i].kind = FKST_PIECE_NONE; /* a base model without its base is never shown */
+            continue;
         }
-        if (pc->kind == FKST_PIECE_GEN) {
+        if (pc->kind == FKST_PIECE_GEN && FKST_GEN_IS_VANILLA(pc->gen)) {
+            FkstBuf a = { 0 };
+
+            if (pc->gen == FKST_GEN_BUILDING) {
+                snprintf(why, why_size, "base %d's building is the game's, read from the disc: open the disc (fk_stage: --iso)", i - 10);
+                fkst_output_free(o);
+                return 0;
+            }
+            if (!fkst_vg_archive(vg, s, pc->gen, &a, why, why_size)) {
+                fkst_output_free(o);
+                return 0;
+            }
+            if (a.n == 0) {
+                res[i].kind = FKST_PIECE_NONE; /* nothing to cover (no river cells...) */
+                continue;
+            }
+            snprintf(path[i], sizeof(path[i]), "stage%d/%s", s->id, k_gen_file[pc->gen]);
+            pp[i] = path[i];
+            vgen[i] = 1;
+            total += (a.n + 31) & ~(size_t)31;
+            out_add(o, path[i], a.p, a.n);
+        } else if (pc->kind == FKST_PIECE_GEN) {
             int g = pc->gen == FKST_GEN_FORT_AUTO ? fkst_fort_for(s, i - 10) : pc->gen;
             FkstBuf a = { 0 };
 
@@ -1015,18 +1158,26 @@ int fkst_build(const FkstStage* s, FkstReadFile read_file, FkstOutput* o, char* 
         fkst_output_free(o);
         return 0;
     }
-    b = (uint8_t*)malloc(FKST_TERRAIN_SIZE);
-    fkst_terrain_file(s, b);
-    snprintf(p, sizeof(p), "files/map%03d_map_%03d.dat", s->id, s->id);
-    out_add(o, p, b, FKST_TERRAIN_SIZE);
-    b = (uint8_t*)calloc(1, FKST_WORLD_SIZE);
-    snprintf(p, sizeof(p), "files/MAP%03dW.DAT", s->id);
-    out_add(o, p, b, FKST_WORLD_SIZE);
-    b = (uint8_t*)malloc(FKST_MINIMAP_SIZE);
-    fkst_minimap(s, b);
-    snprintf(p, sizeof(p), "files/Texture/MINIMAP.MRG/%03d.tpl", s->id);
-    out_add(o, p, b, FKST_MINIMAP_SIZE);
-    fkst_toml(s, pp, &t);
+    if (s->vanilla < 0) {
+        b = (uint8_t*)malloc(FKST_TERRAIN_SIZE);
+        fkst_terrain_file(eff, b);
+        snprintf(p, sizeof(p), "files/map%03d_map_%03d.dat", s->id, s->id);
+        out_add(o, p, b, FKST_TERRAIN_SIZE);
+        b = (uint8_t*)calloc(1, FKST_WORLD_SIZE);
+        snprintf(p, sizeof(p), "files/MAP%03dW.DAT", s->id);
+        out_add(o, p, b, FKST_WORLD_SIZE);
+    }
+    if (s->vanilla < 0 || fkst_vg_own_minimap(eff)) {
+        b = (uint8_t*)malloc(FKST_MINIMAP_SIZE);
+        if (vg != NULL) {
+            fkst_vg_minimap(vg, eff, b);
+        } else {
+            fkst_minimap(eff, b);
+        }
+        snprintf(p, sizeof(p), "files/Texture/MINIMAP.MRG/%03d.tpl", s->id);
+        out_add(o, p, b, FKST_MINIMAP_SIZE);
+    }
+    toml_write(s, eff, res, pp, vgen, &t);
     snprintf(o->toml_name, sizeof(o->toml_name), "data/stage%d.toml", s->id);
     out_add(o, o->toml_name, t.p, t.n);
     return 1;
@@ -1120,8 +1271,8 @@ int fkst_write_dir(const FkstOutput* o, const char* dir, char* why, size_t why_s
 
 /* ---- the project file ------------------------------------------------------------------------------------------------------- */
 
-static const char* k_kind_name[4] = { "none", "generated", "file", "reference" };
-static const char* k_gen_name[FKST_GEN_COUNT] = { "ground", "sky", "fort", "fort_large", "fort_small" };
+static const char* k_kind_name[5] = { "none", "generated", "file", "reference", "vanilla" };
+static const char* k_gen_name[FKST_GEN_COUNT] = { "ground", "sky", "fort", "fort_large", "fort_small", "vground", "vforest", "vriver", "vriver2", "vsea", "vsea2", "vsurf", "building" };
 
 static void text_str(FkstBuf* b, const char* key, const char* v)
 {
@@ -1142,10 +1293,16 @@ void fkst_save_text(const FkstStage* s, FkstBuf* b)
         fkst_mission_name(s->mission, m);
         text_str(b, "mission", m);
     }
-    buf_printf(b, "trees = %d\nseed = %d\n", s->trees, s->seed);
+    buf_printf(b, "seed = %d\ntiles = %d\nminimap = %d\noverview = %d\n", s->seed, s->tiles, s->minimap_mode, s->overview_mode);
+    if (s->vanilla >= 0) {
+        buf_printf(b, "vanilla = %d\n", s->vanilla);
+    }
     for (i = 0; i < FKST_BASES; i++) {
         const FkstBase* bs = &s->base[i];
 
+        if (s->vanilla >= 0 && s->have_retail && !fkst_base_changed(s, i) && !bs->name[0] && !bs->desc[0]) {
+            continue; /* the game stage's base, unchanged */
+        }
         buf_printf(b, "\n[base.%d]\nused = %d\nx = %.3f\nz = %.3f\nradius = %d\ntype = %d\nheading = %d\n", i, bs->used, bs->x, bs->z, bs->radius, bs->type,
                    bs->heading);
         if (bs->name[0]) {
@@ -1166,7 +1323,7 @@ void fkst_save_text(const FkstStage* s, FkstBuf* b)
             buf_printf(b, "gen = %s\n", k_gen_name[p->gen]);
         } else if (p->kind == FKST_PIECE_FILE) {
             text_str(b, "path", p->path);
-        } else {
+        } else if (p->kind == FKST_PIECE_REF) {
             text_str(b, "ref", p->ref);
         }
     }
@@ -1176,6 +1333,44 @@ void fkst_save_text(const FkstStage* s, FkstBuf* b)
                        s->place_rot[i][0], s->place_rot[i][1], s->place_rot[i][2]);
         }
     }
+    {
+        int any = 0;
+
+        for (i = 0; i < 256; i++) {
+            if (s->look[i] != 0xFF) {
+                buf_printf(b, "%s%d = %d\n", any++ ? "" : "\n[look]\n# the ground look of a terrain id the tile set has no square for\n", i, s->look[i]);
+            }
+        }
+        any = 0;
+        for (z = 0; z < FKST_CELLS; z++) {
+            for (x = 0; x < FKST_CELLS; x++) {
+                if (s->tile_ov[z][x]) {
+                    buf_printf(b, "%scell = %d %d %d %d\n", any++ ? "" : "\n[tiles]\n# tiles picked by hand: row, column, square, orientation\n", z, x,
+                               (s->tile_ov[z][x] - 1) / 8, (s->tile_ov[z][x] - 1) % 8);
+                }
+            }
+        }
+    }
+    if (s->vanilla >= 0 && s->have_retail) {
+        /* a vanilla start keeps only its changes: the game stage's terrain is read from the disc when the project opens */
+        buf_printf(b, "\n[terrain]\n# the changes to stage %d's terrain: cell = row column id, height = row column world units\n", s->vanilla);
+        for (z = 0; z < FKST_CELLS; z++) {
+            for (x = 0; x < FKST_CELLS; x++) {
+                if (s->ids[z][x] != s->rids[z][x]) {
+                    buf_printf(b, "cell = %d %d %d\n", z, x, s->ids[z][x]);
+                }
+            }
+        }
+        for (z = 0; z < FKST_VERTS; z++) {
+            for (x = 0; x < FKST_VERTS; x++) {
+                if (s->h[z][x] != s->rh[z][x]) {
+                    buf_printf(b, "height = %d %d %.9g\n", z, x, s->h[z][x]);
+                }
+            }
+        }
+        return;
+    }
+
     buf_printf(b, "\n[terrain]\n# 90 rows of 90 terrain ids (hex), north (z = -1440) first\n");
     for (z = 0; z < FKST_CELLS; z++) {
         buf_printf(b, "ids = ");
@@ -1224,7 +1419,7 @@ static void unquote(char* v)
 int fkst_load_text(FkstStage* s, const char* text, size_t n, char* why, size_t why_size)
 {
     char sect[32] = "";
-    int idx = -1, line = 0, idrow = 0, hrow = 0, ok = 1;
+    int idx = -1, line = 0, idrow = 0, hrow = 0, ok = 1, have_tiles = 0, patch_lines = 0;
     size_t pos = 0;
     char* buf = (char*)malloc(n + 1);
     char* ln;
@@ -1303,10 +1498,51 @@ int fkst_load_text(FkstStage* s, const char* text, size_t n, char* why, size_t w
                 s->trees = atoi(v);
             } else if (strcmp(k, "seed") == 0) {
                 s->seed = atoi(v);
+            } else if (strcmp(k, "tiles") == 0) {
+                s->tiles = atoi(v);
+                have_tiles = 1;
+            } else if (strcmp(k, "vanilla") == 0) {
+                s->vanilla = atoi(v);
+            } else if (strcmp(k, "minimap") == 0) {
+                s->minimap_mode = atoi(v);
+            } else if (strcmp(k, "overview") == 0) {
+                s->overview_mode = atoi(v);
             }
+        } else if (strcmp(sect, "look") == 0) {
+            int id = atoi(k), m = atoi(v);
+
+            if (id >= 0 && id < 256 && m >= 0 && m < 256) {
+                s->look[id] = (uint8_t)m;
+            }
+        } else if (strcmp(sect, "tiles") == 0) {
+            int r, c, sq, o;
+
+            if (strcmp(k, "cell") == 0 && sscanf(v, "%d %d %d %d", &r, &c, &sq, &o) == 4 && r >= 0 && r < FKST_CELLS && c >= 0 && c < FKST_CELLS && sq >= 0 &&
+                sq < 64 && o >= 0 && o < 8) {
+                s->tile_ov[r][c] = (uint16_t)(1 + sq * 8 + o);
+            }
+        } else if (strcmp(sect, "terrain") == 0 && (strcmp(k, "cell") == 0 || strcmp(k, "height") == 0)) {
+            int r, c;
+            double val;
+
+            if (sscanf(v, "%d %d %lf", &r, &c, &val) != 3 || r < 0 || c < 0 || r >= (k[0] == 'c' ? FKST_CELLS : FKST_VERTS) ||
+                c >= (k[0] == 'c' ? FKST_CELLS : FKST_VERTS)) {
+                snprintf(why, why_size, "line %d: %s = row column value", line, k);
+                ok = 0;
+                break;
+            }
+            if (k[0] == 'c') {
+                s->ids[r][c] = (uint8_t)val;
+                s->pend_c[r][c] = 1;
+            } else {
+                s->h[r][c] = clampf((float)val, FKST_HEIGHT_MIN, FKST_HEIGHT_MAX);
+                s->pend_h[r][c] = 1;
+            }
+            patch_lines++;
         } else if (strcmp(sect, "base") == 0) {
             FkstBase* b = &s->base[idx];
 
+            s->pend_b[idx] = 1;
             if (strcmp(k, "used") == 0) {
                 b->used = atoi(v);
             } else if (strcmp(k, "x") == 0) {
@@ -1341,7 +1577,7 @@ int fkst_load_text(FkstStage* s, const char* text, size_t n, char* why, size_t w
 
             unquote(v);
             if (strcmp(k, "kind") == 0) {
-                p->kind = find_index(k_kind_name, 4, v);
+                p->kind = find_index(k_kind_name, 5, v);
                 if (p->kind < 0) {
                     snprintf(why, why_size, "line %d: piece kind \"%s\" (none, generated, file, reference)", line, v);
                     ok = 0;
@@ -1398,6 +1634,14 @@ int fkst_load_text(FkstStage* s, const char* text, size_t n, char* why, size_t w
         }
     }
     free(buf);
+    if (ok && s->vanilla >= 0) {
+        if (s->vanilla > FKST_VANILLA_LAST) {
+            snprintf(why, why_size, "vanilla = %d: a stage starts from a game stage 0 to 22", s->vanilla);
+            ok = 0;
+        }
+        idrow = FKST_CELLS, hrow = FKST_VERTS; /* the rest of the terrain comes from the disc (fkst_vg_vanilla_resolve) */
+    }
+    (void)patch_lines;
     if (ok && (idrow != FKST_CELLS || hrow != FKST_VERTS)) {
         snprintf(why, why_size, "the terrain is incomplete (%d of 90 rows of ids, %d of 91 rows of heights)", idrow, hrow);
         ok = 0;
@@ -1412,6 +1656,56 @@ int fkst_load_text(FkstStage* s, const char* text, size_t n, char* why, size_t w
     }
     if (!ok) {
         fkst_init_blank(s, 27);
+        return 0;
     }
-    return ok;
+    if (!have_tiles) {
+        s->tiles = s->donor >= 0 && s->donor <= FKST_VANILLA_LAST && s->donor != 16 && s->donor != 17 ? s->donor : 3;
+    }
+    if (s->tiles < 0 || s->tiles > FKST_VANILLA_LAST || s->tiles == 16 || s->tiles == 17) {
+        s->tiles = 3;
+    }
+    /* projects of earlier versions: their generated looks become the game's own */
+    {
+        int i, replaced = 0, had_ground = 0;
+
+        for (i = 0; i < FKST_PIECES; i++) {
+            FkstPiece* p = &s->piece[i];
+
+            if (p->kind != FKST_PIECE_GEN || FKST_GEN_IS_VANILLA(p->gen)) {
+                continue;
+            }
+            replaced++;
+            if (p->gen == FKST_GEN_GROUND) {
+                memset(p, 0, sizeof(*p));
+                had_ground = 1;
+            } else if (p->gen == FKST_GEN_SKY) {
+                memset(p, 0, sizeof(*p));
+                p->kind = FKST_PIECE_REF;
+                snprintf(p->ref, sizeof(p->ref), "local:%d:9", s->tiles);
+            } else {
+                p->gen = FKST_GEN_BUILDING;
+            }
+        }
+        if (had_ground) {
+            static const int roles[7][2] = { { 5, FKST_GEN_VGROUND }, { 6, FKST_GEN_VFOREST }, { 2, FKST_GEN_VRIVER }, { 4, FKST_GEN_VRIVER2 },
+                                             { 1, FKST_GEN_VSEA },    { 3, FKST_GEN_VSEA2 },   { 0, FKST_GEN_VSURF } };
+
+            for (i = 0; i < 7; i++) {
+                FkstPiece* p = &s->piece[roles[i][0]];
+
+                if (p->kind == FKST_PIECE_NONE) {
+                    p->kind = FKST_PIECE_GEN;
+                    p->gen = roles[i][1];
+                }
+            }
+        }
+        if (replaced) {
+            snprintf(why, why_size,
+                     "%d generated piece%s of an earlier version became the game's own: the ground made from stage %d's tiles with the game's forest, "
+                     "river and sea, the sky by reference, the game's buildings at the bases.",
+                     replaced, replaced == 1 ? "" : "s", s->tiles);
+            return 2;
+        }
+    }
+    return 1;
 }

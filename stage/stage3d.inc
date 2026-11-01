@@ -41,16 +41,11 @@ const ImU32 k_foot_line = IM_COL32(235, 70, 200, 170);
 
 const char* gen_file(int g)
 {
-    switch (g) {
-    case FKST_GEN_GROUND:
-        return "generated/ground.dat";
-    case FKST_GEN_SKY:
-        return "generated/sky.dat";
-    case FKST_GEN_FORT_LARGE:
-        return "generated/fort_large.dat";
-    default:
-        return "generated/fort_small.dat";
-    }
+    static const char* const f[FKST_GEN_COUNT] = { "generated/ground.dat",  "generated/sky.dat",    "generated/fort_small.dat", "generated/fort_large.dat",
+                                                   "generated/fort_small.dat", "generated/vground.dat", "generated/vforest.dat",  "generated/vriver.dat",
+                                                   "generated/vriver2.dat", "generated/vsea.dat",   "generated/vsea2.dat",      "generated/vsurf.dat",
+                                                   "generated/building.dat" };
+    return g >= 0 && g < FKST_GEN_COUNT ? f[g] : f[2];
 }
 
 uint64_t fnv(const void* p, size_t n, uint64_t k = 1469598103934665603ull)
@@ -182,7 +177,23 @@ bool StagesTab::terrain_hit(float sx, float sy, float out[3]) const
 s3d::Asset StagesTab::piece_asset(int i) const
 {
     s3d::Asset a;
-    const FkstPiece& p = st->piece[i];
+    FkstPiece p = st->piece[i];
+    char vref[32] = "";
+    if (vg_ != nullptr && (p.kind == FKST_PIECE_VANILLA || (p.kind == FKST_PIECE_GEN && p.gen == FKST_GEN_BUILDING))) {
+        fkst_vg_piece(vg_, st.get(), i, &p, vref); /* the stage's own piece, made again where changed; the game's building of the base's type */
+        if (p.kind == FKST_PIECE_NONE && vref[0]) {
+            s3d::Asset::parse(vref, a);
+            return a;
+        }
+    }
+    if (p.kind == FKST_PIECE_GEN && FKST_GEN_IS_VANILLA(p.gen)) {
+        if (fkst_piece_empty_gen(st.get(), i)) {
+            return a; /* nothing to cover */
+        }
+        a.kind = s3d::Asset::File;
+        a.file = st3d::gen_file(p.gen);
+        return a;
+    }
     if (p.kind == FKST_PIECE_GEN) {
         int g = p.gen == FKST_GEN_FORT_AUTO ? (i >= 10 && i <= 17 ? fkst_fort_for(st.get(), i - 10) : FKST_GEN_FORT_SMALL) : p.gen;
         a.kind = s3d::Asset::File;
@@ -196,14 +207,31 @@ s3d::Asset StagesTab::piece_asset(int i) const
     return a;
 }
 
-/* The generated ground follows the terrain: rebuilt when the heights, the ids, the trees or the seed change (about 1 ms to generate and
- * 4 ms to load with its triangles); while a stroke paints, at most at the game's 30 frames a second (the last one when it ends). */
+/* The pieces made from the tiles follow the terrain: the ground is made again when the heights, the ids, the tiles, the looks, the
+ * hand-picked tiles or the bases change, while a stroke paints at most at the game's 30 frames a second (the last one when it ends); the
+ * forest, river and sea when the stroke ends. Each is made when the view next asks for it. */
 void StagesTab::refresh_ground(bool force)
 {
     uint64_t k = st3d::fnv(st->h, sizeof st->h);
     k = st3d::fnv(st->ids, sizeof st->ids, k);
-    k = st3d::fnv(&st->trees, sizeof st->trees, k);
-    k = st3d::fnv(&st->seed, sizeof st->seed, k);
+    k = st3d::fnv(&st->tiles, sizeof st->tiles, k);
+    k = st3d::fnv(&st->overview_mode, sizeof st->overview_mode, k);
+    k = st3d::fnv(st->look, sizeof st->look, k);
+    k = st3d::fnv(st->tile_ov, sizeof st->tile_ov, k);
+    k = st3d::fnv(st->base, sizeof st->base, k); /* the overview's spots under the bases */
+    auto drop = [this](int g) {
+        gen_bytes.erase(st3d::gen_file(g));
+        s3d::Asset a;
+        a.kind = s3d::Asset::File;
+        a.file = st3d::gen_file(g);
+        ed.forget_model(a);
+    };
+    if (k != rest_hash && !stroke) {
+        rest_hash = k;
+        for (int g = FKST_GEN_VFOREST; g <= FKST_GEN_VSURF; g++) {
+            drop(g);
+        }
+    }
     if (k == ground_hash) {
         return;
     }
@@ -213,15 +241,7 @@ void StagesTab::refresh_ground(bool force)
     }
     ground_hash = k;
     ground_time = now;
-    FkstBuf b{};
-    if (fkst_gen_archive(st.get(), FKST_GEN_GROUND, &b)) {
-        gen_bytes[st3d::gen_file(FKST_GEN_GROUND)].assign(b.p, b.p + b.n);
-    }
-    fkst_buf_free(&b);
-    s3d::Asset a;
-    a.kind = s3d::Asset::File;
-    a.file = st3d::gen_file(FKST_GEN_GROUND);
-    ed.forget_model(a);
+    drop(FKST_GEN_VGROUND);
     ground_builds++;
 }
 
@@ -330,11 +350,22 @@ void StagesTab::sync_editor(Context& ctx)
             o.scale[1] = 3.0f;
         }
         bool donor_used = env_ok && envdef.place[i].model_id != 0x270F;
-        o.fog = i == 9 && p.kind == FKST_PIECE_GEN ? false : donor_used ? envdef.place[i].fog[0] != 0 : true; /* the map reads the day bit */
-        o.shown = p.kind != FKST_PIECE_NONE && i != 18 && i != 19 && (!base_model || st->base[i - 10].used);
-        o.selectable = o.shown && ((mode == MODE_SCENERY && i >= FKST_PLACE_FIRST && i <= FKST_PLACE_LAST) || (mode == MODE_BASES && base_model));
+        bool vstyle = p.kind == FKST_PIECE_GEN && FKST_GEN_IS_VANILLA(p.gen) && p.gen != FKST_GEN_BUILDING;
+        if (vstyle && !st->place_set[i] && st->vanilla < 0) {
+            o.pos[0] = o.pos[1] = o.pos[2] = 0; /* written at the middle, unturned */
+            o.rot[0] = o.rot[1] = o.rot[2] = 0;
+        }
+        o.fog = i == 9 && p.kind == FKST_PIECE_GEN ? false : donor_used && !vstyle ? envdef.place[i].fog[0] != 0 : true; /* the map reads the day bit */
+        o.shown = o.asset.kind != s3d::Asset::None && i != 18 && i != 19 && (!base_model || st->base[i - 10].used);
+        if (st->vanilla >= 0 && p.kind == FKST_PIECE_VANILLA && !base_model && env_ok && envdef.place[i].shown[0] == 0) {
+            o.shown = false; /* the game stage's placement that the map never draws (stage 3's wall) */
+        }
+        if (st->vanilla >= 0 && env_ok && !st->place_set[i] && !base_model && i < 10) {
+            o.pobj_mask = envdef.place[i].pobj_mask[std::clamp(ed.time, 0, 2)];
+        }
+        o.selectable = o.shown && ((mode == MODE_SCENERY && i >= FKST_PLACE_FIRST && i <= FKST_PLACE_LAST && !vstyle) || (mode == MODE_BASES && base_model));
         o.scalable = false;
-        if (p.kind != FKST_PIECE_NONE && !(base_model && !st->base[i - 10].used)) {
+        if (o.asset.kind != s3d::Asset::None && !(base_model && !st->base[i - 10].used)) {
             used += (ed.asset_size(ctx, o.asset) + 31u) & ~31u;
         }
     }
@@ -444,12 +475,26 @@ bool StagesTab::asset_bytes(const s3d::Asset& a, std::vector<uint8_t>& out)
     if (a.file.rfind("generated/", 0) == 0) {
         auto it = gen_bytes.find(a.file);
         if (it == gen_bytes.end()) {
-            int g = a.file == st3d::gen_file(FKST_GEN_GROUND) ? FKST_GEN_GROUND
-                  : a.file == st3d::gen_file(FKST_GEN_SKY)    ? FKST_GEN_SKY
-                  : a.file == st3d::gen_file(FKST_GEN_FORT_LARGE) ? FKST_GEN_FORT_LARGE
-                                                                  : FKST_GEN_FORT_SMALL;
+            int g = -1;
+            for (int k = 0; k < FKST_GEN_COUNT; k++) {
+                if (a.file == st3d::gen_file(k)) {
+                    g = k;
+                }
+            }
+            if (g < 0) {
+                return false;
+            }
             FkstBuf b{};
-            if (!fkst_gen_archive(st.get(), g, &b)) {
+            char why[300] = "";
+            if (FKST_GEN_IS_VANILLA(g)) {
+                /* the vanilla-style piece with its texture references filled from your disc (in memory: the preview as the game shows it) */
+                FkstVg* v = ctx_ != nullptr ? vgx(*ctx_) : nullptr;
+                if (v == nullptr || !fkst_vg_archive(v, st.get(), g, &b, why, sizeof why) || b.n == 0) {
+                    fkst_buf_free(&b);
+                    return false;
+                }
+                fkst_vg_fill(v, b.p, b.n);
+            } else if (!fkst_gen_archive(st.get(), g, &b)) {
                 return false;
             }
             it = gen_bytes.emplace(a.file, std::vector<uint8_t>(b.p, b.p + b.n)).first;
@@ -464,6 +509,9 @@ bool StagesTab::asset_bytes(const s3d::Asset& a, std::vector<uint8_t>& out)
         return false;
     }
     out.assign(d, d + n);
+    if (ctx_ != nullptr && vgx(*ctx_) != nullptr) {
+        fkst_vg_fill(vg_, out.data(), out.size()); /* a model file of your own with texture references: shown with the disc's images */
+    }
     std::free(d);
     return true;
 }
@@ -583,7 +631,7 @@ std::string StagesTab::refuse_asset(const s3d::Asset& a, int part)
 int StagesTab::free_placement() const
 {
     for (int p = FKST_PLACE_FIRST; p <= FKST_PLACE_LAST; p++) {
-        if (st->piece[p].kind == FKST_PIECE_NONE) {
+        if (piece_asset(p).kind == s3d::Asset::None) {
             return p;
         }
     }
@@ -1008,10 +1056,10 @@ void StagesTab::props_base(Context& ctx, s3d::PropsBase& b)
                 continue;
             }
         } else {
-            if (st->piece[i].kind == FKST_PIECE_NONE) {
-                continue;
-            }
             a = piece_asset(i);
+            if (a.kind == s3d::Asset::None) {
+                continue; /* empty, or a vanilla-style piece with nothing to cover */
+            }
         }
         b.piece[i] = true;
         b.piece_size[i] = a.kind != s3d::Asset::None ? ed.asset_size(ctx, a) : 0;
@@ -1404,7 +1452,7 @@ bool StagesTab::test_3d(Context& ctx, const std::string& verb, const std::string
         double t_gen = 0, t_load = 0;
         s3d::Asset a;
         a.kind = s3d::Asset::File;
-        a.file = st3d::gen_file(FKST_GEN_GROUND);
+        a.file = st3d::gen_file(FKST_GEN_VGROUND);
         size_t bytes = 0;
         for (int i = 0; i < n; i++) {
             double t0 = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();

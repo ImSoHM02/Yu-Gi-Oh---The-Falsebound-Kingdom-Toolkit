@@ -13,6 +13,7 @@
  */
 #define _CRT_SECURE_NO_WARNINGS
 #include "fkst.h"
+#include "fkst_vg.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -150,15 +151,34 @@ static void cmpr_block(const uint8_t px[16][3], uint8_t out[8])
     }
 }
 
+void fkst_cmpr_image(const uint8_t* rgb, int w, int h, uint8_t* out)
+{
+    int bx, by, sb;
+
+    for (by = 0; by < h; by += 8) {
+        for (bx = 0; bx < w; bx += 8) {
+            for (sb = 0; sb < 4; sb++) {
+                uint8_t px[16][3];
+                int sx = bx + (sb & 1) * 4, sy = by + (sb >> 1) * 4, r, c;
+
+                for (r = 0; r < 4; r++) {
+                    for (c = 0; c < 4; c++) {
+                        int x = sx + c < w ? sx + c : w - 1, y = sy + r < h ? sy + r : h - 1;
+
+                        memcpy(px[r * 4 + c], rgb + ((size_t)y * (size_t)w + (size_t)x) * 3, 3);
+                    }
+                }
+                cmpr_block(px, out);
+                out += 8;
+            }
+        }
+    }
+}
+
 void fkst_minimap(const FkstStage* s, uint8_t out[FKST_MINIMAP_SIZE])
 {
     static uint8_t img[96][96][3];
-    uint8_t* d = out + 0x40;
-    int x, z, bx, by, sb;
-    union {
-        float f;
-        uint32_t u;
-    } zero = { 0.0f };
+    int x, z;
 
     memset(img, 0, sizeof(img));
     for (z = 0; z < FKST_CELLS; z++) {
@@ -166,6 +186,19 @@ void fkst_minimap(const FkstStage* s, uint8_t out[FKST_MINIMAP_SIZE])
             fkst_cell_colour(s, x, z, img[z][x]); /* pixel row = the cell row in z, column = x (as the disc's minimaps) */
         }
     }
+    fkst_minimap_from(&img[0][0][0], out);
+}
+
+void fkst_minimap_from(const uint8_t* rgb96, uint8_t out[FKST_MINIMAP_SIZE])
+{
+    uint8_t* d = out + 0x40;
+    int bx, by, sb;
+    union {
+        float f;
+        uint32_t u;
+    } zero = { 0.0f };
+    const uint8_t(*img)[96][3] = (const uint8_t(*)[96][3])rgb96;
+
     memset(out, 0, FKST_MINIMAP_SIZE);
     put32(out, 0x0020AF30);
     put32(out + 4, 1);
@@ -826,7 +859,7 @@ void fkst_init_sample(FkstStage* st, int id, int seed)
             if (hc > 120.0f) {
                 t = FKST_MOUNTAIN;
             } else if (hc > 64.0f) {
-                t = FKST_WASTE;
+                t = FKST_FIELD; /* stage 3's tiles join the mountain to field only */
             } else {
                 float f = sinf(x / 95.0f + 1.3f + sd) * cosf(z / 115.0f - 0.7f) + 0.55f * sinf(x / 47.0f - sd) * sinf(z / 53.0f + sd);
 
@@ -835,7 +868,7 @@ void fkst_init_sample(FkstStage* st, int id, int seed)
                 }
             }
             if (fabsf(x - river_x(z)) < 48.0f) {
-                t = FKST_WATER;
+                t = FKST_RIVER;
             }
             if (road_dist(x, z) < 26.0f) {
                 t = FKST_ROAD;
@@ -862,4 +895,5 @@ void fkst_init_sample(FkstStage* st, int id, int seed)
         st->base[i].radius = (int)k_bases[i][2];
         st->base[i].type = (int)k_bases[i][3];
     }
+    fkst_carve_rivers(st); /* the river in a bed below its banks, as the game's rivers lie */
 }

@@ -74,7 +74,7 @@ def main():
         # a scenery piece of one's own: a generated piece of a stage (an HSD scene archive)
         stage = os.path.join(tmp, 's.fkstage')
         subprocess.run([fst, 'new', stage, '--id', '27', '--sample'], capture_output=True)
-        subprocess.run([fst, 'export', stage, '--out', os.path.join(tmp, 'exp')], capture_output=True)
+        subprocess.run([fst, 'export', stage, '--out', os.path.join(tmp, 'exp'), '--iso', iso], capture_output=True)
         dats = [os.path.join(r, f) for r, _, fl in os.walk(os.path.join(tmp, 'exp')) for f in fl if f.endswith('.dat') and 'map' not in f]
         piece = os.path.join(tmp, 'piece.dat')
         if dats:

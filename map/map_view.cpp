@@ -280,6 +280,9 @@ Result draw(const char* id, State& st, const FkmStage* stage, const std::vector<
                 dl->AddLine(ImVec2(a.x, std::floor(a.y)), ImVec2(b.x, std::floor(b.y)), lc);
             }
         }
+        if (o.under) {
+            o.under(dl);
+        }
         if (o.layers.border) {
             ImVec2 a = to_screen(st, -FKM_HALF, -FKM_HALF), b = to_screen(st, FKM_HALF, FKM_HALF);
 

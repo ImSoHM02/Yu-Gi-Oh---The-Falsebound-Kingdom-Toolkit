@@ -60,6 +60,7 @@ enum {
     FKST_MOUNTAIN = 5,
     FKST_CASTLE = 6,
     FKST_FIELD = 16,
+    FKST_RIVER = 17,   /* fought in arena 3 (the forest river); the game's rivers lie on cells of 17 and 3 */
     FKST_WALL = 0x63,
 };
 
@@ -87,8 +88,20 @@ typedef struct FkstBase {
     char desc[160];
 } FkstBase;
 
-enum { FKST_PIECE_NONE = 0, FKST_PIECE_GEN, FKST_PIECE_FILE, FKST_PIECE_REF };
-enum { FKST_GEN_GROUND = 0, FKST_GEN_SKY, FKST_GEN_FORT_AUTO, FKST_GEN_FORT_LARGE, FKST_GEN_FORT_SMALL, FKST_GEN_COUNT };
+/* FKST_PIECE_VANILLA: a stage started from a game stage keeps that stage's piece (nothing is written: the game reads it from the disc);
+ * its ground, forest, river and sea pieces are made again by the recipe (fkst_vg.h) where the stage's changes touch them. */
+enum { FKST_PIECE_NONE = 0, FKST_PIECE_GEN, FKST_PIECE_FILE, FKST_PIECE_REF, FKST_PIECE_VANILLA };
+/* Generated pieces. The V* ones are the vanilla-style pieces made from a game stage's tile set and pieces by reference (fkst_vg.h; they
+ * need the disc); FKST_GEN_BUILDING is the game's building of the base's node type, by reference to a stage that has that type. */
+enum {
+    FKST_GEN_GROUND = 0, FKST_GEN_SKY, FKST_GEN_FORT_AUTO, FKST_GEN_FORT_LARGE, FKST_GEN_FORT_SMALL,
+    FKST_GEN_VGROUND, FKST_GEN_VFOREST, FKST_GEN_VRIVER, FKST_GEN_VRIVER2, FKST_GEN_VSEA, FKST_GEN_VSEA2, FKST_GEN_VSURF, FKST_GEN_BUILDING,
+    FKST_GEN_COUNT
+};
+#define FKST_GEN_IS_VANILLA(g) ((g) >= FKST_GEN_VGROUND)
+enum { FKST_MINIMAP_AUTO = 0, FKST_MINIMAP_OWN, FKST_MINIMAP_RETAIL };
+enum { FKST_OVERVIEW_OWN = 0, FKST_OVERVIEW_RETAIL };
+#define FKST_VANILLA_LAST 22
 
 typedef struct FkstPiece {
     int kind;          /* FKST_PIECE_* */
@@ -114,19 +127,41 @@ typedef struct FkstStage {
     int place_set[FKST_PIECES];
     int place_pos[FKST_PIECES][3];
     int place_rot[FKST_PIECES][3];
+    /* the vanilla-style ground (fkst_vg.h): -1 the coloured generated ground; else the game stage 0..22 (not 16, 17) whose tile set,
+     * forest, river and sea pieces the ground is made with, by reference */
+    int tiles;
+    int vanilla;       /* -1, or the game stage 0..22 this stage starts from (its terrain, bases, texts and pieces by reference) */
+    int minimap_mode;  /* FKST_MINIMAP_*: auto (a vanilla start keeps the game's minimap until cells change), own, the game's */
+    int overview_mode; /* FKST_OVERVIEW_*: the ground's overview made from the terrain, or the tile set's stage's own (by reference) */
+    /* the ground look of a terrain id the tile set has no square for (a mod's arena, the castle, other ids): a material of the set
+     * (0xFF: the look of the id the arena is like when the set has it, else field). Walls take the look of their neighbours. */
+    uint8_t look[256];
+    uint16_t tile_ov[FKST_CELLS][FKST_CELLS]; /* hand-picked tiles: 0 automatic, else 1 + square * 8 + orientation (fkst_vg.h) */
+    /* a vanilla start: the game stage's terrain and bases the patch is measured against (fkst_vg_load_vanilla reads them from the disc;
+     * never saved); the names are the game's texts */
+    int have_retail;
+    float rh[FKST_VERTS][FKST_VERTS];
+    uint8_t rids[FKST_CELLS][FKST_CELLS];
+    FkstBase rbase[FKST_BASES];
+    /* after fkst_load_text of a vanilla start: what the project sets (1), the rest comes from the disc (fkst_vg_vanilla_resolve) */
+    uint8_t pend_c[FKST_CELLS][FKST_CELLS];
+    uint8_t pend_h[FKST_VERTS][FKST_VERTS];
+    uint8_t pend_b[FKST_BASES];
 } FkstStage;
 
 #define FKST_PLACE_FIRST 1 /* the placements a stage may move: 1-8 */
 #define FKST_PLACE_LAST 8
 
-/* A blank stage: all field at height 0, two bases (headquarters at opposite corners), the default pieces (generated ground, sky and
- * forts, the pointer by reference to stage 0's). */
+/* A blank stage: all field at height 0, two bases (headquarters at opposite corners), stage 3's tiles and lights, the default pieces. */
 void fkst_init_blank(FkstStage* s, int id);
-/* A generated landscape (hills, a river with a bridge, forests, mountains, roads, a walled compound with a gate, four bases), from a
- * seed; the same as the sample mod generator. */
+/* A generated landscape (hills, a river in its bed with a bridge, forests, mountains, roads, a walled compound with a gate, four
+ * bases), from a seed, with the default pieces. */
 void fkst_init_sample(FkstStage* s, int id, int seed);
-/* Pieces that follow the stage: ground 0, sky 9, a fort for every used base (10..17), the pointer (19, local:0:19). */
+/* The default pieces, all the game's: the vanilla-style ground (5), forest (6), river (2, 4), sea (1, 3) and surf (0) made from the tile
+ * set's stage (fkst_vg.h), its sky (9) and pointer (19) by reference, the game's building of each base's node type (10..17). */
 void fkst_default_pieces(FkstStage* s);
+/* Whether a vanilla-style forest, river or sea piece has nothing to cover (no cells of its kind): it writes no file then. */
+int fkst_piece_empty_gen(const FkstStage* s, int i);
 
 /* Height under a world point, interpolated over the triangle the game uses for its own height lookup. */
 float fkst_height_at(const FkstStage* s, float x, float z);
@@ -231,7 +266,8 @@ int fkst_write_dir(const FkstOutput* o, const char* dir, char* why, size_t why_s
 /* ---- the project file (.fkstage, text) ------------------------------------------------------------------------------------- */
 
 void fkst_save_text(const FkstStage* s, FkstBuf* out);
-/* 0 and the line's reason in `why` on an error (the stage is left as fkst_init_blank then). */
+/* 0 and the line's reason in `why` on an error (the stage is left as fkst_init_blank then); 2 when pieces of an earlier version were
+ * replaced by the game's own (the note in `why`). A vanilla start needs fkst_vg_vanilla_resolve next. */
 int fkst_load_text(FkstStage* s, const char* text, size_t n, char* why, size_t why_size);
 
 /* Mission names for the optional test entry: "y01" -> 0, "s05" -> 104; -1 when it is not one. */

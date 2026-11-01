@@ -83,6 +83,7 @@ def main():
         eye = map_eye(900, -900, 0)
         acts = [
             'tab:stages', 'stages.new:blank', 'stages.id:27', 'stages.donor:0', 'stages.name:Stage3D', 'stages.mission:y01',
+            'stages.piece:1:none', 'stages.piece:2:none',  # placements 1 and 2 free for the scenery below (two undo steps)
             'stages.base:2:-500,-400,10,3,0', 'stages.base:3:600,500,9,6,0',
             'stages.view:3d', 'wait:10', 'stages.expectpreview:6',
             # the map camera on flat ground at base 0, the game's start values
@@ -93,13 +94,13 @@ def main():
             'stages.mode:height', 'stages.htool:raise', 'stages.brush:5', 'stages.expectgroundbuilds:1,1',
             'stages.paint3d:-700,-300,-200,-300', 'wait:40', 'stages.paint3d:-700,-200,-200,-200', 'wait:40',
             'stages.paint3d:-450,-500,-450,0', 'wait:40',
-            'stages.expectstrokes3d:3', 'stages.expectundo:5', 'stages.expectgroundbuilds:3', 'stages.expectheight:30,38,5,800',
-            'stages.htool:smooth', 'stages.paint3d:-450,-250', 'wait:10', 'stages.expectundo:6',
+            'stages.expectstrokes3d:3', 'stages.expectundo:7', 'stages.expectgroundbuilds:3', 'stages.expectheight:30,38,5,800',
+            'stages.htool:smooth', 'stages.paint3d:-450,-250', 'wait:10', 'stages.expectundo:8',
             # a river: the brush dragged, then the line tool
             'stages.mode:paint', 'stages.kind:2', 'stages.shape:brush', 'stages.brush:1.5',
             'stages.paint3d:300,-1200,350,-200', 'wait:40', 'stages.expectcell:54,22,2',
             'stages.shape:line', 'stages.paint3d:350,-200,200,600', 'wait:40', 'stages.expectcell:54,45,2',
-            'stages.expectundo:8', 'stages.undo', 'stages.expectcell:54,45,16', 'stages.redo', 'stages.expectcell:54,45,2',
+            'stages.expectundo:10', 'stages.undo', 'stages.expectcell:54,45,16', 'stages.redo', 'stages.expectcell:54,45,2',
             'shot:%s/a_terrain3d.png' % shots,
             # the 2D map paints the same stage
             'stages.view:map', 'wait:3', 'stages.fit', 'stages.kind:1', 'stages.shape:brush', 'stages.mapdrag:700,300,800,300', 'wait:30',
@@ -156,14 +157,14 @@ def main():
         check(('base.0.heading = %d' % hd) in toml and 'scenery.1 = "local:' in toml, 'the stage entry carries base 0\'s heading and the pieces', toml)
         # 2: read back
         acts2 = ['tab:stages', 'stages.open:%s' % proj, 'stages.view:3d', 'wait:5', 'stages.expectplace:1:340,10,180,0,30,0',
-                 'stages.expectheading:0:%d' % hd, 'stages.expectcell:54,45,2', 'stages.logbases', 'stages.expectpreview:8']
+                 'stages.expectheading:0:%d' % hd, 'stages.expectcell:54,45,2', 'stages.logbases', 'stages.expectpreview:11']  # with the sea (lower layer), the surf and the forest the strokes painted
         rc, out2 = toolkit(tk, iso, tmp, acts2, None, 'reopen')
         check(rc == 0 and '0 failures' in out2, 'the project read back: placements, headings, terrain', out2)
         check(places(out2) == p, 'the same placements after reading back')
-        r = subprocess.run([fst, 'check', proj], capture_output=True, text=True)
+        r = subprocess.run([fst, 'check', proj, '--iso', iso], capture_output=True, text=True)
         check(r.returncode == 0, 'fk_stage check of the project', r.stdout + r.stderr)
         out_dir = os.path.join(tmp, 'fkst_mod')
-        r = subprocess.run([fst, 'export', proj, '--out', out_dir], capture_output=True, text=True)
+        r = subprocess.run([fst, 'export', proj, '--out', out_dir, '--iso', iso], capture_output=True, text=True)
         t2 = os.path.join(out_dir, 'data', 'stage27.toml')
         same = os.path.isfile(t2) and open(t2, encoding='utf-8').read() == toml
         check(r.returncode == 0 and same, 'fk_stage writes the same stage entry', r.stdout + r.stderr)

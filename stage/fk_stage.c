@@ -1,16 +1,21 @@
 /*
- * fk_stage: the Stages tab's command-line twin (STAGES.md). Makes, checks and writes new map stages without a window or a disc.
+ * fk_stage: the Stages tab's command-line twin (STAGES.md). Makes, checks and writes new map stages without a window.
  *
- *   fk_stage new <file.fkstage> [--id 27] [--sample] [--seed N] [--mission y01] [--name NAME]
- *   fk_stage check <file.fkstage> [--arenas <mod folder> [--iso <iso>]] [--console]
+ *   fk_stage new <file.fkstage> [--id 27] [--sample] [--seed N] [--tiles S] [--vanilla S --iso <iso>] [--mission y01] [--name NAME]
+ *   fk_stage check <file.fkstage> [--iso <iso>] [--arenas <mod folder>] [--console]
  *     --arenas: judge the terrain's arena ids by that mod folder's arena view (its data/*.toml [new_arena] entries, the mods its
- *     mod.ini requires among the folders beside it); --iso reads the donors' camera masks from the disc
- *   fk_stage mod <file.fkstage> --mod-dir <folder> [--name NAME]
- *   fk_stage export <file.fkstage> --out <folder>    the same files without mod.ini (to look at them)
+ *     mod.ini requires among the folders beside it); --iso reads the donors' camera masks and the tile set from the disc
+ *   fk_stage mod <file.fkstage> --mod-dir <folder> --iso <iso> [--name NAME]
+ *   fk_stage export <file.fkstage> --out <folder> --iso <iso>    the same files without mod.ini (to look at them)
+ *
+ * The pieces made from a game stage's tiles, the game's base buildings and a stage started from a game stage are read from the user's
+ * disc (--iso): the files written hold texture references and numbers, never the disc's pictures.
  */
 #define _CRT_SECURE_NO_WARNINGS
 #include "fka.h"
 #include "fkst.h"
+#include "fkst_vg.h"
+#include "../isotool/fk_iso.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,34 +62,148 @@ static uint8_t* read_file(const char* path, size_t* n)
 static int usage(void)
 {
     fprintf(stderr, "usage:\n"
-                    "  fk_stage new <file.fkstage> [--id 27] [--sample] [--seed N] [--mission y01] [--name NAME]\n"
-                    "  fk_stage check <file.fkstage> [--arenas <mod folder> [--iso <iso>]] [--console]\n"
-                    "  fk_stage mod <file.fkstage> --mod-dir <folder> [--name NAME]\n"
-                    "  fk_stage export <file.fkstage> --out <folder>\n");
+                    "  fk_stage new <file.fkstage> [--id 27] [--sample] [--seed N] [--tiles S] [--vanilla S --iso <iso>] [--mission y01] [--name NAME]\n"
+                    "  fk_stage check <file.fkstage> [--iso <iso>] [--arenas <mod folder>] [--console]\n"
+                    "  fk_stage mod <file.fkstage> --mod-dir <folder> --iso <iso> [--name NAME]\n"
+                    "  fk_stage export <file.fkstage> --out <folder> --iso <iso>\n");
     return 2;
 }
 
-static int load(const char* path, FkstStage* s)
+/* ---- the user's disc (--iso): the game's tiles, pieces, terrains and minimaps the vanilla-style pieces are made from ------------- */
+
+static FkDisc g_disc;
+static int g_have_disc;
+static uint8_t* g_dol;
+static size_t g_dol_n;
+
+static uint32_t be32(const uint8_t* p)
+{
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+static int dol_read(void* u, uint32_t addr, void* dst, size_t n)
+{
+    int i;
+
+    (void)u;
+    if (g_dol == NULL || g_dol_n < 0x100) {
+        return 0;
+    }
+    for (i = 0; i < 18; i++) {
+        uint32_t off = be32(g_dol + 4 * i), a = be32(g_dol + 0x48 + 4 * i), sz = be32(g_dol + 0x90 + 4 * i);
+
+        if (sz && addr >= a && addr + n <= (uint64_t)a + sz && off + (addr - a) + n <= g_dol_n) {
+            memcpy(dst, g_dol + off + (addr - a), n);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static uint8_t* disc_file(void* u, const char* path, int record, size_t* n)
+{
+    (void)u;
+    return g_have_disc ? fk_disc_original(&g_disc, path, record, n) : NULL;
+}
+
+static uint8_t* disc_piece(void* u, const char* src, size_t* n)
+{
+    int a, p;
+    char kind[16], path[40];
+    uint8_t q[4], r[8];
+    uint32_t tab;
+    const FkDiscFile* f;
+    uint8_t* b;
+
+    (void)u;
+    if (sscanf(src, "%15[a-z]:%d:%d", kind, &a, &p) != 3 || p < 0 || p > 19 || a < 0) {
+        return NULL;
+    }
+    if (strcmp(kind, "local") == 0 && a < 30) {
+        snprintf(path, sizeof(path), "Model/LOCAL%02d.MRG", a);
+        if (!dol_read(NULL, 0x8018C0C4u + 4u * (uint32_t)a, q, 4)) {
+            return NULL;
+        }
+    } else if (strcmp(kind, "battle") == 0 && a < 20) {
+        snprintf(path, sizeof(path), "Model/BATTLE%02d.MRG", a);
+        if (!dol_read(NULL, 0x8018B69Cu + 4u * (uint32_t)a, q, 4)) {
+            return NULL;
+        }
+    } else {
+        return NULL;
+    }
+    tab = be32(q);
+    if (!dol_read(NULL, tab + 4u * (uint32_t)p, r, 8) || be32(r + 4) <= be32(r) || (f = fk_disc_find(&g_disc, path)) == NULL ||
+        be32(r + 4) > f->size) {
+        return NULL;
+    }
+    *n = be32(r + 4) - be32(r);
+    b = (uint8_t*)malloc(*n);
+    if (b == NULL || !fk_disc_read(&g_disc, f->off + be32(r), b, *n)) {
+        free(b);
+        return NULL;
+    }
+    return b;
+}
+
+static void log_line(void* ctx, int level, const char* line)
+{
+    (void)ctx;
+    if (level >= 2) {
+        fprintf(stderr, "fk_stage: %s\n", line);
+    }
+}
+
+static FkstVg* open_vg(const char* iso)
+{
+    FkstDisc d;
+    FkLog lg = { log_line, NULL };
+
+    memset(&d, 0, sizeof(d));
+    if (iso != NULL) {
+        if (!fk_disc_open(&g_disc, iso, 2, &lg)) {
+            return NULL;
+        }
+        g_have_disc = 1;
+        g_dol = fk_disc_original(&g_disc, FK_DOL_PATH, -1, &g_dol_n);
+        d.piece = disc_piece;
+        d.file = disc_file;
+        d.dol = dol_read;
+    }
+    return fkst_vg_new(&d);
+}
+
+static int load(const char* path, FkstStage* s, FkstVg* vg)
 {
     size_t n = 0;
     uint8_t* t = read_file(path, &n);
-    char why[300];
+    char why[400];
+    int r;
 
     if (t == NULL) {
         fprintf(stderr, "fk_stage: %s cannot be read\n", path);
         return 0;
     }
-    if (!fkst_load_text(s, (const char*)t, n, why, sizeof(why))) {
+    r = fkst_load_text(s, (const char*)t, n, why, sizeof(why));
+    free(t);
+    if (!r) {
         fprintf(stderr, "fk_stage: %s: %s\n", path, why);
-        free(t);
         return 0;
     }
-    free(t);
+    if (r == 2) {
+        printf("note: %s\n", why);
+    }
+    if (s->vanilla >= 0 && !fkst_vg_vanilla_resolve(vg, s, why, sizeof(why))) {
+        fprintf(stderr, "fk_stage: %s: %s\n", path, why);
+        return 0;
+    }
     return 1;
 }
 
 static FkaView* g_view;
 static int g_console; /* --console: the console's walk check too (fights across thin walls crash the original game) */
+
+static FkstVg* g_vg;
 
 static int report(const FkstStage* s)
 {
@@ -102,6 +221,7 @@ static int report(const FkstStage* s)
     } else {
         fkst_check_full(s, NULL, NULL, g_console, &c);
     }
+    fkst_vg_check(g_vg, s, &c);
     for (i = 0; i < c.n; i++) {
         printf("%s: %s\n", lv[c.v[i].level], c.v[i].text);
     }
@@ -114,7 +234,7 @@ static int report(const FkstStage* s)
 int main(int argc, char** argv)
 {
     const char *cmd, *file, *mod_dir = NULL, *out = NULL, *name = NULL, *mission = NULL, *arenas = NULL, *iso = NULL;
-    int id = 27, sample = 0, seed = 1, i;
+    int id = 27, sample = 0, seed = 1, i, tiles = -1, vanilla = -1;
     static FkstStage s;
 
     if (argc < 3) {
@@ -141,11 +261,19 @@ int main(int argc, char** argv)
             arenas = argv[++i];
         } else if (strcmp(argv[i], "--iso") == 0 && i + 1 < argc) {
             iso = argv[++i];
+        } else if (strcmp(argv[i], "--tiles") == 0 && i + 1 < argc) {
+            tiles = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--vanilla") == 0 && i + 1 < argc) {
+            vanilla = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--console") == 0) {
             g_console = 1;
         } else {
             return usage();
         }
+    }
+    g_vg = open_vg(iso);
+    if (g_vg == NULL) {
+        return 1;
     }
     if (strcmp(cmd, "new") == 0) {
         FkstBuf b = { 0 };
@@ -159,6 +287,23 @@ int main(int argc, char** argv)
             fkst_init_sample(&s, id, seed);
         } else {
             fkst_init_blank(&s, id);
+        }
+        if (tiles >= 0) {
+            if (!fkst_vg_tiles_usable(tiles)) {
+                fprintf(stderr, "fk_stage: --tiles is a game stage 0 to 22 but 16 and 17 (their grounds are modelled corridors)\n");
+                return 2;
+            }
+            s.tiles = tiles;
+            s.donor = tiles;
+            fkst_default_pieces(&s);
+        }
+        if (vanilla >= 0) {
+            char why[300];
+
+            if (!fkst_vg_load_vanilla(g_vg, &s, vanilla, why, sizeof(why))) {
+                fprintf(stderr, "fk_stage: %s\n", why);
+                return 2;
+            }
         }
         if (mission != NULL && (s.mission = fkst_parse_mission(mission)) < 0) {
             fprintf(stderr, "fk_stage: --mission is y01..y23, s01..s22 or j01..j11\n");
@@ -175,10 +320,11 @@ int main(int argc, char** argv)
         }
         fclose(f);
         fkst_buf_free(&b);
-        printf("wrote %s (stage %d, %s)\n", file, id, sample ? "a sample landscape" : "blank");
+        printf("wrote %s (stage %d, %s, stage %d's tiles)\n", file, id, vanilla >= 0 ? "started from a game stage" : sample ? "a sample landscape" : "blank",
+               s.tiles);
         return 0;
     }
-    if (!load(file, &s)) {
+    if (!load(file, &s, g_vg)) {
         return 1;
     }
     if (arenas == NULL && mod_dir != NULL) {
@@ -221,7 +367,7 @@ int main(int argc, char** argv)
             fprintf(stderr, "fk_stage: the stage has errors; nothing written\n");
             return 1;
         }
-        if (!fkst_build(&s, read_file, &o, why, sizeof(why))) {
+        if (!fkst_build_vg(&s, &s, read_file, g_vg, &o, why, sizeof(why))) {
             fprintf(stderr, "fk_stage: %s\n", why);
             return 1;
         }
