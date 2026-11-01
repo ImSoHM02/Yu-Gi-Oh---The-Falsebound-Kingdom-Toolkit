@@ -98,10 +98,10 @@ def main():
             'stages.mode:tiles', 'stages.tilebrush:27,2', 'stages.brush:0.5', 'stages.view:map', 'stages.fit', 'wait:3',
             'stages.mapclick:-752,-752', 'wait:5', 'stages.expecttile:21,21,27,2', 'stages.undo', 'stages.expecttile:21,21,9',
             'stages.mode:paint',
-            # a chessboard of road and field: a plain square and a warning
-            'stages.kind:0', 'stages.rect:70,10,70,10', 'stages.rect:71,11,71,11', 'stages.expectissue:meet corner to corner',
+            # a chessboard of mountain and field (a diagonal of mountain cells: mountain wins the ties): a plain square and a warning
+            'stages.kind:5', 'stages.rect:70,10,70,10', 'stages.rect:71,11,71,11', 'stages.rect:72,12,72,12', 'stages.expectissue:meet corner to corner',
             'stages.expectfallback:1,8',
-            'stages.kind:16', 'stages.rect:70,10,71,11', 'stages.expectnoissue:meet corner to corner',
+            'stages.kind:16', 'stages.rect:70,10,72,12', 'stages.expectnoissue:meet corner to corner',
             # a wall shows its neighbours' ground; a battle id with a look of its own
             'stages.kind:99', 'stages.rect:10,60,12,60', 'stages.expectcell:11,60,99', 'stages.expecttile:11,60,9',
             'stages.kind:7', 'stages.rect:60,10,64,14', 'stages.expectissue:Cells of id 7 look like field', 'stages.expecttile:62,12,9',
