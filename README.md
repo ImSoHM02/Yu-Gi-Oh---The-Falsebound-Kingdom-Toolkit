@@ -20,12 +20,19 @@ model").
 
 ## Build
 
-The toolkit builds as part of a parent CMake project that provides Aurora (a GameCube SDK reimplementation on SDL3 and WebGPU),
-the game-format converter and the game's model library (HSD); with that project configured:
+The toolkit builds inside a checkout of the PC port repository
+(`https://github.com/ImSoHM02/Yu-Gi-Oh---The-Falsebound-Kingdom-PC`, placeholder name), which provides Aurora (a GameCube SDK
+reimplementation on SDL3 and WebGPU), the game-format converter and the game's model library (HSD):
 
-    cmake --build <build dir> --target fk_toolkit fk_isotool
+    git clone --recurse-submodules https://github.com/ImSoHM02/Yu-Gi-Oh---The-Falsebound-Kingdom-PC.git fbk
+    cd fbk
+    git clone <this repository> toolkit
+    python tools/pcbuild.py --build-dir <build dir> configure
+    python tools/pcbuild.py --build-dir <build dir> build fk_toolkit
+    python tools/pcbuild.py --build-dir <build dir> build fk_isotool
 
-Windows, clang-cl. `fk_isotool` is plain C with no Aurora (`isotool/fk_iso.c` and `isotool/fk_isotool.c`) and builds on its own with any
+The parent project adds `toolkit/` when it is there; `fk_stage`, `fk_script`, `fk_data` and `fk_event` build the same way, and a plain
+`build` builds them all. Windows, clang-cl (that repository's README lists what the build needs). `fk_isotool` is plain C with no Aurora (`isotool/fk_iso.c` and `isotool/fk_isotool.c`) and builds on its own with any
 C compiler.
 
 ## Starting it
