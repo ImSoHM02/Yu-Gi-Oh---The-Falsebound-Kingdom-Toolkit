@@ -1659,6 +1659,17 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
 
 ## Verification
 
+### The shader caches in the user folder; long curves drawn whole (2026-11-02)
+
+* With `--user-dir <dir>` the toolkit's shader caches (`dawn_cache.db`, `pipeline_cache.db`) are written into `<dir>`: during the
+  `paint`, `props`, `layout`, `vground` and `testgame` runs (each with `--user-dir`) the two files in `%APPDATA%\fk_toolkit\` kept
+  their modification times, and the caches appeared in the run folder. With `PORT_CACHE_DIR=<dir>` as well, the caches went into
+  `<dir>` and only the settings into the user folder.
+* `tools/paint_test.py` adds a winding coast of 120 points (about 2,500 cells of line): drawn whole on the map and in 3D
+  (`expectcurvedrawn`: 2,764 points at a step of 0.92 cells, the closing line under a cell). With the fine step alone the same check
+  fails: 4,096 points cut off and a closing line of 74 cells across the map. Suites: `paint` 29, `props` 25, `layout` 11, `vground` 30,
+  `testgame` 9 against `tk_argrec` and 4 with the real game program, all pass.
+
 ### Props from glTF (2026-11-01)
 
 * `tools/gltf_prop_test.py` (40 checks, all pass): the test models of `tools/gltf_test_models.py` (a textured 1 m cube in a GLB, a
