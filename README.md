@@ -1619,6 +1619,25 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
 
 ## Verification
 
+### Props from glTF (2026-11-01)
+
+* `tools/gltf_prop_test.py` (35 checks, all pass): the test models of `tools/gltf_test_models.py` (a textured 1 m cube in a GLB, a
+  cut-out plane with an external PNG and a translucent pane, a two-node hierarchy with vertex colours, no normals, an animation and a
+  camera, a JPEG-textured cube, a 740 x 740 grid of 547,600 vertices, lines only, a JSON that ends early) converted on the command line
+  with their reports, refusals and options; every archive read back (one public `scene_data`, no external symbols, relocations inside
+  the data, the joints, meshes and passes the report counts); Add glTF in the New arenas tab (four files, two refused, a second scale
+  as `props/hierarchy_2.dat`), the display-list meter (1,728 bytes for nine props; the grid left out past 8 MB, Go to's first prop), the
+  Mod group's entries, Re-import with another scale, the mod folder (each `props/*.dat` byte for byte what the command line writes;
+  the sources kept as comments), the folder opened again after the glTF was edited (Re-import takes the edit), the Stages tab with a
+  saved and reopened project (the files made again from their glTF files).
+* The importer after its glTF reader moved to `mv_gltf.c`: an edited Robotic Knight export (`tools/gltf_edit_test.py`) imports to the
+  same archive, byte for byte, as with the toolkit before the change; every other suite passes unchanged (vground 30, stage3d 15,
+  stageprops 22, props 25, arena3d 20, new_arena 7, mod_folder 25, routes 15, script_mode 9, layout 11, dlmeter 8, paint 28).
+* In the game (a mod folder the toolkit wrote: arena 20 with the cube, the plane and the hierarchy as props, beside a copy of a stage 27
+  mission whose open cells fight in arena 20, with the same files as stage props): the props draw on stage 27 and in the arena 20
+  battle by day and by night, lit by the place's environment; both battles play to their end; the Mods tab lists the mod with no
+  refusal. The game needed no change.
+
 ### Painting stages without squares: curves, round brushes, the smooth map (2026-11-01)
 
 * `tools/paint_test.py`: about 200 actions in the tab plus fk_stage, all pass. Through real clicks, drags, double clicks and keys: a
