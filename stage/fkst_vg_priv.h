@@ -109,6 +109,7 @@ typedef struct VgRLine {
     int n, closed, node[2]; /* node at the first and the last point (-1: a free end) */
     float* p;               /* n x (x, z) */
     float* hw;              /* n half-widths (cells) */
+    int curve;              /* 1: drawn as a curve (fkst_curve.c) */
 } VgRLine;
 typedef struct VgRNode {
     float x, z;
@@ -122,6 +123,14 @@ typedef struct VgRiverNet {
 int vg_river_net(const FkstStage* s, VgRiverNet* net);
 void vg_river_net_free(VgRiverNet* net);
 float vg_river_dist(const VgRiverNet* net, float x, float z, float* hw);
+/* the curves' part (fkst_curve.c): river curves are lines of their own (their cells left out of the skeleton), coast curves give the
+ * shoreline itself */
+void vg_curve_mask_rivers(const FkstStage* s, float* raster);
+int vg_curve_rivers(const FkstStage* s, VgRiverNet* net);
+int vg_curve_has_coast(const FkstStage* s);
+void vg_curve_shore_cells(const FkstStage* s, float* raster);
+void vg_curve_shore_mask(const FkstStage* s, uint8_t* in);
+void vg_curve_shore_exact(const FkstStage* s, const uint8_t* in, float S[FKST_VERTS][FKST_VERTS], uint8_t keep[FKST_VERTS][FKST_VERTS]);
 /* the river beds: whether the water of a river cell lies over the ground there (a bed not lowered) */
 int vg_river_unlowered(const FkstStage* s, int* cx, int* cz);
 

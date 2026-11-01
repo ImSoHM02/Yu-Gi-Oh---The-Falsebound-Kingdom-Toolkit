@@ -191,9 +191,84 @@ int fkst_paint(FkstStage* s, float fx, float fz, float radius, int id)
         for (x = x0 < 0 ? 0 : x0; x <= x1 && x < FKST_CELLS; x++) {
             float dx = (float)x + 0.5f - fx, dz = (float)z + 0.5f - fz;
 
-            if (dx * dx + dz * dz <= radius * radius && s->ids[z][x] != (uint8_t)id) {
-                s->ids[z][x] = (uint8_t)id;
-                n++;
+            if (dx * dx + dz * dz <= radius * radius) {
+                n += fkst_set_cell(s, x, z, id);
+            }
+        }
+    }
+    return n;
+}
+
+int fkst_hand_id(const FkstStage* s, int cx, int cz)
+{
+    return s->cov[cz][cx] ? s->under[cz][cx] : s->ids[cz][cx];
+}
+
+/* the painted layer: under a curve the kept cell (the curve's stays shown; a wall painted under one shows at once: walls stay walls) */
+int fkst_set_cell(FkstStage* s, int cx, int cz, int id)
+{
+    if (cx < 0 || cz < 0 || cx >= FKST_CELLS || cz >= FKST_CELLS || fkst_hand_id(s, cx, cz) == id) {
+        return 0;
+    }
+    if (s->cov[cz][cx]) {
+        s->under[cz][cx] = (uint8_t)id;
+        if (id == FKST_WALL) {
+            s->ids[cz][cx] = FKST_WALL;
+            s->cov[cz][cx] = 0;
+        }
+        return 1;
+    }
+    s->ids[cz][cx] = (uint8_t)id;
+    return 1;
+}
+
+/* a smooth value noise over the map in -1..1 (about three cells a wave), fixed by the seed */
+static float hash01(int x, int z, int seed)
+{
+    uint32_t h = (uint32_t)x * 374761393u + (uint32_t)z * 668265263u + (uint32_t)seed * 2246822519u;
+
+    h = (h ^ (h >> 13)) * 1274126177u;
+    h ^= h >> 16;
+    return (float)(h & 0xFFFFFF) / (float)0xFFFFFF;
+}
+
+static float noise2(float x, float z, int seed)
+{
+    int x0 = (int)floorf(x), z0 = (int)floorf(z);
+    float tx = x - (float)x0, tz = z - (float)z0, a, b;
+
+    tx = tx * tx * (3.0f - 2.0f * tx);
+    tz = tz * tz * (3.0f - 2.0f * tz);
+    a = hash01(x0, z0, seed) + (hash01(x0 + 1, z0, seed) - hash01(x0, z0, seed)) * tx;
+    b = hash01(x0, z0 + 1, seed) + (hash01(x0 + 1, z0 + 1, seed) - hash01(x0, z0 + 1, seed)) * tx;
+    return (a + (b - a) * tz) * 2.0f - 1.0f;
+}
+
+float fkst_rough_scale(float cx, float cz, float rough, int seed)
+{
+    /* two octaves: the outline wanders about three cells a wave, with a finer ripple */
+    float nz = 0.7f * noise2(cx / 3.0f, cz / 3.0f, seed) + 0.3f * noise2(cx / 1.3f, cz / 1.3f, seed + 7);
+
+    return 1.0f + (rough > 0 ? rough : 0) * 0.35f * nz;
+}
+
+int fkst_paint_rough(FkstStage* s, float fx, float fz, float radius, float rough, int seed, int id)
+{
+    int x, z, n = 0;
+    float reach = radius * (1.0f + 0.35f * (rough > 0 ? rough : 0));
+    int x0 = (int)floorf(fx - reach - 1), x1 = (int)ceilf(fx + reach + 1);
+    int z0 = (int)floorf(fz - reach - 1), z1 = (int)ceilf(fz + reach + 1);
+
+    if (!(rough > 0)) {
+        return fkst_paint(s, fx, fz, radius, id);
+    }
+    for (z = z0 < 0 ? 0 : z0; z <= z1 && z < FKST_CELLS; z++) {
+        for (x = x0 < 0 ? 0 : x0; x <= x1 && x < FKST_CELLS; x++) {
+            float cx = (float)x + 0.5f, cz = (float)z + 0.5f, dx = cx - fx, dz = cz - fz;
+            float r = radius * fkst_rough_scale(cx, cz, rough, seed);
+
+            if (dx * dx + dz * dz <= r * r) {
+                n += fkst_set_cell(s, x, z, id);
             }
         }
     }
@@ -255,8 +330,8 @@ int fkst_fill(FkstStage* s, int cx, int cz, int id)
         return 0;
     }
     from = s->ids[cz][cx];
-    if (from == (uint8_t)id) {
-        return 0;
+    if (from == (uint8_t)id || s->cov[cz][cx]) {
+        return 0; /* the kind already, or a curve's cell (curves sit over the painted cells) */
     }
     stack = (int*)malloc(sizeof(int) * FKST_CELLS * FKST_CELLS * 4);
     if (stack == NULL) {
@@ -272,7 +347,7 @@ int fkst_fill(FkstStage* s, int cx, int cz, int id)
         for (k = 0; k < 4; k++) {
             int nx = x + d[k][0], nz = z + d[k][1];
 
-            if (nx >= 0 && nz >= 0 && nx < FKST_CELLS && nz < FKST_CELLS && s->ids[nz][nx] == from) {
+            if (nx >= 0 && nz >= 0 && nx < FKST_CELLS && nz < FKST_CELLS && s->ids[nz][nx] == from && !s->cov[nz][nx]) {
                 s->ids[nz][nx] = (uint8_t)id;
                 stack[sp++] = nz * FKST_CELLS + nx;
             }
@@ -715,7 +790,19 @@ void fkst_check_full(const FkstStage* s, const unsigned char* usable, const char
                   FKST_TOUCH_ACROSS);
         }
     }
+    fkst_curve_check(s, c);
     (void)j;
+}
+
+void fkst_check_add(FkstCheck* c, int level, int base, int cx, int cz, const char* fmt, ...)
+{
+    va_list ap;
+    char t[400];
+
+    va_start(ap, fmt);
+    vsnprintf(t, sizeof(t), fmt, ap);
+    va_end(ap);
+    issue(c, level, base, cx, cz, "%s", t);
 }
 
 /* ---- buffers --------------------------------------------------------------------------------------------------------------- */
@@ -1351,13 +1438,32 @@ void fkst_save_text(const FkstStage* s, FkstBuf* b)
             }
         }
     }
+    for (i = 0; i < s->n_curves; i++) {
+        const FkstCurve* c = &s->curve[i];
+        int k;
+
+        if (i == 0) {
+            buf_printf(b, "\n# curves (roads, rivers, coasts): points are column,row in cells, 0 to 90 across the map\n");
+        }
+        buf_printf(b, "\n[curve.%d]\nkind = %s\n", i, fkst_curve_kind_name(c->kind));
+        if (c->kind == FKST_CURVE_COAST) {
+            buf_printf(b, "land = %d\n", c->land);
+        } else {
+            buf_printf(b, "width = %.3g\n", c->width);
+        }
+        buf_printf(b, "points =");
+        for (k = 0; k < c->n; k++) {
+            buf_printf(b, " %.3f,%.3f", c->p[k][0], c->p[k][1]);
+        }
+        buf_put(b, "\n", 1);
+    }
     if (s->vanilla >= 0 && s->have_retail) {
         /* a vanilla start keeps only its changes: the game stage's terrain is read from the disc when the project opens */
         buf_printf(b, "\n[terrain]\n# the changes to stage %d's terrain: cell = row column id, height = row column world units\n", s->vanilla);
         for (z = 0; z < FKST_CELLS; z++) {
             for (x = 0; x < FKST_CELLS; x++) {
-                if (s->ids[z][x] != s->rids[z][x]) {
-                    buf_printf(b, "cell = %d %d %d\n", z, x, s->ids[z][x]);
+                if (fkst_hand_id(s, x, z) != s->rids[z][x]) {
+                    buf_printf(b, "cell = %d %d %d\n", z, x, fkst_hand_id(s, x, z)); /* the painted cells: the curves' follow from them */
                 }
             }
         }
@@ -1375,7 +1481,7 @@ void fkst_save_text(const FkstStage* s, FkstBuf* b)
     for (z = 0; z < FKST_CELLS; z++) {
         buf_printf(b, "ids = ");
         for (x = 0; x < FKST_CELLS; x++) {
-            buf_printf(b, "%02x", s->ids[z][x]);
+            buf_printf(b, "%02x", fkst_hand_id(s, x, z)); /* the painted cells: the curves' cells follow from the curves */
         }
         buf_put(b, "\n", 1);
     }
@@ -1462,6 +1568,15 @@ int fkst_load_text(FkstStage* s, const char* text, size_t n, char* why, size_t w
                 *d = 0;
                 idx = atoi(d + 1);
             }
+            if (strcmp(sect, "curve") == 0) {
+                if (idx < 0 || idx >= FKST_CURVES) {
+                    snprintf(why, why_size, "line %d: [curve.%d]: curves are numbered 0 to %d", line, idx, FKST_CURVES - 1);
+                    ok = 0;
+                } else if (idx >= s->n_curves) {
+                    s->n_curves = idx + 1;
+                }
+                continue;
+            }
             if ((strcmp(sect, "base") == 0 && (idx < 0 || idx >= FKST_BASES)) ||
                 ((strcmp(sect, "piece") == 0 || strcmp(sect, "place") == 0) && (idx < 0 || idx >= FKST_PIECES))) {
                 snprintf(why, why_size, "line %d: [%s.%d] is out of range", line, sect, idx);
@@ -1507,6 +1622,49 @@ int fkst_load_text(FkstStage* s, const char* text, size_t n, char* why, size_t w
                 s->minimap_mode = atoi(v);
             } else if (strcmp(k, "overview") == 0) {
                 s->overview_mode = atoi(v);
+            }
+        } else if (strcmp(sect, "curve") == 0) {
+            FkstCurve* c = &s->curve[idx];
+
+            unquote(v);
+            if (strcmp(k, "kind") == 0) {
+                c->kind = strcmp(v, "road") == 0 ? FKST_CURVE_ROAD : strcmp(v, "river") == 0 ? FKST_CURVE_RIVER : strcmp(v, "coast") == 0 ? FKST_CURVE_COAST : -1;
+                if (c->kind < 0) {
+                    snprintf(why, why_size, "line %d: curve kind \"%s\" (road, river, coast)", line, v);
+                    ok = 0;
+                }
+            } else if (strcmp(k, "width") == 0) {
+                c->width = (float)atof(v);
+            } else if (strcmp(k, "land") == 0) {
+                c->land = atoi(v) != 0;
+            } else if (strcmp(k, "points") == 0) {
+                char* q = v;
+
+                c->n = 0;
+                while (*q) {
+                    char* end;
+                    float px = strtof(q, &end), pz;
+
+                    if (end == q) {
+                        break;
+                    }
+                    q = end;
+                    while (*q == ',' || *q == ' ') {
+                        q++;
+                    }
+                    pz = strtof(q, &end);
+                    if (end == q || c->n >= FKST_CURVE_POINTS) {
+                        snprintf(why, why_size, "line %d: points = column,row pairs, at most %d", line, FKST_CURVE_POINTS);
+                        ok = 0;
+                        break;
+                    }
+                    q = end;
+                    while (*q == ' ' || *q == '\t') {
+                        q++;
+                    }
+                    c->p[c->n][0] = px, c->p[c->n][1] = pz;
+                    c->n++;
+                }
             }
         } else if (strcmp(sect, "look") == 0) {
             int id = atoi(k), m = atoi(v);
@@ -1657,6 +1815,9 @@ int fkst_load_text(FkstStage* s, const char* text, size_t n, char* why, size_t w
     if (!ok) {
         fkst_init_blank(s, 27);
         return 0;
+    }
+    if (s->vanilla < 0) {
+        fkst_curves_apply(s); /* a vanilla start: once its terrain is read from the disc (fkst_vg_vanilla_resolve) */
     }
     if (!have_tiles) {
         s->tiles = s->donor >= 0 && s->donor <= FKST_VANILLA_LAST && s->donor != 16 && s->donor != 17 ? s->donor : 3;
