@@ -4,7 +4,8 @@
  *
  *   - the stage: a 90 x 90 grid of terrain ids, 91 x 91 vertex heights (world units), 8 bases, 20 scenery pieces, the donor stage
  *     whose lights and fog it starts from;
- *   - painting: terrain ids with a round brush, heights (raise, lower, smooth, flatten), all on the grid the game walks on;
+ *   - painting: terrain ids with a round brush (a rough edge if wanted), heights (raise, lower, smooth, flatten), all on the grid the game
+ *     walks on; roads, rivers and coasts drawn as curves whose cells are derived (fkst_curve.c);
  *   - checks, the way the map reads the grid: a base on a wall, a base outside the walkable area, bases walls cut off, ground no unit
  *     can reach, wall corners units may slip through;
  *   - generated scenery: the ground mesh coloured by terrain id with its walls and trees, a sky dome, forts for the bases, written as
@@ -110,6 +111,22 @@ typedef struct FkstPiece {
     char ref[32];      /* kind REF: "local:<stage>:<piece>" or "battle:<arena>:<piece>" (the game reads it from the user's disc) */
 } FkstPiece;
 
+/* Curves (fkst_curve.c): roads, rivers and coasts drawn as smooth lines, the modder's own data. The cells under them are derived: a
+ * road's and a river's cells by their width, a coast's (a closed shape of water, or of land: an island) by the cells whose middle lies
+ * inside. They sit over the painted cells (coasts first, then islands, rivers, roads on top); a wall painted by hand stays a wall. The
+ * painted cell under a curve is kept and comes back when the curve moves away. */
+#define FKST_CURVES 64
+#define FKST_CURVE_POINTS 128
+#define FKST_CURVE_MARGIN 8.0f /* control points may lie this many cells past the map's edge (a sea or a river running off the map) */
+enum { FKST_CURVE_ROAD = 0, FKST_CURVE_RIVER, FKST_CURVE_COAST, FKST_CURVE_KINDS };
+typedef struct FkstCurve {
+    int kind;          /* FKST_CURVE_* */
+    int land;          /* a coast: the shape is land (an island) instead of water */
+    float width;       /* a road: its cells' width; a river: its water's width (cells; the river's cells reach 1 / 0.82 of it, as the
+                          game's do) */
+    int n;             /* control points; a coast is closed */
+    float p[FKST_CURVE_POINTS][2]; /* x (column) and z (row) in cells: 0..90 across the map */
+} FkstCurve;
 /* The automatic sand beach and bridges (fkst_coast.h): the stage-wide settings and what the modder did by hand. */
 #define FKST_BRIDGE_EDITS 64
 typedef struct FkstBridgeEdit {
@@ -163,6 +180,12 @@ typedef struct FkstStage {
     uint8_t pend_c[FKST_CELLS][FKST_CELLS];
     uint8_t pend_h[FKST_VERTS][FKST_VERTS];
     uint8_t pend_b[FKST_BASES];
+    /* the curves, and what they cover: cov 0 a painted cell (ids holds it), else 1 + the curve that set ids there, with the painted cell
+     * kept in under (fkst_curves_apply) */
+    int n_curves;
+    FkstCurve curve[FKST_CURVES];
+    uint8_t cov[FKST_CELLS][FKST_CELLS];
+    uint8_t under[FKST_CELLS][FKST_CELLS];
     FkstCoast coast;   /* the automatic beach and bridges (fkst_coast.h) */
 } FkstStage;
 
@@ -203,6 +226,42 @@ int fkst_fill(FkstStage* s, int cx, int cz, int id);
  * cell whose middle lies inside a box of half sizes (hx, hz) world units round (x, z), turned `deg` degrees about the vertical the way
  * a model turned by (0, deg, 0) lies (local x goes to (cos, -sin), local z to (sin, cos)). Returns the cells changed. */
 int fkst_footprint(FkstStage* s, float x, float z, float hx, float hz, float deg, int id);
+/* The round brush with a rough edge: a cell is painted when its middle lies within radius * (1 + rough * 0.35 * n) of (fx, fz), n a
+ * smooth noise in -1..1 over the map (fixed by `seed`, so strokes join); rough 0 is fkst_paint. */
+int fkst_paint_rough(FkstStage* s, float fx, float fz, float radius, float rough, int seed, int id);
+/* the brush's reach at a point as a factor of its radius (1 + rough * 0.35 * the noise there): the rough outline to draw */
+float fkst_rough_scale(float cx, float cz, float rough, int seed);
+/* The painted cell (under a curve: the one kept under it) and setting it: under a curve the kept cell changes, the curve's stays shown. */
+int fkst_hand_id(const FkstStage* s, int cx, int cz);
+int fkst_set_cell(FkstStage* s, int cx, int cz, int id);
+
+/* ---- curves (fkst_curve.c) ------------------------------------------------------------------------------------------------- */
+
+const char* fkst_curve_kind_name(int kind); /* "road", "river", "coast" */
+/* The width limits and the default of a kind (cells). */
+void fkst_curve_width_range(int kind, float* lo, float* hi, float* def);
+/* The smooth line through the control points (a centripetal Catmull-Rom spline; closed for a coast), resampled `step` cells apart:
+ * up to `max` points (x, z) into out; returns the count. */
+int fkst_curve_sample(const FkstCurve* c, float step, float* out, int max);
+/* The cells' half-width of a road or a river (cells): a road's width / 2, a river's water width / 2 / 0.82. */
+float fkst_curve_cell_hw(const FkstCurve* c);
+/* The cells curve i takes (1), before the order between curves and painted walls. Returns the count. */
+int fkst_curve_cells(const FkstStage* s, int i, uint8_t out[FKST_CELLS][FKST_CELLS]);
+int fkst_curve_cells_of(const FkstCurve* c, uint8_t out[FKST_CELLS][FKST_CELLS]); /* the same for a curve of no stage (one being drawn) */
+/* Sets the derived cells again after a curve or the painted cells under one changed (cheap). Returns the cells that changed. */
+int fkst_curves_apply(FkstStage* s);
+/* Curve edits (each keeps the points inside the map's margin and calls fkst_curves_apply): add returns the new index or -1 (no room). */
+int fkst_curve_add(FkstStage* s, int kind, const float* pts, int n, float width);
+void fkst_curve_remove(FkstStage* s, int i);
+/* The curve nearest a point (cells): its index (-1 when none lies within `reach`), the distance, and the segment after control point
+ * *seg with the spline parameter t on it. */
+int fkst_curve_hit(const FkstStage* s, float x, float z, float reach, float* dist, int* seg, float* t);
+/* Inserts a control point on segment `seg` at the spline parameter t (where the line is). Returns the new point's index or -1. */
+int fkst_curve_insert(FkstStage* s, int i, int seg, float t);
+/* A freehand stroke made a curve's control points: simplified (Ramer-Douglas-Peucker, `tol` cells) and thinned to at most `max`. */
+int fkst_curve_simplify(const float* pts, int n, float tol, int closed, float* out, int max);
+/* Whether the point lies inside the closed curve (a coast's shape). */
+int fkst_curve_inside(const FkstCurve* c, float x, float z);
 
 /* ---- checks ---------------------------------------------------------------------------------------------------------------- */
 
@@ -234,6 +293,27 @@ void fkst_check_arenas(const FkstStage* s, const unsigned char* usable, const ch
  * two bases, heights above FKST_HIGH_WARN) always run. */
 void fkst_check_full(const FkstStage* s, const unsigned char* usable, const char* const* why, int console, FkstCheck* out);
 void fkst_check_free(FkstCheck* c);
+/* Adds an issue (the engine's own checks: fkst_curve.c) */
+void fkst_check_add(FkstCheck* c, int level, int base, int cx, int cz, const char* fmt, ...);
+/* The curves' checks (part of fkst_check_full): points past the map's margin, a curve wholly off the map, a road or river ending just
+ * short of the edge, rivers crossing without meeting, a curve crossing itself, a river turning tighter than its width. */
+void fkst_curve_check(const FkstStage* s, FkstCheck* c);
+
+/* The stage's water and forests as the pieces shape them, for a top view (the map's Ground view): the river lines (points in cells,
+ * the water's half-width), the shore field (signed distance in cells from the shoreline at the grid points, seaward positive) and the
+ * forest field (0..1 at the grid points; the canopy's outline lies at 0.57). */
+#define FKST_VIEW_LINES 64
+typedef struct FkstWaterView {
+    int nl;
+    int n[FKST_VIEW_LINES];
+    float* p[FKST_VIEW_LINES];
+    float* hw[FKST_VIEW_LINES];
+    int have_shore;
+    float shore[FKST_VERTS][FKST_VERTS];
+    float forest[FKST_VERTS][FKST_VERTS];
+} FkstWaterView;
+void fkst_water_view(const FkstStage* s, FkstWaterView* v);
+void fkst_water_view_free(FkstWaterView* v);
 
 /* ---- output ---------------------------------------------------------------------------------------------------------------- */
 

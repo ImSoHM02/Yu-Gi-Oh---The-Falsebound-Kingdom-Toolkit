@@ -253,6 +253,20 @@ static int report(const FkstStage* s)
     }
     free(ds);
     free(co);
+    if (s->n_curves > 0) {
+        int kinds[FKST_CURVE_KINDS] = { 0 }, cells = 0, x, z;
+
+        for (i = 0; i < s->n_curves; i++) {
+            kinds[s->curve[i].kind >= 0 && s->curve[i].kind < FKST_CURVE_KINDS ? s->curve[i].kind : 0]++;
+        }
+        for (z = 0; z < FKST_CELLS; z++) {
+            for (x = 0; x < FKST_CELLS; x++) {
+                cells += s->cov[z][x] != 0;
+            }
+        }
+        printf("curves: %d (%d road, %d river, %d coast), %d cells from them\n", s->n_curves, kinds[FKST_CURVE_ROAD], kinds[FKST_CURVE_RIVER],
+               kinds[FKST_CURVE_COAST], cells);
+    }
     for (i = 0; i < c.n; i++) {
         printf("%s: %s\n", lv[c.v[i].level], c.v[i].text);
     }

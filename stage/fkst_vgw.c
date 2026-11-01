@@ -599,6 +599,9 @@ int vg_river(FkstVg* vg, const FkstStage* s, int layer, FkstBuf* out, char* why,
             if (q0->c[0] < 0.5f || q0->c[1] < 0.5f || q0->c[0] > FKST_CELLS - 0.5f || q0->c[1] > FKST_CELLS - 0.5f) {
                 continue;
             }
+            if (net.l[i].curve && s->ids[(int)q0->c[1]][(int)q0->c[0]] == FKST_WATER) {
+                continue; /* a drawn river's mouth in the sea */
+            }
             q0->hw *= 0.55f;
             q1->hw *= 0.85f;
         }

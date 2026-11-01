@@ -2052,6 +2052,8 @@ int fkst_vg_load_vanilla(FkstVg* vg, FkstStage* s, int stage, char* why, size_t 
     memset(s->pend_c, 0, sizeof(s->pend_c));
     memset(s->pend_h, 0, sizeof(s->pend_h));
     memset(s->pend_b, 0, sizeof(s->pend_b));
+    memset(s->cov, 0, sizeof(s->cov)); /* the painted cells are all in ids now: the curves go over them */
+    fkst_curves_apply(s);
     return 1;
 }
 
@@ -2093,6 +2095,8 @@ int fkst_vg_vanilla_resolve(FkstVg* vg, FkstStage* s, char* why, size_t why_size
     memset(s->pend_c, 0, sizeof(s->pend_c));
     memset(s->pend_h, 0, sizeof(s->pend_h));
     memset(s->pend_b, 0, sizeof(s->pend_b));
+    memset(s->cov, 0, sizeof(s->cov)); /* the painted cells are all in ids now: the curves go over them */
+    fkst_curves_apply(s);
     return 1;
 }
 

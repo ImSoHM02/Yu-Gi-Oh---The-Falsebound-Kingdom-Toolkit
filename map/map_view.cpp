@@ -218,7 +218,7 @@ Result draw(const char* id, State& st, const FkmStage* stage, const std::vector<
         to_world(st, io.MousePos, wx, wz);
         float k = 1.0f;
 
-        if (io.MouseWheel != 0) {
+        if (io.MouseWheel != 0 && !(o.ctrl_wheel_free && io.KeyCtrl)) { /* Ctrl + the wheel: the caller's (a brush's size) */
             k = std::pow(1.2f, io.MouseWheel);
         }
         if (ImGui::IsKeyPressed(ImGuiKey_Equal) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd)) {

@@ -207,6 +207,7 @@ int vg_shore(const FkstStage* s, float S[FKST_VERTS][FKST_VERTS])
     float* dout = (float*)malloc(sizeof(float) * RW * RW);
     uint8_t* in = (uint8_t*)malloc(RW * RW);
     uint8_t* out = (uint8_t*)malloc(RW * RW);
+    static uint8_t keep[FKST_VERTS][FKST_VERTS];
     int r, c, i, any = 0;
 
     for (r = 0; r < FKST_CELLS && !any; r++) {
@@ -223,10 +224,19 @@ int vg_shore(const FkstStage* s, float S[FKST_VERTS][FKST_VERTS])
         free(b), free(din), free(dout), free(in), free(out);
         return 0;
     }
-    cells_raster(s, is_land, b);
+    if (vg_curve_has_coast(s)) {
+        vg_curve_shore_cells(s, b); /* a coast curve's cells count as what is painted under them */
+    } else {
+        cells_raster(s, is_land, b);
+    }
     blur(b, 1.0f);
     for (i = 0; i < RW * RW; i++) {
         in[i] = b[i] >= 0.3f;
+    }
+    if (vg_curve_has_coast(s)) {
+        vg_curve_shore_mask(s, in); /* the drawn shapes: water inside, land inside an island */
+    }
+    for (i = 0; i < RW * RW; i++) {
         out[i] = !in[i];
     }
     edt(in, din);   /* to the smooth land: positive at sea */
@@ -236,9 +246,20 @@ int vg_shore(const FkstStage* s, float S[FKST_VERTS][FKST_VERTS])
     }
     for (r = 0; r < FKST_VERTS; r++) {
         for (c = 0; c < FKST_VERTS; c++) {
+            S[r][c] = at_vertex(b, r, c);
+        }
+    }
+    memset(keep, 0, sizeof(keep));
+    if (vg_curve_has_coast(s)) {
+        vg_curve_shore_exact(s, in, S, keep); /* the drawn shoreline exact */
+    }
+    for (r = 0; r < FKST_VERTS; r++) {
+        for (c = 0; c < FKST_VERTS; c++) {
             int dr, dc, land = 0;
 
-            S[r][c] = at_vertex(b, r, c);
+            if (keep[r][c]) {
+                continue;
+            }
             for (dr = -1; dr <= 0; dr++) {
                 for (dc = -1; dc <= 0; dc++) {
                     int rr = r + dr, cc = c + dc;
@@ -472,12 +493,13 @@ int vg_river_net(const FkstStage* s, VgRiverNet* net)
 
     memset(net, 0, sizeof(*net));
     cells_raster(s, is_river, b);
+    vg_curve_mask_rivers(s, b); /* a river curve's cells: its line is the curve's (vg_curve_rivers) */
     for (i = 0; i < RW * RW && !any; i++) {
         any = b[i] > 0;
     }
     if (!any) {
         free(b), free(dist), free(m), free(del), free(node_of), free(seen);
-        return 0;
+        return vg_curve_rivers(s, net);
     }
     /* the river cells smoothed (a stair of cells becomes a band), then thinned to their middle line */
     blur(b, 0.7f);
@@ -889,7 +911,7 @@ int vg_river_net(const FkstStage* s, VgRiverNet* net)
         free(e->px.v);
     }
     free(b), free(dist), free(m), free(del), free(node_of), free(seen);
-    return net->nl;
+    return vg_curve_rivers(s, net);
 }
 
 /* the nearest point of the network's lines: distance (cells) and the half-width there; 1e9 when there are no lines */

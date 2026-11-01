@@ -162,6 +162,8 @@ public:
     virtual bool tool_active(Editor&) { return false; }
     /* phase 0 press, 1 held (every frame), 2 release, 3 hover (no button); window pixels; Editor::viewproj() turns them into a ray */
     virtual void tool_input(Editor&, int phase, float sx, float sy) {}
+    /* Ctrl + the wheel while the host's tool is active (a brush's size): true when the host took it (the camera does not zoom then) */
+    virtual bool tool_wheel(Editor&, float wheel) { return false; }
     /* the host's own lines on the picture (brush rings, radius rings), after the markers; draw_line3d clips at the eye */
     virtual void overlay(Editor&, ImDrawList*) {}
 };
