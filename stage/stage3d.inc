@@ -1333,6 +1333,8 @@ void StagesTab::draw_view3d(Context& ctx, ImVec2 a)
                      : pm                    ? "Drop an asset from Assets on the ground, then move, turn and scale it with the handles. Right drag orbits."
                      : mode == MODE_PAINT || mode == MODE_HEIGHT ? "Left drag paints on the ground; right drag orbits, middle drag pans, the wheel zooms."
                      : mode == MODE_BASES ? "Click a base's model, then drag its handles: on the ground, and its heading (Turn). Right drag orbits."
+                     : mode == MODE_CURVES ? (cdraw ? "Click the next point; Enter or a double click finishes, Esc cancels. Right drag orbits."
+                                                    : "Click points on the ground or drag freehand; click a curve to edit its points. Right drag orbits.")
                                           : "Click scenery 1-8, then move and turn it with the handles (whole units and degrees). Right drag orbits.";
     std::string line = !last_hover.empty() && (mode == MODE_PAINT || mode == MODE_HEIGHT) && !pm ? last_hover : std::string(hint);
     ui::text_fit(line, a.x, ui::pal().dim);

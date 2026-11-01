@@ -34,9 +34,9 @@ void fkst_curve_width_range(int kind, float* lo, float* hi, float* def)
     if (kind == FKST_CURVE_RIVER) {
         *lo = 1.0f, *hi = 9.0f, *def = 2.5f;
     } else {
-        /* a road narrower than two cells loses its corners to the ground beside it (each grid point takes the material most of its four
-         * cells have), so the tile set would show it in pieces */
-        *lo = 2.0f, *hi = 6.0f, *def = kind == FKST_CURVE_ROAD ? 2.5f : 0.0f;
+        /* a road shows about a cell narrower than its cells: each grid point takes the material most of its four cells have, so the
+         * points along its edge go to the ground beside it. Under two cells the tile set would show it in pieces; three by default */
+        *lo = 2.0f, *hi = 6.0f, *def = kind == FKST_CURVE_ROAD ? 3.0f : 0.0f;
     }
 }
 

@@ -972,6 +972,8 @@ bool StagesTab::test_curves(Context& ctx, const std::string& verb, const std::st
         ImVec2 s;
         screen(45.0f, 45.0f, s);
         float a = std::strtof(arg.c_str(), nullptr);
+        /* the pointer moves onto the view first: after a key (Escape) ImGui keeps hovers off until the mouse moves */
+        mouse.q.push_back([s]() { ImGui::GetIO().AddMousePosEvent(s.x + 3.0f, s.y + 3.0f); });
         mouse.q.push_back([s]() {
             ImGui::GetIO().AddMousePosEvent(s.x, s.y);
             ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
@@ -1131,6 +1133,33 @@ bool StagesTab::test_curves(Context& ctx, const std::string& verb, const std::st
         int want = std::atoi(arg.c_str()), got = cdraw ? (int)cpts.size() / 2 : 0;
         if (got != want) {
             return fail(std::to_string(got) + " points being drawn");
+        }
+        return true;
+    }
+    if (verb == "expectmapshow") { /* kinds | ground */
+        if ((arg == "ground") != (map_ground != 0)) {
+            return fail(map_ground ? "ground" : "kinds");
+        }
+        return true;
+    }
+    if (verb == "expectgrid") {
+        if (map_grid != std::atoi(arg.c_str())) {
+            return fail(std::to_string(map_grid));
+        }
+        return true;
+    }
+    if (verb == "expectkindcount") { /* id,min,max: cells of that id shown (the curves' cells counted as theirs) */
+        if (!points(arg + ",0", v) || v.size() < 4) {
+            return fail("id,min,max");
+        }
+        int n = 0;
+        for (int z = 0; z < FKST_CELLS; z++) {
+            for (int x = 0; x < FKST_CELLS; x++) {
+                n += st->ids[z][x] == (int)v[0];
+            }
+        }
+        if (n < (int)v[1] || n > (int)v[2]) {
+            return fail(std::to_string(n) + " cells");
         }
         return true;
     }

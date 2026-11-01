@@ -452,7 +452,7 @@ private:
 
     /* curves and the smooth map (stage_curves.inc) */
     int ckind = FKST_CURVE_RIVER;   /* the kind a new curve takes */
-    float cwidth[FKST_CURVE_KINDS] = { 2.5f, 2.5f, 0.0f };
+    float cwidth[FKST_CURVE_KINDS] = { 3.0f, 2.5f, 0.0f };
     int cland = 0;                  /* a new coast: water (0) or an island (1) */
     int sel_curve = -1, sel_point = -1;
     bool cdraw = false;             /* a curve being drawn point by point */
