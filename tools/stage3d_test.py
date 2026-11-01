@@ -9,7 +9,7 @@ In a temporary folder (deleted afterwards; TK_KEEP=1 keeps it):
      rebuilt as the strokes paint; the 2D map still paints the same stage; bases dragged on the ground with the move handle and turned
      with the turn ring (only the vertical ring is offered), and the same with the fields; two scenery placements put in from the
      asset browser, moved and turned with the handles and the fields (whole units and degrees); the ground and the sky cannot be
-     selected; scatter into the free placements, and refused past them; a footprint written as wall cells; the map camera's eye
+     selected; many objects at once become props (refused past the monster limit); a footprint written as wall cells; the map camera's eye
      against map.c's formula, its warning inside a hill and the cells where it ends up in the ground; pictures through it by day and by
      night; saved, and the mod folder written;
   2. the project read back in a new run: the same bases, headings and placements; the mod folder's stage entry carries
@@ -120,9 +120,10 @@ def main():
             'stages.3d.snap:ground=1', 'stages.camtarget:-200,0,100', 'stages.cam:50,40,700', 'wait:3', 'stages.3d.select:2', 'stages.3d.tool:move',
             'stages.3d.handledrag:0,60,0', 'wait:20', 'stages.3d.tool:turn', 'stages.3d.handledrag:1,40,30', 'wait:20', 'stages.logbases',
             'shot:%s/c_scenery3d.png' % shots,
-            # many objects at once (the scatter hook): into the free placements only
-            'stages.3d.scatterbad:local:0:16,0,600,200,9,7', 'stages.3d.scatter:local:0:16,0,600,200,2,7', 'stages.3d.expectsel:3,4',
-            'stages.3d.delete', 'stages.expectplace:3:unset',
+            # many objects at once (the scatter hook): props (all or none: 17 monsters pass the limit of 16)
+            'stages.3d.scatterbad:monster:24,0,600,200,17,7', 'stages.3d.scatter:local:0:10,0,600,200,2,7', 'stages.3d.expectsel:20,21',
+            'stages.props.expectcount:2', 'stages.props.expectprop:0=local:0:10',
+            'stages.3d.delete', 'stages.props.expectcount:0', 'stages.expectplace:3:unset',
             # a footprint as wall cells
             'stages.footprint:-1000,1100,40,20,0', 'stages.expectcell:13,79,99', 'stages.undo', 'stages.expectcell:13,79,16',
             # the map camera inside a hill: the warning and the cells

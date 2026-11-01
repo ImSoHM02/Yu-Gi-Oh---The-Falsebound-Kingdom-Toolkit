@@ -152,11 +152,11 @@ void props_check(const PropsPlace* pl, const PropsBase& base, const PropsInfoFn&
 
 enum { kPropTag = 0x100000 }; /* Object::tag of a prop: kPropTag + its number */
 
-/* "Blocks units" by default (a prop on a map stage whose footprint becomes wall cells): base buildings (local:<stage>:<10-17>) and any
- * other whole model or mesh of a building's size: at its size on the map at least 48 world units on both sides of its plan box (one
- * and a half cells) and 32 tall, and at most 800 on its longer side (larger is a landscape, not a building). Monsters and cut-scene
- * models never. `w`, `d`, `h`: the box's world size (the editor's object box times the object's scale). */
-bool props_blocks_default(const std::string& asset, float w, float d, float h);
+/* "Blocks units" by default (a prop on a map stage whose footprint becomes wall cells): the game's buildings, every base building model
+ * (local:<stage>:<10-17>: fortress, castle, base, fort, capital, town, village, terminal, machine core), whole or one of its meshes.
+ * Everything else is off until the user turns it on: trees, rocks, torches, monsters, cut-scene models and arena pieces (a size rule
+ * cannot tell an arena's castle from its ring of trees, which are as large). */
+bool props_blocks_default(const std::string& asset);
 
 class PropsEdit {
 public:
@@ -164,6 +164,8 @@ public:
     float world_scale = 1.0f;  /* 2 on a map stage (s3d_props.h) */
     /* the host's undo and version: `changing` before a panel edit (push the editor's undo), `changed` after it */
     std::function<void()> changing, changed;
+    /* the host's own lines at the end of the Props frame (the Stages tab: what blocks units) */
+    std::function<void()> frame_extra;
 
     static bool is_prop(const Object& o) { return o.tag >= kPropTag; }
     /* the place's props as editor objects, appended after the host's own; the outliner's headings (one per group) */

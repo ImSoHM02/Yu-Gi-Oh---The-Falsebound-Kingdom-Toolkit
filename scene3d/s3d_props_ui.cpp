@@ -113,6 +113,7 @@ void PropsEdit::fill(Editor& ed, Context& ctx, const PropsPlace* pl, const Props
         for (int k = 0; k < 3; k++) {
             o.scale[k] = p.scale[k] * world_scale;
         }
+        o.scale_unit = world_scale;
         const PropGroup* g = pl->group(p.group);
         o.shown = g == nullptr || g->show[t];
         o.fog = g == nullptr || g->fog;
@@ -610,8 +611,13 @@ void PropsEdit::frame(Context& ctx, Editor& ed, PropsPlace& pl, const PropsBase&
             ed.active_group = -1;
         }
     } else {
-        ui::empty_state("No props yet", "Switch the asset browser to **Props** and place any model: whole pieces, single meshes, monsters, cut-scene models "
-                                        "or a file of your own.");
+        ui::empty_state("No props yet", world_scale > 1.0f ? "Place any model from Assets: whole pieces, single meshes, monsters, cut-scene models or a "
+                                                             "file of your own; or paint many with Scatter."
+                                                           : "Switch the asset browser to **Props** and place any model: whole pieces, single meshes, "
+                                                             "monsters, cut-scene models or a file of your own.");
+    }
+    if (frame_extra) {
+        frame_extra();
     }
     end_fold();
 }
@@ -651,8 +657,8 @@ void PropsEdit::selected(Context& ctx, Editor& ed, PropsPlace& pl, const Prop& p
             ui::prop_label("Blocks units");
             bool on = blocks(ed, ctx, p);
             std::string tip = blocks_ui == 2 ? blocks_note
-                                             : "Its footprint becomes wall cells in the terrain, so units walk round it. By default on for buildings (base "
-                                               "buildings, and models of a building's size), off for small things (trees, rocks, torches, monsters).";
+                                             : "Its footprint becomes wall cells in the terrain, so units walk round it. By default on for the game's buildings (every base "
+                                               "building model), off for everything else (trees, rocks, torches, monsters, arena pieces): switch it on for any other building.";
             if (ui::checkbox("##propblocks", &on, tip.c_str(), blocks_ui == 1)) {
                 int v = on ? 1 : 0;
                 edit([&]() {
@@ -669,8 +675,8 @@ void PropsEdit::selected(Context& ctx, Editor& ed, PropsPlace& pl, const Prop& p
             if (blocks_ui == 2) {
                 ui::text_dim("unavailable");
             } else if (p.blocks < 0) {
-                ui::text_dim("by its size");
-            } else if (ui::button("By its size", ui::Button_Small, nullptr, "Back to the default: on for buildings, off for small things")) {
+                ui::text_dim("the default");
+            } else if (ui::button("Default", ui::Button_Small, nullptr, "Back to the default: on for the game's buildings, off for everything else")) {
                 edit([&]() {
                     for (int i : ed.sel) {
                         if (i >= 0 && i < (int)ed.objs.size() && is_prop(ed.objs[(size_t)i])) {
@@ -744,16 +750,8 @@ bool PropsEdit::footprint(Editor& ed, Context& ctx, const Prop& p, float& x, flo
 
 bool PropsEdit::blocks(Editor& ed, Context& ctx, const Prop& p)
 {
-    if (p.blocks >= 0) {
-        return p.blocks != 0;
-    }
-    Asset a;
-    V3 lo, hi;
-    if (!Asset::parse(p.asset, a) || !box(ed, ctx, a, p.part, lo, hi)) {
-        return props_blocks_default(p.asset, 0, 0, 0);
-    }
-    return props_blocks_default(p.asset, (hi.x - lo.x) * p.scale[0] * world_scale, (hi.z - lo.z) * p.scale[2] * world_scale,
-                                (hi.y - lo.y) * p.scale[1] * world_scale);
+    (void)ed, (void)ctx;
+    return p.blocks >= 0 ? p.blocks != 0 : props_blocks_default(p.asset);
 }
 
 /* ---- the scatter brush ------------------------------------------------------------------------------------------------------------- */
@@ -1334,7 +1332,20 @@ bool PropsEdit::test_action(Context& ctx, Editor& ed, PropsPlace& pl, const Prop
         edit([&]() { pl.prop(std::atoi(a.c_str()))->blocks = v; });
         return true;
     }
-    if (verb == "expectblocks") { /* <n>=0|1: whether it blocks units (its setting, or by its size) */
+    if (verb == "logbox") { /* <n>: the prop's box at its size (world units) and whether it blocks units */
+        const Prop* p = pl.prop(std::atoi(arg.c_str()));
+        Asset as;
+        V3 lo, hi;
+        if (p == nullptr || !Asset::parse(p->asset, as) || !box(ed, ctx, as, p->part, lo, hi)) {
+            return fail("no prop " + arg + " with a model");
+        }
+        float w = (hi.x - lo.x) * std::fabs(p->scale[0]) * world_scale, d = (hi.z - lo.z) * std::fabs(p->scale[2]) * world_scale,
+              h = (hi.y - lo.y) * std::fabs(p->scale[1]) * world_scale;
+        ctx.log(Level::Info, "Props: prop %d %s box %.1f x %.1f, %.1f tall; blocks units %d (by default %d).", p->id, p->asset.c_str(), w, d, h,
+                (int)blocks(ed, ctx, *p), (int)props_blocks_default(p->asset));
+        return true;
+    }
+    if (verb == "expectblocks") { /* <n>=0|1: whether it blocks units (its setting, or the default) */
         const Prop* p = pl.prop(std::atoi(a.c_str()));
         if (p == nullptr) {
             return fail("no prop " + a);

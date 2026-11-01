@@ -84,6 +84,7 @@ struct Object {
     bool locked = false;       /* selectable to look at, but not moved, turned, scaled or removed (a retail place's own pieces) */
     float pivot[3] = { 0, 0, 0 }; /* model-space point the handles stand on and turns go round (props: the middle of the model's box) */
     float foot[3] = { 0, 0, 0 };  /* model-space point that stands on the ground (a drop, ground snapping; props: the box's bottom middle) */
+    float scale_unit = 1.0f;      /* the Scale fields show scale / scale_unit (a map stage's prop: 2, the map's own scale, left out) */
     /* the world axes the handles offer when it is the main selection (bit 0 x, 1 y, 2 z): move arrows along them (the ground square
      * needs x and z), turn rings about them; a map's base moves on the ground (5) and turns about the vertical (2) */
     uint8_t move_axes = 7, turn_axes = 7;

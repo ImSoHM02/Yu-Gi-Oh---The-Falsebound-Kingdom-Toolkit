@@ -802,17 +802,10 @@ PropsDoc& shared_props_doc()
     return doc;
 }
 
-bool props_blocks_default(const std::string& asset, float w, float d, float h)
+bool props_blocks_default(const std::string& asset)
 {
     Asset a;
-    if (!Asset::parse(asset, a) || a.kind == Asset::Monster || a.kind == Asset::Scene) {
-        return false;
-    }
-    if (a.kind == Asset::Local && a.p >= 10 && a.p <= 17) {
-        return true; /* a base building */
-    }
-    w = std::fabs(w), d = std::fabs(d), h = std::fabs(h);
-    return std::min(w, d) >= 48.0f && h >= 32.0f && std::max(w, d) <= 800.0f;
+    return Asset::parse(asset, a) && a.kind == Asset::Local && a.p >= 10 && a.p <= 17; /* a base building */
 }
 
 /* ---- placements -------------------------------------------------------------------------------------------------------------------- */

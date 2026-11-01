@@ -1735,7 +1735,9 @@ void StagesTab::draw_panel(Context& ctx)
     ImGui::BeginChild("##stageleft", ImVec2(lw, avail.y), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     if (ref_stage >= 0 && ref != nullptr) {
         ui::banner(ui::Status::Info, ("Retail stage " + std::to_string(ref_stage) + ", read only").c_str(),
-                   "Shown from your disc for reference. Nothing of it goes into your stage; **Reference: none** returns to it.");
+                   ref_stage <= 22 ? "Shown from your disc: its pieces and terrain stay as they are; props placed on it go into the mod folder's "
+                                     "**[props.stage." + std::to_string(ref_stage) + "]**. **Reference: none** returns to your stage."
+                                   : std::string("Shown from your disc for reference. Nothing of it goes into your stage; **Reference: none** returns to it."));
     }
     if (!ref_msg.empty()) {
         ui::banner(ui::Status::Warn, "No reference", ref_msg);

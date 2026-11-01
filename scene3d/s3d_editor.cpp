@@ -1806,7 +1806,10 @@ bool Editor::transform_fields(Context& ctx)
     float pos[3], rot[3], sc[3];
     std::memcpy(pos, o.pos, sizeof pos);
     std::memcpy(rot, o.rot, sizeof rot);
-    std::memcpy(sc, o.scale, sizeof sc);
+    float unit = o.scale_unit != 0.0f ? o.scale_unit : 1.0f;
+    for (int k = 0; k < 3; k++) {
+        sc[k] = o.scale[k] / unit; /* the field shows the object's own scale (a map stage's prop: the map's 2 left out) */
+    }
     ImGui::BeginDisabled(rules.read_only || o.locked);
     bool whole = o.whole;
     float lim = whole && rules.whole_units ? 32767.0f : 100000.0f;
@@ -1851,7 +1854,9 @@ bool Editor::transform_fields(Context& ctx)
         /* a typed turn or scale keeps the pivot where it stands (a placement's pivot is its origin) */
         V3 piv = world_pivot(o);
         std::memcpy(o.rot, rot, sizeof rot);
-        std::memcpy(o.scale, sc, sizeof sc);
+        for (int k = 0; k < 3; k++) {
+            o.scale[k] = sc[k] * unit;
+        }
         apply_rules(o);
         V3 now = world_pivot(o);
         for (int k = 0; k < 3; k++) {

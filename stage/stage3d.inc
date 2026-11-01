@@ -914,25 +914,39 @@ void StagesTab::overlay(s3d::Editor& e, ImDrawList* dl)
     /* the brush on the ground under the pointer, and a line while the Line tool draws */
     /* the cells the props' footprints make walls (a new stage; "blocks units") */
     if (ref_stage < 0 && feet_cells > 0) {
+        /* one plain quad per cell (4 vertices: every cell of the map stays inside one draw list's 16-bit indices), and a line along the
+         * footprints' outer edges */
+        ImDrawListFlags fl = dl->Flags;
+        dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+        auto wall = [&](int x, int z) { return x >= 0 && z >= 0 && x < FKST_CELLS && z < FKST_CELLS && feet[(size_t)(z * FKST_CELLS + x)] != 0; };
+        auto pt = [&](int vx, int vz, ImVec2& s) {
+            s3d::V3 q(fkst_world(vx), st->h[vz][vx] + 1.5f, fkst_world(vz));
+            return vp.to_view(q).z < -1.0f && vp.project(q, s.x, s.y);
+        };
         for (int cz = 0; cz < FKST_CELLS; cz++) {
             for (int cx = 0; cx < FKST_CELLS; cx++) {
-                if (!feet[(size_t)(cz * FKST_CELLS + cx)]) {
+                if (!wall(cx, cz)) {
                     continue;
                 }
-                float x0 = fkst_world(cx), z0 = fkst_world(cz), x1 = x0 + 32.0f, z1 = z0 + 32.0f;
-                s3d::V3 q[4] = { { x0, st->h[cz][cx] + 1.5f, z0 }, { x1, st->h[cz][cx + 1] + 1.5f, z0 }, { x1, st->h[cz + 1][cx + 1] + 1.5f, z1 },
-                                 { x0, st->h[cz + 1][cx] + 1.5f, z1 } };
                 ImVec2 s[4];
-                bool ok = true;
-                for (int i = 0; i < 4 && ok; i++) {
-                    ok = vp.to_view(q[i]).z < -1.0f && vp.project(q[i], s[i].x, s[i].y);
-                }
-                if (ok) {
+                if (pt(cx, cz, s[0]) && pt(cx + 1, cz, s[1]) && pt(cx + 1, cz + 1, s[2]) && pt(cx, cz + 1, s[3])) {
                     dl->AddQuadFilled(s[0], s[1], s[2], s[3], st3d::k_foot);
-                    dl->AddQuad(s[0], s[1], s[2], s[3], st3d::k_foot_line, 1.0f);
+                    if (!wall(cx, cz - 1)) {
+                        dl->AddLine(s[0], s[1], st3d::k_foot_line, 1.0f);
+                    }
+                    if (!wall(cx + 1, cz)) {
+                        dl->AddLine(s[1], s[2], st3d::k_foot_line, 1.0f);
+                    }
+                    if (!wall(cx, cz + 1)) {
+                        dl->AddLine(s[2], s[3], st3d::k_foot_line, 1.0f);
+                    }
+                    if (!wall(cx - 1, cz)) {
+                        dl->AddLine(s[3], s[0], st3d::k_foot_line, 1.0f);
+                    }
                 }
             }
         }
+        dl->Flags = fl;
     }
     if (tool_active(e) && (hover_frame >= ImGui::GetFrameCount() - 1 || stroke || scatter_stroke)) {
         float r = props_mode() && props_tool == 1 ? pe.brush.radius : (mode == MODE_PAINT && shape == SHAPE_FILL ? 0.5f : brush) * FKST_CELL;
@@ -1086,23 +1100,25 @@ void StagesTab::frame_props(Context& ctx)
         ui::end_frame();
         return;
     }
+    /* "blocks units": what the footprints do on this stage, at the end of the Props frame */
+    pe.frame_extra = [this]() {
+        ImGui::PushTextWrapPos(ImGui::GetContentRegionMax().x);
+        if (ref_stage >= 0 && refst != nullptr) {
+            ui::status(ui::Status::Info, pe.blocks_note.c_str());
+        } else if (!pe.doc.find(false, st->id) || pe.doc.find(false, st->id)->props.empty()) {
+            ui::text_dim("%s", "Props that block units (buildings, by default) turn their footprint into wall cells.");
+        } else {
+            std::string t = feet_props == 0 ? std::string("No prop blocks units: units walk through them all.")
+                                            : std::to_string(feet_props) + " prop" + (feet_props == 1 ? "" : "s") + " block" + (feet_props == 1 ? "s" : "") +
+                                                  " units: " + std::to_string(feet_cells) + " wall cell" + (feet_cells == 1 ? "" : "s") +
+                                                  " in the terrain (tinted in the view; the walk check under Checks sees them).";
+            ui::text_dim("%s", t.c_str());
+        }
+        ImGui::PopTextWrapPos();
+    };
     pe.frame(ctx, ed, *pl, pbase, prep, &fold_props, true);
     if (!fold_props) {
         return;
-    }
-    /* "blocks units": what the footprints do on this stage */
-    if (ref_stage >= 0 && refst != nullptr) {
-        ImGui::PushTextWrapPos(ImGui::GetContentRegionMax().x);
-        ui::status(ui::Status::Info, pe.blocks_note.c_str());
-        ImGui::PopTextWrapPos();
-    } else {
-        std::string t = feet_props == 0 ? std::string("No prop blocks units: units walk through them all.")
-                                        : std::to_string(feet_props) + " prop" + (feet_props == 1 ? "" : "s") + " block" + (feet_props == 1 ? "s" : "") +
-                                              " units: " + std::to_string(feet_cells) + " wall cell" + (feet_cells == 1 ? "" : "s") +
-                                              " in the terrain (tinted in the view; the walk check under Checks sees them)";
-        ImGui::PushTextWrapPos(ImGui::GetContentRegionMax().x);
-        ui::text_dim("%s", t.c_str());
-        ImGui::PopTextWrapPos();
     }
     /* the selected prop */
     const s3d::Prop* sp = nullptr;
