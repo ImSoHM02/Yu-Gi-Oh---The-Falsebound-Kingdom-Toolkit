@@ -583,7 +583,25 @@ int vg_river(FkstVg* vg, const FkstStage* s, int layer, FkstBuf* out, char* why,
         }
     }
     for (i = 0; i < net.nl; i++) {
+        int e;
+
         nsec[i] = line_secs(s, &net.l[i], cut[i], secs[i]);
+        /* a river that ends on the map (cut by a road painted across it, or a spring) narrows over its last two sections instead of
+         * ending square (the game's rivers all run off the map) */
+        for (e = 0; e < 2 && nsec[i] >= 4 && !net.l[i].closed; e++) {
+            int nd = net.l[i].node[e];
+            Sec* q0 = e == 0 ? &secs[i][0] : &secs[i][nsec[i] - 1];
+            Sec* q1 = e == 0 ? &secs[i][1] : &secs[i][nsec[i] - 2];
+
+            if (nd >= 0 && net.node[nd].deg >= 3) {
+                continue;
+            }
+            if (q0->c[0] < 0.5f || q0->c[1] < 0.5f || q0->c[0] > FKST_CELLS - 0.5f || q0->c[1] > FKST_CELLS - 0.5f) {
+                continue;
+            }
+            q0->hw *= 0.55f;
+            q1->hw *= 0.85f;
+        }
     }
     o.xmin = 1e9f, o.xmax = -1e9f;
     for (i = 0; i < net.nl; i++) {
