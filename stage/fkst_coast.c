@@ -180,7 +180,9 @@ static int free_ends(const VgRiverNet* net, End* e, int max)
             continue;
         }
         for (k = 0; k < 2 && n < max; k++) {
-            int nd = L->node[k], q = k == 0 ? 0 : L->n - 1, back = k == 0 ? (L->n > 2 ? 2 : 1) : (L->n > 2 ? L->n - 3 : L->n - 2);
+            /* its direction from a point four cells back: the thinned line bends towards the sharp corner of a road cut at an angle */
+            int bk = L->n > 4 ? 4 : L->n - 1;
+            int nd = L->node[k], q = k == 0 ? 0 : L->n - 1, back = k == 0 ? bk : L->n - 1 - bk;
             float x = L->p[2 * q], z = L->p[2 * q + 1], ux = x - L->p[2 * back], uz = z - L->p[2 * back + 1], l = hypotf(ux, uz);
 
             if ((nd >= 0 && net->node[nd].deg > 1) || l < 1e-4f) {
@@ -272,7 +274,7 @@ static int find_crossings(const FkstStage* s, FkstCoastOut* o, Cross* cr, int ma
         End* a = &e[pr[i].a];
         End* b = &e[pr[i].b];
         float dx = b->x - a->x, dz = b->z - a->z, d = pr[i].d, hw = (a->hw + b->hw) * 0.5f, reach;
-        int r, c, r0, r1, c0, c1, changed = 0, n = 0, fx = -1, fz = -1;
+        int r, c, r0, r1, c0, c1, changed = 0, n = 0, fx = -1, fz = -1, rid;
         uint8_t mark[FKST_CELLS][FKST_CELLS];
 
         if (a->used || b->used) {
@@ -302,10 +304,18 @@ static int find_crossings(const FkstStage* s, FkstCoastOut* o, Cross* cr, int ma
             continue;
         }
         a->used = b->used = 1;
+        {
+            /* the crossing's id: 17 where the tile set gives it a ground of its own (stages 7 and 13: the ground under their bridges), else
+             * the river's own (3 or 17: the game fights both as arena 3) */
+            int ia = cell_id(o->ids, a->x - a->ux * 0.75f, a->z - a->uz * 0.75f), ib = cell_id(o->ids, b->x - b->ux * 0.75f, b->z - b->uz * 0.75f);
+
+            rid = fkst_vg_rule_square(s->tiles, FKST_RIVER) >= 0 ? FKST_RIVER /* the game's ground under its bridges */
+                  : ia >= 0 && vg_is_river(ia) ? ia : ib >= 0 && vg_is_river(ib) ? ib : FKST_RIVER;
+        }
         for (r = 0; r < FKST_CELLS; r++) {
             for (c = 0; c < FKST_CELLS; c++) {
                 if (mark[r][c]) {
-                    o->ids[r][c] = FKST_RIVER;
+                    o->ids[r][c] = (uint8_t)rid;
                     o->flag[r][c] |= FKST_COAST_CROSS;
                     o->cross_cells++;
                 }
@@ -313,9 +323,32 @@ static int find_crossings(const FkstStage* s, FkstCoastOut* o, Cross* cr, int ma
         }
         cr[nc].mx = (a->x + b->x) * 0.5f, cr[nc].mz = (a->z + b->z) * 0.5f;
         {
-            /* the river's direction across the gap: the two ends' own (the line between them leans along a road that crosses at an angle) */
-            float ux = a->ux - b->ux, uz = a->uz - b->uz, l = hypotf(ux, uz);
+            /* the river's direction across the gap: the main axis of its cells round the gap (the line between the two ends leans along a
+             * road that crosses at an angle, and the thinned lines bend towards the cut's sharp corner) */
+            float ux = a->ux - b->ux, uz = a->uz - b->uz, l = hypotf(ux, uz), mx = (a->x + b->x) * 0.5f, mz = (a->z + b->z) * 0.5f;
+            float rad = 2.0f * hw + 3.0f, sx = 0, sz = 0, sxx = 0, sxz = 0, szz = 0;
+            int nr = 0;
 
+            for (r = (int)(mz - rad); r <= (int)(mz + rad); r++) {
+                for (c = (int)(mx - rad); c <= (int)(mx + rad); c++) {
+                    float px = (float)c + 0.5f - mx, pz = (float)r + 0.5f - mz;
+
+                    if (r < 0 || c < 0 || r >= FKST_CELLS || c >= FKST_CELLS || mark[r][c] || !vg_is_river(o->ids[r][c]) || px * px + pz * pz > rad * rad) {
+                        continue;
+                    }
+                    sx += px, sz += pz, sxx += px * px, sxz += px * pz, szz += pz * pz;
+                    nr++;
+                }
+            }
+            if (nr >= 6) {
+                float cxx = sxx / nr - (sx / nr) * (sx / nr), cxz = sxz / nr - (sx / nr) * (sz / nr), czz = szz / nr - (sz / nr) * (sz / nr);
+                float ang = 0.5f * atan2f(2.0f * cxz, cxx - czz), ex = cosf(ang), ez = sinf(ang);
+
+                if (ex * ux + ez * uz < 0) {
+                    ex = -ex, ez = -ez;
+                }
+                ux = ex, uz = ez, l = 1.0f;
+            }
             cr[nc].dx = l > 1e-3f ? ux / l : dx / d, cr[nc].dz = l > 1e-3f ? uz / l : dz / d;
         }
         cr[nc].hw = hw;
@@ -524,9 +557,41 @@ static void make_beach(const FkstStage* s, FkstCoastOut* o)
             sc = (S[r][c] + S[r][c + 1] + S[r + 1][c] + S[r + 1][c + 1]) * 0.25f; /* the cell's middle from the shoreline, negative inland */
             thr = w + 0.4f + amp * vnoise((float)c, (float)r, s->seed);
             if (coastal || sc >= -thr) {
-                o->ids[r][c] = FKST_WASTE;
                 o->flag[r][c] |= FKST_COAST_BEACH;
+            }
+        }
+    }
+    /* the game's beaches meet only plain ground, forest and water: no sand beside a road, a mountain or another kind (the tiles have no
+     * edge between sand and most of them) */
+    for (r = 0; r < FKST_CELLS; r++) {
+        for (c = 0; c < FKST_CELLS; c++) {
+            int dr, dc, ok = 1;
+
+            if (!(o->flag[r][c] & FKST_COAST_BEACH)) {
+                continue;
+            }
+            for (dr = -1; dr <= 1 && ok; dr++) {
+                for (dc = -1; dc <= 1 && ok; dc++) {
+                    int rr = r + dr, cc = c + dc, id;
+
+                    if (rr < 0 || cc < 0 || rr >= FKST_CELLS || cc >= FKST_CELLS) {
+                        continue;
+                    }
+                    id = o->ids[rr][cc];
+                    ok = id == FKST_FIELD || id == FKST_WASTE || id == FKST_WATER || id == FKST_FOREST || vg_is_river(id);
+                }
+            }
+            if (ok) {
                 o->beach_cells++;
+            } else {
+                o->flag[r][c] &= (uint8_t)~FKST_COAST_BEACH;
+            }
+        }
+    }
+    for (r = 0; r < FKST_CELLS; r++) {
+        for (c = 0; c < FKST_CELLS; c++) {
+            if (o->flag[r][c] & FKST_COAST_BEACH) {
+                o->ids[r][c] = FKST_WASTE;
             }
         }
     }

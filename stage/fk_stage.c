@@ -243,6 +243,13 @@ static int report(const FkstStage* s)
         }
         printf("coast: %d beach cell(s), %d crossing cell(s), %d bridge(s)%s\n", co->beach_cells, co->cross_cells, nb,
                co->nb > 0 && !bm.ok ? " (their size needs the disc: --iso)" : "");
+        for (i = 0; i < co->nb; i++) {
+            const FkstBridge* b = &co->b[i];
+
+            printf("bridge %d: at %.1f, %.1f, height %.2f, turned %.1f, %.3f times the game's length; the river %.0f wide, %.0f degrees from "
+                   "square, cell %d, %d%s\n",
+                   i + 1, b->px, b->pz, b->y, b->pyaw, b->scale, b->river_w, b->angle, b->cx, b->cz, b->off ? " (removed)" : "");
+        }
     }
     free(ds);
     free(co);
