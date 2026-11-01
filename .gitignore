@@ -3,3 +3,7 @@
 CLAUDE.md
 CLAUDE.local.md
 .mcp.json
+
+# Python bytecode from the test scripts
+__pycache__/
+*.pyc
