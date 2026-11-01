@@ -16,7 +16,14 @@ In a temporary folder (deleted afterwards; TK_KEEP=1 keeps it; TK_SHOTS=<folder>
      and a minimap of its own (the game's minimap kept on request, with a warning); a moved base; a prop that blocks units in the patch;
      the project saved with only the changes and read back;
   4. fk_stage: a sample with stage 3's tiles checked and written, the same files as the tab for the same project; a stage started from
-     stage 5; a project of an earlier version opening with its generated pieces replaced by the game's, with a note.
+     stage 5; a project of an earlier version opening with its generated pieces replaced by the game's, with a note;
+  5. the smooth shapes of rivers, coasts and forests (shapes_check);
+  6. the automatic beach and bridges (coast_check): a sea, a winding river, a road across it square, one at an angle and one ending at
+     its bank, written by fk_stage: the sand band measured as on the game's sea stages, never beside a road, the river running on under
+     both roads, two bridges of the game's as the stage's props in placement 8 (square and turned), the angled crossing and a river too
+     wide warned about, a project of an earlier version unchanged, sand erased and bridges removed and nudged by hand, a stage started from
+     stage 7 with a road over its river; the tab: the same stage, its brush, bridges removed, nudged, selected in 3D, saved and opened
+     again, and the same files as fk_stage.
 Exits non-zero when a check fails.
 """
 import os
@@ -227,6 +234,189 @@ def shapes_check(fst, iso, tmp):
           '(%d rim points, %d points of the sea\'s cut cells)' % (len(rim), len(cut)))
 
 
+def terrain_ids(path):
+    b = open(path, 'rb').read()
+    return [list(b[0x8164 + r * 90:0x8164 + r * 90 + 90]) for r in range(90)]
+
+
+def coast_stage(fst, tmp, name, extra='', old=False, wide=False):
+    """6: a stage written for the beach and the bridges: a sea along the west (a wavy coast), a winding river north to south, a road across
+    it square (rows 28-30), a road crossing it at about 45 degrees (rows 49-75), a road that ends at the river (row 75); `wide`: a
+    river 12 cells wide where the square road crosses it."""
+    import math
+    p = os.path.join(tmp, name + '.fkstage')
+    code, o = run([fst, 'new', p, '--tiles', '3'])
+    if code != 0:
+        return None, o
+    ids = [[16] * 90 for _ in range(90)]
+    for z in range(90):
+        coast = 12 + 3 * math.sin(z / 7.0)
+        cx = 55 + 6 * math.sin(z / 15.0)
+        half = 6.2 if wide and 6 <= z <= 52 else 2.2
+        for x in range(90):
+            if x < coast:
+                ids[z][x] = 2
+            elif abs(x + 0.5 - cx) < half:
+                ids[z][x] = 17
+    for z in range(28, 31):
+        for x in range(20, 86):
+            if ids[z][x] != 2:
+                ids[z][x] = 0
+    for x in range(20, 86):              # a road crossing it at about 45 degrees (the river leans the other way there)
+        for z in range(90):
+            if abs(z - (70 - 0.5 * (x - 30))) <= 1.2 and ids[z][x] != 2:
+                ids[z][x] = 0
+    for x in range(30, 51):              # a road from the west that ends at the river's bank
+        for z in (74, 75, 76):
+            if ids[z][x] == 16:
+                ids[z][x] = 0
+    t = open(p, encoding='utf-8').read()
+    head = t[:t.index('[terrain]')]
+    if old:
+        a = head.find('\n[coast]')
+        if a >= 0:
+            b = head.find('\n[', a + 1)
+            head = head[:a] + (head[b:] if b >= 0 else '\n')
+    elif extra:
+        head = head.replace('bridges = 1\n', 'bridges = 1\n' + extra)
+    rows = ''.join('ids = ' + ''.join('%02x' % v for v in ids[r]) + '\n' for r in range(90))
+    hts = ''.join('heights = ' + ' '.join('0' for _ in range(91)) + '\n' for _ in range(91))
+    with open(p, 'w', encoding='utf-8') as f:
+        f.write(head + '[terrain]\n' + rows + hts)
+    return p, ids
+
+
+def coast_check(fst, tk, iso, tmp, shots):
+    """6: the automatic sand beach and bridges (STAGES.md "Beaches and bridges"), in fk_stage and in the tab."""
+    import math
+    p, painted = coast_stage(fst, tmp, 'coast')
+    if p is None:
+        check(False, 'fk_stage new for the coast stage', painted)
+        return
+    od = os.path.join(tmp, 'coast_mod')
+    code, o = run([fst, 'mod', p, '--mod-dir', od, '--iso', iso])
+    if code != 0:
+        check(False, 'fk_stage mod of the coast stage', o)
+        return
+    ids = terrain_ids(os.path.join(od, 'files', 'map027_map_027.dat'))
+    toml = open(os.path.join(od, 'data', 'stage27.toml'), encoding='utf-8').read()
+    # the beach: sand along the coast, measured as on the game's sea stages (vanilla-ground.md "Beaches and bridges")
+    share, depth = {}, []
+    for r in range(90):
+        for c in range(90):
+            if ids[r][c] == 2:
+                continue
+            d = min([math.hypot(a, b) for a in range(-6, 7) for b in range(-6, 7)
+                     if 0 <= r + a < 90 and 0 <= c + b < 90 and ids[r + a][c + b] == 2] or [99])
+            k = math.floor(d * 2) / 2
+            if k <= 4:
+                n, s = share.get(k, (0, 0))
+                share[k] = (n + 1, s + (ids[r][c] == 4))
+            if c > 0 and ids[r][c - 1] == 2:
+                k2 = 0
+                while c + k2 < 90 and ids[r][c + k2] == 4:
+                    k2 += 1
+                depth.append(k2)
+    s1 = share[1.0][1] / share[1.0][0]
+    s2 = share[2.0][1] / share[2.0][0]
+    s4 = share.get(4.0, (1, 0))[1] / share.get(4.0, (1, 0))[0]
+    mean = sum(depth) / len(depth)
+    check(s1 > 0.95 and 0.5 <= s2 <= 1.0 and s4 < 0.1 and 2.0 <= mean <= 3.4,
+          'the beach: wasteland along the coast like the game\'s sea stages (%.0f%% of the coastal cells, %.0f%% two cells in, %.0f%% at four; '
+          '%.1f cells deep on average)' % (100 * s1, 100 * s2, 100 * s4, mean))
+    near_road = sum(1 for r in range(90) for c in range(90) if ids[r][c] == 4 and any(
+        0 <= r + a < 90 and 0 <= c + b < 90 and ids[r + a][c + b] == 0 for a in (-1, 0, 1) for b in (-1, 0, 1)))
+    check(near_road == 0, 'no sand beside a road (the game\'s beaches meet only plain ground; %d cells)' % near_road)
+    river_rows = [r for r in range(90) if any(v in (3, 17) for v in ids[r])]
+    check(len(river_rows) == 90 and all(any(v in (3, 17) for v in ids[r][40:70]) for r in (28, 29, 30, 55, 56)),
+          'the river runs on under both roads: river cells on every row (%d of 90)' % len(river_rows))
+    props = re.findall(r'prop\.(\d+)\.asset = "local:14:8"', toml)
+    check('[props.stage.27]' in toml and 'group.19.place = 8' in toml and props == ['4032', '4033'],
+          'two bridges, the game\'s (local:14:8), as the stage\'s props in placement 8 (props %s)' % props)
+    code, oc = run([fst, 'check', p, '--iso', iso])
+    br = re.findall(r'bridge (\d): at ([-\d.]+), ([-\d.]+), height [-\d.]+, turned ([-\d.]+), ([\d.]+) times', oc)
+    sq = [b for b in br if abs(float(b[3])) < 10]
+    ang = [b for b in br if abs(float(b[3])) > 15]
+    check(len(br) == 2 and len(sq) == 1 and 1.0 <= float(sq[0][4]) <= 1.25 and abs(float(sq[0][2]) - (-496)) < 40 and len(ang) == 1,
+          'one bridge square across the road at row 29 (turned %s, %s times long), one turned along the angled road (%s)' %
+          (sq[0][3] if sq else '-', sq[0][4] if sq else '-', ang[0][3] if ang else '-'), oc)
+    check('road that ends' not in oc and len(br) == 2, 'the road that ends at the bank gets no bridge')
+    # the river strip is whole under the square bridge
+    rv = read_meshes(os.path.join(od, 'stage27', 'river_body.dat'))
+    zs = [v[9][2] * 2 for m in rv for poly in m for v in poly]
+    check(any(-530 < z < -460 for z in zs) and max(zs) - min(zs) > 2600, 'the river\'s water runs on under the bridge (%d vertices at the crossing)' %
+          sum(1 for z in zs if -530 < z < -460))
+    # the checks: an angled crossing warns; a river too wide for the game's bridge warns
+    pw, _ = coast_stage(fst, tmp, 'wide', wide=True)
+    code, ow = run([fst, 'check', pw, '--iso', iso])
+    check('degrees from square' in ow and 'falls short of the banks' in ow, 'Checks: the angled crossing and a river too wide for the bridge warn', ow)
+    # projects of earlier versions: neither
+    po, _ = coast_stage(fst, tmp, 'old', old=True)
+    code, oo = run([fst, 'mod', po, '--mod-dir', os.path.join(tmp, 'old_mod'), '--iso', iso])
+    ido = terrain_ids(os.path.join(tmp, 'old_mod', 'files', 'map027_map_027.dat'))
+    to = open(os.path.join(tmp, 'old_mod', 'data', 'stage27.toml'), encoding='utf-8').read()
+    check(code == 0 and not any(4 in r for r in ido) and '[props.' not in to, 'a project of an earlier version opens as before: no beach, no bridges', oo)
+    # by hand: the beach erased on a stretch, a bridge removed, the other nudged and turned
+    if not sq or not ang:
+        return
+    sqn, angn = sq[0][0], ang[0][0]
+    sqx, sqz = float(sq[0][1]), float(sq[0][2])
+    ax, az = float(ang[0][1]), float(ang[0][2])
+    pe_, _ = coast_stage(fst, tmp, 'edits', extra='no_beach = 40 0 30\nno_beach = 41 0 30\nbridge = %.1f %.1f 1 0.00 0.00 0.00\nbridge = %.1f %.1f 0 30.00 -10.00 5.00\n' %
+                         (ax, az, sqx, sqz))
+    code, oe = run([fst, 'mod', pe_, '--mod-dir', os.path.join(tmp, 'edit_mod'), '--iso', iso])
+    ide = terrain_ids(os.path.join(tmp, 'edit_mod', 'files', 'map027_map_027.dat'))
+    te = open(os.path.join(tmp, 'edit_mod', 'data', 'stage27.toml'), encoding='utf-8').read()
+    m = re.search(r'prop\.\d+\.rot = \[0, ([-\d.]+), 0\]', te)
+    check(code == 0 and 4 not in ide[40] and 4 not in ide[41] and 4 in ide[42] and len(re.findall(r'\.asset = "local:14:8"', te)) == 1 and m is not None and
+          abs(float(m.group(1)) - (float(sq[0][3]) + 5.0)) < 0.2,
+          'by hand: the beach erased on two rows, the angled bridge removed, the square one turned 5 degrees', oe)
+    # a stage started from stage 7: a road over its river gets one bridge (its own two stay the game's)
+    v7 = os.path.join(tmp, 'v7.fkstage')
+    code, o7 = run([fst, 'new', v7, '--vanilla', '7', '--iso', iso])
+    t = open(v7, encoding='utf-8').read()
+    i = t.index('\n', t.index('\n', t.index('[terrain]')) + 1) + 1
+    cells = ''.join('cell = %d %d 0\n' % (r, c) for r in range(50, 53) for c in range(14, 40))
+    open(v7, 'w', encoding='utf-8').write(t[:i] + cells + t[i:])
+    code, o7m = run([fst, 'mod', v7, '--mod-dir', os.path.join(tmp, 'v7_mod'), '--iso', iso])
+    t7 = open(os.path.join(tmp, 'v7_mod', 'data', 'stage27.toml'), encoding='utf-8').read() if code == 0 else ''
+    check(code == 0 and len(re.findall(r'\.asset = "local:14:8"', t7)) == 1 and 'group.19.place' not in t7 and 'vanilla = 7' in t7,
+          'a stage started from stage 7 with a road over its river: one new bridge, in the first free placement', o7 + o7m)
+    # in the tab: the same stage, its beach and bridges, the brush, a bridge removed and nudged, saved and opened again
+    tp = os.path.join(tmp, 'coast_tab.fkstage').replace('\\', '/')
+    acts = [
+        'tab:stages', 'stages.open:%s' % p.replace('\\', '/'), 'wait:10', 'stages.logcoast',
+        'stages.expectbeach:150,320', 'stages.expectbridges:2', 'stages.expectcrossing:10,40',
+        'stages.expectbridge:%s:%.1f,%.1f,%s,%s' % (sqn, sqx, sqz, sq[0][3], sq[0][4]),
+        'stages.expectissue:degrees from square', 'stages.expectmod:[props.stage.27]', 'stages.expectmod:group.19.place = 8',
+        'stages.expectmod:prop.4033.asset = "local:14:8"', 'stages.logmod',
+        'stages.view:map', 'stages.fit', 'stages.mapshow:ground', 'wait:5', 'shot:%s/coast_map.png' % shots,
+        'stages.mode:paint', 'stages.beachbrush:erase', 'stages.brush:2', 'stages.paint:14,40', 'stages.expectbeach:140,300',
+        'stages.beachbrush:back', 'stages.paint:14,40', 'stages.expectbeach:150,320', 'stages.beachbrush:erase', 'stages.paint:14,40',
+        'stages.beachbrush:leave',
+        'stages.bridgeoff:%s' % angn, 'stages.expectbridges:1', 'stages.expectnoissue:degrees from square', 'stages.undo', 'stages.expectbridges:2',
+        'stages.bridgeoff:%s' % angn, 'stages.bridgenudge:%s:20,0,5' % sqn,
+        'stages.expectbridge:%s:%.1f,%.1f,%.1f,%s,4' % (sqn, sqx + 20, sqz, float(sq[0][3]) + 5, sq[0][4]),
+        'stages.selectbridge:%s' % sqn, 'stages.expectpick:bridge:%s' % sqn, 'stages.page:selected', 'wait:5', 'shot:%s/coast_selected.png' % shots,
+        'stages.view:3d', 'stages.mode:scenery', 'stages.selectbridge:%s' % sqn, 'wait:20', 'stages.expectpick:bridge:%s' % sqn,
+        'shot:%s/coast_3d.png' % shots,
+        'stages.page:stage', 'wait:5', 'shot:%s/coast_stage_page.png' % shots,
+        'stages.beach:off', 'stages.expectbeach:0', 'stages.undo', 'stages.bridges:off', 'stages.expectbridges:0', 'stages.undo',
+        'stages.beachwidth:4', 'stages.logcoast', 'stages.undo',
+        'stages.save:%s' % tp, 'stages.new:blank', 'stages.open:%s' % tp, 'wait:5', 'stages.expectbridges:1',
+        'stages.expectbridge:%s:%.1f,%.1f,%.1f,%s,4' % (sqn, sqx + 20, sqz, float(sq[0][3]) + 5, sq[0][4]), 'stages.expectbeach:140,300', 'stages.logcoast',
+    ]
+    code, out = toolkit(tk, iso, tmp, acts, 'coast')
+    fails = [l for l in out.splitlines() if 'FAIL' in l]
+    check(code == 0 and not fails, 'the Stages tab: the beach, its brush, the bridges on the map, in 3D and under Selected, removed, nudged, saved '
+          '(%d actions)' % len(acts), out)
+    files_tab = tab_files(out, 0)
+    check(files_tab == stage_files(o), 'fk_stage mod writes the same files as the tab for the coast stage (%s)' % sorted(files_tab))
+    pt = open(tp, encoding='utf-8').read() if os.path.exists(tp) else ''
+    check('[coast]' in pt and 'no_beach = ' in pt and re.search(r'bridge = [-\d.]+ [-\d.]+ 1 ', pt) is not None, 'the project keeps the beach, the '
+          'erased sand and the bridges changed by hand')
+
+
 def main():
     bindir, iso = sys.argv[1], sys.argv[2]
     ext = '.exe' if os.name == 'nt' else ''
@@ -347,6 +537,7 @@ def main():
         toml = open(os.path.join(tmp, 'm5', 'data', 'stage27.toml'), encoding='utf-8').read() if code == 0 else ''
         check(code == 0 and 'stage27/ground.dat' in toml and 'local:3:9' in toml and 'ground_coloured' not in toml, 'and writes them', o9)
         shapes_check(fst, iso, tmp)
+        coast_check(fst, tk, iso, tmp, shots)
     finally:
         if os.environ.get('TK_KEEP'):
             print('kept', tmp)

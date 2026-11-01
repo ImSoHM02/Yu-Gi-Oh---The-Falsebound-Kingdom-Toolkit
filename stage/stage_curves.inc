@@ -395,7 +395,7 @@ const FkstWaterView* StagesTab::water_view()
     }
     if (wview_ver != version && (!busy || now - wview_time > 0.12)) {
         fkst_water_view_free(wview.get());
-        fkst_water_view(st.get(), wview.get());
+        fkst_water_view(derived(), wview.get()); /* with the automatic beach and the crossings */
         wview_ver = version;
         wview_time = now;
     }
@@ -407,6 +407,7 @@ const FkstWaterView* StagesTab::water_view()
 void StagesTab::draw_ground_smooth(ImDrawList* dl)
 {
     const FkstWaterView* w = water_view();
+    const FkstStage* ds = derived();
     ImVec2 cmin = dl->GetClipRectMin(), cmax = dl->GetClipRectMax();
     ImTextureID sea = role_tex("sea");
     ImDrawListFlags fl = dl->Flags;
@@ -419,7 +420,7 @@ void StagesTab::draw_ground_smooth(ImDrawList* dl)
                 continue;
             }
             const FkstTile* t = tiles_.size() == (size_t)(FKST_CELLS * FKST_CELLS) ? &tiles_[(size_t)(cz * FKST_CELLS + cx)] : nullptr;
-            bool ours = t != nullptr && ((t->flags & FKST_TILE_DRAWN) || st->ids[cz][cx] == FKST_WATER);
+            bool ours = t != nullptr && ((t->flags & FKST_TILE_DRAWN) || ds->ids[cz][cx] == FKST_WATER);
             float pl[16];
             if (w->have_shore && ours) {
                 float v[4] = { w->shore[cz][cx], w->shore[cz][cx + 1], w->shore[cz + 1][cx + 1], w->shore[cz + 1][cx] };
@@ -453,7 +454,7 @@ void StagesTab::draw_ground_smooth(ImDrawList* dl)
                 if (nq == 4) {
                     dl->AddLine(q[2], q[3], stcurve::k_foam, 1.2f);
                 }
-            } else if (!w->have_shore && t != nullptr && !(t->flags & FKST_TILE_DRAWN) && st->ids[cz][cx] == FKST_WATER && sea != (ImTextureID)0) {
+            } else if (!w->have_shore && t != nullptr && !(t->flags & FKST_TILE_DRAWN) && ds->ids[cz][cx] == FKST_WATER && sea != (ImTextureID)0) {
                 dl->AddImage(sea, a, b, ImVec2((float)(cx % 4) / 4.0f, (float)(cz % 4) / 4.0f), ImVec2((float)(cx % 4 + 1) / 4.0f, (float)(cz % 4 + 1) / 4.0f));
             }
             if (t != nullptr && (t->flags & FKST_TILE_DRAWN)) {

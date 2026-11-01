@@ -127,6 +127,21 @@ typedef struct FkstCurve {
     int n;             /* control points; a coast is closed */
     float p[FKST_CURVE_POINTS][2]; /* x (column) and z (row) in cells: 0..90 across the map */
 } FkstCurve;
+/* The automatic sand beach and bridges (fkst_coast.h): the stage-wide settings and what the modder did by hand. */
+#define FKST_BRIDGE_EDITS 64
+typedef struct FkstBridgeEdit {
+    int used;
+    float x, z;        /* the bridge's automatic middle when the edit was made (world): a crossing is found again by its place */
+    int off;           /* removed by hand */
+    float dx, dz, dyaw; /* nudged by hand (world units, degrees) */
+} FkstBridgeEdit;
+typedef struct FkstCoast {
+    int beach;         /* sand along every coast (the game's sea stages have it): 1 on */
+    float beach_w;     /* its width in cells from the shoreline */
+    uint8_t no_beach[FKST_CELLS][FKST_CELLS]; /* 1: erased by hand */
+    int bridges;       /* a bridge wherever a road crosses a river: 1 on */
+    FkstBridgeEdit edit[FKST_BRIDGE_EDITS];
+} FkstCoast;
 
 typedef struct FkstStage {
     int id;            /* 27 or 28 (free), 23..26 (the retail game's unused stages) */
@@ -171,6 +186,7 @@ typedef struct FkstStage {
     FkstCurve curve[FKST_CURVES];
     uint8_t cov[FKST_CELLS][FKST_CELLS];
     uint8_t under[FKST_CELLS][FKST_CELLS];
+    FkstCoast coast;   /* the automatic beach and bridges (fkst_coast.h) */
 } FkstStage;
 
 #define FKST_PLACE_FIRST 1 /* the placements a stage may move: 1-8 */

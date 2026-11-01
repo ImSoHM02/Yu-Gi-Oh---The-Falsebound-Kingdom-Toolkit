@@ -682,12 +682,27 @@ static int covered_by(const FkstStage* s, int cz, int cx, int kind)
 
 void vg_curve_mask_rivers(const FkstStage* s, float* b)
 {
-    int y, x;
+    static uint8_t m[FKST_CELLS][FKST_CELLS], all[FKST_CELLS][FKST_CELLS];
+    int y, x, i, any = 0;
 
-    for (y = 0; y < RW; y++) {
+    /* the river curves' cells (also those a road over them took, given back to the river under a bridge): their lines come from the
+     * curves */
+    memset(all, 0, sizeof(all));
+    for (i = 0; i < s->n_curves; i++) {
+        if (s->curve[i].kind != FKST_CURVE_RIVER || fkst_curve_cells_of(&s->curve[i], m) == 0) {
+            continue;
+        }
+        for (y = 0; y < FKST_CELLS; y++) {
+            for (x = 0; x < FKST_CELLS; x++) {
+                all[y][x] |= m[y][x];
+            }
+        }
+        any = 1;
+    }
+    for (y = 0; y < RW && any; y++) {
         for (x = 0; x < RW; x++) {
-            if (covered_by(s, y / VG_RN, x / VG_RN, FKST_CURVE_RIVER)) {
-                b[y * RW + x] = 0; /* its line comes from the curve */
+            if (all[y / VG_RN][x / VG_RN] || covered_by(s, y / VG_RN, x / VG_RN, FKST_CURVE_RIVER)) {
+                b[y * RW + x] = 0;
             }
         }
     }

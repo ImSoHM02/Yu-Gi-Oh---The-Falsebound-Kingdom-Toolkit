@@ -14,6 +14,7 @@
 
 #include "fkst.h"
 #include "fkst_vg.h"
+#include "fkst_coast.h"
 #include "map/map_view.h"
 #include "mv_stage.h"
 #include "s3d_editor.h"
@@ -32,6 +33,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -338,7 +340,7 @@ private:
     int outl_rows = 0;      /* the outliner's rows and how long it took to draw them (test hook outllog) */
     double outl_us = 0;
     /* what the Inspector's Selected page shows: the last thing picked in the Scene list, on the map, in the bases list or in 3D */
-    enum { PICK_NONE = 0, PICK_BASE, PICK_PIECE, PICK_PROP, PICK_GROUP, PICK_MARKER, PICK_CURVE };
+    enum { PICK_NONE = 0, PICK_BASE, PICK_PIECE, PICK_PROP, PICK_GROUP, PICK_MARKER, PICK_CURVE, PICK_BRIDGE };
     int pick_kind = PICK_NONE, pick_prop = -1, pick_group = -1;
     unsigned picks = 0, ed_picks_seen = 0;
     struct GoTo {
@@ -390,6 +392,30 @@ private:
     void props_base(Context& ctx, s3d::PropsBase& b);
     void sync_feet(Context& ctx);
     const FkstStage* effective();
+    /* the automatic sand beach and bridges (fkst_coast.h, stage_coast.inc): the painted stage with the beach and the crossings, what the
+     * pieces, the minimap, the checks and the terrain file are made from */
+    std::unique_ptr<FkstCoastOut> coast_{ new FkstCoastOut() };
+    std::unique_ptr<FkstStage> der_{ new FkstStage };
+    FkstBridgeModel bmodel_{};
+    int bmodel_state = 0;          /* 1: the bridge model was read from the disc (ok or not) */
+    uint64_t der_ver = 0, der_stamp = 0, eff_der = ~0ull;
+    double der_time = -1.0;
+    bool der_has = false, fold_coast = true;
+    int pick_bridge = -1;
+    int beach_brush = 0;           /* the Terrain tool's brush: 0 paints kinds, 1 erases the automatic beach, 2 gives it back */
+    void sync_coast();
+    const FkstStage* derived();
+    const FkstStage* derived_c() const { return der_has ? der_.get() : st.get(); }
+    int bridges_standing() const;
+    bool bridge_edit(int k, const std::function<void(FkstBridgeEdit&)>& f, bool undo);
+    int carve_rivers();
+    void frame_coast(Context& ctx);
+    void frame_beach_brush(Context& ctx);
+    void draw_bridges_map(ImDrawList* dl);
+    void coast_objects(Context& ctx);
+    bool coast_edited(const s3d::Object& o);
+    void frame_selected_bridge(Context& ctx);
+    bool coast_test(Context& ctx, const std::string& verb, const std::string& arg);
     bool add_props_to_patch(Context& ctx);
     std::string props_patch_path() const { return std::string(FK_MODONLY_PREFIX) + "props"; }
     void frame_props(Context& ctx);
@@ -542,6 +568,8 @@ void StagesTab::on_disc_opened(Context& ctx)
     ground_hash = rest_hash = 0;
     tiles_ver = 0;
     check_version = 0;
+    bmodel_state = 0; /* the bridge model is read from this disc */
+    der_ver = 0;
     if (st->vanilla >= 0 && !st->have_retail) {
         char why[300] = "";
         if (!fkst_vg_vanilla_resolve(vg_, st.get(), why, sizeof why)) {
@@ -564,6 +592,9 @@ void StagesTab::on_disc_closing(Context&)
     env_ok = false;
     env_donor = -2;
     feet_key = 0; /* the footprints are measured again from the next disc's models */
+    bmodel_state = 0;
+    bmodel_ = FkstBridgeModel{};
+    der_ver = 0;
 }
 
 /* ---- edits, undo ------------------------------------------------------------------------------------------------------------- */
@@ -673,6 +704,10 @@ void StagesTab::sync_checks()
     if (ctx_ != nullptr) {
         fkst_vg_check(vgx(*ctx_), effective(), &chk);
     }
+    if (fkst_coast_any(st.get())) {
+        sync_coast();
+        fkst_coast_check(st.get(), coast_.get(), bmodel_state ? &bmodel_ : nullptr, &chk); /* the bridges' and the beach's */
+    }
     if (sel_issue >= chk.n) {
         sel_issue = -1;
     }
@@ -701,7 +736,9 @@ void StagesTab::apply_at(float x, float z, float dt)
     int n = 0;
     float fx = cell_coord(x), fz = cell_coord(z);
 
-    if (mode == MODE_PAINT) {
+    if (mode == MODE_PAINT && beach_brush != 0 && st->coast.beach) {
+        n = fkst_coast_paint(st.get(), fx, fz, brush, beach_brush == 1); /* the automatic beach erased or given back */
+    } else if (mode == MODE_PAINT) {
         if (shape == SHAPE_BRUSH) {
             n = fkst_paint_rough(st.get(), fx, fz, brush, rough, st->seed, kind);
         } else if (shape == SHAPE_LINE) {
@@ -733,7 +770,7 @@ void StagesTab::apply_at(float x, float z, float dt)
 
 void StagesTab::end_stroke(float x, float z)
 {
-    if (mode == MODE_PAINT && shape == SHAPE_LINE && line_x >= 0) {
+    if (mode == MODE_PAINT && shape == SHAPE_LINE && line_x >= 0 && !(beach_brush != 0 && st->coast.beach)) {
         fkst_cell_of(x, z, &line_x1, &line_z1);
         if (fkst_paint_line(st.get(), line_x, line_z, line_x1, line_z1, std::max(0.5f, brush), kind) > 0) {
             bump();
@@ -1419,9 +1456,10 @@ void StagesTab::draw_ground_tiles(Context& ctx, ImDrawList* dl)
     if (atl == (ImTextureID)0 || v == nullptr || cols <= 0 || rows <= 0) {
         return;
     }
+    const FkstStage* ds = derived(); /* with the automatic beach and the crossings */
     if (tiles_ver != version || tiles_.size() != (size_t)(FKST_CELLS * FKST_CELLS)) {
         tiles_.assign((size_t)(FKST_CELLS * FKST_CELLS), FkstTile{});
-        fkst_vg_tiles(v, st.get(), (FkstTile(*)[FKST_CELLS])tiles_.data());
+        fkst_vg_tiles(v, ds, (FkstTile(*)[FKST_CELLS])tiles_.data());
         tiles_ver = version;
     }
     ImVec2 cmin = dl->GetClipRectMin(), cmax = dl->GetClipRectMax();
@@ -1441,7 +1479,7 @@ void StagesTab::draw_ground_tiles(Context& ctx, ImDrawList* dl)
                 dl->AddImageQuad(atl, q[0], q[1], q[2], q[3], ic[o[0]], ic[o[1]], ic[o[2]], ic[o[3]]);
             };
             if (!(t.flags & FKST_TILE_DRAWN)) {
-                if (st->ids[cz][cx] != FKST_WATER) {
+                if (ds->ids[cz][cx] != FKST_WATER) {
                     continue; /* the game stage's own polygons there (a stage started from it) */
                 }
                 /* water: the ground of a land neighbour under it (the part on the land side of the shoreline shows it), the sea over it in
@@ -1609,6 +1647,7 @@ void StagesTab::draw_map(Context& ctx, ImVec2 size)
                     dl->AddCircle(c, std::max(3.0f, rad), IM_COL32(255, 255, 255, 220), 64, 1.5f);
                 }
             }
+            draw_bridges_map(dl);
             if (stroke && mode == MODE_PAINT && shape == SHAPE_LINE && line_x >= 0) {
                 ImVec2 a = mapview::to_screen(mv, fkst_world(line_x) + 16.0f, fkst_world(line_z) + 16.0f);
                 ImVec2 b = mapview::to_screen(mv, fkst_world(line_x1) + 16.0f, fkst_world(line_z1) + 16.0f);
@@ -1968,6 +2007,7 @@ void StagesTab::frame_tool(Context& ctx)
             }
         }
         ui::end_well();
+        frame_beach_brush(ctx);
         if (kind == FKST_WALL) {
             ImGui::PushStyleColor(ImGuiCol_Text, ui::pal().dim);
             ImGui::TextWrapped("%s", "Blocks units: a layer over the ground. The cells keep the look of the ground round them; units cannot stand on them.");
@@ -2072,7 +2112,7 @@ void StagesTab::frame_tool(Context& ctx)
                        "Lowers the ground under the river cells into a bed 8 units below the banks, as the game's rivers lie, so the river's water "
                        "sits between its banks")) {
             push_undo();
-            int n = fkst_carve_rivers(st.get());
+            int n = carve_rivers();
             bump();
             ctx.log(Level::Info, "Stages: %d grid point%s lowered into the river beds.", n, n == 1 ? "" : "s");
         }
@@ -2514,6 +2554,7 @@ bool StagesTab::cell_arg(const std::string& a, float* v, int n)
 
 #include "stage3d.inc" /* the 3D view: the host side of the shared editor, the map camera, its panel and test verbs */
 #include "stage_curves.inc" /* the curves, the smooth Ground view, the brush on the wheel */
+#include "stage_coast.inc" /* the automatic sand beach and bridges */
 
 bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::string& arg)
 {
@@ -2533,6 +2574,9 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
             return true;
         }
     }
+    if (coast_test(ctx, verb, arg)) { /* the beach and bridges (stage_coast.inc) */
+        return true;
+    }
     if (verb == "outlfilter") { /* the Scene list's filter */
         std::snprintf(outl_filter, sizeof outl_filter, "%s", arg.c_str());
         return true;
@@ -2548,11 +2592,11 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
         return true;
     }
     if (verb == "expectpick") { /* expectpick:<none|base|piece|prop|group|marker>[:<id>]: what the Selected page shows */
-        static const char* const kinds[] = { "none", "base", "piece", "prop", "group", "marker", "curve" };
+        static const char* const kinds[] = { "none", "base", "piece", "prop", "group", "marker", "curve", "bridge" };
         std::string k = arg.substr(0, arg.find(':'));
         int id = arg.find(':') == std::string::npos ? -1 : std::atoi(arg.substr(arg.find(':') + 1).c_str());
         int have = pick_kind == PICK_BASE ? sel_base : pick_kind == PICK_PIECE ? sel_piece : pick_kind == PICK_PROP ? pick_prop
-                 : pick_kind == PICK_GROUP ? pick_group : pick_kind == PICK_CURVE ? sel_curve : -1;
+                 : pick_kind == PICK_GROUP ? pick_group : pick_kind == PICK_CURVE ? sel_curve : pick_kind == PICK_BRIDGE ? pick_bridge : -1;
         if (k != kinds[pick_kind] || (id >= 0 && id != have)) {
             ctx.test_fail("stages.expectpick: " + std::string(kinds[pick_kind]) + ":" + std::to_string(have));
         }
@@ -2626,7 +2670,11 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
             return false;
         }
         push_undo();
-        fkst_paint(st.get(), v[0] + 0.5f, v[1] + 0.5f, brush, kind);
+        if (beach_brush != 0 && st->coast.beach) {
+            fkst_coast_paint(st.get(), v[0] + 0.5f, v[1] + 0.5f, brush, beach_brush == 1); /* the beach brush */
+        } else {
+            fkst_paint(st.get(), v[0] + 0.5f, v[1] + 0.5f, brush, kind);
+        }
         bump();
     } else if (verb == "line") { /* x0,z0,x1,z1 cells */
         if (!cell_arg(arg, v, 4)) {
@@ -2918,7 +2966,7 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
         bump();
     } else if (verb == "carve") {
         push_undo();
-        int n = fkst_carve_rivers(st.get());
+        int n = carve_rivers();
         bump();
         ctx.log(Level::Info, "[test-ui] carve: %d grid points lowered", n);
     } else if (verb == "mapshow") {
@@ -2932,7 +2980,7 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
             return true;
         }
         static FkstTile tl[FKST_CELLS][FKST_CELLS];
-        fkst_vg_tiles(v, st.get(), tl);
+        fkst_vg_tiles(v, derived(), tl);
         const FkstTile& e = tl[(int)t[1]][(int)t[0]];
         if (!(e.flags & FKST_TILE_DRAWN) || e.square != (int)t[2] || (n == 4 && e.orient != (int)t[3])) {
             ctx.test_fail("expecttile " + arg + ": the cell shows square " + std::to_string(e.square) + " turned " + std::to_string(e.orient) +
@@ -2943,7 +2991,7 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
         std::sscanf(arg.c_str(), "%d,%d", &lo, &hi);
         FkstVg* v = vgx(ctx);
         static FkstTile tl[FKST_CELLS][FKST_CELLS];
-        int n = v != nullptr ? fkst_vg_tiles(v, st.get(), tl) : -1;
+        int n = v != nullptr ? fkst_vg_tiles(v, derived(), tl) : -1;
         if (n < lo || n > hi) {
             ctx.test_fail("expectfallback: " + std::to_string(n) + ", expected " + arg);
         }
@@ -3082,12 +3130,16 @@ void StagesTab::pick(int kind, int id, bool frame)
         }
     } else if (kind == PICK_GROUP) {
         pick_group = id;
+    } else if (kind == PICK_BRIDGE && id >= 0 && id < coast_->nb) {
+        pick_bridge = id;
+        wx = coast_->b[id].px, wz = coast_->b[id].pz, at = true;
     }
     if (view_mode == 1) {
         int obj = kind == PICK_BASE ? 10 + id : kind == PICK_PIECE ? id : -1;
-        if (kind == PICK_PROP) {
+        if (kind == PICK_PROP || kind == PICK_BRIDGE) {
+            int want = kind == PICK_PROP ? s3d::kPropTag + id : st3d::kBridgeTag + id;
             for (int i = FKST_PIECES; i < (int)ed.objs.size(); i++) {
-                obj = ed.objs[(size_t)i].tag == s3d::kPropTag + id ? i : obj;
+                obj = ed.objs[(size_t)i].tag == want ? i : obj;
             }
         }
         ed.marker_sel = -1;
@@ -3172,7 +3224,7 @@ void StagesTab::draw_scene(Context& ctx)
     if (ui::begin_frame("Outliner", fo)) {
         ui::input_filter("##stoutlf", "Filter", outl_filter, sizeof outl_filter);
         if (ui::begin_well("##stoutl", ImVec2(0, ImGui::GetContentRegionAvail().y))) {
-            enum { R_HEAD_PLACE, R_PLACE, R_HEAD_BASE, R_BASE, R_GROUP, R_PROP, R_HEAD_CURVE, R_CURVE };
+            enum { R_HEAD_PLACE, R_PLACE, R_HEAD_BASE, R_BASE, R_GROUP, R_PROP, R_HEAD_CURVE, R_CURVE, R_HEAD_BRIDGE, R_BRIDGE };
             struct Row {
                 int kind, id;
             };
@@ -3232,6 +3284,15 @@ void StagesTab::draw_scene(Context& ctx)
                     rows.pop_back();
                 }
             }
+            if (!retail && st->coast.bridges && coast_->nb > 0) {
+                /* the automatic bridges (fkst_coast.h): one row each */
+                rows.push_back({ R_HEAD_BRIDGE, 0 });
+                for (int b = 0; b < coast_->nb; b++) {
+                    if (f.empty() || holds("Bridge " + std::to_string(b + 1)) || holds("bridges")) {
+                        rows.push_back({ R_BRIDGE, b });
+                    }
+                }
+            }
             if (pl != nullptr) {
                 for (const s3d::PropGroup& g : pl->groups) {
                     bool head = holds(s3d::PropsEdit::group_label(g));
@@ -3288,9 +3349,26 @@ void StagesTab::draw_scene(Context& ctx)
                         ImGui::PopID();
                         continue;
                     }
-                    if (row.kind == R_HEAD_PLACE || row.kind == R_HEAD_BASE) {
+                    if (row.kind == R_HEAD_PLACE || row.kind == R_HEAD_BASE || row.kind == R_HEAD_BRIDGE) {
                         ui::FontScope fs(ui::Font::CaptionBold);
-                        ImGui::TextColored(ui::v4(ui::pal().dim), "%s", row.kind == R_HEAD_PLACE ? "Placements" : "Bases");
+                        ImGui::TextColored(ui::v4(ui::pal().dim), "%s", row.kind == R_HEAD_PLACE ? "Placements" : row.kind == R_HEAD_BASE ? "Bases" : "Bridges");
+                        ImGui::PopID();
+                        continue;
+                    }
+                    if (row.kind == R_BRIDGE) {
+                        const FkstBridge& bb = coast_->b[row.id];
+                        if (ui::selectable_row("##r", pick_kind == PICK_BRIDGE && pick_bridge == row.id)) {
+                            pick(PICK_BRIDGE, row.id, false);
+                        }
+                        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                            pick(PICK_BRIDGE, row.id, true);
+                        }
+                        ImGui::SameLine();
+                        ui::text_fit("Bridge " + std::to_string(row.id + 1), ImGui::GetContentRegionAvail().x * 0.42f);
+                        ImGui::SameLine(0, ui::px(8));
+                        char note[64];
+                        std::snprintf(note, sizeof note, bb.off ? "removed" : "cell %d, %d", bb.cx, bb.cz);
+                        ui::text_fit(note, ImGui::GetContentRegionAvail().x, bb.off ? ui::pal().dim : (bb.warn ? ui::pal().warn : ui::pal().dim));
                         ImGui::PopID();
                         continue;
                     }
@@ -3392,6 +3470,9 @@ void StagesTab::page_selected(Context& ctx)
     case PICK_PROP:
         frame_selected_prop(ctx);
         break;
+    case PICK_BRIDGE:
+        frame_selected_bridge(ctx);
+        break;
     case PICK_GROUP: {
         const s3d::PropsPlace* pl = props_refusal().empty() ? props_place(false) : nullptr;
         const s3d::PropGroup* g = pl != nullptr ? pl->group(pick_group) : nullptr;
@@ -3440,6 +3521,7 @@ void StagesTab::page_stage(Context& ctx)
         ui::status(ui::Status::Info, "A retail stage is shown on the map for reference; Reference: none returns to your stage.");
     }
     frame_stage(ctx);
+    frame_coast(ctx);
     frame_base_list(ctx);
 }
 

@@ -94,6 +94,8 @@ int vg_river(FkstVg* vg, const FkstStage* s, int layer, FkstBuf* out, char* why,
 int vg_sea(FkstVg* vg, const FkstStage* s, int layer, FkstBuf* out, char* why, size_t why_size);
 int vg_surf(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, size_t why_size);
 int vg_is_river(int id);
+/* the plain square of terrain id `id` in game stage `stage`'s rule (the table in fkst_vg.c, no disc), -1 when the set has none */
+int fkst_vg_rule_square(int stage, int id);
 
 /* ---- the smooth shapes (fkst_vshape.c) ---- */
 #define VG_RN 4 /* raster samples a cell */

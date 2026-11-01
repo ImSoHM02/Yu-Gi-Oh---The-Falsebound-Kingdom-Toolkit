@@ -138,7 +138,8 @@ The shapes follow the game's own, measured on its stages: smooth lines over the 
 * **River** (placements 2 and 4): the game's two layers, the added ripples and the water body with its banks faded, as a strip along the
   smooth middle line of the river cells, with a cross-section about every cell square to it; the strip is a little narrower than the
   river cells (the game's are: the outer river cells show their ground at the banks). Where a river forks, the arms meet in one piece,
-  closed with a fan. A river that ends on the map (a road painted across it) narrows at its end. They scroll as the game's do. The
+  closed with a fan. A road painted across a river gets a bridge and the river runs on under it ("Beaches and bridges" below); a river
+  that ends on the map narrows at its end. They scroll as the game's do. The
   game's rivers lie in a bed 8 units below their banks, so their water sits between the banks: **Carve river beds** (Tool: Height)
   lowers the ground along the river's middle line that way, and Checks warns where a river's middle lies as high as its banks (its
   water floats over the ground). A river takes the brightness of the stage's lights: next to stage 7's look it takes stage 7's (Lights,
@@ -147,8 +148,39 @@ The shapes follow the game's own, measured on its stages: smooth lines over the 
   bridging the notches between them); the ground goes past the land cells to it and on to a line a cell further out, sunk under the
   sea's upper layer (the ground shows through the surf); the **sea** (placements 1 and 3) begins on that line; the **surf** (placement
   0) is a band three quads wide from the shoreline to three cells out, with the game's scrolling foam and its fade, which makes the
-  water lighter near the coast and darker further out. Water counts as the beach on the tile sets of stages 0 and 4; on the others
-  paint wasteland along the coast for a sandy beach. A narrow inlet (under about six cells) fills with surf from both sides.
+  water lighter near the coast and darker further out. The sand along the coast is the automatic beach (below); water also counts as
+  the beach in the tile rule of stages 0 and 4. A narrow inlet (under about six cells) fills with surf from both sides.
+
+### Beaches and bridges
+
+Both as the game's own stages have them, both on for a new stage (Stage page, **Beaches and bridges**; a project of an earlier version
+opens with both off).
+
+* **Sand beach.** The game's beaches are wasteland cells along the sea: on stages 0, 3 and 10 almost every coastal cell is sand, the band
+  is 1 to 5 cells deep (most often 2 or 3) and its inner edge wanders; it meets only field (or barren earth), never a road or a forest.
+  The beach does the same along every coast: field cells within the **Width** of the smooth shoreline (in cells, 2.5 by default: the
+  game's stage 3 averages 2.6) become wasteland, with the edge wandering by up to about a cell, every coastal field cell included. Cells
+  of another kind stay as you painted them, and no sand is put beside a road, a mountain or another kind the tiles have no edge to
+  sand for. **The sand plays as wasteland**: a battle on it is fought in arena 4 (the desert dunes) with the wasteland terrain for the
+  traits (units walk it as any open cell). The ground shows the tile set's sand square and its edges, the overview and the minimap paint
+  it sand. It is made from your cells, not painted into them: the map, 3D view, ground, minimap, checks and terrain file show it, and
+  switching it off gives your field back. The Terrain tool's **Sand beach** brush **Erase** takes the sand off the cells under the brush
+  (they keep what you painted), **Give back** returns it. On a stage started from a game stage only the coast you changed gets sand.
+  A tile set without a sand square (stages 1, 2, 6 to 9, 11 to 14, 18, 19, 21, 22) makes no beach, with a note under Checks.
+* **Bridges.** Wherever a road you paint crosses a river, the game's own bridge stands over it: stage 14's piece 8 (`local:14:8`, by
+  reference: one joint with its deck and sides, the same bridge as stages 7, 11 and 13), one per crossing. It is turned along the road,
+  stretched along its length to reach a cell past each bank (the game's own are 1 to 1.5 times long; never shorter, at most twice) and
+  stands at the banks' height. The road's cells between the banks become river cells, as the game's cells under its bridges are (id 17,
+  fought as arena 3, the river's colour on the minimap), so the river runs on under the bridge with no taper; units cross rivers anywhere
+  in the game, the bridge is a look. **Checks** warns about a crossing more than 30 degrees from square (the game's bridges all cross
+  square: the deck's ends stand over the water on one side), a bridge stretched past 1.5 times, and a river too wide for it at twice.
+  Bridges are listed in the outliner under **Bridges**; **Selected** shows one (its crossing, the river's width and angle, its length
+  and height) with **Nudge x, z** and **Turn** fields, **Remove** (the river still runs on) or **Put back**, and **Reset**. In 3D the
+  Scenery and Props tools pick them: the move handle slides one on the ground, the turn ring turns it, Delete removes it. A nudge, turn or
+  removal is kept with the crossing (found again by its place) as you paint on. The bridges are props of the stage: the stage's own
+  entry writes them (`[props.stage.<id>]`, group 19 in placement 8 when it is free, props 4032 on), so your own props keep their
+  numbers below 4032 and groups below 19. On a stage started from a game stage only crossings you painted get one (the game's own bridges
+  stay its piece 8).
 
 ### Curves
 
@@ -220,7 +252,8 @@ and **Stage**. Each dock folds to a thin rail (`[`, `]` and `\`, or the chevrons
   the same docks: switch whenever you like; undo covers both.
 * **Scene** (the left dock): **Reference**, a retail stage on the map, read only, with its bases; in 3D its pieces, bases and terrain,
   read only but for props on stages 0 to 22 ("Props" below); **None: your stage** returns to yours. Under it the outliner: the twenty
-  placements and what fills each, the eight bases with their names, the curves (when there are any; a click takes the Curves tool),
+  placements and what fills each, the eight bases with their names, the bridges, the curves (when there are any; a click takes the
+  Curves tool),
   and the props under their groups, with a filter. A click selects
   (the Inspector shows it under Selected; in 3D the object too, when the active tool lets it be picked), a double click shows it on the
   map or frames it in 3D.
@@ -239,7 +272,8 @@ and **Stage**. Each dock folds to a thin rail (`[`, `]` and `\`, or the chevrons
     (a round brush that paints while you drag: a cell is painted when its middle lies inside the circle; **Rough edge** makes its
     outline wander like the game's own field and forest edges, the same noise along a stroke so dabs join), **Line** (from where you
     press to where you let go; a line of one cell's width is 4-connected, so a wall drawn with it has no corner gaps) or **Fill** (the
-    connected area of one kind as shown; it stops at curves).
+    connected area of one kind as shown; it stops at curves). **Sand beach** (with the beach on): **Leave** (the brush paints kinds),
+    **Erase** or **Give back** the automatic sand under the brush.
   * **Curves**: **Road**, **River** or **Coast**, its width (roads and rivers) or **Water** | **Island** (coasts), **Show the cells a
     curve takes**, and the list of curves ("Curves" above).
   * **Height**: **Raise**, **Lower**, **Smooth**, **Flatten** (to the height where the stroke starts) on the vertices under the brush,
@@ -255,12 +289,14 @@ and **Stage**. Each dock folds to a thin rail (`[`, `]` and `\`, or the chevrons
   When the Inspector is narrow the seven tools (and the other wide switches) become a drop-down.
 * **Selected** (the second page): the selected base (its position, height from the terrain, type, radius, heading, name and description:
   plain letters, digits and punctuation; Checks warns about other characters), the selected placement (what fills it; in 3D placements
-  1 to 8 also their place and turn), the selected prop, the selected group, or the selected curve (Road | River or Water | Island, its
+  1 to 8 also their place and turn), the selected bridge, the selected prop, the selected group, or the selected curve (Road | River or
+  Water | Island, its
   width, its cells, its points with the selected one's column and row, **Delete point**, **Delete curve**).
 * **Stage** (the third page): the id, the mod's name, the donor (on a stage started from a game stage: that stage and a count of your
   changes), the **Tiles**, the **Overview**, **Try it with**, the seed of New > Generated landscape, the minimap (Automatic, Made from
-  the terrain or the stage's own on a stage started from a game stage); then **Bases**, the eight slots with their names, types and
-  radii (a click shows one under Selected).
+  the terrain or the stage's own on a stage started from a game stage); **Beaches and bridges** (the sand beach and its width, what it
+  plays as, the bridges and how many stand); then **Bases**, the eight slots with their names, types and radii (a click shows one under
+  Selected).
 * **Assets** (the tray under the view): the asset browser in 3D, and the meters on its top line (scenery bytes, props, monsters,
   meshes, joints), which stay when the tray is folded.
 * **Toolbar**: **New** (a blank stage; a generated landscape from the seed: hills, a river in its bed, forests, roads, a walled compound
@@ -341,7 +377,9 @@ is drawn at the map's size, as the stage's own pieces are (the map draws scenery
 
 **Save** writes a `.fkstage` file: a text file with the id, donor, tile set, overview and minimap choices, bases, pieces, the placements
 moved in 3D (`[place.<n>]` with `pos` and `rot`), the ground looks of battle ids (`[look]`), the hand-picked tiles (`[tiles]`, `cell = row
-column square turn`), the curves (`[curve.<n>]` with `kind = road|river|coast`, `width` or `land`, `points = column,row ...` in cells)
+column square turn`), the beach and bridges (`[coast]`: `beach`, `beach_width`, `bridges`, the erased sand as `no_beach = row column0
+column1`, each bridge changed by hand as `bridge = x z removed dx dz turn`, x and z its automatic middle), the curves (`[curve.<n>]` with
+`kind = road|river|coast`, `width` or `land`, `points = column,row ...` in cells)
 and the whole terrain (90 rows of ids in hex: the painted cells, the curves' cells follow from the curves; 91 rows of heights). Projects
 without curves open and save as before. A stage started from a game stage keeps only its
 changes there (`cell = row column id`, `height = row column value`) and its changed bases. It holds only your own work. Projects of
@@ -425,6 +463,17 @@ A stage started from stage 5:
     base.1.heading = 0
     terrain.cells = [[40, 40, 41, 42, 4], [62, 52, 63, 55, 99]]
 
+With bridges the entry ends with the stage's own props section (the game reads props from any of a mod's `data/*.toml`):
+
+    [props.stage.27]
+    # group.19 = "Bridges"
+    group.19.place = 8
+    prop.4032.asset = "local:14:8"
+    prop.4032.pos = [-709.64, -1.75, -1009.38]   # the model's origin: the bridge's middle lies at (93.7, 505.2)
+    prop.4032.rot = [0, -22, 0]                  # along the road
+    prop.4032.scale = [1.128, 1, 1]              # stretched to reach the banks
+    prop.4032.group = 19
+
 And in `data/props.toml` (README, "Props"; `# prop.<n>.blocks` is the toolkit's own note of a prop whose **Blocks units** differs
 from the default, read back by the toolkit, skipped by the game):
 
@@ -450,6 +499,8 @@ started from a game stage. `check` prints every check and ends with status 1 whe
 with curves it counts them and the cells they take, and checks them: a point more than 8 cells past the map's edge (an error), a curve
 wholly off the map, a road or river ending less than 1.5 cells short of the edge, a curve crossing itself, two rivers crossing without
 a fork, a river turning tighter than its water's half-width. `mod` and `export` make the curves' cells, rivers and coasts as the tab does.
+with the beach or bridges on it first prints `coast:` (the sand, crossing and bridge counts) and a line per bridge (where it stands, its
+turn and length, the river's width and angle).
 `mod` writes the mod folder (the same files as the tab, and `mod.ini` when the folder has none); `export` writes the files without
 `mod.ini`. The pieces made from the tiles, the game's buildings and a stage started from a game stage are read from your disc: `--iso`
 names it (`mod` without it refuses them). `--arenas` judges the terrain's ids by a mod folder's arenas (its `data/*.toml`
@@ -462,7 +513,11 @@ check (open ground on the two sides of a wall within 220 units; "Painting a stag
 `stages.<verb>` (README, "Test hooks"): `new:blank|sample[:seed]`, `vanilla:<stage>` (New > From a game stage), `tiles:<stage>`,
 `id:<n>`, `donor:<n>`, `name:<text>`, `mission:<y01|none>`, `open:<path>`, `save:<path>`, `mode:paint|height|tiles|bases`,
 `tile:<x>,<z>,<square>,<turn>|<x>,<z>,auto` (a hand-picked tile), `tilebrush:<square>,<turn>|auto` (the Tiles tool's square),
-`groundlook:<id>,<material>|<id>,auto`, `overview:own|stage`, `minimap:auto|own|game`, `carve`, `mapshow:kinds|ground`, `shape:brush|line|fill`, `kind:<id>`, `htool:raise|lower|smooth|flatten`,
+`groundlook:<id>,<material>|<id>,auto`, `overview:own|stage`, `minimap:auto|own|game`, `carve`, `mapshow:kinds|ground`, the beach and
+bridges (`beach:on|off`, `beachwidth:<cells>`, `bridges:on|off`, `beachbrush:leave|erase|back` (then `paint:` dabs it), `bridgeoff:<n>`,
+`bridgeon:<n>`, `bridgenudge:<n>:<dx>,<dz>[,<turn>]`, `selectbridge:<n>`, `logcoast`, and the checks `expectbeach:<min>[,<max>]` (sand
+cells), `expectcrossing:<min>[,<max>]` (road cells made river), `expectbridges:<min>[,<max>]` (standing), `expectbridge:<n>:<x>,<z>,<turn>,<scale>[,<tolerance>]`,
+`expectpick:bridge[:<n>]`; bridges count from 1), `shape:brush|line|fill`, `kind:<id>`, `htool:raise|lower|smooth|flatten`,
 `brush:<cells>`, `rate:<strength>`, `paint:<x>,<z>` (one dab at a cell), `line:<x0>,<z0>,<x1>,<z1>`, `rect:<x0>,<z0>,<x1>,<z1>`, `fill:<x>,<z>`,
 `height:<x>,<z>,<amount>[,<level>]` (the height tool at a vertex), `base:<n>:<x>,<z>[,<radius>,<type>,<heading>]` (world units),
 `basename:<n>:<text>`, `basedesc:<n>:<text>`, `baseoff:<n>`, `selectbase:<n>`, `piece:<n>:gen:<vground|vforest|vriver|vriver2|vsea|vsea2|vsurf|building>|file:<path>|ref:<local:S:P>|vanilla|none`, `undo`,
@@ -540,6 +595,12 @@ Found by playing painted stages; **Checks** warns about the first two (the walk 
   0.2 cells), not their exact hand-cut outlines; a fork is closed with a fan of the toolkit's own.
 * Stages 16 and 17 have no tiles (their grounds are modelled corridors); a stage started from them keeps their ground.
 * Battles in the open use the retail arenas the terrain ids name; new arenas are not part of a stage.
+* The beach covers field cells only; the game's hand-painted bands have a few deeper bays (up to 10 cells on stage 0) the width setting
+  does not make. Lakes get sand like the sea (the game's one lake, on stage 13, has none): erase it there.
+* Bridges: one model (the game's has one bridge); a crossing is found where a road up to 10 cells wide cuts a river into two ends that
+  face each other, or a road's cells have river on both sides along the river's own direction; a road along a river, one through a fork's
+  middle, or water other than a river (the sea, a lake) gets none. A bridge stands at the higher bank's height: on banks of very
+  different heights one end floats or sinks.
 * Props that block units do so only on new stages (a stage started from a game stage is one: its patch carries them); a retail stage
   shown as the Reference keeps the disc's terrain.
 * The 3D view can draw only so much geometry a frame: some twenty copies of a heavy model (a whole arena piece such as arena 1's ring
