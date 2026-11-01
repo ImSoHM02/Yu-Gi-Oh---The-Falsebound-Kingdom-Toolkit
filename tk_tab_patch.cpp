@@ -1678,6 +1678,7 @@ bool PatchTab::test_action(Context& ctx, const std::string& verb, const std::str
         std::snprintf(file_filter, sizeof(file_filter), "%s", arg.c_str());
     } else if (verb == "name") {
         std::snprintf(mod_name, sizeof(mod_name), "%s", arg.c_str());
+        ctx.set_setting("patch_mod_name", mod_name); /* as the field does */
     } else if (verb == "writeiso") {
         write_iso(ctx);
     } else if (verb == "writemod") {
