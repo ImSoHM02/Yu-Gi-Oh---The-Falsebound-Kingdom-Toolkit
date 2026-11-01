@@ -11,8 +11,9 @@ In a temporary folder (deleted afterwards; TK_KEEP=1 keeps it), with the test mo
   2. the New arenas tab: arena 20 with the models added by Add glTF (each a model file of the mod in props/, placed as a prop, with its
      source remembered and a report), a refused file, another scale for a second copy (props/hierarchy_2.dat), the display-list meter
      counting them and leaving the big grid out, the Mod group's entry, a Re-import with another scale, the mod folder written
-     (props/*.dat byte for byte what the command line makes; data/props.toml with the sources as comments);
-  3. the mod folder opened again after the cube's glTF was edited: its source remembered, Re-import picks up the edit;
+     (props/*.dat byte for byte what the command line makes; data/props.toml with the options as comments, no path);
+  3. the mod folder opened again after the cube's glTF was edited: its source remembered (the user folder's record), Re-import picks up the
+     edit; and with a fresh user folder (another computer) Re-import asks for the glTF; no file of a written mod folder holds a path;
   4. the Stages tab: stage 27 with a glTF prop, saved as a project (the source kept) and opened again (the model made again);
   5. screenshots of the views by day and by night when a folder is given (the toolkit's own captures).
 Exits non-zero when a check fails.
@@ -42,7 +43,7 @@ def check(ok, what, out=''):
             print('    ' + line)
 
 
-def toolkit(exe, iso, tmp, actions, picks=None, tag='run'):
+def toolkit(exe, iso, tmp, actions, picks=None, tag='run', ud=None):
     f = os.path.join(tmp, tag + '.txt')
     with open(f, 'w', encoding='utf-8') as o:
         o.write('\n'.join(actions) + '\n')
@@ -51,7 +52,7 @@ def toolkit(exe, iso, tmp, actions, picks=None, tag='run'):
     env.setdefault('SDL_WINDOW_ACTIVATE_WHEN_SHOWN', '0')
     env.setdefault('SDL_WINDOW_ACTIVATE_WHEN_RAISED', '0')
     r = subprocess.run([exe, '--disc', iso, '--window-pos', os.environ.get('TK_WINDOW_POS', '2080,100'), '--window',
-                        os.environ.get('TK_WINDOW', '1600x1000'), '--no-reopen', '--user-dir', os.environ.get('TK_USER_DIR', os.path.join(tmp, 'ud')),
+                        os.environ.get('TK_WINDOW', '1600x1000'), '--no-reopen', '--user-dir', ud or os.environ.get('TK_USER_DIR', os.path.join(tmp, 'ud')),
                         '--test-ui-file', f], capture_output=True, text=True, env=env)
     out = r.stdout + r.stderr
     with open(os.path.join(tmp, tag + '_out.txt'), 'w', encoding='utf-8') as o:
@@ -243,10 +244,31 @@ def main():
         check('Props: cube.glb converted as props/cube.dat' in out and 'Props: refused as expected' in out, 'the log names each conversion and the refusals', out)
         tp = os.path.join(mod, 'data', 'props.toml')
         toml = open(tp, encoding='utf-8').read() if os.path.exists(tp) else ''
-        for f, src in (('cube', 'cube.glb'), ('plane', 'plane.gltf'), ('hierarchy', 'hierarchy.gltf'), ('hierarchy_2', 'hierarchy.gltf')):
-            ln = [l for l in toml.splitlines() if l.startswith('# gltf "props/%s.dat" = "' % f)]
-            check(len(ln) == 1 and src + '"' in ln[0], 'data/props.toml keeps the source of props/%s.dat (%s)' % (f, ln[0] if ln else 'none'))
-        check('scale=4 ' in toml and 'texture=auto mipmaps=1' in toml, 'and its options (scale=4 for the second copy)')
+        for f in ('cube', 'plane', 'hierarchy', 'hierarchy_2'):
+            ln = [l for l in toml.splitlines() if l.startswith('# gltf "props/%s.dat" ' % f)]
+            check(len(ln) == 1 and ' = ' not in ln[0] and 'texture=auto mipmaps=1' in ln[0],
+                  'data/props.toml keeps the options of props/%s.dat, not its path (%s)' % (f, ln[0] if ln else 'none'))
+        check('"props/hierarchy_2.dat" scale=4 ' in toml, 'and scale=4 for the second copy')
+        ud = os.environ.get('TK_USER_DIR', os.path.join(tmp, 'ud'))
+
+        def no_paths(folder, what):
+            """no file of the written mod folder holds the glTF's folder, the user folder or the temporary folder"""
+            needles = set()
+            for p in (models, ud, tmp):
+                for v in (p, P(p), p.replace('/', '\\')):
+                    needles.add(v.encode('utf-8'))
+                    needles.add(v.lower().encode('utf-8'))
+            bad = []
+            for r, _, fl in os.walk(folder):
+                for n in fl:
+                    b = open(os.path.join(r, n), 'rb').read()
+                    if any(x in b or x in b.lower() for x in needles):
+                        bad.append(os.path.relpath(os.path.join(r, n), folder))
+            check(os.path.isdir(folder) and not bad, '%s holds no path of this computer (%s)' % (what, ', '.join(bad) if bad else 'none found'))
+
+        no_paths(mod, 'the arena mod folder')
+        rec = os.path.join(ud, 'gltf_sources.txt')
+        check(os.path.exists(rec) and 'cube.glb' in open(rec, encoding='utf-8').read(), 'the user folder records where each file came from')
         check('props/bigmesh.dat' not in toml and not os.path.exists(os.path.join(mod, 'props', 'bigmesh.dat')), 'a file no prop uses is not written')
         for f in ('cube', 'plane', 'hierarchy'):
             a, b = os.path.join(mod, 'props', f + '.dat'), os.path.join(cli, f + '.dat')
@@ -265,6 +287,15 @@ def main():
         check(rc == 0 and '0 failures' in out2, 'the mod folder read back: the source remembered, Re-import takes the edited glTF', out2)
         after = open(os.path.join(mod, 'props', 'cube.dat'), 'rb').read() if os.path.exists(os.path.join(mod, 'props', 'cube.dat')) else b''
         check(after != before and len(after) > len(before) and Arc(after).walk()[1] == 2, 'props/cube.dat written again with the bigger texture')
+        no_paths(mod, 'the mod folder written again')
+
+        # ---- 3b. the same mod folder on "another computer" (a fresh user folder): Re-import asks for the glTF ----
+        acts2b = ['tab:arenas', 'arenas.openmod:' + P(mod), 'arenas.select:20', 'arenas.propmode:prop', 'arenas.props.expectcount:9',
+                  'arenas.props.expectgltfunknown:props/plane.dat', 'arenas.props.reimport:props/plane.dat', 'wait:40',
+                  'arenas.props.expectgltf:props/plane.dat=plane.gltf', 'arenas.props.expectreport:props/plane.dat=128x128 RGB5A3']
+        rc, out2b = toolkit(tk, iso, tmp, acts2b, {'TK_TEST_PICK_PROPS_GLTF_SOURCE': M('plane.gltf')}, 'elsewhere', ud=os.path.join(tmp, 'ud_other'))
+        check(rc == 0 and '0 failures' in out2b and 'dialog props_gltf_source answered' in out2b,
+              'without a record (a fresh user folder) Re-import asks for the glTF and converts it', out2b)
 
         # ---- 4. the Stages tab ----
         mod3 = os.path.join(tmp, 'mods', 'GltfStage')
@@ -288,6 +319,7 @@ def main():
         t3 = os.path.join(mod3, 'data', 'props.toml')
         check(os.path.exists(t3) and '[props.stage.27]' in open(t3, encoding='utf-8').read() and os.path.exists(os.path.join(mod3, 'props', 'cube.dat')),
               'the stage mod folder has [props.stage.27] and props/cube.dat')
+        no_paths(mod3, 'the stage mod folder')
         acts4 = ['tab:stages', 'stages.open:' + P(proj), 'stages.view:3d', 'stages.mode:props', 'wait:5', 'stages.props.expectcount:4',
                  'stages.props.expectfile:props/cube.dat', 'stages.props.expectgltf:props/hierarchy.dat=hierarchy.gltf',
                  'stages.props.expectreport:props/cube.dat=128x128', 'stages.props.expecterrors:0']

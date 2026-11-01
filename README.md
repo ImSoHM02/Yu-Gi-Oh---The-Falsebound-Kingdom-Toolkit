@@ -870,10 +870,12 @@ place it again, drag it in, pick one of its meshes, scale it; the game draws it 
   the game leaves such a prop out), more than a quarter of the display-list budget, a file larger than the place's scene buffer
   (refused).
 * **Re-import** (beside **Place**) converts the same glTF again, with the options shown: after an edit in Blender, every prop that uses
-  the file shows the new model. The source and its options are kept in `data/props.toml` as a comment line the game skips
-  (`# gltf "props/crate.dat" = "C:/models/crate.glb" scale=10 texture=auto mipmaps=1`), so **Open mod folder…** remembers them, and in
-  the Stages tab's project (`.fkstage`), which makes the file again from its glTF when the project is opened. The comment holds the
-  path on your computer: take it out of a mod you share if you mind.
+  the file shows the new model. **The mod folder holds no path of your computer:** `data/props.toml` keeps only the options, as a
+  comment line the game skips (`# gltf "props/crate.dat" scale=10 texture=auto mipmaps=1`). Where each file came from is kept in the
+  toolkit's user folder (`gltf_sources.txt`: the converted file's name, a hash of its bytes and the glTF's path), so **Open mod folder…**
+  on the same computer still offers Re-import; for a mod folder of another computer or person, Re-import first asks for the glTF with
+  the file dialog. The Stages tab's project (`.fkstage`), which stays on your computer, keeps the glTF's path and makes the file again
+  from it when the project is opened.
 * **The same file twice** with other options gets a file of its own (`props/crate_2.dat`).
 
 The command line converts too: `fk_toolkit --gltf-prop crate.glb --prop-out crate.dat` ("Command line").
@@ -1421,7 +1423,8 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `expectshown:<n>=0|1`, `expectfile:<path in the mod>`; props from glTF: `gltfoptions:scale=<units per metre>,texture=auto|cmpr|rgb5a3|rgba8,mipmaps=0|1`
     (what Add glTF uses next), `addgltf:<.gltf|.glb>` (converted, added to the Mod group and placed) and `addgltfbad:` (must be refused),
     `setgltf:<path in the mod>=scale|texture|mipmaps,<value>` (a file's options), `reimport:<path in the mod>`, `gltfreport:<path in the
-    mod>` (the report into the log), and the checks `expectgltf:<path in the mod>=<text of the source path>`, `expectreport:<path in the
+    mod>` (the report into the log; `reimport:` of a file whose glTF is not known asks through the dialog `props_gltf_source`), and the
+    checks `expectgltf:<path in the mod>=<text of the source path>`, `expectgltfunknown:<path in the mod>`, `expectreport:<path in the
     mod>=<text of a report line or the summary>`;
   * Effect skins (`skins.`): `new[:<name>]`, `select:<name>`, `texture:<n>=<png>` and `texturebad:` (must be refused),
     `saveoriginal:<n>=<png>`, `tint:r,g,b[,a]`, `hue:<degrees>`, `flag:<tint_screen|tint_models|basic|special>=0|1`,
@@ -1648,15 +1651,18 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
 
 ### Props from glTF (2026-11-01)
 
-* `tools/gltf_prop_test.py` (35 checks, all pass): the test models of `tools/gltf_test_models.py` (a textured 1 m cube in a GLB, a
+* `tools/gltf_prop_test.py` (40 checks, all pass): the test models of `tools/gltf_test_models.py` (a textured 1 m cube in a GLB, a
   cut-out plane with an external PNG and a translucent pane, a two-node hierarchy with vertex colours, no normals, an animation and a
   camera, a JPEG-textured cube, a 740 x 740 grid of 547,600 vertices, lines only, a JSON that ends early) converted on the command line
   with their reports, refusals and options; every archive read back (one public `scene_data`, no external symbols, relocations inside
   the data, the joints, meshes and passes the report counts); Add glTF in the New arenas tab (four files, two refused, a second scale
   as `props/hierarchy_2.dat`), the display-list meter (1,728 bytes for nine props; the grid left out past 8 MB, Go to's first prop), the
   Mod group's entries, Re-import with another scale, the mod folder (each `props/*.dat` byte for byte what the command line writes;
-  the sources kept as comments), the folder opened again after the glTF was edited (Re-import takes the edit), the Stages tab with a
-  saved and reopened project (the files made again from their glTF files).
+  only the options as comments; no file of it, nor of the Stages tab's mod folder, holds the glTF's folder, the user folder or the
+  temporary folder), the folder opened again after the glTF was edited (the user folder's record gives the source; Re-import takes the
+  edit), the same folder with a fresh user folder (Re-import asks for the glTF), the Stages tab with a saved and reopened project (the
+  files made again from their glTF files). After the merge of Test in game: `props`, `layout`, `dlmeter` and `testgame` (9, against
+  `tk_argrec`) pass.
 * The importer after its glTF reader moved to `mv_gltf.c`: an edited Robotic Knight export (`tools/gltf_edit_test.py`) imports to the
   same archive, byte for byte, as with the toolkit before the change; every other suite passes unchanged (vground 30, stage3d 15,
   stageprops 22, props 25, arena3d 20, new_arena 7, mod_folder 25, routes 15, script_mode 9, layout 11, dlmeter 8, paint 28).

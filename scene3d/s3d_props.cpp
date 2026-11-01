@@ -349,10 +349,11 @@ void PropsDoc::clear()
     gltf.clear();
 }
 
-std::string gltf_source_line(const std::string& path, const GltfSource& g)
+std::string gltf_source_line(const std::string& path, const GltfSource& g, bool with_src)
 {
     const char* tf = g.tex_format == 14 ? "cmpr" : g.tex_format == 5 ? "rgb5a3" : g.tex_format == 6 ? "rgba8" : "auto";
-    return "# gltf " + quote(path) + " = " + quote(g.src) + " scale=" + num(g.scale) + " texture=" + tf + " mipmaps=" + (g.mipmaps ? "1" : "0");
+    return "# gltf " + quote(path) + (with_src && !g.src.empty() ? " = " + quote(g.src) : std::string()) + " scale=" + num(g.scale) +
+           " texture=" + tf + " mipmaps=" + (g.mipmaps ? "1" : "0");
 }
 
 bool parse_gltf_source_line(const std::string& line, std::string& path, GltfSource& g)
@@ -364,20 +365,19 @@ bool parse_gltf_source_line(const std::string& line, std::string& path, GltfSour
     }
     i += 7;
     Val a, b;
-    if (!parse_val(line, i, a) || a.kind != Val::Str) {
-        return false;
-    }
-    ws(line, i);
-    if (i >= line.size() || line[i] != '=') {
-        return false;
-    }
-    i++;
-    if (!parse_val(line, i, b) || b.kind != Val::Str || a.s.empty() || b.s.empty()) {
+    if (!parse_val(line, i, a) || a.kind != Val::Str || a.s.empty()) {
         return false;
     }
     path = a.s;
     g = GltfSource{};
-    g.src = b.s;
+    ws(line, i);
+    if (i < line.size() && line[i] == '=') { /* a project's line: the glTF's path (a mod folder's line has none) */
+        i++;
+        if (!parse_val(line, i, b) || b.kind != Val::Str) {
+            return false;
+        }
+        g.src = b.s;
+    }
     std::istringstream rest(line.substr(i));
     std::string tok;
     while (rest >> tok) {
@@ -411,7 +411,7 @@ std::string PropsDoc::toml() const
             for (const std::string& f : used_files()) {
                 auto g = gltf.find(f);
                 if (g != gltf.end()) {
-                    o += gltf_source_line(f, g->second) + "\n";
+                    o += gltf_source_line(f, g->second, false) + "\n"; /* the options only: a mod folder holds no path of the computer */
                 }
             }
         }
@@ -529,7 +529,7 @@ int PropsDoc::read_toml(const std::string& text, const std::string& file, std::v
                 std::string gp;
                 GltfSource gs;
                 if (parse_gltf_source_line(line, gp, gs)) {
-                    gltf[gp] = gs;
+                    { GltfSource& e = gltf[gp]; std::string keep = e.src; e = gs; if (e.src.empty()) { e.src = keep; } }
                     continue;
                 }
             }

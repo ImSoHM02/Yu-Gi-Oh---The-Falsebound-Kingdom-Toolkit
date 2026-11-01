@@ -814,7 +814,7 @@ bool StagesTab::save_to(Context& ctx, const std::string& p)
                 /* a model file made from a glTF: its source and options ("#@ # gltf ..."), converted again when the project is read */
                 auto gs = pe.doc.gltf.find(pr.asset);
                 if (gs != pe.doc.gltf.end()) {
-                    std::string gl = "#@ " + s3d::gltf_source_line(pr.asset, gs->second) + "\n";
+                    std::string gl = "#@ " + s3d::gltf_source_line(pr.asset, gs->second, true) + "\n"; /* the project keeps the path */
                     if (text.find(gl) == std::string::npos) {
                         text += gl;
                     }

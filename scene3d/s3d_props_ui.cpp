@@ -425,6 +425,108 @@ bool convert_gltf(const GltfSource& g, std::vector<uint8_t>& out, PropsEdit::Glt
 
 } // namespace
 
+namespace {
+
+std::string bytes_hash(const std::vector<uint8_t>& b)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (uint8_t c : b) {
+        h = (h ^ c) * 1099511628211ull;
+    }
+    char s[24];
+    std::snprintf(s, sizeof s, "%016llx", (unsigned long long)h);
+    return s;
+}
+
+std::string sources_file(Context& ctx)
+{
+    return ctx.user_dir() + "/gltf_sources.txt";
+}
+
+} // namespace
+
+void PropsEdit::remember_source(Context& ctx, const std::string& file)
+{
+    auto g = doc.gltf.find(file);
+    auto b = doc.files.find(file);
+    if (g == doc.gltf.end() || b == doc.files.end() || g->second.src.empty()) {
+        return;
+    }
+    std::ofstream o(std::filesystem::path(std::u8string((const char8_t*)sources_file(ctx).data(), sources_file(ctx).size())), std::ios::app | std::ios::binary);
+    if (o) {
+        o << bytes_hash(b->second) << '\t' << file_name(file) << '\t' << g->second.src << '\n';
+    }
+}
+
+bool PropsEdit::find_source(Context& ctx, const std::string& file)
+{
+    auto g = doc.gltf.find(file);
+    if (g == doc.gltf.end()) {
+        return false;
+    }
+    if (!g->second.src.empty()) {
+        return true; /* the stage project's, or found before */
+    }
+    auto b = doc.files.find(file);
+    if (b == doc.files.end()) {
+        return false;
+    }
+    std::string key = bytes_hash(b->second) + '\t' + file_name(file) + '\t';
+    if (!source_looked.insert(file + '\t' + key).second) {
+        return false; /* looked up before for these bytes */
+    }
+    std::vector<uint8_t> t;
+    if (!read_file(sources_file(ctx), t)) {
+        return false;
+    }
+    std::string text(t.begin(), t.end()), found;
+    for (size_t p = 0; p < text.size();) {
+        size_t nl = text.find('\n', p);
+        std::string l = text.substr(p, nl == std::string::npos ? std::string::npos : nl - p);
+        p = nl == std::string::npos ? text.size() : nl + 1;
+        if (l.compare(0, key.size(), key) == 0) {
+            found = l.substr(key.size()); /* the last record of these bytes wins */
+        }
+    }
+    if (!found.empty() && found.back() == '\r') {
+        found.pop_back();
+    }
+    g->second.src = found;
+    return !found.empty();
+}
+
+bool PropsEdit::reimport_or_ask(Editor& ed, Context& ctx, const std::string& file, std::string& why)
+{
+    auto it = doc.gltf.find(file);
+    if (it == doc.gltf.end()) {
+        why = file + " was not made from a glTF";
+        return false;
+    }
+    if (find_source(ctx, file)) {
+        return reimport(ed, ctx, file, why);
+    }
+    if (ctx.dialog_open()) {
+        why = "a dialog is open";
+        return false;
+    }
+    PropsEdit* self = this;
+    Editor* e = &ed;
+    ctx.open_file_dialog("props_gltf_source", ("Which glTF is " + file + " made from?").c_str(), { { "glTF model (*.gltf, *.glb)", "gltf;glb" } },
+                         ctx.setting("props_gltf_dir"), [self, e, file](Context& c, const std::string& path) {
+                             auto g = self->doc.gltf.find(file);
+                             if (g == self->doc.gltf.end()) {
+                                 return;
+                             }
+                             g->second.src = path;
+                             std::string w;
+                             if (!self->reimport(*e, c, file, w)) {
+                                 c.log(Level::Error, "Props: %s: %s.", path.c_str(), w.c_str());
+                             }
+                         });
+    ctx.log(Level::Info, "Props: %s: its glTF is not known on this computer; choose it.", file.c_str());
+    return true;
+}
+
 bool PropsEdit::add_gltf(Editor& ed, Context& ctx, PropsPlace* pl, const std::string& path, std::string& why, std::string* out)
 {
     GltfSource g;
@@ -455,6 +557,7 @@ bool PropsEdit::add_gltf(Editor& ed, Context& ctx, PropsPlace* pl, const std::st
     doc.file_from[p] = file_name(path);
     doc.gltf[p] = g;
     gltf_reports[p] = rep;
+    remember_source(ctx, p);
     for (const std::string& l : rep.lines) {
         ctx.log(l.rfind("warning:", 0) == 0 ? Level::Warn : Level::Info, "Props: %s: %s", file_name(path).c_str(), l.c_str());
     }
@@ -482,6 +585,10 @@ bool PropsEdit::reimport(Editor& ed, Context& ctx, const std::string& file, std:
         why = file + " was not made from a glTF";
         return false;
     }
+    if (!find_source(ctx, file)) {
+        why = "the glTF of " + file + " is not known on this computer";
+        return false;
+    }
     std::vector<uint8_t> b;
     GltfReport rep;
     if (!convert_gltf(it->second, b, rep, why)) {
@@ -493,6 +600,7 @@ bool PropsEdit::reimport(Editor& ed, Context& ctx, const std::string& file, std:
     }
     doc.files[file] = b;
     gltf_reports[file] = rep;
+    remember_source(ctx, file);
     Asset a;
     a.kind = Asset::File;
     a.file = file;
@@ -546,11 +654,13 @@ void PropsEdit::mod_item(Context& ctx, Editor& ed, const Asset& a, float width)
     if (it == doc.gltf.end()) {
         return;
     }
+    find_source(ctx, a.file);
     GltfSource& g = it->second;
     ImGui::PushID(a.file.c_str());
     {
         ui::FontScope fs(ui::Font::Caption);
-        ui::text_fit("From " + g.src, width, ui::pal().dim);
+        ui::text_fit(g.src.empty() ? std::string("Its glTF is not known on this computer: Re-import asks for it") : "From " + g.src, width,
+                     ui::pal().dim);
     }
     bool opts_changed = false;
     if (ui::begin_props("##gltfopt", 74)) {
@@ -624,10 +734,12 @@ void PropsEdit::mod_item_actions(Context& ctx, Editor& ed, const Asset& a)
     ImGui::PushID(a.file.c_str());
     ImGui::SameLine();
     if (ui::button("Re-import", ui::Button_Small, nullptr,
-                   ("Convert " + file_name(g.src) + " again (an edited model, or the options below): every prop that uses it shows the new model").c_str(),
+                   (g.src.empty() ? std::string("Choose the glTF this file was made from (this computer does not know it) and convert it again")
+                                  : "Convert " + file_name(g.src) + " again (an edited model, or the options below): every prop that uses it shows the new model")
+                       .c_str(),
                    !ed.rules.read_only)) {
         std::string why;
-        if (!reimport(ed, ctx, a.file, why)) {
+        if (!reimport_or_ask(ed, ctx, a.file, why)) {
             ctx.log(Level::Error, "Props: %s: %s.", g.src.c_str(), why.c_str());
         }
     }
@@ -1494,7 +1606,7 @@ bool PropsEdit::test_action(Context& ctx, Editor& ed, PropsPlace& pl, const Prop
     }
     if (verb == "reimport") { /* reimport:<path in the mod> */
         std::string why;
-        return reimport(ed, ctx, arg, why) || fail(why);
+        return reimport_or_ask(ed, ctx, arg, why) || fail(why); /* without a known glTF: TK_TEST_PICK_PROPS_GLTF_SOURCE answers */
     }
     if (verb == "setgltf") { /* setgltf:<path in the mod>=scale,<f> | texture,<name> | mipmaps,0|1 (the picked file's options) */
         auto it = doc.gltf.find(a);
@@ -1512,7 +1624,15 @@ bool PropsEdit::test_action(Context& ctx, Editor& ed, PropsPlace& pl, const Prop
         }
         return true;
     }
+    if (verb == "expectgltfunknown") { /* expectgltfunknown:<path in the mod>: made from a glTF this computer does not know */
+        auto it = doc.gltf.find(arg);
+        if (it == doc.gltf.end()) {
+            return fail(arg + " was not made from a glTF");
+        }
+        return !find_source(ctx, arg) || fail(arg + " comes from " + it->second.src);
+    }
     if (verb == "expectgltf") { /* expectgltf:<path in the mod>=<text the source path holds> */
+        find_source(ctx, a);
         auto it = doc.gltf.find(a);
         if (it == doc.gltf.end()) {
             return fail(a + " has no glTF source");
