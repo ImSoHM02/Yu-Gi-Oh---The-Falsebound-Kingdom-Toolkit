@@ -1087,57 +1087,151 @@ static int vg_ground(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, si
             nq++;
         }
     }
-    /* the coast rounded: a water cell with land on two sides (three of its corners touch land) gets the land's triangle over those
-     * corners, so a staircase of cells reads as a diagonal shore, as the game's coasts do */
-    tris = (uint16_t*)malloc(sizeof(uint16_t) * 4 * 3 * FKST_CELLS * FKST_CELLS);
-    for (r = 0; r < FKST_CELLS; r++) {
-        for (c = 0; c < FKST_CELLS; c++) {
-            const FkstTile* e = &tl[r][c];
-            int land[4], nl = 0, miss = -1, sq = 0, ori = 0, fb = 0, j;
-            uint8_t cm[4];
+    /* the shore, as the game's sea stages have it: the ground goes on one cell into the water (the water cells next to land), its outer
+     * points sunk under the sea's upper layer, so the sand shows through the surf and the sea begins a cell out; the corners of that ring
+     * are rounded (a water cell three of whose corners touch it gets the ring's triangle over them) */
+    {
+        static uint8_t cover[FKST_CELLS][FKST_CELLS];
+        static uint8_t landv[FKST_VERTS][FKST_VERTS], coverv[FKST_VERTS][FKST_VERTS];
+        int dr, dc;
 
-            if ((e->flags & FKST_TILE_DRAWN) || s->ids[r][c] != FKST_WATER) {
-                continue;
-            }
-            for (k = 0; k < 4; k++) {
-                int vr = r + k_geo[k][1], vc = c + k_geo[k][0], dr, dc;
+        memset(landv, 0, sizeof(landv));
+        memset(coverv, 0, sizeof(coverv));
+        for (r = 0; r < FKST_CELLS; r++) {
+            for (c = 0; c < FKST_CELLS; c++) {
+                cover[r][c] = s->ids[r][c] != FKST_WATER ? 1 : 0;
+                for (dr = -1; dr <= 1 && !cover[r][c]; dr++) {
+                    for (dc = -1; dc <= 1; dc++) {
+                        int rr = r + dr, cc = c + dc;
 
-                land[k] = 0;
-                for (dr = -1; dr <= 0; dr++) {
-                    for (dc = -1; dc <= 0; dc++) {
-                        int rr = vr + dr, cc = vc + dc;
-
-                        land[k] |= rr >= 0 && rr < FKST_CELLS && cc >= 0 && cc < FKST_CELLS && s->ids[rr][cc] != FKST_WATER;
+                        if (rr >= 0 && rr < FKST_CELLS && cc >= 0 && cc < FKST_CELLS && s->ids[rr][cc] != FKST_WATER) {
+                            cover[r][c] = 2;
+                            break;
+                        }
                     }
                 }
-                nl += land[k];
-                if (!land[k]) {
-                    miss = k;
-                }
             }
-            if (nl != 3 || miss < 0) {
-                continue;
-            }
-            for (k = 0; k < 4; k++) {
-                cm[k] = e->mat[k] != VG_NONE ? e->mat[k] : e->mat[(k + 2) & 3];
-            }
-            cm[miss] = cm[(miss + 2) & 3];
-            pick(t, cm, cm[(miss + 2) & 3], &sq, &ori, &fb);
-            for (j = 1; j <= 3; j++) {
-                static const int geo_dr[4] = { 0, 0, 1, 1 }, geo_dc[4] = { 0, 1, 1, 0 };
-                int kk = (miss + j) & 3, ic = fkst_vg_orient[ori][kk], g = (r + geo_dr[kk]) * FKST_VERTS + c + geo_dc[kk];
+        }
+        for (r = 0; r < FKST_CELLS; r++) {
+            for (c = 0; c < FKST_CELLS; c++) {
+                for (k = 0; k < 4; k++) {
+                    int vr = r + k_geo[k][1], vc = c + k_geo[k][0];
 
-                if (ix[sq][ic] < 0) {
-                    ix[sq][ic] = nuv;
-                    corner_uv(t, sq, ic, uv + 2 * nuv);
-                    nuv++;
+                    landv[vr][vc] |= cover[r][c] == 1;
+                    coverv[vr][vc] |= cover[r][c] != 0;
                 }
-                tris[12 * nt + 4 * (j - 1) + 0] = (uint16_t)g;
-                tris[12 * nt + 4 * (j - 1) + 1] = (uint16_t)g;
-                tris[12 * nt + 4 * (j - 1) + 2] = (uint16_t)ix[sq][ic];
-                tris[12 * nt + 4 * (j - 1) + 3] = (uint16_t)g;
             }
-            nt++;
+        }
+        for (r = 0; r < FKST_VERTS; r++) {
+            for (c = 0; c < FKST_VERTS; c++) {
+                if (coverv[r][c] && !landv[r][c]) {
+                    float* p = pos + 3 * (r * FKST_VERTS + c);
+
+                    p[1] = fminf(p[1], -0.15f); /* under the sea's upper layer (-0.1), over its lower one (-0.2) */
+                }
+            }
+        }
+        tris = (uint16_t*)malloc(sizeof(uint16_t) * 4 * 3 * FKST_CELLS * FKST_CELLS);
+        for (r = 0; r < FKST_CELLS; r++) {
+            for (c = 0; c < FKST_CELLS; c++) {
+                const FkstTile* e = &tl[r][c];
+                int on[4], nl = 0, miss = -1, sq = 0, ori = 0, fb = 0, j, best = -1, bn = 0;
+                uint8_t cm[4];
+
+                if ((e->flags & FKST_TILE_DRAWN) || s->ids[r][c] != FKST_WATER) {
+                    continue;
+                }
+                for (k = 0; k < 4; k++) {
+                    on[k] = coverv[r + k_geo[k][1]][c + k_geo[k][0]] && (cover[r][c] == 2 || landv[r + k_geo[k][1]][c + k_geo[k][0]] ||
+                                                                          cover[r][c] == 0);
+                    nl += on[k];
+                    if (!on[k]) {
+                        miss = k;
+                    }
+                }
+                if (cover[r][c] == 0) {
+                    /* outside the ring: three corners on it make a triangle */
+                    nl = 0;
+                    miss = -1;
+                    for (k = 0; k < 4; k++) {
+                        int vr = r + k_geo[k][1], vc = c + k_geo[k][0], any = 0;
+
+                        for (dr = -1; dr <= 0; dr++) {
+                            for (dc = -1; dc <= 0; dc++) {
+                                int rr = vr + dr, cc = vc + dc;
+
+                                any |= rr >= 0 && rr < FKST_CELLS && cc >= 0 && cc < FKST_CELLS && cover[rr][cc] == 2;
+                            }
+                        }
+                        on[k] = any;
+                        nl += any;
+                        if (!any) {
+                            miss = k;
+                        }
+                    }
+                    if (nl != 3) {
+                        continue;
+                    }
+                } else {
+                    miss = -1; /* a ring cell: the whole quad */
+                }
+                /* its corners' materials: the ones the rule gives, the others the most common of them (the land's ground going on) */
+                for (k = 0; k < 4; k++) {
+                    int n = 0;
+
+                    for (j = 0; j < 4; j++) {
+                        n += e->mat[j] == e->mat[k] && e->mat[k] != VG_NONE;
+                    }
+                    if (n > bn) {
+                        bn = n;
+                        best = e->mat[k];
+                    }
+                }
+                if (best < 0) {
+                    best = t->rule->water >= 0 ? t->rule->water : t->rule->order[0];
+                }
+                for (k = 0; k < 4; k++) {
+                    cm[k] = e->mat[k] != VG_NONE ? e->mat[k] : (uint8_t)best;
+                }
+                if (miss >= 0) {
+                    cm[miss] = cm[(miss + 2) & 3];
+                }
+                pick(t, cm, best, &sq, &ori, &fb);
+                if (miss < 0) {
+                    static const int corner_order[4][3] = { { 1, 1, 2 }, { 1, 0, 3 }, { 0, 0, 0 }, { 0, 1, 1 } }; /* SE, SW, NW, NE */
+
+                    for (k = 0; k < 4; k++) {
+                        int ic = fkst_vg_orient[ori][corner_order[k][2]], g = (r + corner_order[k][0]) * FKST_VERTS + c + corner_order[k][1];
+
+                        if (ix[sq][ic] < 0) {
+                            ix[sq][ic] = nuv;
+                            corner_uv(t, sq, ic, uv + 2 * nuv);
+                            nuv++;
+                        }
+                        quads[16 * nq + 4 * k + 0] = (uint16_t)g;
+                        quads[16 * nq + 4 * k + 1] = (uint16_t)g;
+                        quads[16 * nq + 4 * k + 2] = (uint16_t)ix[sq][ic];
+                        quads[16 * nq + 4 * k + 3] = (uint16_t)g;
+                    }
+                    nq++;
+                    continue;
+                }
+                for (j = 1; j <= 3; j++) {
+                    static const int geo_dr[4] = { 0, 0, 1, 1 }, geo_dc[4] = { 0, 1, 1, 0 };
+                    int kk = (miss + j) & 3, ic = fkst_vg_orient[ori][kk], g = (r + geo_dr[kk]) * FKST_VERTS + c + geo_dc[kk];
+
+                    if (ix[sq][ic] < 0) {
+                        ix[sq][ic] = nuv;
+                        corner_uv(t, sq, ic, uv + 2 * nuv);
+                        nuv++;
+                    }
+                    tris[12 * nt + 4 * (j - 1) + 0] = (uint16_t)g;
+                    tris[12 * nt + 4 * (j - 1) + 1] = (uint16_t)g;
+                    tris[12 * nt + 4 * (j - 1) + 2] = (uint16_t)ix[sq][ic];
+                    tris[12 * nt + 4 * (j - 1) + 3] = (uint16_t)g;
+                }
+                nt++;
+            }
         }
     }
     hw_init(&w);

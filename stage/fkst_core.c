@@ -869,7 +869,7 @@ static void toml_str(FkstBuf* b, const char* s)
 }
 
 static const char* k_piece_job[FKST_PIECES] = {
-    "the ground",  "scenery", "scenery", "scenery", "scenery", "scenery", "scenery", "scenery", "scenery", "the sky",
+    "the surf",    "the sea", "the river's ripples", "the sea's lower layer", "the river's water", "the ground", "the forests", "scenery", "scenery", "the sky",
     "base 0",      "base 1",  "base 2",  "base 3",  "base 4",  "base 5",  "base 6",  "base 7",  "unused",  "the map's pointer",
 };
 

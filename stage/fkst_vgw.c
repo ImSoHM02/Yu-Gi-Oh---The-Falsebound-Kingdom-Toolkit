@@ -911,16 +911,18 @@ int vg_sea(FkstVg* vg, const FkstStage* s, int layer, FkstBuf* out, char* why, s
     for (r = 0; r < FKST_CELLS; r++) {
         for (c = 0; c < FKST_CELLS; c++) {
             if (s->ids[r][c] == FKST_WATER) {
-                int dr, dc;
+                int dr, dc, shore = 0;
 
                 any = 1;
-                for (dr = -3; dr <= 3; dr++) {
-                    for (dc = -3; dc <= 3; dc++) {
-                        if (r + dr >= 0 && r + dr < FKST_CELLS && c + dc >= 0 && c + dc < FKST_CELLS) {
-                            cover[r + dr][c + dc] = 1;
-                        }
+                /* the game's sea begins a cell out: the water cells next to land carry the ground's sunk shore (fkst_vg.c) */
+                for (dr = -1; dr <= 1; dr++) {
+                    for (dc = -1; dc <= 1; dc++) {
+                        int rr = r + dr, cc = c + dc;
+
+                        shore |= rr >= 0 && rr < FKST_CELLS && cc >= 0 && cc < FKST_CELLS && s->ids[rr][cc] != FKST_WATER;
                     }
                 }
+                cover[r][c] = (uint8_t)!shore;
             }
         }
     }
