@@ -559,7 +559,8 @@ Curves, brushes and the map (cells: column and row, 0 to 90 across the map): `mo
 `curvepoint:<i>,<k>,<x>,<z>`, `curvewidth:<i>,<w>`, `curvedelete:<i>`, `rough:<0..1>`, `paintrough:<x>,<z>` (one dab with the rough
 edge), `brushwheel:<amount>` (Ctrl + the wheel over the view), `grid:0|1`, `logcurves`, `logwater` (the river lines and sea points the
 map's Ground view draws), and the checks `expectcurves:<n>`, `expectcurve:<i>,<kind>,<points>[,<width>]` (points 0: any),
-`expectcurvepoints:<i>,<min>,<max>`, `expectcovered:<x>,<z>,<0|curve + 1>`, `expecthand:<x>,<z>,<id>` (the painted cell, under a curve the
+`expectcurvepoints:<i>,<min>,<max>`, `expectcurvedrawn:<i>` (drawn whole on the map and in 3D: no point cut off, no long
+jump, a coast's closing line short), `expectcovered:<x>,<z>,<0|curve + 1>`, `expecthand:<x>,<z>,<id>` (the painted cell, under a curve the
 kept one), `expectsel:<curve>[,<point>]`, `expectdrawing:<points>`, `expectkindcount:<id>,<min>,<max>`, `expectbrush:<min>,<max>`,
 `expectmapshow:kinds|ground`, `expectgrid:0|1`, `expectshore:<gx>,<gz>,<min>,<max>` (the shore field at a grid point),
 `expectriverlines:<min>[,<max>]`. `tools/paint_test.py` drives them.
