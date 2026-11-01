@@ -1479,14 +1479,19 @@ void fkst_vg_overview(FkstVg* vg, const FkstStage* s, uint8_t rgb[256 * 256 * 3]
     static uint8_t vm[FKST_VERTS][FKST_VERTS];
     static float img[256][256][3], tmp[256][256][3];
     float col[256][3], beach[3] = { 196, 182, 140 }, bed[3] = { 84, 75, 67 }, gauss[9];
-    int x, y, k, i, b;
+    int x, y, k, i, b, have_net;
     float sum = 0;
+    static float ffield[FKST_VERTS][FKST_VERTS];
+    VgRiverNet* net;
 
     memset(rgb, 128, 256 * 256 * 3);
     if (t == NULL) {
         return;
     }
     vg_vertex_mats(t, s, vm);
+    net = (VgRiverNet*)calloc(1, sizeof(VgRiverNet));
+    have_net = vg_river_net(s, net) > 0;
+    vg_forest_field(s, ffield);
     for (i = 0; i < 256; i++) {
         int m = t->plain[i] >= 0 ? i : FKST_FIELD;
 
@@ -1518,12 +1523,24 @@ void fkst_vg_overview(FkstVg* vg, const FkstStage* s, uint8_t rgb[256 * 256 * 3]
             }
             if (id == FKST_WATER) {
                 memcpy(v, beach, sizeof(v)); /* the retail overviews paint the sea as the beach */
-            } else if (vg_is_river(id)) {
-                memcpy(v, bed, sizeof(v)); /* and a river's bed grey-brown */
             }
-            if (id == FKST_FOREST) {
+            if (have_net) {
+                /* a river's bed grey-brown, under its smooth strip */
+                float hw, d = vg_river_dist(net, gx, gz, &hw), wb = (hw + 0.6f - d) / 0.8f;
+
+                wb = wb < 0 ? 0 : wb > 1 ? 1 : wb;
                 for (k = 0; k < 3; k++) {
-                    v[k] *= 0.42f; /* the canopy's shadow */
+                    v[k] += (bed[k] - v[k]) * wb;
+                }
+            }
+            {
+                /* the canopy's shadow, under its smooth outline */
+                float ff = (ffield[r][c] * (1 - fx) + ffield[r][c + 1] * fx) * (1 - fz) + (ffield[r + 1][c] * (1 - fx) + ffield[r + 1][c + 1] * fx) * fz;
+                float wf = (ff - 0.42f) / 0.25f;
+
+                wf = wf < 0 ? 0 : wf > 1 ? 1 : wf;
+                for (k = 0; k < 3; k++) {
+                    v[k] *= 1.0f - 0.58f * wf;
                 }
             }
             kk = 0.88f + 0.24f * hashf(x / 4, y / 4);
@@ -1567,6 +1584,8 @@ void fkst_vg_overview(FkstVg* vg, const FkstStage* s, uint8_t rgb[256 * 256 * 3]
             memcpy(img[y][x], a, sizeof(a));
         }
     }
+    vg_river_net_free(net);
+    free(net);
     for (b = 0; b < FKST_BASES; b++) {
         const FkstBase* bs = &s->base[b];
         float cx = (bs->x + 1440.0f) / 2880.0f * 256.0f, cy = (bs->z + 1440.0f) / 2880.0f * 256.0f;
