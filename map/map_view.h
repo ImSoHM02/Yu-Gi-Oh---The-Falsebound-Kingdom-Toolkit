@@ -32,6 +32,7 @@
 
 #include <imgui.h>
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -77,6 +78,7 @@ struct Options {
     std::string base_label[FKM_BASES]; /* text beside a base ("enemy, headquarters"), empty = none */
     int selected_base = -1;
     bool bases_pickable = true; /* clicks and hovers on bases are reported (Result::clicked_base) */
+    std::function<void(ImDrawList*)> under; /* drawn over the cells and under the border, the bases and the markers (the Stages tab's ground) */
     float label_min_px = 1100; /* marker labels show once the whole map is drawn at least this many CSS px wide (a selected
                                   marker always shows its label) */
 };

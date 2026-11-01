@@ -408,6 +408,7 @@ private:
     void swatch(ImDrawList* dl, ImVec2 a, ImVec2 b, int id);
     std::vector<int> palette_ids();
     void frame_tiles(Context& ctx);
+    void draw_ground_tiles(Context& ctx, ImDrawList* dl);
     std::string piece_text(int i);
     void set_tiles(Context& ctx, int stage);
     bool new_from_game(Context& ctx, int stage);
@@ -1323,6 +1324,59 @@ ImTextureID StagesTab::role_tex(const std::string& role)
     role_tex_[key] = t;
     return t;
 }
+/* The map's Ground view: each cell's square of the tile set, turned, as the game draws it (the picture's colours are the game's), drawn
+ * under the bases and markers. */
+void StagesTab::draw_ground_tiles(Context& ctx, ImDrawList* dl)
+{
+    int cols = 0, rows = 0;
+    ImTextureID atl = atlas_tex(st->tiles, &cols, &rows);
+    FkstVg* v = vgx(ctx);
+    if (atl == (ImTextureID)0 || v == nullptr || cols <= 0 || rows <= 0) {
+        return;
+    }
+    if (tiles_ver != version || tiles_.size() != (size_t)(FKST_CELLS * FKST_CELLS)) {
+        tiles_.assign((size_t)(FKST_CELLS * FKST_CELLS), FkstTile{});
+        fkst_vg_tiles(v, st.get(), (FkstTile(*)[FKST_CELLS])tiles_.data());
+        tiles_ver = version;
+    }
+    ImVec2 cmin = dl->GetClipRectMin(), cmax = dl->GetClipRectMax();
+    ImTextureID sea = role_tex("sea");
+    for (int cz = 0; cz < FKST_CELLS; cz++) {
+        for (int cx = 0; cx < FKST_CELLS; cx++) {
+            const FkstTile& t = tiles_[(size_t)(cz * FKST_CELLS + cx)];
+            ImVec2 q[4] = { mapview::to_screen(mv, fkst_world(cx), fkst_world(cz)), mapview::to_screen(mv, fkst_world(cx + 1), fkst_world(cz)),
+                            mapview::to_screen(mv, fkst_world(cx + 1), fkst_world(cz + 1)), mapview::to_screen(mv, fkst_world(cx), fkst_world(cz + 1)) };
+            if (q[2].x < cmin.x || q[0].x > cmax.x || q[2].y < cmin.y || q[0].y > cmax.y) {
+                continue;
+            }
+            if (!(t.flags & FKST_TILE_DRAWN)) {
+                if (st->ids[cz][cx] != FKST_WATER) {
+                    continue; /* the game stage's own polygons there (a stage started from it) */
+                }
+                if (sea != (ImTextureID)0) {
+                    dl->AddImage(sea, q[0], q[2], ImVec2((float)(cx % 4) / 4.0f, (float)(cz % 4) / 4.0f), ImVec2((float)(cx % 4 + 1) / 4.0f, (float)(cz % 4 + 1) / 4.0f));
+                }
+                continue;
+            }
+            float u0 = (float)(t.square % cols) / (float)cols, v0 = (float)(t.square / cols) / (float)rows;
+            float u1 = u0 + 1.0f / (float)cols, v1 = v0 + 1.0f / (float)rows;
+            ImVec2 ic[4] = { ImVec2(u0, v0), ImVec2(u1, v0), ImVec2(u1, v1), ImVec2(u0, v1) };
+            const uint8_t* o = fkst_vg_orient[t.orient & 7];
+            dl->AddImageQuad(atl, q[0], q[1], q[2], q[3], ic[o[0]], ic[o[1]], ic[o[2]], ic[o[3]]);
+            int id = st->ids[cz][cx];
+            if (id == FKST_FOREST) {
+                dl->AddRectFilled(q[0], q[2], IM_COL32(10, 30, 8, 110)); /* under the game's canopy */
+            } else if (id == FKST_RIVER || id == 3) {
+                dl->AddRectFilled(q[0], q[2], IM_COL32(111, 105, 95, 190)); /* the river's water, as the game's minimap paints it */
+            } else if (effective()->ids[cz][cx] == FKST_WALL) {
+                dl->AddRectFilled(q[0], q[2], IM_COL32(20, 20, 20, 120)); /* blocks units */
+            }
+            if (t.flags & FKST_TILE_HAND) {
+                dl->AddRect(q[0], q[2], IM_COL32(255, 220, 60, 200));
+            }
+        }
+    }
+}
 void StagesTab::draw_map(Context& ctx, ImVec2 size)
 {
     sync_view();
@@ -1355,6 +1409,9 @@ void StagesTab::draw_map(Context& ctx, ImVec2 size)
             m.selected = i == sel_base;
             mk.push_back(m);
         }
+    }
+    if (!showing_ref && (map_ground || mode == MODE_TILES)) {
+        o.under = [this, &ctx](ImDrawList* d) { draw_ground_tiles(ctx, d); };
     }
     mapview::Result r = mapview::draw("##stagemap", mv, shown, mk, size, o);
     last_hover = mapview::hover_text(r, shown);
@@ -1401,54 +1458,7 @@ void StagesTab::draw_map(Context& ctx, ImVec2 size)
     if (dl != nullptr) {
         dl->PushClipRect(r.rect_min, r.rect_max, true);
         float z = mapview::scale(mv);
-        int cols = 0, rows = 0;
-        ImTextureID atl = !showing_ref && (map_ground || mode == MODE_TILES) ? atlas_tex(st->tiles, &cols, &rows) : (ImTextureID)0;
-        FkstVg* v = vgx(ctx);
-        if (atl != (ImTextureID)0 && v != nullptr) {
-            /* the ground as the game draws it: each cell's square of the tile set, turned (the picture's colours are the game's) */
-            if (tiles_ver != version || tiles_.size() != (size_t)(FKST_CELLS * FKST_CELLS)) {
-                tiles_.assign((size_t)(FKST_CELLS * FKST_CELLS), FkstTile{});
-                fkst_vg_tiles(v, st.get(), (FkstTile(*)[FKST_CELLS])tiles_.data());
-                tiles_ver = version;
-            }
-            ImTextureID sea = role_tex("sea");
-            for (int cz = 0; cz < FKST_CELLS; cz++) {
-                for (int cx = 0; cx < FKST_CELLS; cx++) {
-                    const FkstTile& t = tiles_[(size_t)(cz * FKST_CELLS + cx)];
-                    ImVec2 q[4] = { mapview::to_screen(mv, fkst_world(cx), fkst_world(cz)), mapview::to_screen(mv, fkst_world(cx + 1), fkst_world(cz)),
-                                    mapview::to_screen(mv, fkst_world(cx + 1), fkst_world(cz + 1)), mapview::to_screen(mv, fkst_world(cx), fkst_world(cz + 1)) };
-                    if (q[2].x < r.rect_min.x || q[0].x > r.rect_max.x || q[2].y < r.rect_min.y || q[0].y > r.rect_max.y) {
-                        continue;
-                    }
-                    if (!(t.flags & FKST_TILE_DRAWN)) {
-                        if (st->ids[cz][cx] != FKST_WATER) {
-                            continue; /* the game stage's own polygons there (a stage started from it) */
-                        }
-                        if (sea != (ImTextureID)0) {
-                            dl->AddImage(sea, q[0], q[2], ImVec2((float)(cx % 4) / 4.0f, (float)(cz % 4) / 4.0f),
-                                         ImVec2((float)(cx % 4 + 1) / 4.0f, (float)(cz % 4 + 1) / 4.0f));
-                        }
-                        continue;
-                    }
-                    float u0 = (float)(t.square % cols) / (float)cols, v0 = (float)(t.square / cols) / (float)rows;
-                    float u1 = u0 + 1.0f / (float)cols, v1 = v0 + 1.0f / (float)rows;
-                    ImVec2 ic[4] = { ImVec2(u0, v0), ImVec2(u1, v0), ImVec2(u1, v1), ImVec2(u0, v1) };
-                    const uint8_t* o = fkst_vg_orient[t.orient & 7];
-                    dl->AddImageQuad(atl, q[0], q[1], q[2], q[3], ic[o[0]], ic[o[1]], ic[o[2]], ic[o[3]]);
-                    int id = st->ids[cz][cx];
-                    if (id == FKST_FOREST) {
-                        dl->AddRectFilled(q[0], q[2], IM_COL32(10, 30, 8, 110)); /* under the game's canopy */
-                    } else if (id == FKST_RIVER || id == 3) {
-                        dl->AddRectFilled(q[0], q[2], IM_COL32(111, 105, 95, 190)); /* the river's water, as the game's minimap paints it */
-                    } else if (effective()->ids[cz][cx] == FKST_WALL) {
-                        dl->AddRectFilled(q[0], q[2], IM_COL32(20, 20, 20, 120)); /* blocks units */
-                    }
-                    if (t.flags & FKST_TILE_HAND) {
-                        dl->AddRect(q[0], q[2], IM_COL32(255, 220, 60, 200));
-                    }
-                }
-            }
-        }
+
         if (!showing_ref) {
             for (int cz = 0; cz < FKST_CELLS; cz++) {
                 for (int cx = 0; cx < FKST_CELLS; cx++) {

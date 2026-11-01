@@ -136,8 +136,10 @@ and its material animations read from your disc and written again with the same 
   the banks: **Carve river beds** (Tool: Height) lowers the ground under the river cells that way, and Checks warns about river cells as
   high as their banks (their water floats over the ground). A river takes the brightness of the stage's lights: next to stage 7's look
   it takes stage 7's (Lights, fog).
-* **Sea** (placements 1 and 3) over the water cells and a few cells round them, and the **surf** (placement 0) in bands along every
-  coast, with the game's scrolling foam.
+* **Sea and shore**, as the game's sea stages have them: the ground goes on one cell into the water, sunk under the sea's upper layer
+  at its outer edge (the sand shows through the surf), with that ring's corners rounded; the **sea** (placements 1 and 3) begins a cell
+  out; the **surf** (placement 0) is a band one cell wide along every coast, with the game's scrolling foam. Water counts as the beach
+  on the tile sets of stages 0 and 4; on the others paint wasteland along the coast for a sandy beach.
 
 ### A stage started from a game stage
 
@@ -151,7 +153,7 @@ the name fields' hints), pieces, lights and fog, all read from your disc. The mo
 | a base (moved, its type, radius, heading; removed) | its `base.<n>.*` (`y` from the patched terrain) |
 | a base's name or description | `base.<n>.name`, `base.<n>.desc` (empty: the game's own) |
 | a piece | `scenery.<n>` (**Stage N's own** keeps the game's) |
-| the ground under changed cells or heights | the ground made again by the rule with the stage's tiles and its own overview (by reference), the forest, river or sea made again where the changes touch them |
+| the ground under changed cells or heights | the ground made again: the rule with the stage's tiles where you changed it, and everywhere else the stage's own squares, turns and modelled polygons (its cut cells and coasts), with its own overview (by reference); the forest, river or sea made again when the changes touch them |
 | props | `[props.stage.<id>]`, as on any new stage |
 
 **Minimap**: Automatic keeps the game stage's minimap until you change cells, then writes one made from the changed terrain in the game's
