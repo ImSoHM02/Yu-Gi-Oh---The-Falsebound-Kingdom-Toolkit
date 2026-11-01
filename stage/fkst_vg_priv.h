@@ -1,0 +1,89 @@
+/* fkst_vg's internals shared by fkst_vg.c (tiles, ground, vanilla starts) and fkst_vgw.c (forest, river, sea, surf). */
+#ifndef FKST_VG_PRIV_H
+#define FKST_VG_PRIV_H
+
+#include "fkst_vg.h"
+
+#define VG_NONE 0xFF
+#define VG_SQ 64
+
+typedef struct VgRule {
+    int stage, forest, water, n_plain;
+    int plain[8][2];
+    int n_order;
+    int order[8];
+} VgRule;
+
+typedef struct VgPat {
+    uint8_t m[4];
+    int n;
+    uint8_t sq[12], ori[12];
+    int cnt[12];
+    int best;
+} VgPat;
+
+typedef struct VgTiles {
+    int stage, state; /* 0 not read, 1 ready, -1 refused */
+    char why[200];
+    const VgRule* rule;
+    int cols, rows, aw, ah, afmt;
+    uint32_t rendermode;
+    uint8_t present[256];
+    int plain[256];
+    int forest_sq;
+    int npat;
+    VgPat pat[256];
+    float uv[VG_SQ][4][2];
+    uint8_t uvok[VG_SQ][4];
+    uint8_t corner[VG_SQ][4];
+    uint8_t cornok[VG_SQ];
+    float mean[256][3];
+    uint8_t* rgba;
+} VgTiles;
+
+/* a piece of the disc with its images and meshes, read once */
+typedef struct VgPiece {
+    char src[24];
+    uint8_t* b;
+    size_t n;
+    FkstArc a;
+    int ok, nimg, nmesh;
+    FkstImg img[16];
+    FkstMesh mesh[16];
+} VgPiece;
+
+struct FkstVg {
+    FkstDisc d;
+    VgTiles t[FKST_VANILLA_LAST + 1];
+    VgPiece pc[12];
+    int npc;
+    int pal_state;
+    float pal[FKST_VANILLA_LAST + 1][256][3];
+    uint8_t pal_ok[FKST_VANILLA_LAST + 1][256];
+    float pal_all[256][3];
+    uint8_t pal_all_ok[256];
+    int bld_state;
+    int8_t btype[FKST_VANILLA_LAST + 1][8];
+    uint8_t bmodel[FKST_VANILLA_LAST + 1][8];
+};
+
+VgTiles* vg_tiles(FkstVg* vg, int stage);
+VgPiece* vg_piece(FkstVg* vg, int stage, int piece);
+int vg_image_index(const VgPiece* p, uint32_t desc);
+/* the vertex materials of the stage's grid (the rule with the stage's looks) */
+void vg_vertex_mats(VgTiles* t, const FkstStage* s, uint8_t vm[FKST_VERTS][FKST_VERTS]);
+int vg_look(VgTiles* t, const FkstStage* s, int id);
+/* a TObj chain and material copied from a mesh of a piece of the disc, its images as references; returns the MObj */
+uint32_t vg_clone_material(FkstHsdW* w, const VgPiece* p, int mesh);
+/* which stage lends a role's textures: the tile set's stage when it has the piece, else the first of `fallback` that has it */
+int vg_source_stage(FkstVg* vg, int tiles, int piece, const int* fallback, int n_fallback);
+
+int vg_forest(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, size_t why_size);
+int vg_river(FkstVg* vg, const FkstStage* s, int layer, FkstBuf* out, char* why, size_t why_size);
+int vg_sea(FkstVg* vg, const FkstStage* s, int layer, FkstBuf* out, char* why, size_t why_size);
+int vg_surf(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, size_t why_size);
+int vg_is_river(int id);
+/* the river beds: whether the water of a river cell lies over the ground there (a bed not lowered) */
+int vg_river_unlowered(const FkstStage* s, int* cx, int* cz);
+
+#endif
