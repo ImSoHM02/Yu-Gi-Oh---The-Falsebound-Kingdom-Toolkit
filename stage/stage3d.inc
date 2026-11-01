@@ -292,7 +292,8 @@ void StagesTab::sync_editor(Context& ctx)
         int t = std::clamp(ed.time, 0, 2);
         o.fog = E_ok ? E.place[i].fog[0] != 0 : true;
         o.pobj_mask = E_ok ? E.place[i].pobj_mask[t] : 0;
-        o.shown = have && i != 18 && i != 19 && (!base_model || b.used);
+        /* the map draws a placement whose time-0 "shown" bit is set (stage 3's wall, placement 7, has it clear and is never drawn) */
+        o.shown = have && i != 18 && i != 19 && (!base_model || b.used) && (base_model || !E_ok || E.place[i].shown[0] != 0);
         o.locked = true;
         o.scalable = false;
         o.selectable = false;

@@ -361,9 +361,11 @@ void StagesTab::on_disc_closing(Context&)
     ed.disc_closing();
     synced = 0;
     ref.reset();
+    refst.reset();
     ref_stage = -1;
     env_ok = false;
     env_donor = -2;
+    feet_key = 0; /* the footprints are measured again from the next disc's models */
 }
 
 /* ---- edits, undo ------------------------------------------------------------------------------------------------------------- */
