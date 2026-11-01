@@ -246,14 +246,16 @@ const Prop* PropsPlace::prop(int pid) const
 
 int PropsPlace::new_prop_id() const
 {
+    /* on a map stage the numbers from kStageBridgeProps on are the Stages tab's automatic bridges' (written with the stage's entry) */
+    const int top = battle ? FK_PROPS_INDEX_MAX : kStageBridgeProps - 1;
     int hi = -1;
     for (const Prop& p : props) {
         hi = std::max(hi, p.id);
     }
-    if (hi < FK_PROPS_INDEX_MAX) {
+    if (hi < top) {
         return hi + 1;
     }
-    for (int i = 0; i <= FK_PROPS_INDEX_MAX; i++) {
+    for (int i = 0; i <= top; i++) {
         if (prop(i) == nullptr) {
             return i;
         }
@@ -263,7 +265,7 @@ int PropsPlace::new_prop_id() const
 
 int PropsPlace::new_group_id() const
 {
-    for (int g = 0; g < FK_PROPS_GROUPS; g++) {
+    for (int g = 0; g < (battle ? FK_PROPS_GROUPS : kStageBridgeGroup); g++) { /* a map stage's last group is the automatic bridges' */
         if (group(g) == nullptr) {
             return g;
         }
@@ -673,6 +675,9 @@ int PropsDoc::read_mod(const std::string& dir, std::vector<std::string>& problem
         std::string text(b.begin(), b.end());
         if (text.find("[props.") == std::string::npos) {
             continue;
+        }
+        if (text.find("[new_stage.") != std::string::npos) {
+            continue; /* a stage entry's own props are its automatic bridges: the Stages tab makes them again from the stage */
         }
         n += read_toml(text, "data/" + from_u8(u8p(t).filename()), problems);
     }

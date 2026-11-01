@@ -15,6 +15,7 @@
 #include "fka.h"
 #include "fkst.h"
 #include "fkst_vg.h"
+#include "fkst_coast.h"
 #include "../isotool/fk_iso.h"
 
 #include <stdio.h>
@@ -211,17 +212,47 @@ static int report(const FkstStage* s)
     int i;
     static const char* lv[3] = { "info", "warning", "error" };
     static const char* why[256];
+    FkstCoastOut* co = (FkstCoastOut*)malloc(sizeof(FkstCoastOut));
+    FkstBridgeModel bm;
+    FkstStage* ds = NULL;
+    const FkstStage* cs = s;
 
     memset(&c, 0, sizeof(c));
+    if (co != NULL && fkst_coast_any(s)) {
+        /* the terrain the mod gets: the painted cells with the automatic beach and the crossings (fkst_coast.h) */
+        fkst_coast_bridge_model(g_vg, &bm);
+        fkst_coast_derive(s, &bm, co);
+        ds = fkst_coast_stage(s, co);
+        cs = ds != NULL ? ds : s;
+    }
     if (g_view != NULL) {
         for (i = 0; i < 256; i++) {
             why[i] = g_view->why[i];
         }
-        fkst_check_full(s, g_view->usable, why, g_console, &c);
+        fkst_check_full(cs, g_view->usable, why, g_console, &c);
     } else {
-        fkst_check_full(s, NULL, NULL, g_console, &c);
+        fkst_check_full(cs, NULL, NULL, g_console, &c);
     }
-    fkst_vg_check(g_vg, s, &c);
+    fkst_vg_check(g_vg, cs, &c);
+    if (co != NULL && fkst_coast_any(s)) {
+        int nb = 0;
+
+        fkst_coast_check(s, co, &bm, &c);
+        for (i = 0; i < co->nb; i++) {
+            nb += !co->b[i].off;
+        }
+        printf("coast: %d beach cell(s), %d crossing cell(s), %d bridge(s)%s\n", co->beach_cells, co->cross_cells, nb,
+               co->nb > 0 && !bm.ok ? " (their size needs the disc: --iso)" : "");
+        for (i = 0; i < co->nb; i++) {
+            const FkstBridge* b = &co->b[i];
+
+            printf("bridge %d: at %.1f, %.1f, height %.2f, turned %.1f, %.3f times the game's length; the river %.0f wide, %.0f degrees from "
+                   "square, cell %d, %d%s\n",
+                   i + 1, b->px, b->pz, b->y, b->pyaw, b->scale, b->river_w, b->angle, b->cx, b->cz, b->off ? " (removed)" : "");
+        }
+    }
+    free(ds);
+    free(co);
     for (i = 0; i < c.n; i++) {
         printf("%s: %s\n", lv[c.v[i].level], c.v[i].text);
     }

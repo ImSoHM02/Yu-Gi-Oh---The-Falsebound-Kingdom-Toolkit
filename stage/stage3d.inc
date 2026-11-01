@@ -21,6 +21,7 @@
 namespace st3d {
 
 enum { MK_BASE = 1, MK_FOCUS, MK_MAPCAM };
+enum { kBridgeTag = 0x80000 }; /* Object::tag of an automatic bridge (stage_coast.inc): kBridgeTag + its number, below the props' kPropTag */
 
 /* map.c map_enter: the camera every map starts with; map_cam_cycle: the C stick's and the triggers' limits */
 const float k_cam_pitch = -1.05f, k_cam_yaw = 3.1415927f, k_cam_dist = 500.0f;
@@ -180,7 +181,7 @@ s3d::Asset StagesTab::piece_asset(int i) const
     FkstPiece p = st->piece[i];
     char vref[32] = "";
     if (vg_ != nullptr && (p.kind == FKST_PIECE_VANILLA || (p.kind == FKST_PIECE_GEN && p.gen == FKST_GEN_BUILDING))) {
-        fkst_vg_piece(vg_, st.get(), i, &p, vref); /* the stage's own piece, made again where changed; the game's building of the base's type */
+        fkst_vg_piece(vg_, derived_c(), i, &p, vref); /* the stage's own piece, made again where changed; the game's building of the base's type */
         if (p.kind == FKST_PIECE_NONE && vref[0]) {
             s3d::Asset::parse(vref, a);
             return a;
@@ -213,7 +214,7 @@ s3d::Asset StagesTab::piece_asset(int i) const
 void StagesTab::refresh_ground(bool force)
 {
     uint64_t k = st3d::fnv(st->h, sizeof st->h);
-    k = st3d::fnv(st->ids, sizeof st->ids, k);
+    k = st3d::fnv(derived()->ids, sizeof st->ids, k); /* with the automatic beach and the crossings */
     k = st3d::fnv(&st->tiles, sizeof st->tiles, k);
     k = st3d::fnv(&st->overview_mode, sizeof st->overview_mode, k);
     k = st3d::fnv(st->look, sizeof st->look, k);
@@ -264,7 +265,8 @@ void StagesTab::sync_editor(Context& ctx)
     uint64_t k = st3d::fnv(&version, sizeof version);
     int keys[] = { ed.time, mode, sel_base, mc_on, mc_show, env_ok, ground_builds, (int)std::lround(mc_focus[0]), (int)std::lround(mc_focus[1]),
                    (int)std::lround(mc_yaw * 1000), (int)std::lround(mc_pitch * 1000), (int)std::lround(mc_dist), mc_ptr_set,
-                   (int)std::lround(mc_ptr[0]), (int)std::lround(mc_ptr[1]), ref_stage, refst != nullptr, ref_env_ok, props_tool, feet_cells };
+                   (int)std::lround(mc_ptr[0]), (int)std::lround(mc_ptr[1]), ref_stage, refst != nullptr, ref_env_ok, props_tool, feet_cells,
+                   (int)der_stamp, bmodel_state };
     k = st3d::fnv(keys, sizeof keys, k);
     k = st3d::fnv(&props_fp, sizeof props_fp, k);
     if (k == synced) {
@@ -380,6 +382,7 @@ void StagesTab::sync_editor(Context& ctx)
     for (size_t i = FKST_PIECES; i < ed.objs.size(); i++) {
         ed.objs[i].selectable = props_mode() && ed.objs[i].shown;
     }
+    coast_objects(ctx); /* the automatic bridges after the props */
     ed.budget_used = ppl != nullptr && !ppl->props.empty() ? prep.scene : used;
     ed.budget_limit = FKST_SCENE_MAX;
     /* the lights and fog of the clock key, as the map makes them */
@@ -489,7 +492,7 @@ bool StagesTab::asset_bytes(const s3d::Asset& a, std::vector<uint8_t>& out)
             if (FKST_GEN_IS_VANILLA(g)) {
                 /* the vanilla-style piece with its texture references filled from your disc (in memory: the preview as the game shows it) */
                 FkstVg* v = ctx_ != nullptr ? vgx(*ctx_) : nullptr;
-                if (v == nullptr || !fkst_vg_archive(v, st.get(), g, &b, why, sizeof why) || b.n == 0) {
+                if (v == nullptr || !fkst_vg_archive(v, derived(), g, &b, why, sizeof why) || b.n == 0) {
                     fkst_buf_free(&b);
                     return false;
                 }
@@ -530,6 +533,10 @@ void StagesTab::edited(s3d::Editor& e, bool)
     }
     for (const s3d::Object& o : e.objs) {
         int i = o.tag;
+        if (i >= st3d::kBridgeTag && i < s3d::kPropTag) {
+            changed = coast_edited(o) || changed; /* a bridge nudged or turned */
+            continue;
+        }
         if (i >= FKST_PLACE_FIRST && i <= FKST_PLACE_LAST && st->piece[i].kind != FKST_PIECE_NONE) {
             int p[3], r[3];
             for (int c = 0; c < 3; c++) {
@@ -816,6 +823,16 @@ bool StagesTab::remove(s3d::Editor& e, const std::vector<int>& selv, std::string
     }
     bool any = false;
     for (int k : selv) {
+        int tag = k >= 0 && k < (int)e.objs.size() ? e.objs[(size_t)k].tag : -1;
+        if (tag >= st3d::kBridgeTag && tag < s3d::kPropTag && tag - st3d::kBridgeTag < coast_->nb) {
+            /* a bridge: removed at its crossing (the river still runs on) */
+            int slot = fkst_coast_edit_slot(st.get(), &coast_->b[tag - st3d::kBridgeTag]);
+            if (slot >= 0) {
+                st->coast.edit[slot].off = 1;
+                any = true;
+            }
+            continue;
+        }
         if (k >= FKST_PLACE_FIRST && k <= FKST_PLACE_LAST) {
             st->piece[k] = FkstPiece{};
             st->place_set[k] = 0;
@@ -823,7 +840,7 @@ bool StagesTab::remove(s3d::Editor& e, const std::vector<int>& selv, std::string
         }
     }
     if (!any) {
-        why = "Only placements 1 to 8 can be removed here; a base goes with In the stage under Bases.";
+        why = "Only placements 1 to 8 and bridges can be removed here; a base goes with In the stage under Bases.";
         return false;
     }
     bump();
@@ -1064,6 +1081,13 @@ void StagesTab::props_base(Context& ctx, s3d::PropsBase& b)
         b.piece[i] = true;
         b.piece_size[i] = a.kind != s3d::Asset::None ? ed.asset_size(ctx, a) : 0;
     }
+    if (!(ref_stage >= 0 && refst != nullptr) && st->vanilla < 0 && !b.piece[8] && st->coast.bridges && bridges_standing() > 0 && bmodel_.ok) {
+        /* the automatic bridges' group asks for placement 8 (the game's bridges'): taken, with their model once */
+        s3d::Asset a;
+        s3d::Asset::parse(bmodel_.ref, a);
+        b.piece[8] = true;
+        b.piece_size[8] = ed.asset_size(ctx, a);
+    }
 }
 
 /* The wall cells of the new stage's props that block units: rebuilt when a prop moves, turns, scales, changes its setting, comes or
@@ -1123,10 +1147,12 @@ void StagesTab::sync_feet(Context& ctx)
 
 const FkstStage* StagesTab::effective()
 {
-    if (eff_ver != version || eff_feet != feet_key) {
+    sync_coast();
+    if (eff_ver != version || eff_feet != feet_key || eff_der != der_stamp) {
         eff_ver = version;
         eff_feet = feet_key;
-        *eff = *st;
+        eff_der = der_stamp;
+        *eff = *derived(); /* the automatic beach and crossings, then the footprints' walls */
         for (int cz = 0; cz < FKST_CELLS; cz++) {
             for (int cx = 0; cx < FKST_CELLS; cx++) {
                 if (feet[(size_t)(cz * FKST_CELLS + cx)]) {
