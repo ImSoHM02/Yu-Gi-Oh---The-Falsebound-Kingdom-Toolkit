@@ -577,11 +577,19 @@ static int touches_river(const FkstStage* s, int vr, int vc)
     return is_river_cell(s, vr - 1, vc - 1) || is_river_cell(s, vr - 1, vc) || is_river_cell(s, vr, vc - 1) || is_river_cell(s, vr, vc);
 }
 
-/* the banks' level near a grid point: the lowest point within 3 cells that touches no river cell */
+static int cmp_float(const void* a, const void* b)
+{
+    float x = *(const float*)a, y = *(const float*)b;
+
+    return x < y ? -1 : x > y;
+}
+
+/* the banks' level near a grid point: the middle height of the points within 3 cells that touch no river cell (a road across a carved
+ * bed or a low spot does not drag it down) */
 static float bank_at(const FkstStage* s, int r, int c)
 {
-    float bank = 1e9f;
-    int dr, dc;
+    float v[49];
+    int dr, dc, n = 0;
 
     for (dr = -3; dr <= 3; dr++) {
         for (dc = -3; dc <= 3; dc++) {
@@ -590,10 +598,14 @@ static float bank_at(const FkstStage* s, int r, int c)
             if (vr < 0 || vc < 0 || vr > FKST_CELLS || vc > FKST_CELLS || touches_river(s, vr, vc)) {
                 continue;
             }
-            bank = fminf(bank, s->h[vr][vc]);
+            v[n++] = s->h[vr][vc];
         }
     }
-    return bank > 1e8f ? s->h[r][c] : bank;
+    if (n == 0) {
+        return s->h[r][c];
+    }
+    qsort(v, (size_t)n, sizeof(float), cmp_float);
+    return v[n / 2];
 }
 
 int vg_river_unlowered(const FkstStage* s, int* cx, int* cz)
@@ -602,18 +614,18 @@ int vg_river_unlowered(const FkstStage* s, int* cx, int* cz)
 
     for (r = 0; r < FKST_CELLS; r++) {
         for (c = 0; c < FKST_CELLS; c++) {
-            float lo = 1e9f, bank = 1e9f;
+            int high = 0;
 
             if (!is_river_cell(s, r, c)) {
                 continue;
             }
+            /* every corner as high as the banks near it (Carve river beds puts each at least 2.8 units below them) */
             for (k = 0; k < 4; k++) {
                 int vr = r + (k >> 1), vc = c + (k & 1);
 
-                lo = fminf(lo, s->h[vr][vc]);
-                bank = fminf(bank, bank_at(s, vr, vc));
+                high += s->h[vr][vc] > bank_at(s, vr, vc) - 1.5f;
             }
-            if (lo > bank - 2.0f) {
+            if (high == 4) {
                 *cx = c, *cz = r;
                 return 1;
             }
@@ -997,7 +1009,7 @@ int vg_sea(FkstVg* vg, const FkstStage* s, int layer, FkstBuf* out, char* why, s
     return 1;
 }
 
-/* the surf: bands of three quads along every coast (water on the right of each coast edge), each quad a third of the foam textures */
+/* the surf: a band of quads along every coast (water on the right of each coast edge), each quad a third of the foam textures */
 typedef struct SurfMask {
     float uv[4][2][2]; /* [line from the shore][along parity] */
     int ok[4][2];
@@ -1027,15 +1039,25 @@ static void surf_poly(void* u, int n, const int (*idx)[24], const FkstAttr* attr
     if (t0 == NULL || t3 == NULL) {
         return;
     }
+    float a4[4][3], m4[4][3];
+    int al[4], amin = 99;
+
+    if (n != 4) {
+        return;
+    }
+    for (k = 0; k < 4; k++) {
+        if (fkst_attr_read(&sc->p->a, t0, idx[k][13], a4[k]) < 2 || fkst_attr_read(&sc->p->a, t3, idx[k][16], m4[k]) < 2) {
+            return;
+        }
+        al[k] = (int)floorf(a4[k][1] * 3.0f + 0.5f);
+        amin = al[k] < amin ? al[k] : amin;
+    }
     for (k = 0; k < n; k++) {
-        float a[3], m[3];
+        float* m = m4[k];
         int line, par, j;
 
-        if (fkst_attr_read(&sc->p->a, t0, idx[k][13], a) < 2 || fkst_attr_read(&sc->p->a, t3, idx[k][16], m) < 2) {
-            continue;
-        }
-        line = (int)floorf((1.0f - a[0]) * 3.0f + 0.5f);
-        par = ((int)floorf(a[1] * 3.0f + 0.5f)) & 1;
+        line = (int)floorf((1.0f - a4[k][0]) * 3.0f + 0.5f);
+        par = al[k] > amin; /* the quad's start corner along the coast (0) or its end (1) */
         if (line < 0 || line > 3) {
             continue;
         }
@@ -1100,14 +1122,14 @@ int vg_surf(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, size_t why_
         say(why, why_size, "no game stage's surf piece can be read from the disc");
         return 0;
     }
-    y = median_y(p, 0);
+    y = fmaxf(median_y(p, 0), 0.05f); /* over the shore's ground at height 0 (the game's surf lies at 0 to 0.05) */
     sc = (SurfCtx*)calloc(1, sizeof(SurfCtx));
     sc->p = p;
     for (i = 0; i < p->nmesh; i++) {
         fkst_arc_polys(&p->a, p->mesh[i].dobj, surf_poly, sc);
     }
     {
-        static const float dv[4] = { 1.0f, 0.0f, 0.258f, 1.0f }, du[2] = { 0.229f, 0.008f };
+        static const float dv[4] = { 1.0f, 0.0f, 0.661f, 1.0f }, du[2] = { 0.01f, 0.238f };
 
         for (line = 0; line < 4; line++) {
             for (k = 0; k < 2; k++) {
@@ -1223,14 +1245,14 @@ int vg_surf(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, size_t why_
                 }
                 nn[e].x = -tz / l, nn[e].z = tx / l; /* the right-hand side: the water */
             }
-            for (line = 0; line < 3; line++) {
+            for (line = 0; line < 1; line++) { /* one quad across, as the game's surf: from a quarter of a cell off the shore to a cell further out */
                 int base = (int)(pos.n / 3), v[4], ex[4][4];
                 static const float off[4] = { 0.25f, 1.25f, 2.25f, 3.25f };
 
                 for (k = 0; k < 4; k++) {
                     int along = k == 1 || k == 2, ln = line + (k >= 2);
                     float px = res[j + along].x + nn[along].x * off[ln], pz = res[j + along].z + nn[along].z * off[ln];
-                    int par = ((j % 3) + along) & 1;
+                    int par = along; /* the mask: the quad's start or end along the coast */
 
                     fb_put(&pos, -720.0f + 16.0f * px);
                     fb_put(&pos, y);

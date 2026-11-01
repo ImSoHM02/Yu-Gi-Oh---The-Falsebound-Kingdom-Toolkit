@@ -1026,7 +1026,8 @@ static int vg_ground(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, si
     float* nrm;
     float* uv;
     uint16_t* quads;
-    int nq = 0, nuv, r, c, k, ix[VG_SQ][4];
+    int nq = 0, nt = 0, nuv, r, c, k, ix[VG_SQ][4];
+    uint16_t* tris = NULL;
     FkstHsdW w;
     uint32_t ap, an, au, po, img0, img1, t0, t1, mo, sd;
     FkstVAttr at[4];
@@ -1086,6 +1087,59 @@ static int vg_ground(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, si
             nq++;
         }
     }
+    /* the coast rounded: a water cell with land on two sides (three of its corners touch land) gets the land's triangle over those
+     * corners, so a staircase of cells reads as a diagonal shore, as the game's coasts do */
+    tris = (uint16_t*)malloc(sizeof(uint16_t) * 4 * 3 * FKST_CELLS * FKST_CELLS);
+    for (r = 0; r < FKST_CELLS; r++) {
+        for (c = 0; c < FKST_CELLS; c++) {
+            const FkstTile* e = &tl[r][c];
+            int land[4], nl = 0, miss = -1, sq = 0, ori = 0, fb = 0, j;
+            uint8_t cm[4];
+
+            if ((e->flags & FKST_TILE_DRAWN) || s->ids[r][c] != FKST_WATER) {
+                continue;
+            }
+            for (k = 0; k < 4; k++) {
+                int vr = r + k_geo[k][1], vc = c + k_geo[k][0], dr, dc;
+
+                land[k] = 0;
+                for (dr = -1; dr <= 0; dr++) {
+                    for (dc = -1; dc <= 0; dc++) {
+                        int rr = vr + dr, cc = vc + dc;
+
+                        land[k] |= rr >= 0 && rr < FKST_CELLS && cc >= 0 && cc < FKST_CELLS && s->ids[rr][cc] != FKST_WATER;
+                    }
+                }
+                nl += land[k];
+                if (!land[k]) {
+                    miss = k;
+                }
+            }
+            if (nl != 3 || miss < 0) {
+                continue;
+            }
+            for (k = 0; k < 4; k++) {
+                cm[k] = e->mat[k] != VG_NONE ? e->mat[k] : e->mat[(k + 2) & 3];
+            }
+            cm[miss] = cm[(miss + 2) & 3];
+            pick(t, cm, cm[(miss + 2) & 3], &sq, &ori, &fb);
+            for (j = 1; j <= 3; j++) {
+                static const int geo_dr[4] = { 0, 0, 1, 1 }, geo_dc[4] = { 0, 1, 1, 0 };
+                int kk = (miss + j) & 3, ic = fkst_vg_orient[ori][kk], g = (r + geo_dr[kk]) * FKST_VERTS + c + geo_dc[kk];
+
+                if (ix[sq][ic] < 0) {
+                    ix[sq][ic] = nuv;
+                    corner_uv(t, sq, ic, uv + 2 * nuv);
+                    nuv++;
+                }
+                tris[12 * nt + 4 * (j - 1) + 0] = (uint16_t)g;
+                tris[12 * nt + 4 * (j - 1) + 1] = (uint16_t)g;
+                tris[12 * nt + 4 * (j - 1) + 2] = (uint16_t)ix[sq][ic];
+                tris[12 * nt + 4 * (j - 1) + 3] = (uint16_t)g;
+            }
+            nt++;
+        }
+    }
     hw_init(&w);
     ap = hw_f32s(&w, pos, 3 * FKST_VERTS * FKST_VERTS);
     an = hw_f32s(&w, nrm, 3 * FKST_VERTS * FKST_VERTS);
@@ -1094,7 +1148,7 @@ static int vg_ground(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, si
     at[1] = (FkstVAttr){ 10, 0, 12, an };
     at[2] = (FkstVAttr){ 13, 1, 8, au };
     at[3] = (FkstVAttr){ 14, 1, 8, au };
-    po = hw_pobj(&w, at, 4, quads, nq, NULL, 0, FKST_NONE);
+    po = hw_pobj(&w, at, 4, quads, nq, tris, nt, FKST_NONE);
     snprintf(src, sizeof(src), "local:%d:5", s->tiles);
     img0 = hw_image(&w, t->aw, t->ah, t->afmt, 0, 0.0f, NULL, src, 0);
     if (s->overview_mode == FKST_OVERVIEW_RETAIL) {
@@ -1130,6 +1184,7 @@ static int vg_ground(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, si
     free(nrm);
     free(uv);
     free(quads);
+    free(tris);
     return 1;
 }
 
@@ -2036,8 +2091,9 @@ void fkst_vg_check(FkstVg* vg, const FkstStage* s, FkstCheck* chk)
     }
     if (vg_river_unlowered(s, &cx, &cz)) {
         add_issue(chk, FKST_ISSUE_WARN, cx, cz,
-                  "River cells lie as high as their banks: the river's water floats over the ground there. The game's rivers lie in a bed 8 units deep "
-                  "(Tool: Height, Carve river beds).");
+                  "River cells lie as high as their banks (the first at cell %d, %d): the river's water floats over the ground there. The game's "
+                  "rivers lie in a bed 8 units deep (Tool: Height, Carve river beds).",
+                  cx, cz);
     }
     t = vg != NULL && vg->d.piece != NULL ? vg_tiles(vg, s->tiles) : NULL;
     if (t == NULL) {
