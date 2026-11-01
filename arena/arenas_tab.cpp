@@ -8,6 +8,7 @@
  * mod.ini).
  */
 #include "tk_docks.h"
+#include "tk_testgame.h"
 #include "tk_tab.h"
 #include "tk_ui.h"
 
@@ -135,6 +136,7 @@ public:
     void frame(Context& ctx) override { ed.frame(ctx); }
     bool idle() const override { return ed.idle(); }
     void edit_menu(Context& ctx) override;
+    void tools_menu(Context& ctx) override { test_game_menu(ctx); }
     /* s3d::Host: the 3D view's edits go into the arena's members */
     bool asset_bytes(const s3d::Asset& a, std::vector<uint8_t>& out) override;
     void edited(s3d::Editor& e, bool done) override;
@@ -291,6 +293,7 @@ private:
     int errors();
     uint32_t piece_size(const FkaArena& a, int k) const;
     bool add_to_patch(Context& ctx);
+    void test_in_game(Context& ctx);
     std::vector<uint8_t> bundle();
     void new_arena(int id, int donor);
     void open_mod(Context& ctx, const std::string& dir);
@@ -355,6 +358,10 @@ void ArenasTab::link_values(Context&, const std::string& what, std::vector<std::
     } else if (what == "requires") {
         for (int i = 0; i < set.nreq; i++) {
             out.emplace_back(set.needs[i], "");
+        }
+    } else if (what == "requires_dirs") {
+        for (const Req& r : req) {
+            out.emplace_back(r.dir, r.dir); /* the folders the required mods were read from (Test in game copies them) */
         }
     }
 }
@@ -803,6 +810,24 @@ bool ArenasTab::add_to_patch(Context& ctx)
     return ok;
 }
 
+/* Test in game (tk_testgame.h): a battle on the arena in view at the 3D view's time of day (the program's --start-battle) */
+void ArenasTab::test_in_game(Context& ctx)
+{
+    static const char* const times[] = { "day", "evening", "night" };
+    GameTest t;
+    int id = view_id();
+    t.place = id >= 0 ? "arena " + std::to_string(id) : std::string("the arena");
+    t.start_opt = "--start-battle";
+    if (id < 0) {
+        t.refusal = "choose an arena first";
+    } else {
+        t.start_value = std::to_string(id) + ",time=" + times[std::clamp(ed.time, 0, 2)];
+    }
+    t.errors = errors();
+    t.add_to_patch = [this](Context& c) { return add_to_patch(c); };
+    test_game_start(ctx, t);
+}
+
 bool ArenasTab::edit_text(const std::string& id, const std::string& value, std::string& out, float w)
 {
     char tmp[512];
@@ -893,6 +918,11 @@ void ArenasTab::toolbar(Context& ctx)
         ed.frame_all();
     }
     ui::toolbar_right();
+    if (test_game_button(ctx, "Put the arenas in the patch, write the mod to a test folder and start the game program in a battle on this "
+                              "arena at the time of day shown (the program is chosen once; Tools has the settings)")) {
+        test_in_game(ctx);
+    }
+    ImGui::SameLine();
     PatchState ps = ctx.patch_state(this, ARENAS_PATH, -1);
     ui::PatchSlot slot = ps == PatchState::InPatch ? ui::PatchSlot::InPatch : ps == PatchState::OutOfDate ? ui::PatchSlot::Update : ui::PatchSlot::Add;
     int e = errors();
@@ -1578,6 +1608,10 @@ bool ArenasTab::test_action(Context& ctx, const std::string& verb, const std::st
         return true;
     };
     ctx_ = &ctx;
+    if (verb == "testgame") {
+        test_in_game(ctx);
+        return true;
+    }
     if (verb.rfind("3d.", 0) == 0) {
         sync_editor(ctx);
         bool r = ed.test_action(ctx, verb.substr(3), arg);

@@ -91,7 +91,7 @@ their main content first: in Text & Data the record's values keep the room and U
 
 `fk_toolkit.ini` in the toolkit's user folder (`%APPDATA%\fk_toolkit\`, or `--user-dir <dir>`), next to Aurora's `imgui.ini`. It keeps
 the recent images (and when they were opened) and the last one, the export folder, the panel width, the theme (`ui_theme`), the text size
-(`ui_text_size`, percent), the widths of the side lists (`viewer_list_w`, `scene_list_w`, `import_list_w`, `data_tree_w`) and the last
+(`ui_text_size`, percent), the game program of **Test in game…** (`test_game_program`, `test_game_own_saves`), the widths of the side lists (`viewer_list_w`, `scene_list_w`, `import_list_w`, `data_tree_w`) and the last
 folders of each dialog. On the first start the
 former viewer's `fk_modelview.ini` (`%APPDATA%\fk_modelview\`, or the same `--user-dir`) is taken over (its export folder); the old file
 is left alone. Tools > Open the settings folder shows it.
@@ -144,6 +144,28 @@ that jump backwards. Write a patched image or an `.fkp` for those instead. `mod.
 `author = ...` and `version = ...` lines to it by hand (a later write keeps an existing `mod.ini`).
 
 **Coming:** new arenas, and more new monsters than the 68 the game takes today.
+
+### Test in game
+
+**Test in game…** (the toolbar of the New arenas and Stages tabs, next to the primary slot) tries the place you are editing in the game
+program: it puts the place into the Patch tab's list (as **Add to patch** does), writes the whole list as a mod folder into a test folder
+and starts the game program straight in the place:
+
+* a new stage on its map, through its **Try it with** mission (under Stage): the briefing and Team Make Up are skipped, the mission's own
+  units are deployed, and the map starts with the mission's first window;
+* an arena in a battle on it, at the time of day the view's **Time** switch shows: the army of Yugi's first mission against its first
+  enemy unit (new arenas need a battle camera that works, which Checks makes sure of).
+
+The first press asks for the game program with the native file dialog and remembers it; **Tools > Choose the game program…** changes it
+(the menu shows the one in use). The test folder is in the toolkit's user folder (`test/mods`, emptied before every test, so it holds only
+this mod and the mods it requires from the Requires list, copied from where they were read); your own mod folders are never written. The
+game program gets a save folder of its own there too (`test/card`), so your saves are never touched; **Tools > Test with my own saves**
+lets it use its usual saves instead. The game program runs on its own: the toolkit does not wait for it and never stops it; close it as
+usual. Press **Test in game…** again only after closing the last test (the test folder is emptied for the next one).
+
+It refuses, with the reason in the status line and nothing started, when the place has errors in Checks, when a stage has no Try it with
+mission (or is one of the game's stages: those are played through their own missions), when the game program is not there any more, or
+when the disc is a compressed image (a mod folder needs a plain one).
 
 ## Model Viewer tab
 
@@ -711,7 +733,8 @@ the middle the 3D view with the **Assets** tray under it (the browser; the scene
 **Inspector** with three pages: **Tool** (**Assets become** Placements or Props; then **Scenery**, the placements' pieces, or **Props**,
 the groups; **Monsters**), **Selected** (the selected placement, prop or marker) and **Arena** (**Arena**, **Battle camera**, **Lights**,
 **Fog**, **Members**). Every frame folds with the chevron on its border. The toolbar has Arenas (New arena…, Duplicate, Open mod
-folder…), Edit (undo, redo), View (**Battle camera**: look through it; **Frame all**) and the primary slot.
+folder…), Edit (undo, redo), View (**Battle camera**: look through it; **Frame all**), **Test in game…** ("Test in game" under "Making a
+mod") and the primary slot.
 
 * **New arenas** (the list on the left): each arena with its donor and the arena it behaves like; **Remove**. **New arena…** picks a free
   id, then the retail arena it starts as, or Empty; **Duplicate**; **Open mod folder…** reads the `[new_arena.<id>]` sections of a
@@ -1210,7 +1233,11 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
   Dialog ids: `start_fkp`, `data_export`, `data_import`, `data_dump`, `scripts_save_txt`, `scripts_save_lsc`, `scripts_open_txt`, `scripts_open_mission`, `scripts_export_dir`, `events_save_txt`, `events_open_txt`, `events_save_block`, `open_iso`, `export_dir`, `import_gltf`, `import_save_dat`, `patch_repl_file`, `patch_extract`, `patch_out_iso`,
   `patch_mod_dir`, `patch_fkp_save`, `patch_fkp_open`, `patch_verify_iso`, `scene_open`, `scene_save`, `scene_capture`, `scene_bg_image`,
   `stage_open`, `stage_save`, `stage_piece`, `monsters_open_mod`, `monsters_model`, `monsters_picture`, `skins_open_mod`, `skins_texture`,
-  `skins_save_original`.
+  `skins_save_original`, `test_game_program`.
+* **Test in game**: the actions `stages.testgame` and `arenas.testgame` press the button; `TK_TEST_GAME_ARGS` adds arguments after the toolkit's when it starts the game program (`|` between them; a test run
+  gives the program a window position, a scratch settings file and no sound this way); the environment (window position variables, cache
+  folders) is passed on to it. `tk_argrec` (built next to `fk_toolkit`) is a stand-in program that appends the arguments, the working folder
+  and the window variables it gets to the file `TK_ARGREC_OUT` names (`tools/testgame_test.py`).
 * **Actions** (`verb:arg`):
   * app: `open` (the Open disc image dialog) or `open:<path>`, `recent:<n>`, `close`, `tab:<id>`, `wait:<frames>`,
     `scroll:<part of a panel's name>,<pixels|top|end>` (scrolls the first scrollable panel whose ImGui name contains the part, such as
@@ -1637,6 +1664,18 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   mission whose open cells fight in arena 20, with the same files as stage props): the props draw on stage 27 and in the arena 20
   battle by day and by night, lit by the place's environment; both battles play to their end; the Mods tab lists the mod with no
   refusal. The game needed no change.
+
+### Test in game (2026-11-01)
+
+`tools/testgame_test.py <build folder> <iso>`: 9 checks against the stand-in program (`tk_argrec`): the refusals (a stage without a Try it
+with mission, an arena with an error in Checks: nothing asked, nothing started), the program asked for once (the dialog's test answer)
+and remembered, the arguments for stage 27 through y01 and for arena 20 at night (the disc, the test folder as the mods folder, the start
+in the place, the test save folder, the test hook's arguments last, the environment and the program's folder as its working folder passed
+on), the test folder (the stage's entry with its mission, the arenas after the arena test, a leftover folder removed), a program that is
+missing (refused) and **Test with my own saves** (no save folder given). `--game <program> --shots <folder>`: the same two places with
+the real game program, each run ending by itself; its own screenshots show stage 27's map with y01's first window and a battle on arena
+20 by night (about 50 and 20 seconds after the press). The suites `vground`, `stage3d`, `stageprops`, `props`, `arena3d`, `new_arena`,
+`mod_folder`, `routes`, `script_mode`, `layout`, `dlmeter` and `paint` still pass.
 
 ### Painting stages without squares: curves, round brushes, the smooth map (2026-11-01)
 

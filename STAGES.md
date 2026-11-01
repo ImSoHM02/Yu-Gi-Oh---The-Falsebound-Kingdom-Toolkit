@@ -31,7 +31,8 @@ changes ("A stage started from a game stage" below).
 | Base names | A name and a description per base, shown in the map's status window, base list and popups. Without them the game names the bases "Base 1" to "Base 8" with no description. |
 
 A mission is played on a stage when its table entry names it. **Try it with** (in the Stage frame) adds that entry for one mission
-(`y01` is Yugi's first), to try the stage out.
+(`y01` is Yugi's first), to try the stage out. **Test in game…** in the toolbar starts the game program on the stage's map
+through that mission (README "Test in game").
 
 ### Terrain kinds
 

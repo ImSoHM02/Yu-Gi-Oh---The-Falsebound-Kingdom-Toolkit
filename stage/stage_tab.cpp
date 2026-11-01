@@ -20,6 +20,7 @@
 #include "s3d_editor.h"
 #include "s3d_props.h"
 #include "tk_docks.h"
+#include "tk_testgame.h"
 #include "tk_modelpane.h"
 #include "tk_ui.h"
 
@@ -209,6 +210,7 @@ public:
     void toolbar(Context& ctx) override;
     void edit_menu(Context& ctx) override;
     void view_menu(Context& ctx) override;
+    void tools_menu(Context& ctx) override { test_game_menu(ctx); }
     void status(Context& ctx, std::vector<std::string>& parts) override;
     void draw_panel(Context& ctx) override;
     void draw_viewport_ui(Context& ctx) override;
@@ -437,6 +439,7 @@ private:
     void apply_at(float x, float z, float dt);
     void end_stroke(float x, float z);
     bool add_to_patch(Context& ctx);
+    void test_in_game(Context& ctx);
     bool save_to(Context& ctx, const std::string& p);
     bool open_from(Context& ctx, const std::string& p);
     void save_as(Context& ctx);
@@ -1087,6 +1090,29 @@ bool StagesTab::add_to_patch(Context& ctx)
     return ok;
 }
 
+/* Test in game (tk_testgame.h): a new stage is started on its map through its Try it with mission, the briefing and Team Make Up skipped
+ * (the program's --start-mission <m>,map=1) */
+void StagesTab::test_in_game(Context& ctx)
+{
+    GameTest t;
+    bool retail = ref_stage >= 0 && refst != nullptr;
+    t.place = "stage " + std::to_string(retail ? ref_stage : st->id);
+    t.start_opt = "--start-mission";
+    if (retail) {
+        t.refusal = "a game stage is played through its own missions; Test in game starts a new stage through its Try it with mission";
+    } else if (st->mission < 0) {
+        t.refusal = "stage " + std::to_string(st->id) + " has no Try it with mission (under Stage): name the mission to play it in";
+    } else {
+        char m[8];
+        fkst_mission_name(st->mission, m);
+        t.start_value = std::string(m) + ",map=1";
+    }
+    sync_checks();
+    t.errors = retail ? prep.errors() : chk.errors;
+    t.add_to_patch = [this](Context& c) { return add_to_patch(c); };
+    test_game_start(ctx, t);
+}
+
 bool StagesTab::patch_version(Context&, const std::string& disc_path, int, uint64_t& v)
 {
     if (disc_path == props_patch_path()) {
@@ -1276,6 +1302,11 @@ void StagesTab::toolbar(Context& ctx)
         }
     }
     ui::toolbar_right();
+    if (test_game_button(ctx, "Put the stage in the patch, write the mod to a test folder and start the game program on the stage's map, "
+                              "through its Try it with mission (the program is chosen once; Tools has the settings)")) {
+        test_in_game(ctx);
+    }
+    ImGui::SameLine();
     bool retail = ref_stage >= 0 && refst != nullptr; /* a retail stage shown: the slot adds its props */
     PatchState ps = ctx.patch_state(this, retail ? props_patch_path() : patch_path(), -1);
     ui::PatchSlot slot = ps == PatchState::InPatch ? ui::PatchSlot::InPatch : ps == PatchState::OutOfDate ? ui::PatchSlot::Update : ui::PatchSlot::Add;
@@ -2586,6 +2617,10 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
 {
     float v[6];
     ctx_ = &ctx;
+    if (verb == "testgame") {
+        test_in_game(ctx);
+        return true;
+    }
     {
         std::string msg;
         int r = docks.test_action(verb, arg, msg);
