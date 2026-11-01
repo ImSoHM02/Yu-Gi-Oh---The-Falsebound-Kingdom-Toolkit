@@ -1435,10 +1435,10 @@ bool StagesTab::test_3d(Context& ctx, const std::string& verb, const std::string
         }
         return true;
     }
-    if (verb == "logbases") { /* one line per used base: position, heading */
+    if (verb == "logbases") { /* one line per used base of the stage shown (a retail one too): position, heading */
         for (int b = 0; b < FKST_BASES; b++) {
-            if (st->base[b].used) {
-                ctx.log(Level::Info, "[test-ui] base %d: %.0f %.0f heading %d", b, st->base[b].x, st->base[b].z, st->base[b].heading);
+            if (shown()->base[b].used) {
+                ctx.log(Level::Info, "[test-ui] base %d: %.0f %.0f heading %d", b, shown()->base[b].x, shown()->base[b].z, shown()->base[b].heading);
             }
         }
         for (int i = 0; i < FKST_PIECES; i++) {

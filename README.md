@@ -225,7 +225,7 @@ model and joint, the scene file and the number of models.
   census below), so the tab offers none. Pose a jaw or head joint where a model has one.
 * **Background.** A solid colour, a vertical gradient, an image (PNG, JPG, BMP, TGA or GIF; fill and crop, fit with borders, or stretch;
   any size: images larger than 1024 pixels are drawn as several textures), or one of the game's own places: a **battle arena** (20) or a
-  **map stage** (27), by day, in the evening or at night, with the lights and fog the game uses there (read from the disc's `main.dol`): the arena's
+  **map stage** (27), by day (where a new scene starts), in the evening or at night, with the lights and fog the game uses there (read from the disc's `main.dol`): the arena's
   scenery pieces placed as in a battle (with the objects shown at that time of day, and the parts of a piece a battle hides at that time
   hidden too (the sea of arena 2 has a sunset strip only in the evening); Rare objects adds the ones a battle shows one time in ten), all eight of
   its lights by their type, and its fog on the pieces that take fog (the models take it when any piece does); a stage as the map shows it
@@ -721,7 +721,7 @@ Duplicate, Open mod folder…), Edit (undo, redo), View (**Battle camera**: look
 * **Outliner**: the twenty placements with their pieces (`(empty)` for none; dim when the piece is not drawn at the view's time of day).
   A click selects (Ctrl adds, Shift a range), a double click frames it.
 * **The view**: the arena's pieces drawn as a battle draws them (the last placement first, each piece whole, its parts hidden at that
-  time of day hidden, fog on the pieces that take it, the arena's eight lights by their type), the time of day from the view's row.
+  time of day hidden, fog on the pieces that take it, the arena's eight lights by their type), the time of day from the view's row (it opens on Day, the game's day).
   The placements are moved and turned with the handles or the fields under **Selected**, in whole units and whole degrees (the game's
   `s16` values; a battle draws scenery at its own size, so there is no scale), and written as the same `place.<n>.pos` and
   `place.<n>.rot_deg` members the Members table shows. Placement 19 is not drawn in battles (the map's pointer slot). Overlays:
@@ -795,6 +795,10 @@ building).
 * **Times of day.** A group's **Shown** has the game's three environments, day, evening and night (`show = [day, evening, night]` in
   the file).
 
+The props are one set for both place tabs: the Stages tab places props on map stages ("Stages tab" below) into the same document, so
+one mod folder gets one `data/props.toml` with the arenas' and the stages' sections (this tab's entry and the Stages tab's write the same
+file; a change in either tab puts both entries out of date). Each tab's undo covers its own places.
+
 In the mod folder: `data/arena.toml` (one `[new_arena.<id>]` section per arena: `donor`, `like` when set, `scenery.<n>`, and every
 member that differs from the start) and `arena/<id>/piece<n>.dat` for the pieces of your own; `data/props.toml` (one
 `[props.arena.<id>]` section per arena with props, the game's 0 to 18 included: `group.<g>.place`, `replace`, `show`, `fog`, `shadow`
@@ -843,14 +847,17 @@ model library, its lights and fog, and edits what the tab gives it.
   offer (`Object::move_axes`, `turn_axes`: a map base moves on the ground and turns about the vertical), a fixed scale the handles leave
   alone (`Rules::keep_scale`), one undo list kept by the tab (`Rules::host_undo`), names for the time-of-day switch (`time_labels`),
   and many objects at once: `Editor::scatter` spreads one asset over a disc (random turns and sizes, each standing on the surface) and
-  `Editor::add_many` hands a list to `Host::add_objects` as one undo step (the scatter brush of a later lane).
+  `Editor::add_many` hands a list to `Host::add_objects` as one undo step (the Stages tab makes them props), and a factor the Scale
+  fields leave out (`Object::scale_unit`: a map stage's props show their own scale, not the map's 2).
+* **Time of day.** The view's row opens on **Day** (the game's day, environment 0) in every place tab.
 
 ## Stages tab
 
 A painter for new map stages (`STAGES.md` is the guide; `fk_stage` is the command-line twin). The left side is the **Map** (the stage's
 terrain by kind and height, for precise painting) or the stage in **3D** (the toolbar's View; both edit the same stage): **Terrain** paints
 kinds with a brush, a line or a fill, **Height** raises, lowers, smooths and flattens the vertex heights, **Bases** drags the eight bases
-(each with a name and a description), **Scenery** moves and turns placements 1 to 8 (in 3D). On the right: **Checks** (live: a base on a wall or outside the walkable area, bases walls
+(each with a name and a description), **Scenery** moves and turns placements 1 to 8 (in 3D), **Props** places any model on the stage
+(in 3D: one at a time, or many with the scatter brush; buildings block units with their footprint; "Props on a stage" below). On the right: **Checks** (live: a base on a wall or outside the walkable area, bases walls
 cut off, ground no unit reaches, wall corners units can slip through; the walk check: a wall on the straight line between two bases,
 ground higher than 150 units), the tool, the bases, the twenty scenery placements (generated,
 your own model file, or a reference to a piece on your disc), the **Map camera** (in 3D) and the stage (id 27 or 28, or 23-26; the donor
@@ -875,12 +882,32 @@ its files; the patched image and the `.fkp` refuse it (a patched disc has no roo
 * **Scenery**: placements 1 to 8 are moved and turned with the handles or the fields (whole units and whole degrees; no scale: the map
   draws every piece at 2); the ground (0) and the sky (9) are not movable, 10 to 17 follow the bases. **Assets** (under the view) is the
   shared browser: a disc piece goes into the selected placement or the first empty one of 1 to 8 (double-click, Place, or drop it on
-  the ground); single meshes, cut-scene models and monsters wait for props. Ground snapping is on (a moved piece stands on the surface);
+  the ground); single meshes, cut-scene models and monsters are props (the Props tool). Ground snapping is on (a moved piece stands on the surface);
 * **Map camera**: the game's own map camera at a point you pick (drag its diamond, type it, or pick a base): turn, pitch and distance
   as the game sets them (the start: turn 180, pitch -60.2 degrees, distance 500; the C stick's range -80.2 to -5.7, the triggers' 100 to
   700), the eye kept inside the map and 1 unit above the ground under it. **Look through it** makes the view that camera (41.5 degrees
   vertically, its 4:3 picture framed); the frame warns when the ground under the eye is above it (the game puts the eye inside the hill)
   or a rise hides the point, and **Too near the ground** tints every place where this camera, looking there, would end inside the ground.
+
+**Props on a stage** (`STAGES.md`, "Props", has the details):
+
+* **Props** (the Tool frame, in 3D) places props as the New arenas tab does ("Props" above): the same browser, handles, snapping,
+  groups, checks and meters, on the stage's free placements (0 to 8 and 18 on a map: 9 is the sky, 10 to 17 the base buildings, 19
+  the pointer), each prop standing on the terrain with the bottom of its box where it drops. Positions are world units; the map draws
+  scenery at 2, so a prop at scale 1 has the map's size (the Scale field shows the prop's own scale). Objects 20 on are the props.
+* **Scatter** (beside Place): a brush that paints props of one or a few assets on the ground, with a radius, a density (props per
+  100 x 100 world units, each prop kept that far from the others), a size range and a random turn; **Erase** takes them out. One
+  stroke is one undo step, the meters follow it, and past a limit of the place the stroke keeps what fits and stops with the reason.
+* **Blocks units** (per prop, under Selected): the prop's footprint (its box at its place, size and turn about the vertical) becomes
+  wall cells in the terrain the mod folder gets, tinted in the view and drawn as walls on the map, seen by Checks and the walk check;
+  the cells follow the prop and undo. On by default for the game's buildings (every base building model, whole or one of its meshes),
+  off for everything else; kept in `data/props.toml` as the toolkit's own comment `# prop.<n>.blocks = true|false` when it differs.
+* **The game's stages**: with **Reference** on a stage 0 to 22 the 3D view shows that stage as the map draws it (its pieces locked, its
+  terrain read only) and Props places props on it (`[props.stage.<n>]`; Blocks units is shown unavailable: its terrain is the disc's).
+  The primary slot then adds the props alone.
+* **Writing**: Add to patch puts the stage's entry in the Patch tab's list and, when there are props, a second entry, "Props", with
+  `data/props.toml` (every place's props, the New arenas tab's too) and `props/<name>` for model files of your own; the stage's terrain
+  file carries the footprints. The stage project (`.fkstage`) keeps the stage's props at its end, as comment lines `fk_stage` skips.
 
 ## New monsters tab
 
@@ -1186,7 +1213,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `expectnewrefused:<group>/<number>`, `removescript` (the selected new one, the last), `undopatch`, `expectscripts:<n>` (scripts with an
     id), `expectextended:1|0` (the build needs the code patch), `expectdiscpatched:1|0`. Scripts tab: `openevent` (the caret's `event`
     line opens its cut-scene).
-  * Stages (`stages.`): painting, bases, pieces, the 3D view (strokes on the surface, bases and scenery with the handles, the map camera), real mouse drags on the map and their checks; the list is in
+  * Stages (`stages.`): painting, bases, pieces, the 3D view (strokes on the surface, bases and scenery with the handles, the map camera), props (`props.<verb>` as in New arenas, the scatter brush, footprints), real mouse drags on the map and their checks; the list is in
     `STAGES.md`, "Test hooks";
   * New monsters (`monsters.`): `new:<donor>`, `select:<key>|<index>`, `set:<entry>=<value>` (`key`, `id` (`auto` or a number),
     `donor`, `basic_effect`, `effect_skin`, a member or a text, as typed; `\n` in a text is a line break) and `setbad:` (the same, which
@@ -1320,7 +1347,12 @@ What a tab gets through `tk::Context`:
   `take_edits`, and `place_asset`, `duplicate`, `remove`, `refuse_asset` and `asset_bytes` to it when props are what the browser places;
   append `doc.snapshot()` to your undo text; draw `frame` (the Props frame), `selected` (inside your Selected frame) and `meters` (under
   the view), and pass `props.<verb>` test actions to `test_action`. On a map stage set `world_scale = 2` (the game draws scenery at
-  scale 2; positions stay world units);
+  scale 2; positions stay world units). The document is one for every tab (`shared_props_doc()`, which `PropsEdit::doc` refers to):
+  keep your undo to your places (`doc.snapshot(1)` / `restore(s, 1)` for the arenas, `2` for the stages) and mix `doc.fingerprint()` into
+  the version of every pending entry that writes `data/props.toml`. `frame_extra` adds your own lines at the end of the Props frame;
+  `blocks`, `footprint` and `blocks_ui` / `blocks_note` serve "blocks units" (a footprint as wall cells, `stage/stage3d.inc`
+  `sync_feet`); `brush`, `brush_panel`, `ground` and `stroke_begin` / `stroke_dab` / `stroke_end` are the scatter brush, driven from
+  your `Host::tool_input`;
 * the design system (`tk_ui.h`: tokens, fonts, icons, frames, wells, tables, property sheets, buttons, checkboxes, segmented controls,
   split buttons, banners, empty states, edited markers, the divider, sliders and drag fields, and `text_fit` for every list or table
   cell whose text can be longer than the cell);
@@ -1450,6 +1482,26 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### Props on map stages in the Stages tab (2026-11-01)
+
+* `tools/stageprops_test.py`: 114 actions plus the checks of the written mod folder and the read-back project, all pass: the New arenas
+  and Stages tabs open on Day; a base building dropped on stage 27 (its foot on the surface) blocks units by default with 20 wall cells
+  under it, which follow it when it moves, become 88 when it turns 45 degrees and grows to scale 2, come back with undo and redo, go
+  when it is set not to block or removed and come back with undo; a monster blocks nothing; five buildings across the line between two
+  bases, which the walk check reports; a scatter stroke of a copse and a rock in a group of its own (12 props, one undo step), the
+  eraser (one undo step), a monster stroke that stops at the limit of 16 with the game's reason; the game's stage 3 read only (its
+  pieces locked, free placements 2, 4, 8, 18) with two props; the mod folder with `data/props.toml` (`[props.stage.27]`,
+  `[props.stage.3]`, the group names, `# prop.1.blocks = false`), and the terrain file with the village as wall cells; the stage project
+  read back with its 30 props and the same walk check. `stage3d_test.py` (many objects at once are now props), `props_test.py`,
+  `arena3d_test.py`, `new_arena_test.py`, `mod_folder_test.py`, `routes_test.py` and `script_mode_test.py` still pass.
+* In the game (`<scratch>/review/files/tkstageprops/`, in-app captures only): the Riverlands stage 27 with a village of six base buildings
+  across the road from the camp to the sand fort and a scattered forest of 16 trees and rocks, and the game's stage 3 with four props,
+  written to one mod folder (with the Riverlands mission y23 and Try it with y01): the Mods tab lists it with no refusal and no
+  conflict; the village and the forest stand where the toolkit's map camera shows them, by day and by night (`tk_stage27_*` against
+  `game_stage27_*`); team 1 sent from the camp straight east to a point beyond the village stops at x = -128, the west edge of cell
+  (41, 72), the cell the toolkit's walk check names ("Bases 1 and 3: the straight line between them crosses a wall at cell (41, 72)"),
+  and stands there (`game_stage27_walk_stopped.png`); y04 on stage 3 shows its props (`game_stage3_*`).
 
 ### Props in the New arenas tab (2026-11-01)
 
