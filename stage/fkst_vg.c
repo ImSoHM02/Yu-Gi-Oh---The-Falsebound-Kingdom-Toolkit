@@ -104,6 +104,23 @@ void fkst_vg_free(FkstVg* vg)
     free(vg);
 }
 
+int fkst_vg_rule_square(int stage, int id)
+{
+    size_t ri;
+    int k;
+
+    for (ri = 0; ri < sizeof(k_rules) / sizeof(k_rules[0]); ri++) {
+        if (k_rules[ri].stage == stage) {
+            for (k = 0; k < k_rules[ri].n_plain; k++) {
+                if (k_rules[ri].plain[k][0] == id) {
+                    return k_rules[ri].plain[k][1];
+                }
+            }
+        }
+    }
+    return -1;
+}
+
 int fkst_vg_tiles_usable(int stage)
 {
     return stage >= 0 && stage <= FKST_VANILLA_LAST && stage != 16 && stage != 17;

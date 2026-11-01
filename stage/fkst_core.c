@@ -5,6 +5,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "fkst.h"
 #include "fkst_vg.h"
+#include "fkst_coast.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -177,6 +178,7 @@ void fkst_init_blank(FkstStage* s, int id)
         s->base[i].type = 3;
     }
     fkst_default_pieces(s);
+    fkst_coast_defaults(s); /* new stages: the sand beach and the bridges on */
 }
 
 /* ---- painting -------------------------------------------------------------------------------------------------------------- */
@@ -1042,7 +1044,42 @@ int fkst_build(const FkstStage* s, FkstReadFile read_file, FkstOutput* o, char* 
     return fkst_build_vg(s, s, read_file, NULL, o, why, why_size);
 }
 
+static int build_vg(const FkstStage* s, const FkstStage* eff, FkstReadFile read_file, FkstVg* vg, const FkstCoastOut* co,
+                    const FkstBridgeModel* bm, FkstOutput* o, char* why, size_t why_size);
+
+/* The mod folder of a stage with its automatic beach and bridges: the pieces, the terrain file, the minimap and the patch are made from
+ * the painted terrain with the derived cells (fkst_coast.h), and the bridges go into the entry as the stage's props. */
 int fkst_build_vg(const FkstStage* s, const FkstStage* eff, FkstReadFile read_file, FkstVg* vg, FkstOutput* o, char* why, size_t why_size)
+{
+    FkstCoastOut* co;
+    FkstBridgeModel bm;
+    FkstStage *ds, *de;
+    int r;
+
+    if (eff == NULL) {
+        eff = s;
+    }
+    if (!fkst_coast_any(s)) {
+        return build_vg(s, eff, read_file, vg, NULL, NULL, o, why, why_size);
+    }
+    co = (FkstCoastOut*)malloc(sizeof(FkstCoastOut));
+    if (co == NULL) {
+        snprintf(why, why_size, "out of memory");
+        return 0;
+    }
+    fkst_coast_bridge_model(vg, &bm);
+    fkst_coast_derive(s, &bm, co);
+    ds = fkst_coast_stage(s, co);
+    de = fkst_coast_stage(eff, co);
+    r = build_vg(ds != NULL ? ds : s, de != NULL ? de : eff, read_file, vg, co, &bm, o, why, why_size);
+    free(ds);
+    free(de);
+    free(co);
+    return r;
+}
+
+static int build_vg(const FkstStage* s, const FkstStage* eff, FkstReadFile read_file, FkstVg* vg, const FkstCoastOut* co,
+                    const FkstBridgeModel* bm, FkstOutput* o, char* why, size_t why_size)
 {
     char path[FKST_PIECES][160];
     const char* pp[FKST_PIECES];
@@ -1178,6 +1215,10 @@ int fkst_build_vg(const FkstStage* s, const FkstStage* eff, FkstReadFile read_fi
         out_add(o, p, b, FKST_MINIMAP_SIZE);
     }
     toml_write(s, eff, res, pp, vgen, &t);
+    if (co != NULL && bm != NULL) {
+        /* the bridges, as the stage's props: in placement 8 (the game's bridges') when it is free */
+        fkst_coast_props_toml(s, co, bm, res[8].kind == FKST_PIECE_NONE && s->vanilla < 0 ? 8 : -1, &t);
+    }
     snprintf(o->toml_name, sizeof(o->toml_name), "data/stage%d.toml", s->id);
     out_add(o, o->toml_name, t.p, t.n);
     return 1;
@@ -1351,6 +1392,7 @@ void fkst_save_text(const FkstStage* s, FkstBuf* b)
             }
         }
     }
+    fkst_coast_save(s, b);
     if (s->vanilla >= 0 && s->have_retail) {
         /* a vanilla start keeps only its changes: the game stage's terrain is read from the disc when the project opens */
         buf_printf(b, "\n[terrain]\n# the changes to stage %d's terrain: cell = row column id, height = row column world units\n", s->vanilla);
@@ -1427,6 +1469,7 @@ int fkst_load_text(FkstStage* s, const char* text, size_t n, char* why, size_t w
 
     fkst_init_blank(s, 27);
     memset(s->piece, 0, sizeof(s->piece));
+    s->coast.beach = s->coast.bridges = 0; /* projects of earlier versions: neither (a [coast] section sets them) */
     memcpy(buf, text, n);
     buf[n] = 0;
     (void)pos;
@@ -1508,6 +1551,8 @@ int fkst_load_text(FkstStage* s, const char* text, size_t n, char* why, size_t w
             } else if (strcmp(k, "overview") == 0) {
                 s->overview_mode = atoi(v);
             }
+        } else if (strcmp(sect, "coast") == 0) {
+            fkst_coast_load(s, k, v);
         } else if (strcmp(sect, "look") == 0) {
             int id = atoi(k), m = atoi(v);
 
