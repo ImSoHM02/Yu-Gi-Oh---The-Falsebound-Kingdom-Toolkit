@@ -195,7 +195,8 @@ def main():
                 'stages.expectcurve:0,river,5', 'stages.undo', 'stages.expectcurve:0,river,6', 'stages.undo', 'stages.expectcurve:0,river,5',
                 'stages.curvekey:escape', 'wait:2', 'stages.expectsel:-1', 'stages.expectpick:none',
                 # the outliner lists them
-                'stages.outlfilter:Curve 0', 'wait:2', 'stages.expectoutl:4', 'stages.outlfilter:', 'wait:2',
+                'stages.outlfilter:Curve 0', 'wait:2', 'stages.expectoutl:5',  # headings: placements, bases, curves (curve 0), bridges
+                'stages.outlfilter:', 'wait:2',
                 # painted cells under curves: a wall stays a wall, forest kept under the river and shown when it goes
                 'stages.mode:paint', 'stages.shape:brush', 'stages.brush:0.5', 'stages.kind:1', 'stages.paint:20,36', 'stages.expectcell:20,36,17', 'stages.expecthand:20,36,1',
                 'stages.kind:99', 'stages.paint:48,55', 'stages.expectcell:48,55,99', 'stages.expecthand:48,55,99',
@@ -329,6 +330,23 @@ def main():
             body = read_meshes(os.path.join(fd, 'stage27', 'river_body.dat'))
             tris = sum(1 for mm in body for q in mm if len(q) == 3)
             check(len(body) == 1 and tris >= 3, 'a river ending on another is one mesh with a fan at the fork (%d triangles)' % tris)
+        # with the automatic beach and bridges (a new project has both on): a road curve across a river curve gets a bridge, the river's
+        # water runs on under it, and the sand follows a drawn coast
+        brf = t + '/bridge.fkstage'
+        open(brf, 'w', encoding='utf-8').write(open(plain, encoding='utf-8').read() +
+                                                '\n[curve.0]\nkind = river\nwidth = 3\npoints = 0,40 30,44 60,40 90,44\n'
+                                                '\n[curve.1]\nkind = road\nwidth = 3\npoints = 45,0 46,30 44,60 45,70\n'
+                                                '\n[curve.2]\nkind = coast\nland = 0\npoints = 20,80 50,74 80,80 98,98 2,98\n')
+        if '[coast]' in open(plain, encoding='utf-8').read():
+            code, o6 = run([fst, 'check', brf, '--iso', iso])
+            mm = re.search(r'coast: (\d+) beach cell\(s\), (\d+) crossing cell\(s\), (\d+) bridge\(s\)', o6)
+            check(mm is not None and int(mm.group(3)) == 1 and int(mm.group(2)) > 0, 'a road curve across a river curve gets a bridge', o6)
+            check(mm is not None and int(mm.group(1)) > 20, 'the sand beach follows the drawn coast (%s cells)' % (mm.group(1) if mm else '-'))
+            bd = t + '/bridge_out'
+            code, o7 = run([fst, 'export', brf, '--out', bd, '--iso', iso])
+            body = [q for mm2 in read_meshes(os.path.join(bd, 'stage27', 'river_body.dat')) for q in mm2] if code == 0 else []
+            under = [q for q in body if all(abs((v[9][0] + 720) / 16 - 45) < 2.0 for v in q)]
+            check(len(under) > 0, 'the drawn river runs on under the bridge (%d quads at the crossing)' % len(under), o7)
     finally:
         if not os.environ.get('TK_KEEP'):
             shutil.rmtree(tmp, ignore_errors=True)

@@ -1584,6 +1584,8 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   drawn coast (90th percentile); a river ending on another is one mesh with a fan. `check` reports a curve off the map, a point past the
   margin (an error), a coast crossing itself, rivers crossing without a fork, a river tighter than its width and a road ending a cell
   short of the edge.
+* With the automatic beach and bridges: a road curve across a river curve gets one bridge (its crossing cells back to river), the drawn
+  river's water runs on under it, and the sand follows a drawn coast (278 cells on the test stage).
 ### Beaches and bridges in the Stages tab (2026-11-01)
 
 * `tools/vground_test.py` (part 6, 14 checks; all 30 pass): a stage written by `fk_stage` with a sea, a winding river, a road across it

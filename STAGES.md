@@ -210,10 +210,12 @@ drawn or selected the cells it takes are tinted (**Show the cells a curve takes*
 
 **Curves and painted cells.** A curve's cells are those whose middle lies inside the coast's shape, or within half the road's or river's
 cell width of its line (made 4-connected: a diagonal step takes the cell nearer the line). They sit over the painted cells, in this order:
-coasts (water), islands (land: the painted ground comes back, or field over painted water), rivers, roads on top (a road across a river
-takes those cells: units cross there). **A wall painted by hand stays a wall** under any curve. The painted cell under a curve is kept:
-painting there changes the kept cell (the curve's stays shown), and it comes back when the curve moves away or goes. Fill fills the
-cells as shown and stops at curves. Cell-painted rivers and coasts (no curves) are made as before, from their cells.
+coasts (water), islands (land: the painted ground comes back, or field over painted water), rivers (never in the water), roads on top (a
+road across a river takes those cells; with **Bridges** on, the crossing goes back to river cells under the game's bridge, as on the
+game's stages, and the drawn river's water runs on under it). **A wall painted by hand stays a wall** under any curve. The painted cell
+under a curve is kept: painting there changes the kept cell (the curve's stays shown), and it comes back when the curve moves away or
+goes. Fill fills the cells as shown and stops at curves. The automatic sand beach follows a drawn coast as it follows a painted one.
+Cell-painted rivers and coasts (no curves) are made as before, from their cells.
 
 ### A stage started from a game stage
 
