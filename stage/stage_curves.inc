@@ -18,6 +18,22 @@ const ImU32 k_shadow = IM_COL32(0, 0, 0, 150);
 const ImU32 k_sel = IM_COL32(255, 220, 60, 255);
 const ImU32 k_edge = IM_COL32(255, 255, 255, 120);
 const ImU32 k_tint = IM_COL32(255, 255, 255, 56);
+const ImU32 k_dim_line = IM_COL32(255, 255, 255, 110); /* the curves in the other tools: the same lines, thinner and dimmed */
+const ImU32 k_dim_shadow = IM_COL32(0, 0, 0, 80);
+
+/* the step to sample a curve at for drawing: `fine` cells, or coarser for a curve so long its samples would not fit in `max` (a long
+ * wandering coast drawn at the fine step was cut short, and its closing line drawn across the map) */
+inline float draw_step(const FkstCurve& c, float fine, int max)
+{
+    float len = 0.0f;
+    for (int k = 1; k < c.n; k++) {
+        len += std::hypot(c.p[k][0] - c.p[k - 1][0], c.p[k][1] - c.p[k - 1][1]);
+    }
+    if (c.kind == FKST_CURVE_COAST && c.n >= 3) {
+        len += std::hypot(c.p[0][0] - c.p[c.n - 1][0], c.p[0][1] - c.p[c.n - 1][1]);
+    }
+    return std::max(fine, len * 1.5f / (float)(max - 8)); /* the spline runs a little longer than its control polygon */
+}
 const ImU32 k_river = IM_COL32(111, 105, 95, 200);   /* the river's water, as the game's minimap paints it */
 const ImU32 k_forest = IM_COL32(10, 30, 8, 110);     /* under the game's canopy */
 const ImU32 k_foam = IM_COL32(235, 245, 240, 150);   /* the shoreline */
@@ -526,7 +542,7 @@ void StagesTab::draw_curves_map(ImDrawList* dl)
     static std::vector<float> buf((size_t)2 * 4096);
     std::vector<ImVec2> pts;
     auto line = [&](const FkstCurve& c, bool sel, bool preview) {
-        int n = fkst_curve_sample(&c, 0.25f, buf.data(), 4096);
+        int n = fkst_curve_sample(&c, stcurve::draw_step(c, 0.25f, 4096), buf.data(), 4096);
         if (n < 2) {
             return;
         }
@@ -610,7 +626,7 @@ void StagesTab::draw_curves_3d(ImDrawList* dl)
     }
     static std::vector<float> buf((size_t)2 * 4096);
     auto line = [&](const FkstCurve& c, bool sel, bool preview) {
-        int n = fkst_curve_sample(&c, 0.5f, buf.data(), 4096);
+        int n = fkst_curve_sample(&c, stcurve::draw_step(c, 0.5f, 4096), buf.data(), 4096);
         bool closed = c.kind == FKST_CURVE_COAST && c.n >= 3 && !preview;
         for (int k = 0; k + 1 < n + (closed ? 1 : 0); k++) {
             int k2 = (k + 1) % n;
