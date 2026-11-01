@@ -1421,6 +1421,9 @@ void StagesTab::draw_map(Context& ctx, ImVec2 size)
                         continue;
                     }
                     if (!(t.flags & FKST_TILE_DRAWN)) {
+                        if (st->ids[cz][cx] != FKST_WATER) {
+                            continue; /* the game stage's own polygons there (a stage started from it) */
+                        }
                         if (sea != (ImTextureID)0) {
                             dl->AddImage(sea, q[0], q[2], ImVec2((float)(cx % 4) / 4.0f, (float)(cz % 4) / 4.0f),
                                          ImVec2((float)(cx % 4 + 1) / 4.0f, (float)(cz % 4 + 1) / 4.0f));

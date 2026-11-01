@@ -22,6 +22,12 @@ typedef struct VgPat {
     int best;
 } VgPat;
 
+typedef struct VgPoly {
+    int16_t r, c; /* the cell its middle lies in */
+    uint8_t n;
+    float p[4][3], uv[4][2];
+} VgPoly;
+
 typedef struct VgTiles {
     int stage, state; /* 0 not read, 1 ready, -1 refused */
     char why[200];
@@ -38,6 +44,11 @@ typedef struct VgTiles {
     uint8_t corner[VG_SQ][4];
     uint8_t cornok[VG_SQ];
     float mean[256][3];
+    /* the stage's own ground: each grid cell's square and turn (rok: a plain quad of the grid), the corner materials of its terrain */
+    uint8_t rsq[FKST_CELLS][FKST_CELLS], rori[FKST_CELLS][FKST_CELLS], rok[FKST_CELLS][FKST_CELLS];
+    uint8_t rvm[FKST_VERTS][FKST_VERTS];
+    VgPoly* xp; /* its polygons off the grid */
+    int nxp, cxp;
     uint8_t* rgba;
 } VgTiles;
 

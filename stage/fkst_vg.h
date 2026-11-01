@@ -50,7 +50,8 @@ int fkst_vg_tiles_load(FkstVg* vg, int stage, char* why, size_t why_size);
 extern const uint8_t fkst_vg_orient[8][4];
 #define FKST_TILE_OV(square, orient) ((uint16_t)(1 + (square) * 8 + (orient)))
 
-enum { FKST_TILE_DRAWN = 1, FKST_TILE_FALLBACK = 2, FKST_TILE_HAND = 4, FKST_TILE_FOREST = 8, FKST_TILE_NEW = 16 };
+/* FKST_TILE_RETAIL: a stage started from the tile set's stage keeps that stage's own polygons on this unchanged cell */
+enum { FKST_TILE_DRAWN = 1, FKST_TILE_FALLBACK = 2, FKST_TILE_HAND = 4, FKST_TILE_FOREST = 8, FKST_TILE_NEW = 16, FKST_TILE_RETAIL = 32 };
 typedef struct FkstTile {
     uint8_t square, orient, flags;
     uint8_t mat[4];    /* the corner materials NW NE SE SW (0xFF none) */

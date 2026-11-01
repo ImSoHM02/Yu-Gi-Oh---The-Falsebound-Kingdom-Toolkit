@@ -95,6 +95,7 @@ void fkst_vg_free(FkstVg* vg)
     }
     for (i = 0; i <= FKST_VANILLA_LAST; i++) {
         free(vg->t[i].rgba);
+        free(vg->t[i].xp);
     }
     for (i = 0; i < vg->npc; i++) {
         free(vg->pc[i].b);
@@ -327,6 +328,7 @@ typedef struct CellCtx {
     const FkstArc* a;
     int cols, rows;
     CellRec (*cell)[FKST_CELLS];
+    VgTiles* t;
 } CellCtx;
 
 static int orient_code(const int o[4])
@@ -341,15 +343,43 @@ static int orient_code(const int o[4])
     return -1;
 }
 
+/* a polygon of the stage's ground that is not one quad of the grid (the modellers' hand work: cut cells, the coasts' polygons), kept
+ * with the cell its middle lies in */
+static void keep_poly(CellCtx* cx, int n, float p[4][3], float uv[4][2])
+{
+    VgTiles* t = cx->t;
+    float mx = 0, mz = 0;
+    int k;
+    VgPoly* q;
+
+    for (k = 0; k < n; k++) {
+        mx += p[k][0] / (float)n;
+        mz += p[k][2] / (float)n;
+    }
+    if (t->nxp == t->cxp) {
+        t->cxp = t->cxp ? t->cxp * 2 : 1024;
+        t->xp = (VgPoly*)realloc(t->xp, sizeof(VgPoly) * (size_t)t->cxp);
+        if (t->xp == NULL) {
+            abort();
+        }
+    }
+    q = &t->xp[t->nxp++];
+    q->r = (int16_t)floorf((mz + 720.0f) / 16.0f);
+    q->c = (int16_t)floorf((mx + 720.0f) / 16.0f);
+    q->n = (uint8_t)n;
+    memcpy(q->p, p, sizeof(float) * 3 * (size_t)n);
+    memcpy(q->uv, uv, sizeof(float) * 2 * (size_t)n);
+}
+
 static void cell_poly(void* u, int n, const int (*idx)[24], const FkstAttr* attrs, int na)
 {
     CellCtx* cx = (CellCtx*)u;
     const FkstAttr* pa = NULL;
     const FkstAttr* ta = NULL;
     float p[4][3], uv[4][2], minx = 1e9f, maxx = -1e9f, minz = 1e9f, maxz = -1e9f, us[4], vs[4], mu = 1e9f, mv = 1e9f;
-    int k, i, r, c, o[4], sqc, sqr, code;
+    int k, i, r, c, o[4], sqc, sqr, code, grid = 1;
 
-    if (n != 4) {
+    if (n != 3 && n != 4) {
         return;
     }
     for (i = 0; i < na; i++) {
@@ -362,7 +392,7 @@ static void cell_poly(void* u, int n, const int (*idx)[24], const FkstAttr* attr
     if (pa == NULL || ta == NULL) {
         return;
     }
-    for (k = 0; k < 4; k++) {
+    for (k = 0; k < n; k++) {
         float gx, gz;
 
         if (fkst_attr_read(cx->a, pa, idx[k][9], p[k]) < 3 || fkst_attr_read(cx->a, ta, idx[k][13], uv[k]) < 2) {
@@ -371,7 +401,7 @@ static void cell_poly(void* u, int n, const int (*idx)[24], const FkstAttr* attr
         gx = (p[k][0] + 720.0f) / 16.0f;
         gz = (p[k][2] + 720.0f) / 16.0f;
         if (fabsf(gx - floorf(gx + 0.5f)) > 0.02f || fabsf(gz - floorf(gz + 0.5f)) > 0.02f) {
-            return;
+            grid = 0;
         }
         minx = fminf(minx, p[k][0]), maxx = fmaxf(maxx, p[k][0]), minz = fminf(minz, p[k][2]), maxz = fmaxf(maxz, p[k][2]);
         us[k] = uv[k][0] * (float)cx->cols;
@@ -379,7 +409,8 @@ static void cell_poly(void* u, int n, const int (*idx)[24], const FkstAttr* attr
         mu = fminf(mu, us[k]);
         mv = fminf(mv, vs[k]);
     }
-    if (fabsf(maxx - minx - 16.0f) > 0.05f || fabsf(maxz - minz - 16.0f) > 0.05f) {
+    if (n != 4 || !grid || fabsf(maxx - minx - 16.0f) > 0.05f || fabsf(maxz - minz - 16.0f) > 0.05f) {
+        keep_poly(cx, n, p, uv);
         return;
     }
     c = (int)floorf((minx + 720.0f) / 16.0f + 0.5f);
@@ -403,13 +434,13 @@ static void cell_poly(void* u, int n, const int (*idx)[24], const FkstAttr* attr
     }
     code = orient_code(o);
     if (code < 0 || sqc < 0 || sqr < 0 || sqc >= cx->cols || sqr >= cx->rows || sqc + cx->cols * sqr >= VG_SQ) {
+        keep_poly(cx, n, p, uv);
         return;
     }
     cx->cell[r][c].ok = 1;
     cx->cell[r][c].sq = (uint8_t)(sqc + cx->cols * sqr);
     cx->cell[r][c].ori = (uint8_t)code;
 }
-
 /* the tie rules: majority; a tie goes to the material first in the set's priority (two materials one of which the priority does not
  * name: the lower id), then the lowest id */
 static int vote(const VgRule* ru, const int m[4])
@@ -574,6 +605,7 @@ VgTiles* vg_tiles(FkstVg* vg, int stage)
     cx.cols = t->cols;
     cx.rows = t->rows;
     cx.cell = cell;
+    cx.t = t;
     fkst_arc_polys(&p->a, p->mesh[0].dobj, cell_poly, &cx);
     for (i = 0; i < 256; i++) {
         t->plain[i] = -1;
@@ -650,6 +682,14 @@ VgTiles* vg_tiles(FkstVg* vg, int stage)
             }
         }
     }
+    for (r = 0; r < FKST_CELLS; r++) {
+        for (c = 0; c < FKST_CELLS; c++) {
+            t->rok[r][c] = cell[r][c].ok;
+            t->rsq[r][c] = cell[r][c].sq;
+            t->rori[r][c] = cell[r][c].ori;
+        }
+    }
+    memcpy(t->rvm, vm, sizeof(t->rvm));
     t->forest_sq = t->plain[FKST_FOREST];
     for (i = 0, k = 0; i < VG_SQ; i++) {
         if (fc[i] > k) {
@@ -905,6 +945,29 @@ static void pick(VgTiles* t, const uint8_t m[4], int own, int* sq, int* ori, int
     }
 }
 
+/* a cell of a stage started from a game stage whose own id, the ids round it and its corners' heights are the game stage's */
+static int unchanged(const FkstStage* s, int r, int c)
+{
+    int dr, dc;
+
+    for (dr = -1; dr <= 1; dr++) {
+        for (dc = -1; dc <= 1; dc++) {
+            int rr = r + dr, cc = c + dc;
+
+            if (rr >= 0 && rr < FKST_CELLS && cc >= 0 && cc < FKST_CELLS && s->ids[rr][cc] != s->rids[rr][cc]) {
+                return 0;
+            }
+        }
+    }
+    for (dr = 0; dr <= 1; dr++) {
+        for (dc = 0; dc <= 1; dc++) {
+            if (s->h[r + dr][c + dc] != s->rh[r + dr][c + dc]) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
 int fkst_vg_tiles(FkstVg* vg, const FkstStage* s, FkstTile out[FKST_CELLS][FKST_CELLS])
 {
     VgTiles* t = vg_tiles(vg, s->tiles);
@@ -929,6 +992,18 @@ int fkst_vg_tiles(FkstVg* vg, const FkstStage* s, FkstTile out[FKST_CELLS][FKST_
                 e->square = (uint8_t)((ov - 1) / 8);
                 e->orient = (uint8_t)((ov - 1) % 8);
                 e->flags = FKST_TILE_DRAWN | FKST_TILE_HAND;
+                continue;
+            }
+            if (s->vanilla == t->stage && s->have_retail && unchanged(s, r, c)) {
+                /* a stage started from this one, where the cell and everything round it is as on the game's stage: its own ground (its
+                 * square and turn, or the modellers' polygons there: cut cells, the coast) */
+                if (t->rok[r][c] && id != FKST_WATER) {
+                    e->square = t->rsq[r][c];
+                    e->orient = t->rori[r][c];
+                    e->flags = (uint8_t)(FKST_TILE_DRAWN | FKST_TILE_RETAIL | (id == FKST_FOREST ? FKST_TILE_FOREST : 0));
+                } else {
+                    e->flags = FKST_TILE_RETAIL;
+                }
                 continue;
             }
             if (id == FKST_WATER) {
@@ -1026,7 +1101,7 @@ static int vg_ground(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, si
     float* nrm;
     float* uv;
     uint16_t* quads;
-    int nq = 0, nt = 0, nuv, r, c, k, ix[VG_SQ][4];
+    int nq = 0, nt = 0, nuv, r, c, k, ix[VG_SQ][4], nvert = FKST_VERTS * FKST_VERTS;
     uint16_t* tris = NULL;
     FkstHsdW w;
     uint32_t ap, an, au, po, img0, img1, t0, t1, mo, sd;
@@ -1040,10 +1115,10 @@ static int vg_ground(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, si
         return 0;
     }
     fkst_vg_tiles(vg, s, tl);
-    pos = (float*)malloc(sizeof(float) * 3 * FKST_VERTS * FKST_VERTS);
-    nrm = (float*)malloc(sizeof(float) * 3 * FKST_VERTS * FKST_VERTS);
-    uv = (float*)malloc(sizeof(float) * 2 * (FKST_VERTS * FKST_VERTS + VG_SQ * 4));
-    quads = (uint16_t*)malloc(sizeof(uint16_t) * 4 * 4 * FKST_CELLS * FKST_CELLS);
+    pos = (float*)malloc(sizeof(float) * 3 * (FKST_VERTS * FKST_VERTS + 4 * (size_t)t->nxp));
+    nrm = (float*)malloc(sizeof(float) * 3 * (FKST_VERTS * FKST_VERTS + 4 * (size_t)t->nxp));
+    uv = (float*)malloc(sizeof(float) * 2 * (FKST_VERTS * FKST_VERTS + VG_SQ * 4 + 8 * (size_t)t->nxp));
+    quads = (uint16_t*)malloc(sizeof(uint16_t) * 4 * 4 * (FKST_CELLS * FKST_CELLS + (size_t)t->nxp));
     for (r = 0; r < FKST_VERTS; r++) {
         for (c = 0; c < FKST_VERTS; c++) {
             float* p = pos + 3 * (r * FKST_VERTS + c);
@@ -1131,14 +1206,14 @@ static int vg_ground(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, si
                 }
             }
         }
-        tris = (uint16_t*)malloc(sizeof(uint16_t) * 4 * 3 * FKST_CELLS * FKST_CELLS);
+        tris = (uint16_t*)malloc(sizeof(uint16_t) * 4 * 3 * (FKST_CELLS * FKST_CELLS + (size_t)t->nxp));
         for (r = 0; r < FKST_CELLS; r++) {
             for (c = 0; c < FKST_CELLS; c++) {
                 const FkstTile* e = &tl[r][c];
                 int on[4], nl = 0, miss = -1, sq = 0, ori = 0, fb = 0, j, best = -1, bn = 0;
                 uint8_t cm[4];
 
-                if ((e->flags & FKST_TILE_DRAWN) || s->ids[r][c] != FKST_WATER) {
+                if ((e->flags & (FKST_TILE_DRAWN | FKST_TILE_RETAIL)) || s->ids[r][c] != FKST_WATER) {
                     continue;
                 }
                 for (k = 0; k < 4; k++) {
@@ -1234,9 +1309,48 @@ static int vg_ground(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, si
             }
         }
     }
+    /* a stage started from the tile set's stage: that stage's own polygons on its unchanged cells (cut cells, the coasts' polygons) */
+    {
+        int i, j, npos = FKST_VERTS * FKST_VERTS;
+
+        for (i = 0; i < t->nxp; i++) {
+            const VgPoly* q = &t->xp[i];
+            uint16_t vi[4][4];
+
+            if (q->r < 0 || q->r >= FKST_CELLS || q->c < 0 || q->c >= FKST_CELLS || !(tl[q->r][q->c].flags & FKST_TILE_RETAIL)) {
+                continue;
+            }
+            for (j = 0; j < q->n; j++) {
+                int gr = (int)floorf((q->p[j][2] + 720.0f) / 16.0f + 0.5f), gc = (int)floorf((q->p[j][0] + 720.0f) / 16.0f + 0.5f);
+
+                gr = gr < 0 ? 0 : gr > FKST_CELLS ? FKST_CELLS : gr;
+                gc = gc < 0 ? 0 : gc > FKST_CELLS ? FKST_CELLS : gc;
+                memcpy(pos + 3 * npos, q->p[j], sizeof(float) * 3);
+                memcpy(nrm + 3 * npos, nrm + 3 * (gr * FKST_VERTS + gc), sizeof(float) * 3); /* the normal of the nearest grid point */
+                uv[2 * nuv] = q->uv[j][0];
+                uv[2 * nuv + 1] = q->uv[j][1];
+                uv[2 * nuv + 2] = (q->p[j][0] + 720.0f) / 1440.0f; /* the overview's planar UV */
+                uv[2 * nuv + 3] = (720.0f - q->p[j][2]) / 1440.0f;
+                vi[j][0] = (uint16_t)npos;
+                vi[j][1] = (uint16_t)npos;
+                vi[j][2] = (uint16_t)nuv;
+                vi[j][3] = (uint16_t)(nuv + 1);
+                nuv += 2;
+                npos++;
+            }
+            if (q->n == 4) {
+                memcpy(quads + 16 * nq, vi, sizeof(uint16_t) * 16);
+                nq++;
+            } else {
+                memcpy(tris + 12 * nt, vi, sizeof(uint16_t) * 12);
+                nt++;
+            }
+        }
+        nvert = npos;
+    }
     hw_init(&w);
-    ap = hw_f32s(&w, pos, 3 * FKST_VERTS * FKST_VERTS);
-    an = hw_f32s(&w, nrm, 3 * FKST_VERTS * FKST_VERTS);
+    ap = hw_f32s(&w, pos, 3 * (size_t)nvert);
+    an = hw_f32s(&w, nrm, 3 * (size_t)nvert);
     au = hw_f32s(&w, uv, 2 * (size_t)nuv);
     at[0] = (FkstVAttr){ 9, 1, 12, ap };
     at[1] = (FkstVAttr){ 10, 0, 12, an };
@@ -2029,7 +2143,26 @@ static int touched(const FkstStage* s, int gen)
     }
     for (r = 0; r < FKST_VERTS; r++) {
         for (c = 0; c < FKST_VERTS; c++) {
-            if (s->h[r][c] != s->rh[r][c] && (gen == FKST_GEN_VGROUND || gen == FKST_GEN_VFOREST)) {
+            int dr, dc, near = 0;
+
+            if (s->h[r][c] == s->rh[r][c]) {
+                continue;
+            }
+            if (gen == FKST_GEN_VGROUND) {
+                return 1;
+            }
+            /* a height under a forest or a river: that piece follows it */
+            for (dr = -1; dr <= 0; dr++) {
+                for (dc = -1; dc <= 0; dc++) {
+                    int rr = r + dr, cc = c + dc;
+
+                    if (rr >= 0 && rr < FKST_CELLS && cc >= 0 && cc < FKST_CELLS) {
+                        near |= gen == FKST_GEN_VFOREST && (s->ids[rr][cc] == FKST_FOREST || s->rids[rr][cc] == FKST_FOREST);
+                        near |= (gen == FKST_GEN_VRIVER || gen == FKST_GEN_VRIVER2) && (vg_is_river(s->ids[rr][cc]) || vg_is_river(s->rids[rr][cc]));
+                    }
+                }
+            }
+            if (near) {
                 return 1;
             }
         }
@@ -2063,7 +2196,7 @@ void fkst_vg_piece(FkstVg* vg, const FkstStage* s, int i, FkstPiece* out, char r
             out->gen = g;
         } else {
             out->kind = FKST_PIECE_NONE;
-            if (s->vanilla >= 0) {
+            if (s->vanilla >= 0 && vg != NULL && vg_piece_exists(vg, s->vanilla, i)) {
                 snprintf(ref, 32, "local:%d:%d", s->vanilla, i);
             }
         }
