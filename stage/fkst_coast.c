@@ -226,6 +226,190 @@ typedef struct Cross {
     int cells, cx, cz;
 } Cross;
 
+/* the main axis of the river cells within `rad` of (mx, mz) (cells not in `skip`): 0 when there are too few */
+static int river_axis(const uint8_t ids[FKST_CELLS][FKST_CELLS], const uint8_t skip[FKST_CELLS][FKST_CELLS], float mx, float mz, float rad, float* ex,
+                      float* ez)
+{
+    float sx = 0, sz = 0, sxx = 0, sxz = 0, szz = 0, cxx, cxz, czz, a;
+    int r, c, n = 0;
+
+    for (r = (int)(mz - rad); r <= (int)(mz + rad); r++) {
+        for (c = (int)(mx - rad); c <= (int)(mx + rad); c++) {
+            float px = (float)c + 0.5f - mx, pz = (float)r + 0.5f - mz;
+
+            if (r < 0 || c < 0 || r >= FKST_CELLS || c >= FKST_CELLS || (skip != NULL && skip[r][c]) || !vg_is_river(ids[r][c]) || px * px + pz * pz > rad * rad) {
+                continue;
+            }
+            sx += px, sz += pz, sxx += px * px, sxz += px * pz, szz += pz * pz;
+            n++;
+        }
+    }
+    if (n < 6) {
+        return 0;
+    }
+    cxx = sxx / n - (sx / n) * (sx / n), cxz = sxz / n - (sx / n) * (sz / n), czz = szz / n - (sz / n) * (sz / n);
+    a = 0.5f * atan2f(2.0f * cxz, cxx - czz);
+    *ex = cosf(a), *ez = sinf(a);
+    return n;
+}
+
+/* the crossing's id: 17 where the tile set gives it a ground of its own (stages 7 and 13: the ground under their bridges), else the
+ * river's own beside it (3 or 17: the game fights both as arena 3) */
+static int crossing_id(const FkstStage* s, int near_id)
+{
+    return fkst_vg_rule_square(s->tiles, FKST_RIVER) >= 0 ? FKST_RIVER : near_id >= 0 && vg_is_river(near_id) ? near_id : FKST_RIVER;
+}
+
+/* Crossings the river's lines do not show as two free ends (a wide river, whose cut ends thin into forks): road cells with river cells
+ * on both sides within GAP_MAX along a direction that runs with the river's own axis there. */
+static int find_cell_crossings(const FkstStage* s, FkstCoastOut* o, Cross* cr, int nc, int max)
+{
+    static const int dirs[4][2] = { { 1, 0 }, { 0, 1 }, { 1, 1 }, { 1, -1 } };
+    uint8_t (*cand)[FKST_CELLS] = (uint8_t(*)[FKST_CELLS])calloc(FKST_CELLS, FKST_CELLS);
+    uint8_t (*comp)[FKST_CELLS] = (uint8_t(*)[FKST_CELLS])calloc(FKST_CELLS, FKST_CELLS);
+    int* stack = (int*)malloc(sizeof(int) * FKST_CELLS * FKST_CELLS);
+    int r, c, k;
+
+    if (cand == NULL || comp == NULL || stack == NULL) {
+        free(cand), free(comp), free(stack);
+        return nc;
+    }
+    for (r = 0; r < FKST_CELLS; r++) {
+        for (c = 0; c < FKST_CELLS; c++) {
+            if (o->ids[r][c] != FKST_ROAD) {
+                continue;
+            }
+            for (k = 0; k < 4; k++) {
+                int a = 0, b = 0, j;
+
+                for (j = 1; j <= (int)GAP_MAX && !a; j++) {
+                    int rr = r + dirs[k][1] * j, cc = c + dirs[k][0] * j;
+
+                    if (rr < 0 || cc < 0 || rr >= FKST_CELLS || cc >= FKST_CELLS || (o->ids[rr][cc] != FKST_ROAD && !vg_is_river(o->ids[rr][cc]))) {
+                        break;
+                    }
+                    a = vg_is_river(o->ids[rr][cc]) ? j : 0;
+                }
+                for (j = 1; j <= (int)GAP_MAX && !b; j++) {
+                    int rr = r - dirs[k][1] * j, cc = c - dirs[k][0] * j;
+
+                    if (rr < 0 || cc < 0 || rr >= FKST_CELLS || cc >= FKST_CELLS || (o->ids[rr][cc] != FKST_ROAD && !vg_is_river(o->ids[rr][cc]))) {
+                        break;
+                    }
+                    b = vg_is_river(o->ids[rr][cc]) ? j : 0;
+                }
+                if (a && b && a + b - 1 <= (int)GAP_MAX) {
+                    cand[r][c] |= (uint8_t)(1 << k);
+                }
+            }
+        }
+    }
+    for (r = 0; r < FKST_CELLS && nc < max; r++) {
+        for (c = 0; c < FKST_CELLS && nc < max; c++) {
+            int sp = 0, n = 0, dn[4] = { 0 }, best = 0, changed = 0, fx = c, fz = r, rr, cc, rid;
+            float mx = 0, mz = 0, ex, ez, dx, dz, dl, w = 0;
+
+            if (!cand[r][c] || comp[r][c]) {
+                continue;
+            }
+            for (rr = 0; rr < FKST_CELLS; rr++) { /* the components looked at before are done */
+                for (cc = 0; cc < FKST_CELLS; cc++) {
+                    comp[rr][cc] = comp[rr][cc] ? 2 : 0;
+                }
+            }
+            /* the candidates joined to this one */
+            comp[r][c] = 1;
+            stack[sp++] = r * FKST_CELLS + c;
+            while (sp > 0) {
+                int v = stack[--sp], vr = v / FKST_CELLS, vc = v % FKST_CELLS, a, b;
+
+                mx += (float)vc + 0.5f, mz += (float)vr + 0.5f, n++;
+                for (k = 0; k < 4; k++) {
+                    dn[k] += (cand[vr][vc] >> k) & 1;
+                }
+                for (a = -1; a <= 1; a++) {
+                    for (b = -1; b <= 1; b++) {
+                        int qr = vr + a, qc = vc + b;
+
+                        if (qr >= 0 && qc >= 0 && qr < FKST_CELLS && qc < FKST_CELLS && cand[qr][qc] && !comp[qr][qc]) {
+                            comp[qr][qc] = 1;
+                            stack[sp++] = qr * FKST_CELLS + qc;
+                        }
+                    }
+                }
+            }
+            mx /= (float)n, mz /= (float)n;
+            for (k = 0; k < nc; k++) {
+                if (hypotf(cr[k].mx - mx, cr[k].mz - mz) < 2.0f * cr[k].hw + GAP_MAX * 0.5f + 2.0f) {
+                    break; /* the road's cells beside a crossing already found */
+                }
+            }
+            if (k < nc) {
+                continue;
+            }
+            for (k = 1; k < 4; k++) {
+                best = dn[k] > dn[best] ? k : best;
+            }
+            dx = (float)dirs[best][0], dz = (float)dirs[best][1], dl = hypotf(dx, dz);
+            dx /= dl, dz /= dl;
+            if (!river_axis(o->ids, NULL, mx, mz, 9.0f, &ex, &ez) || fabsf(ex * dx + ez * dz) < 0.8f) {
+                continue; /* the gap does not run with the river (a road between two arms) */
+            }
+            if (ex * dx + ez * dz < 0) {
+                ex = -ex, ez = -ez;
+            }
+            /* the river's width: across its axis, a little upstream of the gap */
+            for (k = -1; k <= 1; k += 2) {
+                float px = mx + ex * k * (GAP_MAX * 0.5f + 1.5f), pz = mz + ez * k * (GAP_MAX * 0.5f + 1.5f), t, cnt = 0;
+
+                for (t = -12.0f; t <= 12.0f; t += 0.25f) {
+                    int id = cell_id(o->ids, px - ez * t, pz + ex * t);
+
+                    cnt += id >= 0 && vg_is_river(id) ? 0.25f : 0.0f;
+                }
+                w = cnt > w ? cnt : w;
+            }
+            if (w < 1.0f) {
+                continue;
+            }
+            rid = crossing_id(s, cell_id(o->ids, mx + ex * (GAP_MAX * 0.5f + 1.5f), mz + ez * (GAP_MAX * 0.5f + 1.5f)));
+            for (rr = 0; rr < FKST_CELLS; rr++) {
+                for (cc = 0; cc < FKST_CELLS; cc++) {
+                    if (comp[rr][cc] == 1) {
+                        changed |= s->vanilla >= 0 && s->have_retail && s->ids[rr][cc] != s->rids[rr][cc];
+                    }
+                }
+            }
+            if (s->vanilla >= 0 && s->have_retail && !changed) {
+                for (rr = 0; rr < FKST_CELLS; rr++) {
+                    for (cc = 0; cc < FKST_CELLS; cc++) {
+                        comp[rr][cc] = comp[rr][cc] == 1 ? 2 : comp[rr][cc];
+                    }
+                }
+                continue;
+            }
+            for (rr = 0; rr < FKST_CELLS; rr++) {
+                for (cc = 0; cc < FKST_CELLS; cc++) {
+                    if (comp[rr][cc] == 1) {
+                        o->ids[rr][cc] = (uint8_t)rid;
+                        o->flag[rr][cc] |= FKST_COAST_CROSS;
+                        o->cross_cells++;
+                        if (hypotf((float)cc + 0.5f - mx, (float)rr + 0.5f - mz) < hypotf((float)fx + 0.5f - mx, (float)fz + 0.5f - mz)) {
+                            fx = cc, fz = rr;
+                        }
+                        comp[rr][cc] = 2;
+                    }
+                }
+            }
+            cr[nc].mx = mx, cr[nc].mz = mz, cr[nc].dx = ex, cr[nc].dz = ez, cr[nc].hw = 0.41f * w; /* the strip: 0.82 x the river cells */
+            cr[nc].cells = n, cr[nc].cx = fx, cr[nc].cz = fz;
+            nc++;
+        }
+    }
+    free(cand), free(comp), free(stack);
+    return nc;
+}
+
 static int find_crossings(const FkstStage* s, FkstCoastOut* o, Cross* cr, int max)
 {
     FkstStage* t = (FkstStage*)malloc(sizeof(FkstStage));
@@ -359,7 +543,7 @@ static int find_crossings(const FkstStage* s, FkstCoastOut* o, Cross* cr, int ma
     vg_river_net_free(net);
     free(net);
     free(t);
-    return nc;
+    return find_cell_crossings(s, o, cr, nc, max);
 }
 
 /* a bridge over a crossing: turned along the road, long enough for the river at that angle, at the banks' height */

@@ -2446,6 +2446,9 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
             return true;
         }
     }
+    if (coast_test(ctx, verb, arg)) { /* the beach and bridges (stage_coast.inc) */
+        return true;
+    }
     if (verb == "outlfilter") { /* the Scene list's filter */
         std::snprintf(outl_filter, sizeof outl_filter, "%s", arg.c_str());
         return true;
@@ -2476,9 +2479,6 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
         bool r = ed.test_action(ctx, verb.substr(3), arg);
         synced = 0;
         return r;
-    }
-    if (coast_test(ctx, verb, arg)) {
-        return true;
     }
     if (test_3d(ctx, verb, arg)) {
         return true;
@@ -2538,7 +2538,11 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
             return false;
         }
         push_undo();
-        fkst_paint(st.get(), v[0] + 0.5f, v[1] + 0.5f, brush, kind);
+        if (beach_brush != 0 && st->coast.beach) {
+            fkst_coast_paint(st.get(), v[0] + 0.5f, v[1] + 0.5f, brush, beach_brush == 1); /* the beach brush */
+        } else {
+            fkst_paint(st.get(), v[0] + 0.5f, v[1] + 0.5f, brush, kind);
+        }
         bump();
     } else if (verb == "line") { /* x0,z0,x1,z1 cells */
         if (!cell_arg(arg, v, 4)) {
