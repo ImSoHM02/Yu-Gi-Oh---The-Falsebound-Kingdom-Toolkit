@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "mv_core.h"
+#include "mv_gltfprop.h"
 #include "mv_import.h"
 #include "mv_arcwalk.h"
 #include "mv_census.h"
@@ -123,6 +124,9 @@ void usage()
                 "  --import <file.gltf|.glb> --donor <monster id> --import-out <file.dat>\n"
                 "                               import a model onto the donor's skeleton and animations (IMPORT.md); with\n"
                 "                               --screenshot the result is drawn; --tex-format cmpr|rgb5a3|rgba8, --keep-matanim\n"
+                "  --gltf-prop <file.gltf|.glb> --prop-out <file.dat> [--prop-scale N] [--tex-format auto|cmpr|rgb5a3|rgba8]\n"
+                "               [--max-texture N] [--no-mipmaps]   convert a glTF into a static prop's model archive and print the\n"
+                "                               conversion report (no window, no disc; --out works for --prop-out)\n"
                 "  --override <id>=<file.dat>   show this archive for monster <id> instead of the disc's (repeatable)\n"
                 "  --scene <file.fkscene>       open a scene in the Scene tab; with --scene-capture <png> capture it and exit\n"
                 "                               (--capture-size WxH, --capture-transparent or --capture-opaque override the file's settings)\n"
@@ -139,6 +143,50 @@ void usage()
                 "                               pose and every Nth frame of every animation set, one binary file per model (README.md)\n"
                 "  --no-verify                  accept a disc that is not the USA GYFEA4\n"
                 "  --no-reopen                  do not reopen the last ISO at start\n");
+}
+
+/* --gltf-prop: a static prop from a glTF, with the conversion report on stdout. 0 written, 1 refused. */
+int run_gltf_prop(const tk::Options& o)
+{
+    std::string out = !o.prop_out.empty() ? o.prop_out : o.out_dir;
+    MvPropOptions po;
+    MvPropReport rep;
+    char err[400] = "", sum[600];
+    size_t n = 0;
+
+    if (out.empty()) {
+        std::fprintf(stderr, "fk_toolkit: --gltf-prop needs --prop-out <file.dat>\n");
+        return 2;
+    }
+    mv_prop_options_default(&po);
+    if (o.prop_scale > 0) {
+        po.scale = o.prop_scale;
+    }
+    po.tex_format = o.tex_format;
+    if (o.max_texture > 0) {
+        po.max_tex = o.max_texture;
+    }
+    po.no_mipmaps = o.no_mipmaps ? 1 : 0;
+    uint8_t* b = mv_gltf_prop(o.gltf_prop.c_str(), &po, &n, &rep, err, sizeof(err));
+    std::fputs(rep.lines, stdout);
+    if (b == nullptr) {
+        std::printf("refused: %s\n", err);
+        return 1;
+    }
+    mv_prop_summary(&rep, sum, sizeof(sum));
+    std::printf("%s\n", sum);
+    FILE* f = std::fopen(out.c_str(), "wb");
+    bool ok = f != nullptr && std::fwrite(b, 1, n, f) == n;
+    if (f != nullptr) {
+        ok = std::fclose(f) == 0 && ok;
+    }
+    std::free(b);
+    if (!ok) {
+        std::printf("refused: cannot write %s\n", out.c_str());
+        return 1;
+    }
+    std::printf("wrote %s (%zu bytes, %d warning%s)\n", out.c_str(), n, rep.warnings, rep.warnings == 1 ? "" : "s");
+    return 0;
 }
 
 /* The command-line modes without a window. Returns -1 when none was asked for. */
@@ -650,6 +698,11 @@ int main(int argc, char* argv[])
         else if (s == "--import-out" && i + 1 < argc) o.import_out = argv[++i];
         else if (s == "--override" && i + 1 < argc) o.overrides.push_back(argv[++i]);
         else if (s == "--keep-matanim") o.keep_matanim = true;
+        else if (s == "--gltf-prop" && i + 1 < argc) o.gltf_prop = argv[++i];
+        else if (s == "--prop-out" && i + 1 < argc) o.prop_out = argv[++i];
+        else if (s == "--prop-scale" && i + 1 < argc) o.prop_scale = (float)std::atof(argv[++i]);
+        else if (s == "--max-texture" && i + 1 < argc) o.max_texture = std::atoi(argv[++i]);
+        else if (s == "--no-mipmaps") o.no_mipmaps = true;
         else if (s == "--tex-format" && i + 1 < argc) {
             std::string f = argv[++i];
             o.tex_format = f == "cmpr" ? 14 : f == "rgb5a3" ? 5 : f == "rgba8" ? 6 : -1;
@@ -661,6 +714,9 @@ int main(int argc, char* argv[])
             usage();
             return 0;
         }
+    }
+    if (!o.gltf_prop.empty()) {
+        return run_gltf_prop(o);
     }
     {
         int rc = run_no_window(o);

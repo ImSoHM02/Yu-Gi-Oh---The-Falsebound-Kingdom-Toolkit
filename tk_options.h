@@ -29,6 +29,10 @@ struct Options {
     int dump_step = 1;                        /* --dump-step N: every Nth frame */
     std::string import_gltf, import_donor, import_out; /* --import (IMPORT.md) */
     std::vector<std::string> overrides;       /* --override id=file.dat */
+    std::string gltf_prop, prop_out;          /* --gltf-prop <in> --prop-out <file>: a static prop from glTF (mv_gltfprop.h), no window */
+    float prop_scale = 0;                     /* --prop-scale N: model units per metre (0 = the default) */
+    int max_texture = 0;                      /* --max-texture N */
+    bool no_mipmaps = false;                  /* --no-mipmaps */
     int tex_format = -1;
     bool keep_matanim = false;
     bool no_reopen = false;                   /* --no-reopen: do not reopen the last ISO at start */
