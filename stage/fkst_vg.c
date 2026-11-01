@@ -1010,8 +1010,23 @@ int fkst_vg_tiles(FkstVg* vg, const FkstStage* s, FkstTile out[FKST_CELLS][FKST_
                 continue;
             }
             if (id == FKST_FOREST) {
+                int fm = t->rule->forest, plain = 1;
+
                 e->square = (uint8_t)(t->forest_sq >= 0 ? t->forest_sq : 0);
                 e->flags = FKST_TILE_DRAWN | FKST_TILE_FOREST;
+                for (k = 0; k < 4; k++) {
+                    plain &= e->mat[k] == fm || e->mat[k] == VG_NONE;
+                }
+                if (!plain && fm >= 0 && fm < VG_NONE) {
+                    /* a forest cell next to another ground than the one forests count as (a road painted against it; the game's forests
+                     * are always ringed by field): the transition its corners call for, so that the neighbour's square meets a matching
+                     * edge instead of the forest floor's hard one (under the canopy's outline either way) */
+                    pick(t, e->mat, fm, &sq, &ori, &fb);
+                    if (!fb) {
+                        e->square = (uint8_t)sq;
+                        e->orient = (uint8_t)ori;
+                    }
+                }
                 continue;
             }
             own = id == FKST_WALL ? VG_NONE : vg_look(t, s, id);
@@ -1109,15 +1124,40 @@ static int vg_ground(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, si
     FkstTobjDesc d;
     uint8_t* ov = NULL;
     char src[24];
+    static float shore[FKST_VERTS][FKST_VERTS];
+    static uint8_t shore_land[FKST_VERTS][FKST_VERTS], vfill[FKST_VERTS][FKST_VERTS], vtmp[FKST_VERTS][FKST_VERTS];
+    int have_shore, napron = 0, npos = FKST_VERTS * FKST_VERTS;
 
     if (t == NULL) {
         say(why, why_size, "%s", s->tiles >= 0 && s->tiles <= FKST_VANILLA_LAST ? vg->t[s->tiles].why : "no tile set is chosen");
         return 0;
     }
     fkst_vg_tiles(vg, s, tl);
-    pos = (float*)malloc(sizeof(float) * 3 * (FKST_VERTS * FKST_VERTS + 4 * (size_t)t->nxp));
-    nrm = (float*)malloc(sizeof(float) * 3 * (FKST_VERTS * FKST_VERTS + 4 * (size_t)t->nxp));
-    uv = (float*)malloc(sizeof(float) * 2 * (FKST_VERTS * FKST_VERTS + VG_SQ * 4 + 8 * (size_t)t->nxp));
+    have_shore = vg_shore(s, shore);
+    for (r = 0; r < FKST_VERTS; r++) {
+        for (c = 0; c < FKST_VERTS; c++) {
+            int dr, dc;
+
+            shore_land[r][c] = 0;
+            for (dr = -1; dr <= 0; dr++) {
+                for (dc = -1; dc <= 0; dc++) {
+                    int rr = r + dr, cc = c + dc;
+
+                    shore_land[r][c] |= rr >= 0 && rr < FKST_CELLS && cc >= 0 && cc < FKST_CELLS && s->ids[rr][cc] != FKST_WATER;
+                }
+            }
+        }
+    }
+    for (r = 0; r < FKST_CELLS && have_shore; r++) {
+        for (c = 0; c < FKST_CELLS; c++) {
+            if (s->ids[r][c] == FKST_WATER && fminf(fminf(shore[r][c], shore[r][c + 1]), fminf(shore[r + 1][c], shore[r + 1][c + 1])) < 1.0f) {
+                napron++;
+            }
+        }
+    }
+    pos = (float*)malloc(sizeof(float) * 3 * (FKST_VERTS * FKST_VERTS + 4 * (size_t)t->nxp + 8 * (size_t)napron));
+    nrm = (float*)malloc(sizeof(float) * 3 * (FKST_VERTS * FKST_VERTS + 4 * (size_t)t->nxp + 8 * (size_t)napron));
+    uv = (float*)malloc(sizeof(float) * 2 * (FKST_VERTS * FKST_VERTS + VG_SQ * 4 + 8 * (size_t)t->nxp + 24 * (size_t)napron));
     quads = (uint16_t*)malloc(sizeof(uint16_t) * 4 * 4 * (FKST_CELLS * FKST_CELLS + (size_t)t->nxp));
     for (r = 0; r < FKST_VERTS; r++) {
         for (c = 0; c < FKST_VERTS; c++) {
@@ -1162,156 +1202,183 @@ static int vg_ground(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, si
             nq++;
         }
     }
-    /* the shore, as the game's sea stages have it: the ground goes on one cell into the water (the water cells next to land), its outer
-     * points sunk under the sea's upper layer, so the sand shows through the surf and the sea begins a cell out; the corners of that ring
-     * are rounded (a water cell three of whose corners touch it gets the ring's triangle over them) */
-    {
-        static uint8_t cover[FKST_CELLS][FKST_CELLS];
-        static uint8_t landv[FKST_VERTS][FKST_VERTS], coverv[FKST_VERTS][FKST_VERTS];
-        int dr, dc;
+    /* the shore, as the game's sea stages have it (vanilla-ground.md, "The shapes"): the ground goes past the land cells to the smooth
+     * shoreline at its own height and on to the line a cell further out, sunk to -0.1 under the sea's upper layer; the sea begins on that
+     * line. Each water cell with a corner inside it is drawn as its two triangles (the diagonal north-west to south-east) cut along it */
+    if (have_shore) {
+        tris = (uint16_t*)malloc(sizeof(uint16_t) * 3 * 4 * (FKST_CELLS * FKST_CELLS + (size_t)t->nxp + 4 * (size_t)napron));
+        for (r = 0; r < FKST_VERTS; r++) {
+            for (c = 0; c < FKST_VERTS; c++) {
+                float g = shore[r][c];
 
-        memset(landv, 0, sizeof(landv));
-        memset(coverv, 0, sizeof(coverv));
-        for (r = 0; r < FKST_CELLS; r++) {
-            for (c = 0; c < FKST_CELLS; c++) {
-                cover[r][c] = s->ids[r][c] != FKST_WATER ? 1 : 0;
-                for (dr = -1; dr <= 1 && !cover[r][c]; dr++) {
-                    for (dc = -1; dc <= 1; dc++) {
-                        int rr = r + dr, cc = c + dc;
+                if (g > 0.0f && !shore_land[r][c]) {
+                    g = g > 1.0f ? 1.0f : g;
+                    pos[3 * (r * FKST_VERTS + c) + 1] = -0.1f * g; /* the beach at 0 on the shoreline */
+                } else if (!shore_land[r][c]) {
+                    pos[3 * (r * FKST_VERTS + c) + 1] = 0.0f;
+                }
+            }
+        }
+        /* the land's corner materials carried out over the water's grid points, nearest first */
+        vg_vertex_mats(t, s, vfill);
+        for (k = 0; k < 16; k++) {
+            int changed = 0;
 
-                        if (rr >= 0 && rr < FKST_CELLS && cc >= 0 && cc < FKST_CELLS && s->ids[rr][cc] != FKST_WATER) {
-                            cover[r][c] = 2;
-                            break;
-                        }
+            memcpy(vtmp, vfill, sizeof(vtmp));
+            for (r = 0; r < FKST_VERTS; r++) {
+                for (c = 0; c < FKST_VERTS; c++) {
+                    int m[4];
+
+                    if (vfill[r][c] != VG_NONE) {
+                        continue;
+                    }
+                    m[0] = r > 0 ? vfill[r - 1][c] : VG_NONE;
+                    m[1] = c > 0 ? vfill[r][c - 1] : VG_NONE;
+                    m[2] = c < FKST_CELLS ? vfill[r][c + 1] : VG_NONE;
+                    m[3] = r < FKST_CELLS ? vfill[r + 1][c] : VG_NONE;
+                    if (m[0] != VG_NONE || m[1] != VG_NONE || m[2] != VG_NONE || m[3] != VG_NONE) {
+                        vtmp[r][c] = (uint8_t)vote(t->rule, m);
+                        changed = 1;
                     }
                 }
             }
-        }
-        for (r = 0; r < FKST_CELLS; r++) {
-            for (c = 0; c < FKST_CELLS; c++) {
-                for (k = 0; k < 4; k++) {
-                    int vr = r + k_geo[k][1], vc = c + k_geo[k][0];
-
-                    landv[vr][vc] |= cover[r][c] == 1;
-                    coverv[vr][vc] |= cover[r][c] != 0;
-                }
+            memcpy(vfill, vtmp, sizeof(vtmp));
+            if (!changed) {
+                break;
             }
         }
-        for (r = 0; r < FKST_VERTS; r++) {
-            for (c = 0; c < FKST_VERTS; c++) {
-                if (coverv[r][c] && !landv[r][c]) {
-                    float* p = pos + 3 * (r * FKST_VERTS + c);
-
-                    p[1] = fminf(p[1], -0.15f); /* under the sea's upper layer (-0.1), over its lower one (-0.2) */
-                }
-            }
-        }
-        tris = (uint16_t*)malloc(sizeof(uint16_t) * 4 * 3 * (FKST_CELLS * FKST_CELLS + (size_t)t->nxp));
         for (r = 0; r < FKST_CELLS; r++) {
             for (c = 0; c < FKST_CELLS; c++) {
                 const FkstTile* e = &tl[r][c];
-                int on[4], nl = 0, miss = -1, sq = 0, ori = 0, fb = 0, j, best = -1, bn = 0;
+                int sq = 0, ori = 0, fb = 0, j, best = -1, bn = 0, tri;
                 uint8_t cm[4];
+                float smin = 1e9f;
+                static const int geo_dr[4] = { 0, 0, 1, 1 }, geo_dc[4] = { 0, 1, 1, 0 }; /* NW NE SE SW */
+                static const int tri_k[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
 
                 if ((e->flags & (FKST_TILE_DRAWN | FKST_TILE_RETAIL)) || s->ids[r][c] != FKST_WATER) {
                     continue;
                 }
                 for (k = 0; k < 4; k++) {
-                    on[k] = coverv[r + k_geo[k][1]][c + k_geo[k][0]] && (cover[r][c] == 2 || landv[r + k_geo[k][1]][c + k_geo[k][0]] ||
-                                                                          cover[r][c] == 0);
-                    nl += on[k];
-                    if (!on[k]) {
-                        miss = k;
-                    }
+                    smin = fminf(smin, shore[r + geo_dr[k]][c + geo_dc[k]]);
                 }
-                if (cover[r][c] == 0) {
-                    /* outside the ring: three corners on it make a triangle */
-                    nl = 0;
-                    miss = -1;
-                    for (k = 0; k < 4; k++) {
-                        int vr = r + k_geo[k][1], vc = c + k_geo[k][0], any = 0;
-
-                        for (dr = -1; dr <= 0; dr++) {
-                            for (dc = -1; dc <= 0; dc++) {
-                                int rr = vr + dr, cc = vc + dc;
-
-                                any |= rr >= 0 && rr < FKST_CELLS && cc >= 0 && cc < FKST_CELLS && cover[rr][cc] == 2;
-                            }
-                        }
-                        on[k] = any;
-                        nl += any;
-                        if (!any) {
-                            miss = k;
-                        }
-                    }
-                    if (nl != 3) {
-                        continue;
-                    }
-                } else {
-                    miss = -1; /* a ring cell: the whole quad */
+                if (smin >= 1.0f) {
+                    continue; /* the sea's */
                 }
-                /* its corners' materials: the ones the rule gives, the others the most common of them (the land's ground going on) */
+                /* its corners' materials: the ones the rule gives, the corners away from the land the nearest land's (the land's ground
+                 * going on into the bays the shoreline bridges) */
+                for (k = 0; k < 4; k++) {
+                    cm[k] = e->mat[k] != VG_NONE ? e->mat[k] : vfill[r + geo_dr[k]][c + geo_dc[k]];
+                }
                 for (k = 0; k < 4; k++) {
                     int n = 0;
 
                     for (j = 0; j < 4; j++) {
-                        n += e->mat[j] == e->mat[k] && e->mat[k] != VG_NONE;
+                        n += cm[j] == cm[k] && cm[k] != VG_NONE;
                     }
                     if (n > bn) {
                         bn = n;
-                        best = e->mat[k];
+                        best = cm[k];
                     }
                 }
                 if (best < 0) {
                     best = t->rule->water >= 0 ? t->rule->water : t->rule->order[0];
                 }
                 for (k = 0; k < 4; k++) {
-                    cm[k] = e->mat[k] != VG_NONE ? e->mat[k] : (uint8_t)best;
-                }
-                if (miss >= 0) {
-                    cm[miss] = cm[(miss + 2) & 3];
+                    cm[k] = cm[k] != VG_NONE ? cm[k] : (uint8_t)best;
                 }
                 pick(t, cm, best, &sq, &ori, &fb);
-                if (miss < 0) {
-                    static const int corner_order[4][3] = { { 1, 1, 2 }, { 1, 0, 3 }, { 0, 0, 0 }, { 0, 1, 1 } }; /* SE, SW, NW, NE */
+                for (tri = 0; tri < 2; tri++) {
+                    /* the triangle cut to shore <= 1: up to four points, each a corner or a point on a side */
+                    float px[4], pz[4], ps[4];
+                    int pg[4], np = 0, a;
 
-                    for (k = 0; k < 4; k++) {
-                        int ic = fkst_vg_orient[ori][corner_order[k][2]], g = (r + corner_order[k][0]) * FKST_VERTS + c + corner_order[k][1];
+                    for (a = 0; a < 3; a++) {
+                        int ka = tri_k[tri][a], kb = tri_k[tri][(a + 1) % 3];
+                        float xa = (float)geo_dc[ka], za = (float)geo_dr[ka], xb = (float)geo_dc[kb], zb = (float)geo_dr[kb];
+                        float sa = shore[r + geo_dr[ka]][c + geo_dc[ka]], sb = shore[r + geo_dr[kb]][c + geo_dc[kb]];
 
-                        if (ix[sq][ic] < 0) {
-                            ix[sq][ic] = nuv;
-                            corner_uv(t, sq, ic, uv + 2 * nuv);
-                            nuv++;
+                        if (sa <= 1.0f) {
+                            px[np] = xa, pz[np] = za, ps[np] = sa, pg[np] = (r + geo_dr[ka]) * FKST_VERTS + c + geo_dc[ka], np++;
                         }
-                        quads[16 * nq + 4 * k + 0] = (uint16_t)g;
-                        quads[16 * nq + 4 * k + 1] = (uint16_t)g;
-                        quads[16 * nq + 4 * k + 2] = (uint16_t)ix[sq][ic];
-                        quads[16 * nq + 4 * k + 3] = (uint16_t)g;
-                    }
-                    nq++;
-                    continue;
-                }
-                for (j = 1; j <= 3; j++) {
-                    static const int geo_dr[4] = { 0, 0, 1, 1 }, geo_dc[4] = { 0, 1, 1, 0 };
-                    int kk = (miss + j) & 3, ic = fkst_vg_orient[ori][kk], g = (r + geo_dr[kk]) * FKST_VERTS + c + geo_dc[kk];
+                        if ((sa <= 1.0f) != (sb <= 1.0f)) {
+                            float u = (1.0f - sa) / (sb - sa);
 
-                    if (ix[sq][ic] < 0) {
-                        ix[sq][ic] = nuv;
-                        corner_uv(t, sq, ic, uv + 2 * nuv);
-                        nuv++;
+                            px[np] = xa + (xb - xa) * u, pz[np] = za + (zb - za) * u, ps[np] = 1.0f, pg[np] = -1, np++;
+                        }
                     }
-                    tris[12 * nt + 4 * (j - 1) + 0] = (uint16_t)g;
-                    tris[12 * nt + 4 * (j - 1) + 1] = (uint16_t)g;
-                    tris[12 * nt + 4 * (j - 1) + 2] = (uint16_t)ix[sq][ic];
-                    tris[12 * nt + 4 * (j - 1) + 3] = (uint16_t)g;
+                    if (np < 3) {
+                        continue;
+                    }
+                    for (a = 1; a + 1 < np; a++) {
+                        int vv[3] = { 0, a, a + 1 }, b;
+
+                        for (b = 0; b < 3; b++) {
+                            int q = vv[b], pidx, uidx;
+                            float uvc[4][2], fx = px[q], fz = pz[q];
+
+                            if (pg[q] >= 0) {
+                                pidx = pg[q];
+                            } else {
+                                int gr = r + (fz > 0.5f), gc = c + (fx > 0.5f);
+
+                                pidx = npos;
+                                pos[3 * npos] = -720.0f + 16.0f * ((float)c + fx);
+                                pos[3 * npos + 1] = -0.1f;
+                                pos[3 * npos + 2] = -720.0f + 16.0f * ((float)r + fz);
+                                memcpy(nrm + 3 * npos, nrm + 3 * (gr * FKST_VERTS + gc), sizeof(float) * 3);
+                                npos++;
+                            }
+                            /* the square's UV at the point: the four corners' UVs, bilinear */
+                            {
+                                int ck;
+
+                                for (ck = 0; ck < 4; ck++) {
+                                    corner_uv(t, sq, fkst_vg_orient[ori][ck], uvc[ck]);
+                                }
+                            }
+                            uidx = nuv;
+                            uv[2 * nuv] = (uvc[0][0] * (1 - fx) + uvc[1][0] * fx) * (1 - fz) + (uvc[3][0] * (1 - fx) + uvc[2][0] * fx) * fz;
+                            uv[2 * nuv + 1] = (uvc[0][1] * (1 - fx) + uvc[1][1] * fx) * (1 - fz) + (uvc[3][1] * (1 - fx) + uvc[2][1] * fx) * fz;
+                            nuv++;
+                            tris[12 * nt + 4 * b + 0] = (uint16_t)pidx;
+                            tris[12 * nt + 4 * b + 1] = (uint16_t)pidx;
+                            tris[12 * nt + 4 * b + 2] = (uint16_t)uidx;
+                            if (pidx < FKST_VERTS * FKST_VERTS) {
+                                tris[12 * nt + 4 * b + 3] = (uint16_t)pidx; /* the overview's planar UV of the grid point */
+                            } else {
+                                uv[2 * nuv] = (pos[3 * pidx] + 720.0f) / 1440.0f;
+                                uv[2 * nuv + 1] = (720.0f - pos[3 * pidx + 2]) / 1440.0f;
+                                tris[12 * nt + 4 * b + 3] = (uint16_t)nuv;
+                                nuv++;
+                            }
+                        }
+                        /* faces up: the ground's order (clockwise seen from above, as SE SW NW) */
+                        {
+                            const float* A = pos + 3 * tris[12 * nt];
+                            const float* B = pos + 3 * tris[12 * nt + 4];
+                            const float* C = pos + 3 * tris[12 * nt + 8];
+                            float cross = (B[0] - A[0]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[0] - A[0]);
+
+                            if (cross < 0.0f) {
+                                uint16_t tmp[4];
+
+                                memcpy(tmp, tris + 12 * nt + 4, sizeof(tmp));
+                                memcpy(tris + 12 * nt + 4, tris + 12 * nt + 8, sizeof(tmp));
+                                memcpy(tris + 12 * nt + 8, tmp, sizeof(tmp));
+                            }
+                        }
+                        nt++;
+                    }
                 }
-                nt++;
             }
         }
+    } else {
+        tris = (uint16_t*)malloc(sizeof(uint16_t) * 3 * 4 * (FKST_CELLS * FKST_CELLS + (size_t)t->nxp));
     }
     /* a stage started from the tile set's stage: that stage's own polygons on its unchanged cells (cut cells, the coasts' polygons) */
     {
-        int i, j, npos = FKST_VERTS * FKST_VERTS;
+        int i, j;
 
         for (i = 0; i < t->nxp; i++) {
             const VgPoly* q = &t->xp[i];

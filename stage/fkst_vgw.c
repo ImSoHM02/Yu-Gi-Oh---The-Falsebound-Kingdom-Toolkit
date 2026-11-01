@@ -108,6 +108,8 @@ static void put_quad(IBuf* q, const float* pos, const int v[4], int stride_attrs
     (void)stride_attrs;
 }
 
+#define FOREST_LEVEL 0.57f
+
 /* ---- the forest -------------------------------------------------------------------------------------------------------------- */
 
 typedef struct ForestCtx {
@@ -123,7 +125,7 @@ static int f_corner(ForestCtx* fx, int r, int c)
     int k = r * FKST_VERTS + c;
 
     if (fx->cix[k] < 0) {
-        float g = (fx->f[r][c] - 0.5f) * 4.0f;
+        float g = (fx->f[r][c] - FOREST_LEVEL) * 4.0f;
 
         g = g < 0 ? 0 : g > 1 ? 1 : g;
         fx->cix[k] = (int)(fx->pos.n / 3);
@@ -146,7 +148,7 @@ static int f_cross(ForestCtx* fx, int r1, int c1, int r2, int c2)
     }
     slot = r1 == r2 ? &fx->hix[r1 * FKST_VERTS + c1] : &fx->vix[r1 * FKST_VERTS + c1];
     if (*slot < 0) {
-        t = (0.5f - fx->f[r1][c1]) / (fx->f[r2][c2] - fx->f[r1][c1]);
+        t = (FOREST_LEVEL - fx->f[r1][c1]) / (fx->f[r2][c2] - fx->f[r1][c1]);
         r = (float)r1 + (float)(r2 - r1) * t;
         c = (float)c1 + (float)(c2 - c1) * t;
         hh = fx->s->h[r1][c1] + (fx->s->h[r2][c2] - fx->s->h[r1][c1]) * t;
@@ -192,33 +194,14 @@ int vg_forest(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, size_t wh
     memset(fx->cix, -1, sizeof(fx->cix));
     memset(fx->hix, -1, sizeof(fx->hix));
     memset(fx->vix, -1, sizeof(fx->vix));
-    {
-        static float share[FKST_VERTS][FKST_VERTS], tmp[FKST_VERTS][FKST_VERTS];
-
-        for (r = 0; r < FKST_VERTS; r++) {
-            for (c = 0; c < FKST_VERTS; c++) {
-                int n = 0, dr, dc;
-
-                for (dr = -1; dr <= 0; dr++) {
-                    for (dc = -1; dc <= 0; dc++) {
-                        int rr = r + dr, cc = c + dc;
-
-                        n += rr >= 0 && rr < FKST_CELLS && cc >= 0 && cc < FKST_CELLS && s->ids[rr][cc] == FKST_FOREST;
-                    }
-                }
-                share[r][c] = (float)n / 4.0f;
-            }
-        }
-        memcpy(tmp, share, sizeof(tmp));
-        for (r = 1; r < FKST_VERTS - 1; r++) {
-            for (c = 0; c < FKST_VERTS; c++) {
-                tmp[r][c] = 0.25f * share[r - 1][c] + 0.5f * share[r][c] + 0.25f * share[r + 1][c];
-            }
-        }
-        memcpy(fx->f, tmp, sizeof(tmp));
-        for (r = 0; r < FKST_VERTS; r++) {
-            for (c = 1; c < FKST_VERTS - 1; c++) {
-                fx->f[r][c] = 0.25f * tmp[r][c - 1] + 0.5f * tmp[r][c] + 0.25f * tmp[r][c + 1];
+    /* the canopy's outline: the forest cells blurred by a cell, cut at FOREST_LEVEL (the game's outlines lie there, slightly inside the
+     * cells); a grid point among four forest cells is always inside, so a small forest keeps its trees */
+    vg_forest_field(s, fx->f);
+    for (r = 1; r < FKST_CELLS; r++) {
+        for (c = 1; c < FKST_CELLS; c++) {
+            if (s->ids[r - 1][c - 1] == FKST_FOREST && s->ids[r - 1][c] == FKST_FOREST && s->ids[r][c - 1] == FKST_FOREST && s->ids[r][c] == FKST_FOREST &&
+                fx->f[r][c] < FOREST_LEVEL + 0.05f) {
+                fx->f[r][c] = FOREST_LEVEL + 0.05f;
             }
         }
     }
@@ -228,7 +211,7 @@ int vg_forest(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, size_t wh
             int ins[4], poly[8], kinds[8], np = 0, k;
 
             for (k = 0; k < 4; k++) {
-                ins[k] = fx->f[pts[k][0]][pts[k][1]] >= 0.5f;
+                ins[k] = fx->f[pts[k][0]][pts[k][1]] >= FOREST_LEVEL;
             }
             if (!ins[0] && !ins[1] && !ins[2] && !ins[3]) {
                 continue;
@@ -340,235 +323,390 @@ int vg_forest(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, size_t wh
 
 /* ---- rivers ------------------------------------------------------------------------------------------------------------------ */
 
-typedef struct Run {
-    int line, a, b, nsucc, npred, succ, chain;
-} Run;
+/* a triangle's corners in the order whose face looks up */
+static void put_tri(IBuf* q, const float* pos, const int v[3], int n_extra)
+{
+    const float* a = pos + 3 * v[0];
+    const float* b = pos + 3 * v[1];
+    const float* c = pos + 3 * v[2];
+    float ux = b[0] - a[0], uz = b[2] - a[2], vx = c[0] - b[0], vz = c[2] - b[2];
+    int order[3] = { 0, 1, 2 }, k, e;
 
-typedef struct Strip {
-    int o, n;          /* orientation (0: lines are rows, the strip runs north-south), runs */
-    float along0;      /* the first boundary line */
-    float centre[FKST_CELLS + 1], half[FKST_CELLS + 1];
-} Strip;
+    if (uz * vx - ux * vz > 0.0f) {
+        order[1] = 2, order[2] = 1;
+    }
+    for (k = 0; k < 3; k++) {
+        ib_put(q, v[order[k]]);
+        ib_put(q, 0);
+        for (e = 0; e < n_extra; e++) {
+            ib_put(q, v[order[k]]);
+        }
+    }
+}
 
 static int is_river_cell(const FkstStage* s, int r, int c)
 {
     return r >= 0 && r < FKST_CELLS && c >= 0 && c < FKST_CELLS && vg_is_river(s->ids[r][c]);
 }
 
-/* the river's strips: per connected river, runs of river cells across its long axis linked from line to line into chains */
-static int river_strips(const FkstStage* s, Strip* out, int max)
+/* the terrain's height (world units) at a point in cells, bilinear */
+static float terrain_at(const FkstStage* s, float x, float z)
 {
-    static int comp[FKST_CELLS][FKST_CELLS];
-    static int stack[FKST_CELLS * FKST_CELLS * 2];
-    static Run runs[FKST_CELLS * FKST_CELLS];
-    int nc = 0, r, c, ns = 0;
+    int c0, r0;
+    float tx, tz;
 
-    memset(comp, -1, sizeof(comp));
-    for (r = 0; r < FKST_CELLS; r++) {
-        for (c = 0; c < FKST_CELLS; c++) {
-            int sp = 0, r0 = r, r1 = r, c0 = c, c1 = c, o, nr = 0, line, i, j;
-
-            if (!is_river_cell(s, r, c) || comp[r][c] >= 0) {
-                continue;
-            }
-            comp[r][c] = nc;
-            stack[sp++] = r * FKST_CELLS + c;
-            while (sp) {
-                int v = stack[--sp], vr = v / FKST_CELLS, vc = v % FKST_CELLS, dr, dc;
-
-                r0 = vr < r0 ? vr : r0, r1 = vr > r1 ? vr : r1, c0 = vc < c0 ? vc : c0, c1 = vc > c1 ? vc : c1;
-                for (dr = -1; dr <= 1; dr++) {
-                    for (dc = -1; dc <= 1; dc++) {
-                        if (is_river_cell(s, vr + dr, vc + dc) && comp[vr + dr][vc + dc] < 0) {
-                            comp[vr + dr][vc + dc] = nc;
-                            stack[sp++] = (vr + dr) * FKST_CELLS + vc + dc;
-                        }
-                    }
-                }
-            }
-            o = (r1 - r0) >= (c1 - c0) ? 0 : 1;
-            for (line = o == 0 ? r0 : c0; line <= (o == 0 ? r1 : c1); line++) {
-                int k = o == 0 ? c0 : r0, kend = o == 0 ? c1 : r1;
-
-                while (k <= kend) {
-                    int a;
-
-                    while (k <= kend && comp[o == 0 ? line : k][o == 0 ? k : line] != nc) {
-                        k++;
-                    }
-                    if (k > kend) {
-                        break;
-                    }
-                    a = k;
-                    while (k <= kend && comp[o == 0 ? line : k][o == 0 ? k : line] == nc) {
-                        k++;
-                    }
-                    runs[nr].line = line, runs[nr].a = a, runs[nr].b = k - 1;
-                    runs[nr].nsucc = runs[nr].npred = 0, runs[nr].succ = -1, runs[nr].chain = -1;
-                    nr++;
-                }
-            }
-            for (i = 0; i < nr; i++) {
-                for (j = i + 1; j < nr; j++) {
-                    if (runs[j].line == runs[i].line + 1 && runs[j].a <= runs[i].b + 1 && runs[i].a <= runs[j].b + 1) {
-                        runs[i].nsucc++;
-                        runs[i].succ = j;
-                        runs[j].npred++;
-                    }
-                }
-            }
-            for (i = 0; i < nr && ns < max; i++) {
-                Strip* st;
-                int cur, k;
-
-                if (runs[i].chain >= 0) {
-                    continue;
-                }
-                st = &out[ns];
-                memset(st, 0, sizeof(*st));
-                st->o = o;
-                st->along0 = (float)runs[i].line;
-                cur = i;
-                while (cur >= 0 && runs[cur].chain < 0 && st->n < FKST_CELLS) {
-                    runs[cur].chain = ns;
-                    st->centre[st->n] = (float)(runs[cur].a + runs[cur].b + 1) / 2.0f;
-                    st->half[st->n] = (float)(runs[cur].b - runs[cur].a + 1) / 2.0f;
-                    st->n++;
-                    if (runs[cur].nsucc == 1 && runs[runs[cur].succ].npred == 1) {
-                        cur = runs[cur].succ;
-                    } else {
-                        cur = -1;
-                    }
-                }
-                /* boundaries: n + 1 lines */
-                {
-                    float cb[FKST_CELLS + 1], hb[FKST_CELLS + 1], t[FKST_CELLS + 1];
-                    int pass;
-
-                    for (k = 0; k <= st->n; k++) {
-                        int a = k > 0 ? k - 1 : 0, b = k < st->n ? k : st->n - 1;
-
-                        cb[k] = (st->centre[a] + st->centre[b]) / 2.0f;
-                        hb[k] = (st->half[a] + st->half[b]) / 2.0f;
-                    }
-                    for (pass = 0; pass < 2; pass++) {
-                        memcpy(t, cb, sizeof(float) * (size_t)(st->n + 1));
-                        for (k = 1; k < st->n; k++) {
-                            cb[k] = 0.25f * t[k - 1] + 0.5f * t[k] + 0.25f * t[k + 1];
-                        }
-                    }
-                    memcpy(st->centre, cb, sizeof(float) * (size_t)(st->n + 1));
-                    memcpy(st->half, hb, sizeof(float) * (size_t)(st->n + 1));
-                }
-                ns++;
-            }
-            nc++;
-        }
-    }
-    return ns;
+    x = x < 0 ? 0 : x > FKST_CELLS - 0.001f ? FKST_CELLS - 0.001f : x;
+    z = z < 0 ? 0 : z > FKST_CELLS - 0.001f ? FKST_CELLS - 0.001f : z;
+    c0 = (int)x, r0 = (int)z, tx = x - (float)c0, tz = z - (float)r0;
+    return (s->h[r0][c0] * (1 - tx) + s->h[r0][c0 + 1] * tx) * (1 - tz) + (s->h[r0 + 1][c0] * (1 - tx) + s->h[r0 + 1][c0 + 1] * tx) * tz;
 }
 
-/* the water's height along a strip: 3 model units over the lowest grid point under it (the game's rivers: a bed at -8 world units,
- * the water at -1 model unit) */
-static float strip_y(const FkstStage* s, const Strip* st, int k, float hw)
-{
-    int line = (int)st->along0 + k, a = (int)floorf(st->centre[k] - hw), b = (int)ceilf(st->centre[k] + hw), i;
-    float m = 1e9f;
+/* a cross-section of a river strip: its middle and its unit normal (cells; the normal to the left of the line's direction), the
+ * half-width, the distance along the line from its first point (cells) and the water's height (model units) */
+typedef struct Sec {
+    float c[2], n[2], hw, s, y;
+} Sec;
 
-    a = a < 0 ? 0 : a;
-    b = b > FKST_CELLS ? FKST_CELLS : b;
-    line = line > FKST_CELLS ? FKST_CELLS : line;
-    for (i = a; i <= b; i++) {
-        float h = st->o == 0 ? s->h[line][i] : s->h[i][line];
+/* the water's height at a section: 3 model units over the lowest ground across it (the game's rivers: a bed 8 world units below the
+ * banks, the water at -1 model unit) */
+static float sec_y(const FkstStage* s, const Sec* q)
+{
+    float m = 1e9f;
+    int k;
+
+    for (k = -2; k <= 2; k++) {
+        float f = (float)k / 2.0f, h = terrain_at(s, q->c[0] + q->n[0] * q->hw * f, q->c[1] + q->n[1] * q->hw * f);
 
         m = h < m ? h : m;
     }
     return m / 2.0f + 3.0f;
 }
 
+static Sec sec_lerp(const Sec* a, const Sec* b, float t)
+{
+    Sec r;
+    float l;
+
+    r.c[0] = a->c[0] + (b->c[0] - a->c[0]) * t, r.c[1] = a->c[1] + (b->c[1] - a->c[1]) * t;
+    r.n[0] = a->n[0] + (b->n[0] - a->n[0]) * t, r.n[1] = a->n[1] + (b->n[1] - a->n[1]) * t;
+    l = hypotf(r.n[0], r.n[1]);
+    if (l > 1e-6f) {
+        r.n[0] /= l, r.n[1] /= l;
+    }
+    r.hw = a->hw + (b->hw - a->hw) * t;
+    r.s = a->s + (b->s - a->s) * t;
+    r.y = a->y + (b->y - a->y) * t;
+    return r;
+}
+
+/* a line's sections, with its two ends' cut lengths (cells from the end) applied */
+static int line_secs(const FkstStage* s, const VgRLine* L, const float cut[2], Sec* out)
+{
+    static Sec all[2048];
+    int n = L->n < 2048 ? L->n : 2048, k, m = 0;
+    float total;
+
+    for (k = 0; k < n; k++) {
+        int a = k > 0 ? k - 1 : (L->closed ? n - 1 : 0), b = k + 1 < n ? k + 1 : (L->closed ? 0 : n - 1);
+        float tx = L->p[2 * b] - L->p[2 * a], tz = L->p[2 * b + 1] - L->p[2 * a + 1], l = hypotf(tx, tz);
+
+        if (l < 1e-6f) {
+            tx = 1, tz = 0, l = 1;
+        }
+        all[k].c[0] = L->p[2 * k], all[k].c[1] = L->p[2 * k + 1];
+        all[k].n[0] = tz / l, all[k].n[1] = -tx / l;
+        all[k].hw = L->hw[k];
+        all[k].s = k == 0 ? 0 : all[k - 1].s + hypotf(L->p[2 * k] - L->p[2 * k - 2], L->p[2 * k + 1] - L->p[2 * k - 1]);
+        all[k].y = sec_y(s, &all[k]);
+    }
+    if (L->closed) {
+        memcpy(out, all, sizeof(Sec) * (size_t)n);
+        return n;
+    }
+    total = all[n - 1].s;
+    if (cut[0] + cut[1] >= total - 0.25f) {
+        return 0; /* nothing left between two forks */
+    }
+    for (k = 0; k < n; k++) {
+        if (all[k].s < cut[0]) {
+            if (k + 1 < n && all[k + 1].s > cut[0]) {
+                out[m++] = sec_lerp(&all[k], &all[k + 1], (cut[0] - all[k].s) / (all[k + 1].s - all[k].s));
+            }
+            continue;
+        }
+        if (all[k].s > total - cut[1]) {
+            if (k > 0 && all[k - 1].s < total - cut[1]) {
+                out[m++] = sec_lerp(&all[k - 1], &all[k], (total - cut[1] - all[k - 1].s) / (all[k].s - all[k - 1].s));
+            }
+            break;
+        }
+        if (m > 0 && all[k].s - out[m - 1].s < 0.3f) {
+            continue; /* too close to the cut */
+        }
+        out[m++] = all[k];
+    }
+    return m;
+}
+
+typedef struct Arm {
+    int line, end; /* end 0: the line's first point is at the fork */
+    float ang, o[2], hw, cut;
+} Arm;
+
+static int cmp_arm(const void* a, const void* b)
+{
+    float x = ((const Arm*)a)->ang, y = ((const Arm*)b)->ang;
+
+    return x < y ? -1 : x > y;
+}
+
+typedef struct RiverOut {
+    FBuf pos, u0, u1, u2;
+    IBuf q, t;
+    int nq, nt, layer, cols;
+    float xmin, xmax; /* the river's x extent (model units), for the body's planar UVs */
+} RiverOut;
+
+static int river_vertex(RiverOut* o, float x, float y, float z, float f, float v_along, int parity, int col)
+{
+    static const float mask2[5] = { 0.734f, 0.266f, 0.016f, 0.266f, 0.734f };
+    int idx = (int)(o->pos.n / 3);
+
+    fb_put(&o->pos, x), fb_put(&o->pos, y), fb_put(&o->pos, z);
+    if (o->layer == 0) {
+        fb_put(&o->u0, f), fb_put(&o->u0, v_along);
+        fb_put(&o->u1, f), fb_put(&o->u1, v_along);
+        fb_put(&o->u2, 0.125f), fb_put(&o->u2, col < 0 ? mask2[2] : mask2[col]);
+    } else {
+        float u = o->xmax > o->xmin ? (o->xmax - x) / (o->xmax - o->xmin) : 0.5f, v = (z + 720.0f) / 1440.0f;
+
+        fb_put(&o->u0, u), fb_put(&o->u0, v);
+        fb_put(&o->u1, 1.0f - u), fb_put(&o->u1, 1.0f - v);
+        if (col < 0) {
+            fb_put(&o->u2, 0.875f), fb_put(&o->u2, 0.75f);
+        } else {
+            fb_put(&o->u2, parity ? 0.756f : 0.994f), fb_put(&o->u2, 0.997f - 0.493f * f);
+        }
+    }
+    return idx;
+}
+
+/* a section's point in model units, f from -1 (the right bank) to 1 (the left) */
+static void sec_point(const Sec* q, float f, float* x, float* z)
+{
+    *x = -720.0f + 16.0f * (q->c[0] + q->n[0] * q->hw * f);
+    *z = -720.0f + 16.0f * (q->c[1] + q->n[1] * q->hw * f);
+}
+
 int vg_river(FkstVg* vg, const FkstStage* s, int layer, FkstBuf* out, char* why, size_t why_size)
 {
     static const int fallback[] = { 7, 8, 11, 13, 14 };
-    static Strip strips[64];
-    static const float mask2[5] = { 0.734f, 0.266f, 0.016f, 0.266f, 0.734f };
-    int ns = river_strips(s, strips, 64), piece = layer == 0 ? 2 : 4, cols = layer == 0 ? 5 : 2, st, i, j, k, nq = 0, nanim;
+    static VgRiverNet net;
+    static Sec secs[VG_RIVER_LINES][2048];
+    static int nsec[VG_RIVER_LINES];
+    float cut[VG_RIVER_LINES][2];
+    int piece = layer == 0 ? 2 : 4, st, i, j, k, nanim;
     VgPiece* p;
-    FBuf pos = { 0 }, u0 = { 0 }, u1 = { 0 }, u2 = { 0 };
-    IBuf q = { 0 };
+    RiverOut o;
     FkstHsdW w;
     FkstVAttr at[6];
     FkstTexAnim ta[8];
     uint32_t mo, po, ma;
     static const float up[3] = { 0, 1, 0 };
 
-    if (ns == 0) {
+    if (vg_river_net(s, &net) == 0) {
         return 1;
     }
     st = vg_source_stage(vg, s->tiles, piece, fallback, 5);
     p = st >= 0 ? vg_piece(vg, st, piece) : NULL;
     if (p == NULL) {
+        vg_river_net_free(&net);
         say(why, why_size, "no game stage's river piece %d can be read from the disc", piece);
         return 0;
     }
-    for (i = 0; i < ns; i++) {
-        const Strip* sp = &strips[i];
-        int base = (int)(pos.n / 3);
+    memset(&o, 0, sizeof(o));
+    o.layer = layer;
+    o.cols = layer == 0 ? 5 : 2;
+    memset(cut, 0, sizeof(cut));
+    /* forks: each arm cut back from the fork's middle so that its banks clear its neighbours' (two strips of half-width w meeting at
+     * an angle a overlap out to w / tan(a / 2) from the fork) */
+    for (j = 0; j < net.nn; j++) {
+        Arm arm[16];
+        int na = 0;
 
-        for (j = 0; j <= sp->n; j++) {
-            float hw = sp->half[j] + 0.4f, along = -720.0f + 16.0f * (sp->along0 + (float)j), y = strip_y(s, sp, j, hw);
+        if (net.node[j].deg < 3) {
+            continue;
+        }
+        for (i = 0; i < net.nl && na < 16; i++) {
+            const VgRLine* L = &net.l[i];
+            int e;
 
-            for (k = 0; k < cols; k++) {
-                float f = (float)k / (float)(cols - 1), across = -720.0f + 16.0f * (sp->centre[j] - hw + 2.0f * hw * f);
+            for (e = 0; e < 2 && na < 16; e++) {
+                int k0, k2;
+                float dx, dz, l, wmax = 0;
 
-                fb_put(&pos, sp->o == 0 ? across : along);
-                fb_put(&pos, y);
-                fb_put(&pos, sp->o == 0 ? along : across);
-                if (layer == 0) {
-                    float v = 1.0f - (along + 720.0f) / 64.0f;
-
-                    fb_put(&u0, f), fb_put(&u0, v);
-                    fb_put(&u1, f), fb_put(&u1, v);
-                    fb_put(&u2, 0.125f), fb_put(&u2, mask2[k]);
-                } else {
-                    float u = (-across - 210.0f) / 171.6f, v = (along + 720.0f) / 1440.0f;
-
-                    fb_put(&u0, u), fb_put(&u0, v);
-                    fb_put(&u1, 1.0f - u), fb_put(&u1, 1.0f - v);
-                    fb_put(&u2, (j % 2) == 0 ? 0.994f : 0.756f), fb_put(&u2, 0.997f - 0.493f * f);
+                if (L->closed || L->node[e] != j) {
+                    continue;
                 }
+                k0 = e == 0 ? 0 : L->n - 1;
+                k2 = e == 0 ? (L->n > 2 ? 2 : L->n - 1) : (L->n > 2 ? L->n - 3 : 0);
+                dx = L->p[2 * k2] - L->p[2 * k0], dz = L->p[2 * k2 + 1] - L->p[2 * k0 + 1], l = hypotf(dx, dz);
+                if (l < 1e-6f) {
+                    continue;
+                }
+                for (k = 0; k < 4 && k < L->n; k++) {
+                    float hw = L->hw[e == 0 ? k : L->n - 1 - k];
+
+                    wmax = hw > wmax ? hw : wmax;
+                }
+                arm[na].line = i, arm[na].end = e;
+                arm[na].o[0] = dx / l, arm[na].o[1] = dz / l;
+                arm[na].ang = atan2f(dz, dx);
+                arm[na].hw = wmax;
+                na++;
             }
         }
-        for (j = 0; j < sp->n; j++) {
-            for (k = 0; k + 1 < cols; k++) {
-                int v[4] = { base + (j + 1) * cols + k + 1, base + (j + 1) * cols + k, base + j * cols + k, base + j * cols + k + 1 };
-                int ex[4][4];
-                int e;
+        qsort(arm, (size_t)na, sizeof(Arm), cmp_arm);
+        for (i = 0; i < na; i++) {
+            const Arm* a = &arm[(i + na - 1) % na];
+            const Arm* b = &arm[(i + 1) % na];
+            float g1 = arm[i].ang - a->ang, g2 = b->ang - arm[i].ang, d1, d2, d;
+
+            g1 = g1 <= 0 ? g1 + 6.2831853f : g1;
+            g2 = g2 <= 0 ? g2 + 6.2831853f : g2;
+            d1 = fmaxf(arm[i].hw, a->hw) / tanf(fminf(g1, 3.0f) / 2.0f);
+            d2 = fmaxf(arm[i].hw, b->hw) / tanf(fminf(g2, 3.0f) / 2.0f);
+            d = fmaxf(d1, d2) + 0.3f;
+            d = d < arm[i].hw ? arm[i].hw : d > 4.0f * arm[i].hw ? 4.0f * arm[i].hw : d;
+            arm[i].cut = d;
+            cut[arm[i].line][arm[i].end] = d;
+        }
+    }
+    for (i = 0; i < net.nl; i++) {
+        nsec[i] = line_secs(s, &net.l[i], cut[i], secs[i]);
+    }
+    o.xmin = 1e9f, o.xmax = -1e9f;
+    for (i = 0; i < net.nl; i++) {
+        for (k = 0; k < nsec[i]; k++) {
+            float x0, z0, x1, z1;
+
+            sec_point(&secs[i][k], -1.0f, &x0, &z0);
+            sec_point(&secs[i][k], 1.0f, &x1, &z1);
+            o.xmin = fminf(o.xmin, fminf(x0, x1)), o.xmax = fmaxf(o.xmax, fmaxf(x0, x1));
+        }
+    }
+    /* the strips: a row of quads between each two sections, `cols` points across */
+    for (i = 0; i < net.nl; i++) {
+        const VgRLine* L = &net.l[i];
+        int n = nsec[i], base = (int)(o.pos.n / 3), m = L->closed ? n : n - 1;
+
+        if (n < 2) {
+            continue;
+        }
+        for (j = 0; j < n; j++) {
+            for (k = 0; k < o.cols; k++) {
+                float f = (float)k / (float)(o.cols - 1), x, z;
+
+                sec_point(&secs[i][j], 2.0f * f - 1.0f, &x, &z);
+                river_vertex(&o, x, secs[i][j].y, z, f, 1.0f - secs[i][j].s * 16.0f / 64.0f, j & 1, k);
+            }
+        }
+        for (j = 0; j < m; j++) {
+            int j2 = (j + 1) % n;
+
+            for (k = 0; k + 1 < o.cols; k++) {
+                int v[4] = { base + j2 * o.cols + k + 1, base + j2 * o.cols + k, base + j * o.cols + k, base + j * o.cols + k + 1 };
+                int ex[4][4], e;
 
                 for (e = 0; e < 4; e++) {
                     ex[e][0] = ex[e][1] = ex[e][2] = v[e];
                 }
-                put_quad(&q, pos.v, v, 0, (const int(*)[4])ex, 3);
-                nq++;
+                put_quad(&o.q, o.pos.v, v, 0, (const int(*)[4])ex, 3);
+                o.nq++;
             }
         }
     }
-    if (pos.n / 3 > 65535) {
+    /* the forks: a fan from the fork's middle round the arms' end sections */
+    for (j = 0; j < net.nn; j++) {
+        Arm arm[16];
+        int na = 0, ring[16 * 5], nr = 0, centre;
+        float vsum = 0, ymin = 1e9f;
+
+        if (net.node[j].deg < 3) {
+            continue;
+        }
+        for (i = 0; i < net.nl && na < 16; i++) {
+            int e;
+
+            for (e = 0; e < 2 && na < 16; e++) {
+                const Sec* q;
+                float dx, dz, l;
+
+                if (net.l[i].closed || net.l[i].node[e] != j || nsec[i] < 2) {
+                    continue;
+                }
+                q = e == 0 ? &secs[i][0] : &secs[i][nsec[i] - 1];
+                dx = q->c[0] - net.node[j].x, dz = q->c[1] - net.node[j].z, l = hypotf(dx, dz);
+                if (l < 1e-6f) {
+                    continue;
+                }
+                arm[na].line = i, arm[na].end = e;
+                arm[na].o[0] = dx / l, arm[na].o[1] = dz / l;
+                arm[na].ang = atan2f(dz, dx);
+                na++;
+            }
+        }
+        if (na < 2) {
+            continue;
+        }
+        qsort(arm, (size_t)na, sizeof(Arm), cmp_arm);
+        for (i = 0; i < na; i++) {
+            const Sec* q = arm[i].end == 0 ? &secs[arm[i].line][0] : &secs[arm[i].line][nsec[arm[i].line] - 1];
+            /* from the side at the lower angle (the outward direction turned back a quarter) to the other */
+            int flip = (q->n[0] * -arm[i].o[1] + q->n[1] * arm[i].o[0]) > 0 ? 0 : 1, kk;
+
+            for (kk = 0; kk < o.cols; kk++) {
+                int col = flip ? o.cols - 1 - kk : kk;
+                float f = (float)col / (float)(o.cols - 1), x, z;
+                int par = arm[i].end == 0 ? 0 : (nsec[arm[i].line] - 1) & 1;
+
+                /* g = -1 first: the point at f where n . (-o turned) ... */
+                sec_point(q, 2.0f * f - 1.0f, &x, &z);
+                ring[nr++] = river_vertex(&o, x, q->y, z, f, 1.0f - q->s * 16.0f / 64.0f, par, col);
+            }
+            vsum += 1.0f - q->s * 16.0f / 64.0f;
+            ymin = fminf(ymin, q->y);
+        }
+        centre = river_vertex(&o, -720.0f + 16.0f * net.node[j].x, ymin, -720.0f + 16.0f * net.node[j].z, 0.5f, vsum / (float)na, 0, -1);
+        for (i = 0; i < nr; i++) {
+            int v[3] = { centre, ring[i], ring[(i + 1) % nr] };
+
+            put_tri(&o.t, o.pos.v, v, 3);
+            o.nt++;
+        }
+    }
+    vg_river_net_free(&net);
+    if (o.nq + o.nt == 0) {
+        free(o.pos.v), free(o.u0.v), free(o.u1.v), free(o.u2.v), free(o.q.v), free(o.t.v);
+        return 1;
+    }
+    if (o.pos.n / 3 > 65535) {
         say(why, why_size, "the rivers are too long for one mesh");
-        free(pos.v), free(u0.v), free(u1.v), free(u2.v), free(q.v);
+        free(o.pos.v), free(o.u0.v), free(o.u1.v), free(o.u2.v), free(o.q.v), free(o.t.v);
         return 0;
     }
     hw_init(&w);
-    at[0] = (FkstVAttr){ 9, 1, 12, hw_f32s(&w, pos.v, pos.n) };
+    at[0] = (FkstVAttr){ 9, 1, 12, hw_f32s(&w, o.pos.v, o.pos.n) };
     at[1] = (FkstVAttr){ 10, 0, 12, hw_f32s(&w, up, 3) };
-    at[2] = (FkstVAttr){ 13, 1, 8, hw_f32s(&w, u0.v, u0.n) };
-    at[3] = (FkstVAttr){ 14, 1, 8, hw_f32s(&w, u1.v, u1.n) };
-    at[4] = (FkstVAttr){ 15, 1, 8, hw_f32s(&w, u2.v, u2.n) };
-    po = hw_pobj(&w, at, 5, q.v, nq, NULL, 0, FKST_NONE);
+    at[2] = (FkstVAttr){ 13, 1, 8, hw_f32s(&w, o.u0.v, o.u0.n) };
+    at[3] = (FkstVAttr){ 14, 1, 8, hw_f32s(&w, o.u1.v, o.u1.n) };
+    at[4] = (FkstVAttr){ 15, 1, 8, hw_f32s(&w, o.u2.v, o.u2.n) };
+    po = hw_pobj(&w, at, 5, o.q.v, o.nq, o.t.v, o.nt, FKST_NONE);
     mo = vg_clone_material(&w, p, 0);
     nanim = source_anims(p, 0, 0, ta, 8);
     ma = nanim > 0 ? hw_matanim(&w, ta, nanim, 1) : FKST_NONE;
     finish(&w, hw_scene(&w, hw_dobj(&w, mo, po, FKST_NONE), p->mesh[0].jflags, NULL, ma), out);
-    free(pos.v), free(u0.v), free(u1.v), free(u2.v), free(q.v);
+    free(o.pos.v), free(o.u0.v), free(o.u1.v), free(o.u2.v), free(o.q.v), free(o.t.v);
     return 1;
 }
 
@@ -610,67 +748,62 @@ static float bank_at(const FkstStage* s, int r, int c)
 
 int vg_river_unlowered(const FkstStage* s, int* cx, int* cz)
 {
-    int r, c, k;
+    static VgRiverNet net;
+    int i, k, found = 0;
 
-    for (r = 0; r < FKST_CELLS; r++) {
-        for (c = 0; c < FKST_CELLS; c++) {
-            int high = 0;
+    if (vg_river_net(s, &net) == 0) {
+        return 0;
+    }
+    /* a point of a river's middle line as high as the banks near it (Carve river beds puts the middle 8 units below them) */
+    for (i = 0; i < net.nl && !found; i++) {
+        for (k = 0; k < net.l[i].n && !found; k++) {
+            float x = net.l[i].p[2 * k], z = net.l[i].p[2 * k + 1];
+            int r = (int)floorf(z + 0.5f), c = (int)floorf(x + 0.5f);
 
-            if (!is_river_cell(s, r, c)) {
-                continue;
-            }
-            /* every corner as high as the banks near it (Carve river beds puts each at least 2.8 units below them) */
-            for (k = 0; k < 4; k++) {
-                int vr = r + (k >> 1), vc = c + (k & 1);
-
-                high += s->h[vr][vc] > bank_at(s, vr, vc) - 1.5f;
-            }
-            if (high == 4) {
-                *cx = c, *cz = r;
-                return 1;
+            r = r < 0 ? 0 : r > FKST_CELLS ? FKST_CELLS : r;
+            c = c < 0 ? 0 : c > FKST_CELLS ? FKST_CELLS : c;
+            if (terrain_at(s, x, z) > bank_at(s, r, c) - 1.5f) {
+                *cx = (int)x < FKST_CELLS ? (int)x : FKST_CELLS - 1;
+                *cz = (int)z < FKST_CELLS ? (int)z : FKST_CELLS - 1;
+                found = 1;
             }
         }
     }
-    return 0;
+    vg_river_net_free(&net);
+    return found;
 }
 
 int fkst_carve_rivers(FkstStage* s)
 {
     static float nh[FKST_VERTS][FKST_VERTS];
+    static VgRiverNet net;
     int r, c, n = 0;
 
+    if (vg_river_net(s, &net) == 0) {
+        return 0;
+    }
     memcpy(nh, s->h, sizeof(nh));
+    /* the bed follows the river's smooth middle line: 8 units below the banks over the strip, rising to the banks just past its edge */
     for (r = 0; r <= FKST_CELLS; r++) {
         for (c = 0; c <= FKST_CELLS; c++) {
-            float e = 99.0f, wgt, bank;
-            int dr, dc;
+            float hw, d = vg_river_dist(&net, (float)c, (float)r, &hw), wgt, bank;
 
-            if (!touches_river(s, r, c)) {
+            if (d > hw + 1.8f) {
                 continue;
             }
-            for (dr = -4; dr <= 3; dr++) {
-                for (dc = -4; dc <= 3; dc++) {
-                    int rr = r + dr, cc = c + dc;
-
-                    if (rr < 0 || cc < 0 || rr >= FKST_CELLS || cc >= FKST_CELLS || is_river_cell(s, rr, cc)) {
-                        continue;
-                    }
-                    e = fminf(e, sqrtf(((float)cc + 0.5f - (float)c) * ((float)cc + 0.5f - (float)c) + ((float)rr + 0.5f - (float)r) * ((float)rr + 0.5f - (float)r)));
-                }
+            wgt = (hw + 0.6f - d) / 1.2f;
+            wgt = wgt < 0 ? 0 : wgt > 1 ? 1 : wgt;
+            if (wgt <= 0) {
+                continue;
             }
             bank = bank_at(s, r, c);
-            wgt = (e - 0.7f) / 0.9f;
-            wgt = wgt < 0 ? 0 : wgt > 1 ? 1 : wgt;
-            /* the points along the banks still dip a little, so that a narrow river has a bed too */
-            if (wgt < 0.35f) {
-                wgt = 0.35f;
-            }
             if (bank - 8.0f * wgt < nh[r][c] - 0.001f) {
                 nh[r][c] = bank - 8.0f * wgt;
                 n++;
             }
         }
     }
+    vg_river_net_free(&net);
     memcpy(s->h, nh, sizeof(nh));
     return n;
 }
@@ -890,43 +1023,43 @@ static float median_y(const VgPiece* p, int mesh)
     return y;
 }
 
+/* the shore field's value at a point in cells (bilinear over the grid) */
+static float shore_at(float S[FKST_VERTS][FKST_VERTS], float x, float z)
+{
+    int c0, r0;
+    float tx, tz;
+
+    x = x < 0 ? 0 : x > FKST_CELLS - 0.001f ? FKST_CELLS - 0.001f : x;
+    z = z < 0 ? 0 : z > FKST_CELLS - 0.001f ? FKST_CELLS - 0.001f : z;
+    c0 = (int)x, r0 = (int)z, tx = x - (float)c0, tz = z - (float)r0;
+    return (S[r0][c0] * (1 - tx) + S[r0][c0 + 1] * tx) * (1 - tz) + (S[r0 + 1][c0] * (1 - tx) + S[r0 + 1][c0 + 1] * tx) * tz;
+}
+
 int vg_sea(FkstVg* vg, const FkstStage* s, int layer, FkstBuf* out, char* why, size_t why_size)
 {
     static const int fallback[] = { 0, 3, 4, 10, 15 };
-    static uint8_t cover[FKST_CELLS][FKST_CELLS];
-    int piece = layer == 0 ? 1 : 3, st, r, c, any = 0, nq = 0, na = 0, k, nanim, a;
+    static float S[FKST_VERTS][FKST_VERTS];
+    static const int geo_dr[4] = { 0, 0, 1, 1 }, geo_dc[4] = { 0, 1, 1, 0 }; /* NW NE SE SW */
+    static const int tri_k[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
+    int piece = layer == 0 ? 1 : 3, st, r, c, any = 0, nq = 0, nt = 0, na = 0, k, nanim, a;
     VgPiece* p;
     FkstHsdW w;
     FkstVAttr at[8];
     UvRule ur[4];
     int uv_attr[4], nuv = 0;
-    IBuf q = { 0 };
+    IBuf q = { 0 }, tq = { 0 };
+    FBuf pos = { 0 }, extra[4] = { { 0 } };
     float y;
     uint32_t mo, ma, po;
     FkstTexAnim ta[8];
     static const float up[3] = { 0, 1, 0 };
-    float* pos;
 
-    memset(cover, 0, sizeof(cover));
-    for (r = 0; r < FKST_CELLS; r++) {
-        for (c = 0; c < FKST_CELLS; c++) {
-            if (s->ids[r][c] == FKST_WATER) {
-                int dr, dc, shore = 0;
-
-                any = 1;
-                /* the game's sea begins a cell out: the water cells next to land carry the ground's sunk shore (fkst_vg.c) */
-                for (dr = -1; dr <= 1; dr++) {
-                    for (dc = -1; dc <= 1; dc++) {
-                        int rr = r + dr, cc = c + dc;
-
-                        shore |= rr >= 0 && rr < FKST_CELLS && cc >= 0 && cc < FKST_CELLS && s->ids[rr][cc] != FKST_WATER;
-                    }
-                }
-                cover[r][c] = (uint8_t)!shore;
-            }
+    for (r = 0; r < FKST_CELLS && !any; r++) {
+        for (c = 0; c < FKST_CELLS && !any; c++) {
+            any = s->ids[r][c] == FKST_WATER;
         }
     }
-    if (!any) {
+    if (!any || !vg_shore(s, S)) {
         return 1;
     }
     st = vg_source_stage(vg, s->tiles, piece, fallback, 5);
@@ -957,57 +1090,156 @@ int vg_sea(FkstVg* vg, const FkstStage* s, int layer, FkstBuf* out, char* why, s
             vd += 0x18;
         }
     }
-    pos = (float*)malloc(sizeof(float) * 3 * FKST_VERTS * FKST_VERTS);
     for (r = 0; r < FKST_VERTS; r++) {
         for (c = 0; c < FKST_VERTS; c++) {
-            pos[3 * (r * FKST_VERTS + c)] = -720.0f + 16.0f * (float)c;
-            pos[3 * (r * FKST_VERTS + c) + 1] = y;
-            pos[3 * (r * FKST_VERTS + c) + 2] = -720.0f + 16.0f * (float)r;
+            fb_put(&pos, -720.0f + 16.0f * (float)c);
+            fb_put(&pos, y);
+            fb_put(&pos, -720.0f + 16.0f * (float)r);
         }
     }
-    hw_init(&w);
-    at[na++] = (FkstVAttr){ 9, 1, 12, hw_f32s(&w, pos, 3 * FKST_VERTS * FKST_VERTS) };
-    at[na++] = (FkstVAttr){ 10, 0, 12, hw_f32s(&w, up, 3) };
     for (a = 0; a < nuv; a++) {
-        float* uv = (float*)malloc(sizeof(float) * 2 * FKST_VERTS * FKST_VERTS);
-
-        if (ur[a].planar) {
-            for (k = 0; k < FKST_VERTS * FKST_VERTS; k++) {
-                uv[2 * k] = (float)(ur[a].cu[0] * pos[3 * k] + ur[a].cu[1] * pos[3 * k + 2] + ur[a].cu[2]);
-                uv[2 * k + 1] = (float)(ur[a].cv[0] * pos[3 * k] + ur[a].cv[1] * pos[3 * k + 2] + ur[a].cv[2]);
+        if (!ur[a].planar) {
+            for (k = 0; k < 4; k++) {
+                fb_put(&extra[a], ur[a].corner[k][0]);
+                fb_put(&extra[a], ur[a].corner[k][1]);
             }
-            at[na++] = (FkstVAttr){ (uint32_t)uv_attr[a], 1, 8, hw_f32s(&w, uv, 2 * FKST_VERTS * FKST_VERTS) };
-        } else {
-            at[na++] = (FkstVAttr){ (uint32_t)uv_attr[a], 1, 8, hw_f32s(&w, &ur[a].corner[0][0], 8) };
         }
-        free(uv);
     }
+    /* the sea from the line a cell off the shoreline out (the game's sea and the sunk ground meet there): whole water cells past it as
+     * quads, the cells it crosses as their two triangles cut along it */
     for (r = 0; r < FKST_CELLS; r++) {
         for (c = 0; c < FKST_CELLS; c++) {
             static const int corner_order[4][3] = { { 1, 1, 2 }, { 1, 0, 3 }, { 0, 0, 0 }, { 0, 1, 1 } }; /* SE, SW, NW, NE */
+            float smin = 1e9f, smax = -1e9f;
+            int tri;
 
-            if (!cover[r][c]) {
+            if (s->ids[r][c] != FKST_WATER) {
                 continue;
             }
             for (k = 0; k < 4; k++) {
-                int g = (r + corner_order[k][0]) * FKST_VERTS + c + corner_order[k][1];
+                float v = S[r + geo_dr[k]][c + geo_dc[k]];
 
-                ib_put(&q, g);
-                ib_put(&q, 0);
-                for (a = 0; a < nuv; a++) {
-                    ib_put(&q, ur[a].planar ? g : corner_order[k][2]);
+                smin = fminf(smin, v), smax = fmaxf(smax, v);
+            }
+            if (smax <= 1.0f) {
+                continue; /* the sunk ground's */
+            }
+            if (smin >= 1.0f) {
+                for (k = 0; k < 4; k++) {
+                    int g = (r + corner_order[k][0]) * FKST_VERTS + c + corner_order[k][1];
+
+                    ib_put(&q, g);
+                    ib_put(&q, 0);
+                    for (a = 0; a < nuv; a++) {
+                        ib_put(&q, ur[a].planar ? g : corner_order[k][2]);
+                    }
+                }
+                nq++;
+                continue;
+            }
+            for (tri = 0; tri < 2; tri++) {
+                float px[4], pz[4];
+                int pg[4], np = 0, e;
+
+                for (e = 0; e < 3; e++) {
+                    int ka = tri_k[tri][e], kb = tri_k[tri][(e + 1) % 3];
+                    float sa = S[r + geo_dr[ka]][c + geo_dc[ka]], sb = S[r + geo_dr[kb]][c + geo_dc[kb]];
+
+                    if (sa >= 1.0f) {
+                        px[np] = (float)geo_dc[ka], pz[np] = (float)geo_dr[ka], pg[np] = (r + geo_dr[ka]) * FKST_VERTS + c + geo_dc[ka], np++;
+                    }
+                    if ((sa >= 1.0f) != (sb >= 1.0f)) {
+                        float u = (1.0f - sa) / (sb - sa);
+
+                        px[np] = (float)geo_dc[ka] + (float)(geo_dc[kb] - geo_dc[ka]) * u;
+                        pz[np] = (float)geo_dr[ka] + (float)(geo_dr[kb] - geo_dr[ka]) * u;
+                        pg[np] = -1, np++;
+                    }
+                }
+                for (e = 1; e + 1 < np; e++) {
+                    int vv[3] = { 0, e, e + 1 }, idx[3][5], b;
+
+                    for (b = 0; b < 3; b++) {
+                        int qq = vv[b], pidx = pg[qq];
+
+                        if (pidx < 0) {
+                            pidx = (int)(pos.n / 3);
+                            fb_put(&pos, -720.0f + 16.0f * ((float)c + px[qq]));
+                            fb_put(&pos, y);
+                            fb_put(&pos, -720.0f + 16.0f * ((float)r + pz[qq]));
+                        }
+                        idx[b][0] = pidx;
+                        for (a = 0; a < nuv; a++) {
+                            if (ur[a].planar) {
+                                idx[b][1 + a] = pidx;
+                            } else {
+                                float fx = px[qq], fz = pz[qq];
+                                const float(*cu)[2] = (const float(*)[2])ur[a].corner;
+
+                                idx[b][1 + a] = (int)(extra[a].n / 2);
+                                fb_put(&extra[a], (cu[0][0] * (1 - fx) + cu[1][0] * fx) * (1 - fz) + (cu[3][0] * (1 - fx) + cu[2][0] * fx) * fz);
+                                fb_put(&extra[a], (cu[0][1] * (1 - fx) + cu[1][1] * fx) * (1 - fz) + (cu[3][1] * (1 - fx) + cu[2][1] * fx) * fz);
+                            }
+                        }
+                    }
+                    {
+                        /* faces up, as the quads (SE SW NW: clockwise seen from above) */
+                        const float* A = pos.v + 3 * idx[0][0];
+                        const float* B = pos.v + 3 * idx[1][0];
+                        const float* C = pos.v + 3 * idx[2][0];
+                        int order[3] = { 0, 1, 2 };
+
+                        if ((B[0] - A[0]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[0] - A[0]) < 0.0f) {
+                            order[1] = 2, order[2] = 1;
+                        }
+                        for (b = 0; b < 3; b++) {
+                            ib_put(&tq, idx[order[b]][0]);
+                            ib_put(&tq, 0);
+                            for (a = 0; a < nuv; a++) {
+                                ib_put(&tq, idx[order[b]][1 + a]);
+                            }
+                        }
+                    }
+                    nt++;
                 }
             }
-            nq++;
         }
     }
-    po = hw_pobj(&w, at, na, q.v, nq, NULL, 0, FKST_NONE);
+    if (pos.n / 3 > 65535) {
+        say(why, why_size, "the sea's coasts are too long for one mesh");
+        free(pos.v), free(q.v), free(tq.v);
+        for (a = 0; a < 4; a++) {
+            free(extra[a].v);
+        }
+        return 0;
+    }
+    hw_init(&w);
+    at[na++] = (FkstVAttr){ 9, 1, 12, hw_f32s(&w, pos.v, pos.n) };
+    at[na++] = (FkstVAttr){ 10, 0, 12, hw_f32s(&w, up, 3) };
+    for (a = 0; a < nuv; a++) {
+        if (ur[a].planar) {
+            size_t nv = pos.n / 3;
+            float* uv = (float*)malloc(sizeof(float) * 2 * nv);
+
+            for (k = 0; k < (int)nv; k++) {
+                uv[2 * k] = (float)(ur[a].cu[0] * pos.v[3 * k] + ur[a].cu[1] * pos.v[3 * k + 2] + ur[a].cu[2]);
+                uv[2 * k + 1] = (float)(ur[a].cv[0] * pos.v[3 * k] + ur[a].cv[1] * pos.v[3 * k + 2] + ur[a].cv[2]);
+            }
+            at[na++] = (FkstVAttr){ (uint32_t)uv_attr[a], 1, 8, hw_f32s(&w, uv, 2 * nv) };
+            free(uv);
+        } else {
+            at[na++] = (FkstVAttr){ (uint32_t)uv_attr[a], 1, 8, hw_f32s(&w, extra[a].v, extra[a].n) };
+        }
+    }
+    po = hw_pobj(&w, at, na, q.v, nq, tq.v, nt, FKST_NONE);
     mo = vg_clone_material(&w, p, 0);
     nanim = source_anims(p, 0, 0, ta, 8);
     ma = nanim > 0 ? hw_matanim(&w, ta, nanim, 1) : FKST_NONE;
     finish(&w, hw_scene(&w, hw_dobj(&w, mo, po, FKST_NONE), p->mesh[0].jflags, NULL, ma), out);
-    free(pos);
-    free(q.v);
+    free(pos.v), free(q.v), free(tq.v);
+    for (a = 0; a < 4; a++) {
+        free(extra[a].v);
+    }
     return 1;
 }
 
@@ -1082,14 +1314,82 @@ typedef struct Pt {
     float x, z;
 } Pt;
 
+typedef struct PtBuf {
+    Pt* v;
+    int n, cap;
+} PtBuf;
+
+static void pt_put(PtBuf* b, float x, float z)
+{
+    if (b->n == b->cap) {
+        b->cap = b->cap ? b->cap * 2 : 256;
+        b->v = (Pt*)realloc(b->v, sizeof(Pt) * (size_t)b->cap);
+        if (b->v == NULL) {
+            abort();
+        }
+    }
+    b->v[b->n].x = x, b->v[b->n].z = z;
+    b->n++;
+}
+
+/* points `step` apart along a chain (closed: not repeating the first; open: both ends) */
+static void resample_pts(const Pt* p, int n, int closed, float step, PtBuf* out)
+{
+    int i, m = closed ? n : n - 1;
+    float acc = 0, next = step;
+
+    out->n = 0;
+    pt_put(out, p[0].x, p[0].z);
+    for (i = 0; i < m; i++) {
+        const Pt* a = &p[i];
+        const Pt* b = &p[(i + 1) % n];
+        float len = hypotf(b->x - a->x, b->z - a->z);
+
+        while (len > 0 && acc + len >= next - 1e-5f) {
+            float t = (next - acc) / len;
+
+            if (closed && i == m - 1 && t > 0.999f) {
+                break; /* the start again */
+            }
+            if (!closed && i == m - 1 && t > 0.999f) {
+                break; /* the end is added below */
+            }
+            pt_put(out, a->x + (b->x - a->x) * t, a->z + (b->z - a->z) * t);
+            next += step;
+        }
+        acc += len;
+    }
+    if (!closed) {
+        pt_put(out, p[n - 1].x, p[n - 1].z);
+    }
+}
+
+/* the shoreline: the shore field's 0 contour over the grid's triangles (each cell cut north-west to south-east), as chains of points
+ * (cells); a chain that comes back to its start is closed */
+typedef struct ShoreSeg {
+    int ea, eb; /* the two triangle sides it crosses, as edge keys */
+    float ax, az, bx, bz;
+    int used;
+} ShoreSeg;
+
+static int edge_key(int g1, int g2)
+{
+    int lo = g1 < g2 ? g1 : g2, hi = g1 < g2 ? g2 : g1, d = hi - lo;
+
+    /* a grid point and its east, south or south-east neighbour */
+    return lo * 3 + (d == 1 ? 0 : d == FKST_VERTS ? 1 : 2);
+}
+
 int vg_surf(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, size_t why_size)
 {
     static const int fallback[] = { 0, 3, 4, 10, 15 };
-    /* coast edges on the grid: from point a to point b with the water on the right */
-    static int ea[4 * FKST_CELLS * FKST_CELLS], eb[4 * FKST_CELLS * FKST_CELLS];
-    static uint8_t used[4 * FKST_CELLS * FKST_CELLS];
-    static Pt chain[4 * FKST_CELLS * FKST_CELLS], tmp[8 * FKST_CELLS * FKST_CELLS];
-    int ne = 0, r, c, st, i, k, line, nmesh = 0, nanim = 0;
+    static float S[FKST_VERTS][FKST_VERTS];
+    static ShoreSeg seg[4 * FKST_CELLS * FKST_CELLS];
+    static int by_edge[FKST_VERTS * FKST_VERTS * 3][2];
+    static Pt chain[8 * FKST_CELLS * FKST_CELLS];
+    static const int geo_dr[4] = { 0, 0, 1, 1 }, geo_dc[4] = { 0, 1, 1, 0 }; /* NW NE SE SW */
+    static const int tri_k[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
+    int ns = 0, r, c, st, i, k, line, nmesh = 0, nanim = 0;
     VgPiece* p;
     SurfMask sm;
     SurfCtx* sc;
@@ -1099,23 +1399,53 @@ int vg_surf(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, size_t why_
     float y;
     static const float up[3] = { 0, 1, 0 };
 
+    if (!vg_shore(s, S)) {
+        return 1;
+    }
+    for (i = 0; i < FKST_VERTS * FKST_VERTS * 3; i++) {
+        by_edge[i][0] = by_edge[i][1] = -1;
+    }
     for (r = 0; r < FKST_CELLS; r++) {
         for (c = 0; c < FKST_CELLS; c++) {
-            int wa = s->ids[r][c] == FKST_WATER;
+            int tri;
 
-            if (c + 1 < FKST_CELLS && wa != (s->ids[r][c + 1] == FKST_WATER)) { /* the side x = c + 1 */
-                int top = r * FKST_VERTS + c + 1, bot = (r + 1) * FKST_VERTS + c + 1;
+            for (tri = 0; tri < 2; tri++) {
+                float px[2], pz[2];
+                int key[2], nx = 0, e;
 
-                ea[ne] = wa ? top : bot, eb[ne] = wa ? bot : top, ne++; /* water west: south; water east: north */
-            }
-            if (r + 1 < FKST_CELLS && wa != (s->ids[r + 1][c] == FKST_WATER)) { /* the side z = r + 1 */
-                int lft = (r + 1) * FKST_VERTS + c, rgt = (r + 1) * FKST_VERTS + c + 1;
+                for (e = 0; e < 3; e++) {
+                    int ka = tri_k[tri][e], kb = tri_k[tri][(e + 1) % 3];
+                    int ga = (r + geo_dr[ka]) * FKST_VERTS + c + geo_dc[ka], gb = (r + geo_dr[kb]) * FKST_VERTS + c + geo_dc[kb];
+                    float sa = S[r + geo_dr[ka]][c + geo_dc[ka]], sb = S[r + geo_dr[kb]][c + geo_dc[kb]];
 
-                ea[ne] = wa ? rgt : lft, eb[ne] = wa ? lft : rgt, ne++; /* water north: west; water south: east */
+                    if ((sa > 0.0f) != (sb > 0.0f) && nx < 2) {
+                        float u = (0.0f - sa) / (sb - sa);
+
+                        px[nx] = (float)(c + geo_dc[ka]) + (float)(geo_dc[kb] - geo_dc[ka]) * u;
+                        pz[nx] = (float)(r + geo_dr[ka]) + (float)(geo_dr[kb] - geo_dr[ka]) * u;
+                        key[nx] = edge_key(ga, gb);
+                        nx++;
+                    }
+                }
+                if (nx == 2 && key[0] != key[1]) {
+                    ShoreSeg* q = &seg[ns];
+
+                    q->ea = key[0], q->eb = key[1], q->ax = px[0], q->az = pz[0], q->bx = px[1], q->bz = pz[1], q->used = 0;
+                    for (e = 0; e < 2; e++) {
+                        int kk = e == 0 ? key[0] : key[1];
+
+                        if (by_edge[kk][0] < 0) {
+                            by_edge[kk][0] = ns;
+                        } else {
+                            by_edge[kk][1] = ns;
+                        }
+                    }
+                    ns++;
+                }
             }
         }
     }
-    if (ne == 0) {
+    if (ns == 0) {
         return 1;
     }
     st = vg_source_stage(vg, s->tiles, 0, fallback, 5);
@@ -1149,120 +1479,123 @@ int vg_surf(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, size_t why_
         }
     }
     free(sc);
-    memset(used, 0, (size_t)ne);
     hw_init(&w);
-    for (i = 0; i < ne && nmesh < 64; i++) {
-        int n = 0, cur = i, closed = 0, m, j, pass, nq = 0;
+    for (i = 0; i < ns && nmesh < 64; i++) {
+        int n = 0, closed = 0, j, nq = 0, cur, key, start_key, nres;
         FBuf pos = { 0 }, u0 = { 0 }, u3 = { 0 };
         IBuf q = { 0 };
-        float total = 0;
-        Pt* res;
-        int nres = 0;
+        PtBuf res = { 0 };
+        static Pt lines[4][4 * FKST_CELLS * FKST_CELLS];
 
-        if (used[i]) {
+        if (seg[i].used) {
             continue;
         }
-        while (cur >= 0) {
-            used[cur] = 1;
-            if (n == 0) {
-                chain[n].x = (float)(ea[cur] % FKST_VERTS), chain[n].z = (float)(ea[cur] / FKST_VERTS), n++;
-            }
-            chain[n].x = (float)(eb[cur] % FKST_VERTS), chain[n].z = (float)(eb[cur] / FKST_VERTS), n++;
-            if (eb[cur] == ea[i]) {
-                closed = 1;
+        /* walk back to an open end first (a closed chain has none) */
+        cur = i, key = seg[i].ea;
+        for (j = 0; j < ns; j++) {
+            int other = by_edge[key][0] == cur ? by_edge[key][1] : by_edge[key][0];
+
+            if (other < 0 || other == i) {
                 break;
             }
-            {
-                int nxt = -1;
+            key = seg[other].ea == key ? seg[other].eb : seg[other].ea;
+            cur = other;
+        }
+        /* now walk forward from `cur`, entering through `key` */
+        start_key = key;
+        for (;;) {
+            ShoreSeg* q2 = &seg[cur];
+            int fwd = q2->ea == key, nxt;
 
-                for (j = 0; j < ne; j++) {
-                    if (!used[j] && ea[j] == eb[cur]) {
-                        nxt = j;
-                        break;
-                    }
-                }
-                cur = nxt;
+            q2->used = 1;
+            if (n == 0) {
+                chain[n].x = fwd ? q2->ax : q2->bx, chain[n].z = fwd ? q2->az : q2->bz, n++;
             }
+            chain[n].x = fwd ? q2->bx : q2->ax, chain[n].z = fwd ? q2->bz : q2->az, n++;
+            key = fwd ? q2->eb : q2->ea;
+            if (key == start_key) {
+                closed = 1;
+                n--; /* the start point again */
+                break;
+            }
+            nxt = by_edge[key][0] == cur ? by_edge[key][1] : by_edge[key][0];
+            if (nxt < 0 || seg[nxt].used) {
+                break;
+            }
+            cur = nxt;
         }
         if (n < 3) {
             continue;
         }
-        /* two rounds of corner cutting round the staircase of cells */
-        for (pass = 0; pass < 2; pass++) {
-            m = 0;
-            if (!closed) {
-                tmp[m++] = chain[0];
-            }
-            for (j = 0; j + 1 < n; j++) {
-                Pt a = chain[j], b = chain[j + 1];
-
-                tmp[m].x = 0.75f * a.x + 0.25f * b.x, tmp[m].z = 0.75f * a.z + 0.25f * b.z, m++;
-                tmp[m].x = 0.25f * a.x + 0.75f * b.x, tmp[m].z = 0.25f * a.z + 0.75f * b.z, m++;
-            }
-            if (closed) {
-                tmp[m++] = tmp[0];
-            } else {
-                tmp[m++] = chain[n - 1];
-            }
-            memcpy(chain, tmp, sizeof(Pt) * (size_t)m);
-            n = m;
-        }
-        for (j = 0; j + 1 < n; j++) {
-            total += sqrtf((chain[j + 1].x - chain[j].x) * (chain[j + 1].x - chain[j].x) + (chain[j + 1].z - chain[j].z) * (chain[j + 1].z - chain[j].z));
-        }
+        /* points about 18 units apart along the shoreline (a closed coast: a multiple of six, so the foam's pattern meets itself) */
         {
-            int segs = (int)(total / 1.05f + 0.5f), sgi = 0;
-            float acc = 0, step;
+            float total = 0, step;
+            int m = closed ? n : n - 1, segs;
 
-            if (segs < 2) {
+            for (j = 0; j < m; j++) {
+                const Pt* a = &chain[j];
+                const Pt* b = &chain[(j + 1) % n];
+
+                total += hypotf(b->x - a->x, b->z - a->z);
+            }
+            if (total < 2.0f) {
                 continue;
             }
+            segs = (int)floorf(total / 1.15f + 0.5f);
+            if (closed) {
+                segs = ((segs + 3) / 6) * 6;
+                segs = segs < 6 ? 6 : segs;
+            }
+            segs = segs < 2 ? 2 : segs;
             step = total / (float)segs;
-            res = tmp;
-            res[nres++] = chain[0];
-            for (j = 0; j + 1 < n && nres <= segs; j++) {
-                float len = sqrtf((chain[j + 1].x - chain[j].x) * (chain[j + 1].x - chain[j].x) + (chain[j + 1].z - chain[j].z) * (chain[j + 1].z - chain[j].z));
+            resample_pts(chain, n, closed, step, &res);
+        }
+        nres = res.n;
+        /* lines 1 to 3: from each shoreline point up the shore field (away from the land) to where it reads 1, 2 and 3; in a bay or a
+         * strait the climb stops where the field stops rising (the middle), so the surf's lines never cross */
+        for (j = 0; j < nres; j++) {
+            float x = res.v[j].x, z = res.v[j].z, sv = shore_at(S, x, z);
+            int steps = 0;
 
-                while (len > 0 && acc + len >= step * (float)(sgi + 1) - 1e-4f && nres <= segs) {
-                    float t = (step * (float)(sgi + 1) - acc) / len;
+            lines[0][j] = res.v[j];
+            for (line = 1; line < 4; line++) {
+                while (sv < (float)line && steps < 200) {
+                    float gx = shore_at(S, x + 0.1f, z) - shore_at(S, x - 0.1f, z), gz = shore_at(S, x, z + 0.1f) - shore_at(S, x, z - 0.1f);
+                    float gl = hypotf(gx, gz), nx2, nz2, s2;
 
-                    res[nres].x = chain[j].x + (chain[j + 1].x - chain[j].x) * t;
-                    res[nres].z = chain[j].z + (chain[j + 1].z - chain[j].z) * t;
-                    nres++;
-                    sgi++;
+                    if (gl < 1e-5f) {
+                        break;
+                    }
+                    nx2 = x + 0.05f * gx / gl, nz2 = z + 0.05f * gz / gl;
+                    nx2 = nx2 < 0 ? 0 : nx2 > FKST_CELLS ? (float)FKST_CELLS : nx2;
+                    nz2 = nz2 < 0 ? 0 : nz2 > FKST_CELLS ? (float)FKST_CELLS : nz2;
+                    s2 = shore_at(S, nx2, nz2);
+                    if (s2 <= sv + 1e-5f) {
+                        break;
+                    }
+                    x = nx2, z = nz2, sv = s2;
+                    steps++;
                 }
-                acc += len;
+                lines[line][j].x = x, lines[line][j].z = z;
             }
         }
-        for (j = 0; j + 1 < nres; j++) {
-            Pt nn[2];
-            int e, a2;
+        for (j = 0; j < (closed ? nres : nres - 1); j++) {
+            int j2 = (j + 1) % nres;
 
-            for (e = 0; e < 2; e++) {
-                int ix = j + e, ia = ix > 0 ? ix - 1 : (closed ? nres - 2 : 0), ib = ix + 1 < nres ? ix + 1 : (closed ? 1 : nres - 1);
-                float tx = res[ib].x - res[ia].x, tz = res[ib].z - res[ia].z, l = sqrtf(tx * tx + tz * tz);
-
-                if (l < 1e-6f) {
-                    l = 1;
-                }
-                nn[e].x = -tz / l, nn[e].z = tx / l; /* the right-hand side: the water */
-            }
-            for (line = 0; line < 1; line++) { /* one quad across, as the game's surf: from a quarter of a cell off the shore to a cell further out */
-                int base = (int)(pos.n / 3), v[4], ex[4][4];
-                static const float off[4] = { 0.25f, 1.25f, 2.25f, 3.25f };
+            for (line = 0; line < 3; line++) { /* three quads across, as the game's surf: the shoreline to three cells out */
+                int base = (int)(pos.n / 3), v[4], ex[4][4], a2;
 
                 for (k = 0; k < 4; k++) {
                     int along = k == 1 || k == 2, ln = line + (k >= 2);
-                    float px = res[j + along].x + nn[along].x * off[ln], pz = res[j + along].z + nn[along].z * off[ln];
-                    int par = along; /* the mask: the quad's start or end along the coast */
+                    const Pt* pt = &lines[ln][along ? j2 : j];
 
-                    fb_put(&pos, -720.0f + 16.0f * px);
+                    fb_put(&pos, -720.0f + 16.0f * pt->x);
                     fb_put(&pos, y);
-                    fb_put(&pos, -720.0f + 16.0f * pz);
+                    fb_put(&pos, -720.0f + 16.0f * pt->z);
                     fb_put(&u0, 1.0f - (float)ln / 3.0f);
                     fb_put(&u0, (float)((j % 3) + along) / 3.0f);
-                    fb_put(&u3, sm.uv[ln][par][0]);
-                    fb_put(&u3, sm.uv[ln][par][1]);
+                    fb_put(&u3, sm.uv[ln][along][0]);
+                    fb_put(&u3, sm.uv[ln][along][1]);
                     v[k] = base + k;
                 }
                 for (k = 0; k < 4; k++) {
@@ -1287,13 +1620,11 @@ int vg_surf(FkstVg* vg, const FkstStage* s, FkstBuf* out, char* why, size_t why_
             at[5] = (FkstVAttr){ 16, 1, 8, hw_f32s(&w, u3.v, u3.n) };
             po = hw_pobj(&w, at, 6, q.v, nq, NULL, 0, FKST_NONE);
             mo = vg_clone_material(&w, p, src);
-            dobjs[nmesh] = 0;
-            dobjs[nmesh] = po;
             dobjs[nmesh] = hw_dobj(&w, mo, po, FKST_NONE);
             nanim += source_anims(p, src, nmesh, ta + nanim, 32 - nanim);
             nmesh++;
         }
-        free(pos.v), free(u0.v), free(u3.v), free(q.v);
+        free(pos.v), free(u0.v), free(u3.v), free(q.v), free(res.v);
     }
     if (nmesh == 0) {
         hw_free(&w);
