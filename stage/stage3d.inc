@@ -219,6 +219,8 @@ void StagesTab::refresh_ground(bool force)
     k = st3d::fnv(st->look, sizeof st->look, k);
     k = st3d::fnv(st->tile_ov, sizeof st->tile_ov, k);
     k = st3d::fnv(st->base, sizeof st->base, k); /* the overview's spots under the bases */
+    k = st3d::fnv(&st->n_curves, sizeof st->n_curves, k); /* the rivers' lines and the shorelines drawn as curves */
+    k = st3d::fnv(st->curve, sizeof(FkstCurve) * (size_t)std::max(0, std::min(st->n_curves, FKST_CURVES)), k);
     auto drop = [this](int g) {
         gen_bytes.erase(st3d::gen_file(g));
         s3d::Asset a;
@@ -226,7 +228,7 @@ void StagesTab::refresh_ground(bool force)
         a.file = st3d::gen_file(g);
         ed.forget_model(a);
     };
-    if (k != rest_hash && !stroke) {
+    if (k != rest_hash && !stroke && cdrag < 0 && !cfree) { /* a stroke or a curve point being dragged: when it ends */
         rest_hash = k;
         for (int g = FKST_GEN_VFOREST; g <= FKST_GEN_VSURF; g++) {
             drop(g);
@@ -236,7 +238,7 @@ void StagesTab::refresh_ground(bool force)
         return;
     }
     double now = ImGui::GetTime();
-    if (!force && stroke && now - ground_time < 1.0 / 30.0) {
+    if (!force && (stroke || cdrag >= 0) && now - ground_time < 1.0 / 30.0) {
         return;
     }
     ground_hash = k;
@@ -838,7 +840,12 @@ bool StagesTab::tool_active(s3d::Editor&)
     if (props_mode() && props_tool == 1) {
         return props_refusal().empty(); /* the scatter brush */
     }
-    return ref_stage < 0 && (mode == MODE_PAINT || mode == MODE_HEIGHT);
+    return ref_stage < 0 && (mode == MODE_PAINT || mode == MODE_HEIGHT || mode == MODE_CURVES);
+}
+
+bool StagesTab::tool_wheel(s3d::Editor&, float w)
+{
+    return ref_stage < 0 && brush_wheel(w);
 }
 
 void StagesTab::tool_input(s3d::Editor& e, int phase, float sx, float sy)
@@ -872,6 +879,23 @@ void StagesTab::tool_input(s3d::Editor& e, int phase, float sx, float sy)
             ctx_->log(pe.stopped.empty() ? Level::Info : Level::Warn, "Stages: the stroke %s %d prop%s%s%s.", pe.brush.mode == 1 ? "erased" : "scattered", n,
                       n == 1 ? "" : "s", pe.stopped.empty() ? "" : "; it stopped: ", pe.stopped.c_str());
         }
+        return;
+    }
+    if (mode == MODE_CURVES) {
+        /* the curves on the ground: the view's scale there (pixels a cell) sets how near a click must be */
+        if (!hit) {
+            if (phase == 2) {
+                curve_input(2, stroke_pt[0], stroke_pt[1], sx, sy, 1.0f, false);
+            }
+            chover_on = false;
+            return;
+        }
+        float ax, ay, bx, by, pxc = 8.0f;
+        if (e.viewproj().project(s3d::V3(p[0], p[1], p[2]), ax, ay) && e.viewproj().project(s3d::V3(p[0] + 32.0f, p[1], p[2]), bx, by)) {
+            pxc = std::max(1.0f, std::hypot(bx - ax, by - ay));
+        }
+        stroke_pt[0] = p[0], stroke_pt[1] = p[2];
+        curve_input(phase, p[0], p[2], sx, sy, pxc, phase == 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left));
         return;
     }
     if (hit) {
@@ -997,7 +1021,10 @@ void StagesTab::overlay(s3d::Editor& e, ImDrawList* dl)
         }
         dl->Flags = fl;
     }
-    if (tool_active(e) && (hover_frame >= ImGui::GetFrameCount() - 1 || stroke || scatter_stroke)) {
+    if (ref_stage < 0) {
+        draw_curves_3d(dl);
+    }
+    if (tool_active(e) && mode != MODE_CURVES && (hover_frame >= ImGui::GetFrameCount() - 1 || stroke || scatter_stroke)) {
         float r = props_mode() && props_tool == 1 ? pe.brush.radius : (mode == MODE_PAINT && shape == SHAPE_FILL ? 0.5f : brush) * FKST_CELL;
         ground_ring(dl, hover_pt[0], hover_pt[2], r, st3d::k_ring, 1.5f);
     }

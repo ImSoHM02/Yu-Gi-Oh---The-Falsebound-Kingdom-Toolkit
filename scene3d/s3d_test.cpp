@@ -422,6 +422,44 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
         tq.push_back([this]() { tm_on = false; });
         return true;
     }
+    if (verb == "pathworld") { /* x,y,z;x,y,z;...: the left button pressed at the first world point, moved through the others, let go */
+        std::vector<ImVec2> s;
+        const char* p = arg.c_str();
+        auto in_view = [&](float x, float y) { return x >= vp.vx && y >= vp.vy && x < vp.vx + vp.vw && y < vp.vy + vp.vh; };
+        while (*p) {
+            float w[3];
+            if (std::sscanf(p, "%f,%f,%f", &w[0], &w[1], &w[2]) != 3) {
+                return fail("x,y,z;x,y,z;...");
+            }
+            float sx, sy;
+            if (!vp.project(V3(w), sx, sy) || !in_view(sx, sy)) {
+                return fail("a point is not in the view");
+            }
+            s.push_back(ImVec2(sx, sy));
+            const char* q = std::strchr(p, ';');
+            p = q != nullptr ? q + 1 : p + std::strlen(p);
+        }
+        if (s.size() < 2) {
+            return fail("two points at least");
+        }
+        tq.push_back([this, a = s[0]]() {
+            tm_on = true;
+            tm_pos = a;
+            tm_down = false;
+        });
+        tq.push_back([this]() { tm_down = true; });
+        for (size_t k = 1; k < s.size(); k++) {
+            for (int j = 1; j <= 4; j++) {
+                float f = (float)j / 4.0f;
+                ImVec2 m(s[k - 1].x + (s[k].x - s[k - 1].x) * f, s[k - 1].y + (s[k].y - s[k - 1].y) * f);
+                tq.push_back([this, m]() { tm_pos = m; });
+            }
+        }
+        tq.push_back([this]() { tm_down = false; });
+        tq.push_back([]() {});
+        tq.push_back([this]() { tm_on = false; });
+        return true;
+    }
     if (verb == "scatter" || verb == "scatterbad") { /* scatter:<asset key>,<x>,<z>,<radius>,<count>,<seed>: Editor::scatter handed to add_many
                                                         (scatterbad: the host must refuse it) */
         char key[64] = "";

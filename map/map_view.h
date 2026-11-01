@@ -74,6 +74,7 @@ struct Options {
     LeftGround left = LeftGround::Pan;
     float snap = 0;             /* dragged positions are rounded to this many world units (0 = none) */
     bool clamp_to_unit_limit = true; /* dragged positions stay inside +-(1408 - marker radius) */
+    bool ctrl_wheel_free = false; /* Ctrl + the wheel does not zoom (the caller takes it: the Stages tab sizes its brush) */
     ImU32 base_fill[FKM_BASES] = {};  /* per base slot: 0 = the neutral base colour */
     std::string base_label[FKM_BASES]; /* text beside a base ("enemy, headquarters"), empty = none */
     int selected_base = -1;

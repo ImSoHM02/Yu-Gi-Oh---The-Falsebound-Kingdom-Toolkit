@@ -43,7 +43,7 @@ namespace {
 using namespace tk;
 namespace fs = std::filesystem;
 
-enum Mode { MODE_PAINT = 0, MODE_HEIGHT, MODE_TILES, MODE_BASES, MODE_SCENERY, MODE_PROPS };
+enum Mode { MODE_PAINT = 0, MODE_HEIGHT, MODE_TILES, MODE_BASES, MODE_SCENERY, MODE_PROPS, MODE_CURVES };
 enum Shape { SHAPE_BRUSH = 0, SHAPE_LINE, SHAPE_FILL };
 
 /* the placements' jobs on the game's stages (0-8 scenery: the surf, the sea, the river, the ground, the forest; 7 and 8 walls and bridges) */
@@ -230,6 +230,7 @@ public:
     std::string refuse_asset(const s3d::Asset& a, int part) override;
     bool tool_active(s3d::Editor& e) override;
     void tool_input(s3d::Editor& e, int phase, float sx, float sy) override;
+    bool tool_wheel(s3d::Editor& e, float w) override;
     void overlay(s3d::Editor& e, ImDrawList* dl) override;
     /* "stage_version": the stage's id and version; "stage_map": the map view's form of the stage for other tabs (the Scripts tab's
      * Map view): id, version, terrain (the terrain file, hex) and base.<n> = "x y z radius type heading" */
@@ -337,7 +338,7 @@ private:
     int outl_rows = 0;      /* the outliner's rows and how long it took to draw them (test hook outllog) */
     double outl_us = 0;
     /* what the Inspector's Selected page shows: the last thing picked in the Scene list, on the map, in the bases list or in 3D */
-    enum { PICK_NONE = 0, PICK_BASE, PICK_PIECE, PICK_PROP, PICK_GROUP, PICK_MARKER };
+    enum { PICK_NONE = 0, PICK_BASE, PICK_PIECE, PICK_PROP, PICK_GROUP, PICK_MARKER, PICK_CURVE };
     int pick_kind = PICK_NONE, pick_prop = -1, pick_group = -1;
     unsigned picks = 0, ed_picks_seen = 0;
     struct GoTo {
@@ -448,6 +449,46 @@ private:
 
     void draw_map(Context& ctx, ImVec2 size);
     void frame_stage(Context& ctx);
+
+    /* curves and the smooth map (stage_curves.inc) */
+    int ckind = FKST_CURVE_RIVER;   /* the kind a new curve takes */
+    float cwidth[FKST_CURVE_KINDS] = { 2.5f, 2.5f, 0.0f };
+    int cland = 0;                  /* a new coast: water (0) or an island (1) */
+    int sel_curve = -1, sel_point = -1;
+    bool cdraw = false;             /* a curve being drawn point by point */
+    std::vector<float> cpts;        /* its points (cells) */
+    bool cpress = false, cfree = false;
+    float cpress_px[2] = { 0, 0 };
+    std::vector<float> cstroke;     /* a freehand stroke (cells) */
+    int cdrag = -1;                 /* the selected curve's point being dragged */
+    bool cdrag_moved = false;
+    bool chover_on = false;
+    float chover[2] = { 0, 0 };
+    bool ctint = true;              /* the cells of the curve being edited, tinted */
+    float rough = 0.0f;             /* the terrain brush's rough edge (0..1) */
+    int map_grid = 0;               /* the cell grid over the map */
+    std::unique_ptr<FkstWaterView> wview;
+    uint64_t wview_ver = 0;
+    double wview_time = 0;
+    std::vector<uint8_t> tint_cells;
+    uint64_t tint_key = ~0ull;
+    float curve_reach(float px_per_cell) const { return std::max(0.25f, 9.0f / std::max(1e-3f, px_per_cell)); }
+    void curve_input(int phase, float wx, float wz, float sx, float sy, float px_per_cell, bool dbl);
+    void curve_finish();
+    void curve_cancel();
+    void curve_keys();
+    void curve_select(int i, int point);
+    bool curve_temp(FkstCurve& c) const;
+    const uint8_t* curve_tint();
+    void draw_curves_map(ImDrawList* dl);
+    void draw_curves_3d(ImDrawList* dl);
+    void draw_ground_smooth(ImDrawList* dl);
+    const FkstWaterView* water_view();
+    void draw_grid(ImDrawList* dl);
+    void frame_curves(Context& ctx);
+    void frame_curve_sheet(Context& ctx);
+    bool brush_wheel(float w);
+    bool test_curves(Context& ctx, const std::string& verb, const std::string& arg);
     void frame_tool(Context& ctx);
     void frame_base_list(Context& ctx);
     bool cell_arg(const std::string& a, float* v, int n);
@@ -579,6 +620,8 @@ void StagesTab::set_stage(std::unique_ptr<FkstStage> s)
     redo_.clear();
     bump();
     saved_version = version;
+    curve_cancel();
+    sel_curve = sel_point = -1;
     sel_base = 0;
     sel_piece = 0;
     sel_issue = -1;
@@ -660,7 +703,7 @@ void StagesTab::apply_at(float x, float z, float dt)
 
     if (mode == MODE_PAINT) {
         if (shape == SHAPE_BRUSH) {
-            n = fkst_paint(st.get(), fx, fz, brush, kind);
+            n = fkst_paint_rough(st.get(), fx, fz, brush, rough, st->seed, kind);
         } else if (shape == SHAPE_LINE) {
             fkst_cell_of(x, z, &line_x1, &line_z1);
         } else if (shape == SHAPE_FILL && line_x >= 0) {
@@ -1159,7 +1202,14 @@ void StagesTab::toolbar(Context& ctx)
         static const char* const shows[] = { "Kinds", "Ground" };
         ui::segmented("##mapshow", &map_ground, shows, 2);
         if (ImGui::IsItemHovered()) {
-            ui::tooltip("The map shows the terrain kinds in flat colours, or the ground as the game draws it (each cell's tile of the tile set)");
+            ui::tooltip("The map shows the terrain kinds in flat colours, or the ground as the game draws it (each cell's tile of the tile set, "
+                        "the sea to its shoreline, the river strips and the forests' outlines)");
+        }
+        ImGui::SameLine();
+        static const char* const grids[] = { "No grid", "Grid" };
+        ui::segmented("##mapgrid", &map_grid, grids, 2);
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("The cell grid over the map: the cells the game reads (terrain kinds, walls, the ground's squares)");
         }
     }
     ui::toolbar_right();
@@ -1234,6 +1284,17 @@ void StagesTab::frame(Context& ctx)
 {
     ctx_ = &ctx;
     mouse.step();
+    /* the curves: a drawing stops with its tool; a selection follows undo; their keys (Enter, Esc, Delete) */
+    if (mode != MODE_CURVES && (cdraw || cpress || cfree || cdrag >= 0)) {
+        curve_cancel();
+    }
+    if (sel_curve >= st->n_curves || (ref_stage >= 0 && sel_curve >= 0)) {
+        curve_select(-1, -1);
+    }
+    if (mode == MODE_CURVES && !ed.sel.empty()) {
+        ed.sel.clear(); /* Delete is the curve's here, not the 3D view's */
+    }
+    curve_keys();
     ed.frame(ctx);
     /* the stages' props changed elsewhere too (the New arenas tab reads a mod folder's props): the view, the walls and the entry follow */
     std::string ps = pe.doc.snapshot(2);
@@ -1364,7 +1425,6 @@ void StagesTab::draw_ground_tiles(Context& ctx, ImDrawList* dl)
         tiles_ver = version;
     }
     ImVec2 cmin = dl->GetClipRectMin(), cmax = dl->GetClipRectMax();
-    ImTextureID sea = role_tex("sea");
     for (int cz = 0; cz < FKST_CELLS; cz++) {
         for (int cx = 0; cx < FKST_CELLS; cx++) {
             const FkstTile& t = tiles_[(size_t)(cz * FKST_CELLS + cx)];
@@ -1373,26 +1433,32 @@ void StagesTab::draw_ground_tiles(Context& ctx, ImDrawList* dl)
             if (q[2].x < cmin.x || q[0].x > cmax.x || q[2].y < cmin.y || q[0].y > cmax.y) {
                 continue;
             }
+            auto tile = [&](const FkstTile& tt) {
+                float u0 = (float)(tt.square % cols) / (float)cols, v0 = (float)(tt.square / cols) / (float)rows;
+                float u1 = u0 + 1.0f / (float)cols, v1 = v0 + 1.0f / (float)rows;
+                ImVec2 ic[4] = { ImVec2(u0, v0), ImVec2(u1, v0), ImVec2(u1, v1), ImVec2(u0, v1) };
+                const uint8_t* o = fkst_vg_orient[tt.orient & 7];
+                dl->AddImageQuad(atl, q[0], q[1], q[2], q[3], ic[o[0]], ic[o[1]], ic[o[2]], ic[o[3]]);
+            };
             if (!(t.flags & FKST_TILE_DRAWN)) {
                 if (st->ids[cz][cx] != FKST_WATER) {
                     continue; /* the game stage's own polygons there (a stage started from it) */
                 }
-                if (sea != (ImTextureID)0) {
-                    dl->AddImage(sea, q[0], q[2], ImVec2((float)(cx % 4) / 4.0f, (float)(cz % 4) / 4.0f), ImVec2((float)(cx % 4 + 1) / 4.0f, (float)(cz % 4 + 1) / 4.0f));
+                /* water: the ground of a land neighbour under it (the part on the land side of the shoreline shows it), the sea over it in
+                 * draw_ground_smooth */
+                static const int nb[8][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } };
+                for (int k = 0; k < 8; k++) {
+                    int nx = cx + nb[k][0], nz = cz + nb[k][1];
+                    if (nx >= 0 && nz >= 0 && nx < FKST_CELLS && nz < FKST_CELLS && (tiles_[(size_t)(nz * FKST_CELLS + nx)].flags & FKST_TILE_DRAWN) &&
+                        !(tiles_[(size_t)(nz * FKST_CELLS + nx)].flags & FKST_TILE_FOREST)) {
+                        tile(tiles_[(size_t)(nz * FKST_CELLS + nx)]);
+                        break;
+                    }
                 }
                 continue;
             }
-            float u0 = (float)(t.square % cols) / (float)cols, v0 = (float)(t.square / cols) / (float)rows;
-            float u1 = u0 + 1.0f / (float)cols, v1 = v0 + 1.0f / (float)rows;
-            ImVec2 ic[4] = { ImVec2(u0, v0), ImVec2(u1, v0), ImVec2(u1, v1), ImVec2(u0, v1) };
-            const uint8_t* o = fkst_vg_orient[t.orient & 7];
-            dl->AddImageQuad(atl, q[0], q[1], q[2], q[3], ic[o[0]], ic[o[1]], ic[o[2]], ic[o[3]]);
-            int id = st->ids[cz][cx];
-            if (id == FKST_FOREST) {
-                dl->AddRectFilled(q[0], q[2], IM_COL32(10, 30, 8, 110)); /* under the game's canopy */
-            } else if (id == FKST_RIVER || id == 3) {
-                dl->AddRectFilled(q[0], q[2], IM_COL32(111, 105, 95, 190)); /* the river's water, as the game's minimap paints it */
-            } else if (effective()->ids[cz][cx] == FKST_WALL) {
+            tile(t);
+            if (effective()->ids[cz][cx] == FKST_WALL) {
                 dl->AddRectFilled(q[0], q[2], IM_COL32(20, 20, 20, 120)); /* blocks units */
             }
             if (t.flags & FKST_TILE_HAND) {
@@ -1400,6 +1466,7 @@ void StagesTab::draw_ground_tiles(Context& ctx, ImDrawList* dl)
             }
         }
     }
+    draw_ground_smooth(dl); /* the sea, the rivers and the forests without squares */
 }
 void StagesTab::draw_map(Context& ctx, ImVec2 size)
 {
@@ -1437,11 +1504,32 @@ void StagesTab::draw_map(Context& ctx, ImVec2 size)
     if (!showing_ref && (map_ground || mode == MODE_TILES)) {
         o.under = [this, &ctx](ImDrawList* d) { draw_ground_tiles(ctx, d); };
     }
+    o.layers.cell_lines = false; /* the grid is an overlay of its own (Grid) */
+    o.ctrl_wheel_free = true;    /* Ctrl + the wheel sizes the brush */
     mapview::Result r = mapview::draw("##stagemap", mv, shown, mk, size, o);
     last_hover = mapview::hover_text(r, shown);
     float dt = ImGui::GetIO().DeltaTime;
+    if (r.hovered && !showing_ref) {
+        brush_wheel(ImGui::GetIO().MouseWheel);
+    }
 
-    if (!showing_ref) {
+    if (!showing_ref && mode == MODE_CURVES) {
+        /* the curves: drawn, selected and edited on the picture */
+        ImVec2 m = ImGui::GetIO().MousePos;
+        float pxc = 32.0f * mapview::scale(mv);
+        bool dbl = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+        if (r.tool_pressed) {
+            curve_input(0, r.mx, r.mz, m.x, m.y, pxc, dbl);
+        } else if (r.tool_held) {
+            curve_input(1, r.mx, r.mz, m.x, m.y, pxc, false);
+        } else if (r.tool_released) {
+            curve_input(2, r.mx, r.mz, m.x, m.y, pxc, false);
+        } else if (r.hovered) {
+            curve_input(3, r.mx, r.mz, m.x, m.y, pxc, false);
+        } else {
+            chover_on = false;
+        }
+    } else if (!showing_ref) {
         /* the painter */
         if (r.tool_pressed) {
             begin_stroke(r.mx, r.mz);
@@ -1452,6 +1540,8 @@ void StagesTab::draw_map(Context& ctx, ImVec2 size)
         if (r.tool_released && stroke) {
             end_stroke(r.mx, r.mz);
         }
+    }
+    if (!showing_ref) {
         /* bases */
         if (r.drag_started) {
             push_undo();
@@ -1483,7 +1573,9 @@ void StagesTab::draw_map(Context& ctx, ImVec2 size)
         dl->PushClipRect(r.rect_min, r.rect_max, true);
         float z = mapview::scale(mv);
 
+        draw_grid(dl);
         if (!showing_ref) {
+            draw_curves_map(dl);
             for (int cz = 0; cz < FKST_CELLS; cz++) {
                 for (int cx = 0; cx < FKST_CELLS; cx++) {
                     if (chk.reach[cz][cx] == 0) {
@@ -1497,11 +1589,25 @@ void StagesTab::draw_map(Context& ctx, ImVec2 size)
                 ImVec2 c = mapview::to_screen(mv, fkst_world(is.cx) + 16.0f, fkst_world(is.cz) + 16.0f);
                 dl->AddCircle(c, std::max(10.0f, 40.0f * z), IM_COL32(255, 220, 60, 255), 32, 2.5f);
             }
-            if (r.hovered && mode != MODE_BASES) {
+            if (r.hovered && mode != MODE_BASES && mode != MODE_CURVES && mode != MODE_SCENERY && mode != MODE_PROPS) {
+                /* the brush: a smooth circle, with a rough edge its own outline (the noise where the outline lies) */
                 ImVec2 c = ImGui::GetIO().MousePos;
                 float rad = (shape == SHAPE_FILL && mode == MODE_PAINT ? 0.5f : brush) * 32.0f * z;
-                dl->AddCircle(c, std::max(3.0f, rad), IM_COL32(255, 255, 255, 220), 40, 1.5f);
-                dl->AddCircle(c, std::max(3.0f, rad) + 1.5f, IM_COL32(0, 0, 0, 160), 40, 1.0f);
+                bool rough_on = mode == MODE_PAINT && shape == SHAPE_BRUSH && rough > 0.0f;
+                if (rough_on) {
+                    ImVec2 q[72];
+                    float fx = cell_coord(r.mx), fz = cell_coord(r.mz);
+                    for (int k = 0; k < 72; k++) {
+                        float a = (float)k / 72.0f * 6.2831853f, ca = std::cos(a), sa = std::sin(a);
+                        float f = fkst_rough_scale(fx + ca * brush, fz + sa * brush, rough, st->seed);
+                        q[k] = ImVec2(c.x + ca * rad * f, c.y + sa * rad * f);
+                    }
+                    dl->AddPolyline(q, 72, IM_COL32(0, 0, 0, 160), ImDrawFlags_Closed, 3.0f);
+                    dl->AddPolyline(q, 72, IM_COL32(255, 255, 255, 220), ImDrawFlags_Closed, 1.5f);
+                } else {
+                    dl->AddCircle(c, std::max(3.0f, rad) + 1.5f, IM_COL32(0, 0, 0, 160), 64, 1.0f);
+                    dl->AddCircle(c, std::max(3.0f, rad), IM_COL32(255, 255, 255, 220), 64, 1.5f);
+                }
             }
             if (stroke && mode == MODE_PAINT && shape == SHAPE_LINE && line_x >= 0) {
                 ImVec2 a = mapview::to_screen(mv, fkst_world(line_x) + 16.0f, fkst_world(line_z) + 16.0f);
@@ -1785,20 +1891,30 @@ static const char* palette_what(int id)
 
 void StagesTab::frame_tool(Context& ctx)
 {
-    static const char* const mode_names[] = { "Terrain", "Height", "Tiles", "Bases", "Scenery", "Props" };
-    if (!begin_fold("Tool", &fold_tool, mode_names[std::clamp(props_mode() ? (int)MODE_PROPS : mode, 0, 5)])) {
+    static const char* const mode_names[] = { "Terrain", "Height", "Tiles", "Bases", "Scenery", "Props", "Curves" };
+    if (!begin_fold("Tool", &fold_tool, mode_names[std::clamp(props_mode() ? (int)MODE_PROPS : mode, 0, 6)])) {
         end_fold();
         return;
     }
     bool retail = ref_stage >= 0 && refst != nullptr;
     if (!retail) {
-        static const char* const modes[] = { "Terrain", "Height", "Tiles", "Bases", "Scenery", "Props" };
-        ui::segmented_fit("##mode", &mode, modes, 6); /* a drop-down when the Inspector is narrow */
-        if (ImGui::IsItemHovered()) {
-            ui::tooltip("Terrain and Height paint on the map or on the ground in 3D; Tiles picks the ground's square of a cell by hand; Bases drags "
-                        "the bases; Scenery moves and turns placements 1-8 (in 3D); Props places any model on the stage, as many as the limits "
-                        "allow (in 3D)");
+        /* shown in the order Terrain, Curves, Height, Tiles, Bases, Scenery, Props */
+        static const char* const modes[] = { "Terrain", "Curves", "Height", "Tiles", "Bases", "Scenery", "Props" };
+        static const int order[] = { MODE_PAINT, MODE_CURVES, MODE_HEIGHT, MODE_TILES, MODE_BASES, MODE_SCENERY, MODE_PROPS };
+        int shown_mode = (int)(std::find(order, order + 7, mode) - order);
+        if (ui::segmented_fit("##mode", &shown_mode, modes, 7)) { /* a drop-down when the Inspector is narrow */
+            mode = order[std::clamp(shown_mode, 0, 6)];
         }
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("Terrain paints kinds with a round brush; Curves draws roads, rivers and coasts as smooth lines; Height shapes the ground; "
+                        "Tiles picks the ground's square of a cell by hand; Bases drags the bases; Scenery moves and turns placements 1-8 (in 3D); "
+                        "Props places any model on the stage, as many as the limits allow (in 3D)");
+        }
+    }
+    if (mode == MODE_CURVES && !retail) {
+        frame_curves(ctx);
+        end_fold();
+        return;
     }
     if (props_mode()) {
         static const char* const ptools[] = { "Place", "Scatter" };
@@ -1965,7 +2081,18 @@ void StagesTab::frame_tool(Context& ctx)
     }
     if (mode != MODE_BASES && mode != MODE_SCENERY && ui::begin_props("##brush", 80)) {
         ui::prop_label("Brush");
-        ui::slider_float("##brushr", &brush, 0.5f, 8.0f, "%.1f cells", ImGui::GetContentRegionAvail().x);
+        ui::slider_float("##brushr", &brush, 0.5f, 12.0f, "%.1f cells", ImGui::GetContentRegionAvail().x);
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("The brush's radius in cells (Ctrl + the wheel over the view); a cell is painted when its middle lies inside");
+        }
+        if (mode == MODE_PAINT && shape == SHAPE_BRUSH) {
+            ui::prop_label("Rough edge");
+            ui::slider_float("##rough", &rough, 0.0f, 1.0f, rough > 0.0f ? "%.2f" : "Off", ImGui::GetContentRegionAvail().x);
+            if (ImGui::IsItemHovered()) {
+                ui::tooltip("A wandering outline instead of a circle, like the game's own field and forest edges (the same noise along a stroke, so "
+                            "dabs join)");
+            }
+        }
         if (mode == MODE_HEIGHT) {
             ui::prop_label("Strength");
             ui::slider_float("##rate", &rate, 5.0f, 240.0f, "%.0f", ImGui::GetContentRegionAvail().x);
@@ -2386,6 +2513,7 @@ bool StagesTab::cell_arg(const std::string& a, float* v, int n)
 }
 
 #include "stage3d.inc" /* the 3D view: the host side of the shared editor, the map camera, its panel and test verbs */
+#include "stage_curves.inc" /* the curves, the smooth Ground view, the brush on the wheel */
 
 bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::string& arg)
 {
@@ -2420,11 +2548,11 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
         return true;
     }
     if (verb == "expectpick") { /* expectpick:<none|base|piece|prop|group|marker>[:<id>]: what the Selected page shows */
-        static const char* const kinds[] = { "none", "base", "piece", "prop", "group", "marker" };
+        static const char* const kinds[] = { "none", "base", "piece", "prop", "group", "marker", "curve" };
         std::string k = arg.substr(0, arg.find(':'));
         int id = arg.find(':') == std::string::npos ? -1 : std::atoi(arg.substr(arg.find(':') + 1).c_str());
         int have = pick_kind == PICK_BASE ? sel_base : pick_kind == PICK_PIECE ? sel_piece : pick_kind == PICK_PROP ? pick_prop
-                 : pick_kind == PICK_GROUP ? pick_group : -1;
+                 : pick_kind == PICK_GROUP ? pick_group : pick_kind == PICK_CURVE ? sel_curve : -1;
         if (k != kinds[pick_kind] || (id >= 0 && id != have)) {
             ctx.test_fail("stages.expectpick: " + std::string(kinds[pick_kind]) + ":" + std::to_string(have));
         }
@@ -2437,6 +2565,9 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
         return r;
     }
     if (test_3d(ctx, verb, arg)) {
+        return true;
+    }
+    if (test_curves(ctx, verb, arg)) {
         return true;
     }
     if (verb == "new") { /* blank | sample[:seed] */
@@ -2478,6 +2609,7 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
              : arg == "bases"   ? MODE_BASES
              : arg == "scenery" ? MODE_SCENERY
              : arg == "props"   ? MODE_PROPS
+             : arg == "curves"  ? MODE_CURVES
                                 : MODE_PAINT;
     } else if (verb == "shape") {
         shape = arg == "line" ? SHAPE_LINE : arg == "fill" ? SHAPE_FILL : SHAPE_BRUSH;
@@ -2510,9 +2642,7 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
         push_undo();
         for (int z = (int)std::min(v[1], v[3]); z <= (int)std::max(v[1], v[3]); z++) {
             for (int x = (int)std::min(v[0], v[2]); x <= (int)std::max(v[0], v[2]); x++) {
-                if (x >= 0 && z >= 0 && x < FKST_CELLS && z < FKST_CELLS) {
-                    st->ids[z][x] = (uint8_t)kind;
-                }
+                fkst_set_cell(st.get(), x, z, kind);
             }
         }
         bump();
@@ -3042,7 +3172,7 @@ void StagesTab::draw_scene(Context& ctx)
     if (ui::begin_frame("Outliner", fo)) {
         ui::input_filter("##stoutlf", "Filter", outl_filter, sizeof outl_filter);
         if (ui::begin_well("##stoutl", ImVec2(0, ImGui::GetContentRegionAvail().y))) {
-            enum { R_HEAD_PLACE, R_PLACE, R_HEAD_BASE, R_BASE, R_GROUP, R_PROP };
+            enum { R_HEAD_PLACE, R_PLACE, R_HEAD_BASE, R_BASE, R_GROUP, R_PROP, R_HEAD_CURVE, R_CURVE };
             struct Row {
                 int kind, id;
             };
@@ -3086,6 +3216,22 @@ void StagesTab::draw_scene(Context& ctx)
                     rows.push_back({ R_BASE, b });
                 }
             }
+            auto curve_text = [&](int i) {
+                const FkstCurve& c = st->curve[i];
+                return c.kind == FKST_CURVE_COAST ? std::string(c.land ? "island" : "coast") : std::string(fkst_curve_kind_name(c.kind));
+            };
+            if (!retail && st->n_curves > 0) {
+                size_t at = rows.size();
+                rows.push_back({ R_HEAD_CURVE, 0 });
+                for (int i = 0; i < st->n_curves; i++) {
+                    if (f.empty() || holds("Curve " + std::to_string(i)) || holds(curve_text(i))) {
+                        rows.push_back({ R_CURVE, i });
+                    }
+                }
+                if (rows.size() == at + 1) {
+                    rows.pop_back();
+                }
+            }
             if (pl != nullptr) {
                 for (const s3d::PropGroup& g : pl->groups) {
                     bool head = holds(s3d::PropsEdit::group_label(g));
@@ -3119,6 +3265,29 @@ void StagesTab::draw_scene(Context& ctx)
                 for (int r = clip.DisplayStart; r < clip.DisplayEnd; r++) {
                     const Row& row = rows[(size_t)r];
                     ImGui::PushID(r);
+                    if (row.kind == R_HEAD_CURVE) {
+                        ui::FontScope fs(ui::Font::CaptionBold);
+                        ImGui::TextColored(ui::v4(ui::pal().dim), "%s", "Curves");
+                        ImGui::PopID();
+                        continue;
+                    }
+                    if (row.kind == R_CURVE) {
+                        if (ui::selectable_row("##r", pick_kind == PICK_CURVE && sel_curve == row.id)) {
+                            mode = MODE_CURVES; /* a curve is edited with its tool */
+                            curve_select(row.id, -1);
+                        }
+                        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && st->curve[row.id].n > 0) {
+                            const FkstCurve& c = st->curve[row.id];
+                            center_on_world(-1440.0f + 32.0f * c.p[c.n / 2][0], -1440.0f + 32.0f * c.p[c.n / 2][1]);
+                        }
+                        ImGui::SameLine();
+                        float wl = ImGui::GetContentRegionAvail().x * 0.42f;
+                        ui::text_fit("Curve " + std::to_string(row.id), wl);
+                        ImGui::SameLine(0, ui::px(8));
+                        ui::text_fit(curve_text(row.id) + ", " + std::to_string(st->curve[row.id].n) + " points", ImGui::GetContentRegionAvail().x, ui::pal().dim);
+                        ImGui::PopID();
+                        continue;
+                    }
                     if (row.kind == R_HEAD_PLACE || row.kind == R_HEAD_BASE) {
                         ui::FontScope fs(ui::Font::CaptionBold);
                         ImGui::TextColored(ui::v4(ui::pal().dim), "%s", row.kind == R_HEAD_PLACE ? "Placements" : "Bases");
@@ -3249,6 +3418,9 @@ void StagesTab::page_selected(Context& ctx)
     }
     case PICK_MARKER:
         ui::rich("~~The map camera's point: drag it in the view, or set it under **Tool**, Map camera.~~");
+        break;
+    case PICK_CURVE:
+        frame_curve_sheet(ctx);
         break;
     default:
         ui::empty_state("Nothing selected", "Click a base or a placement in the **Scene** list or a base on the map; in 3D, click a model (the Bases, "

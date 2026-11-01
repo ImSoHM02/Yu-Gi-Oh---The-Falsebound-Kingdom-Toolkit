@@ -1159,7 +1159,10 @@ void Editor::camera_input(Context& ctx, bool inside)
             cam.target = cam.target + norm(mv) * (speed * (dt > 0 ? dt : 1.0f / 60.0f));
         }
     }
-    if (inside && hole.mouse() && io.MouseWheel != 0.0f) {
+    if (inside && hole.mouse() && io.MouseWheel != 0.0f && io.KeyCtrl && host != nullptr && !rules.read_only && host->tool_active(*this) &&
+        host->tool_wheel(*this, io.MouseWheel)) {
+        /* the host's tool took Ctrl + the wheel (a brush's size) */
+    } else if (inside && hole.mouse() && io.MouseWheel != 0.0f) {
         look_through = false;
         cam.dist = std::clamp(cam.dist * std::pow(0.88f, io.MouseWheel), 2.0f, 40000.0f);
     }
