@@ -519,6 +519,17 @@ bool Editor::test_action(Context& ctx, const std::string& verb, const std::strin
             }
             return fail("not in the group: " + arg);
         }
+        if (!arg.empty() && arg.find_first_not_of("0123456789") != std::string::npos) { /* a file of the mod by its path */
+            for (int k = 0; k < (int)list.size(); k++) {
+                if (list[(size_t)k].asset.key() == arg) {
+                    browse_sel = k;
+                    browse_part = -1;
+                    browse_scroll = true;
+                    return true;
+                }
+            }
+            return fail("not in the group: " + arg);
+        }
         int i = std::atoi(arg.c_str());
         if (i < 0 || i >= (int)list.size()) {
             return fail("the group has " + std::to_string(list.size()) + " entries");

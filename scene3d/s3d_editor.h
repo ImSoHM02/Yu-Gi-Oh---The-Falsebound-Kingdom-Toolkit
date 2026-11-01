@@ -157,6 +157,13 @@ public:
     virtual bool remove(Editor&, const std::vector<int>& sel, std::string& why) { return false; }
     /* whether the browser may place this asset ("" when it may) */
     virtual std::string refuse_asset(const Asset&, int part) { return std::string(); }
+    /* the browser's Mod group: the host's own line over its grid (Add glTF…), and lines of its own under a picked file of the mod (its
+     * source, Re-import, a report) within `width` */
+    virtual void mod_actions(Editor&, Context&) {}
+    virtual bool has_mod_actions() const { return false; }
+    virtual void mod_item(Editor&, Context&, const Asset&, float width) {}
+    /* buttons of its own on the picked file's Place row (Re-import) */
+    virtual void mod_item_actions(Editor&, Context&, const Asset&) {}
     /* a tool of the host's own (a terrain brush): while it returns true the left button in the view goes to tool_input instead of
      * selecting and the handles; the camera keeps the right and middle buttons and Alt */
     virtual bool tool_active(Editor&) { return false; }

@@ -346,6 +346,53 @@ void PropsDoc::clear()
     places.clear();
     files.clear();
     file_from.clear();
+    gltf.clear();
+}
+
+std::string gltf_source_line(const std::string& path, const GltfSource& g, bool with_src)
+{
+    const char* tf = g.tex_format == 14 ? "cmpr" : g.tex_format == 5 ? "rgb5a3" : g.tex_format == 6 ? "rgba8" : "auto";
+    return "# gltf " + quote(path) + (with_src && !g.src.empty() ? " = " + quote(g.src) : std::string()) + " scale=" + num(g.scale) +
+           " texture=" + tf + " mipmaps=" + (g.mipmaps ? "1" : "0");
+}
+
+bool parse_gltf_source_line(const std::string& line, std::string& path, GltfSource& g)
+{
+    size_t i = 0;
+    ws(line, i);
+    if (line.compare(i, 7, "# gltf ") != 0) {
+        return false;
+    }
+    i += 7;
+    Val a, b;
+    if (!parse_val(line, i, a) || a.kind != Val::Str || a.s.empty()) {
+        return false;
+    }
+    path = a.s;
+    g = GltfSource{};
+    ws(line, i);
+    if (i < line.size() && line[i] == '=') { /* a project's line: the glTF's path (a mod folder's line has none) */
+        i++;
+        if (!parse_val(line, i, b) || b.kind != Val::Str) {
+            return false;
+        }
+        g.src = b.s;
+    }
+    std::istringstream rest(line.substr(i));
+    std::string tok;
+    while (rest >> tok) {
+        size_t eq = tok.find('=');
+        std::string k = tok.substr(0, eq), v = eq == std::string::npos ? std::string() : tok.substr(eq + 1);
+        if (k == "scale") {
+            float f = (float)std::atof(v.c_str());
+            g.scale = f > 0 ? f : g.scale;
+        } else if (k == "texture") {
+            g.tex_format = v == "cmpr" ? 14 : v == "rgb5a3" ? 5 : v == "rgba8" ? 6 : -1;
+        } else if (k == "mipmaps") {
+            g.mipmaps = v != "0";
+        }
+    }
+    return true;
 }
 
 std::string PropsDoc::toml() const
@@ -360,6 +407,13 @@ std::string PropsDoc::toml() const
             o += "# Props: models placed on the game's places, each with a position (world units), a turn (degrees) and a scale per axis.\n"
                  "# Each group fills one free scenery placement of its place.\n";
             any = true;
+            /* the model files made from glTF files, and how (the toolkit's Re-import; the game reads no such line) */
+            for (const std::string& f : used_files()) {
+                auto g = gltf.find(f);
+                if (g != gltf.end()) {
+                    o += gltf_source_line(f, g->second, false) + "\n"; /* the options only: a mod folder holds no path of the computer */
+                }
+            }
         }
         o += "\n[" + pl.key() + "]\n";
         for (const PropGroup& g : pl.groups) {
@@ -470,6 +524,15 @@ int PropsDoc::read_toml(const std::string& text, const std::string& file, std::v
             continue;
         }
         if (line[i] == '#') {
+            /* a model file made from a glTF: # gltf "<path in the mod>" = "<the glTF>" scale=.. texture=.. mipmaps=.. */
+            {
+                std::string gp;
+                GltfSource gs;
+                if (parse_gltf_source_line(line, gp, gs)) {
+                    { GltfSource& e = gltf[gp]; std::string keep = e.src; e = gs; if (e.src.empty()) { e.src = keep; } }
+                    continue;
+                }
+            }
             /* the toolkit's group names: # group.<g> = "name" */
             int g = -1, used = 0;
             if (pl != nullptr && std::sscanf(line.c_str() + i, "# group.%d =%n", &g, &used) == 1 && used > 0 && g >= 0 && g < FK_PROPS_GROUPS) {

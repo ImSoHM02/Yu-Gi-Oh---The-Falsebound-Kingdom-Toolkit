@@ -80,11 +80,13 @@ if (AURORA_LIBS)
   add_library(mv_core STATIC
     mv_disc.c mv_catalog.c mv_scene.c mv_model.c mv_export.c
     mv_texdec.c mv_tpl.c mv_glue.c
-    mv_hsdarc.c mv_arctest.c mv_arcwalk.c mv_json.c mv_texenc.c mv_import.c mv_census.c mv_pose.c mv_stage.c
+    mv_hsdarc.c mv_arctest.c mv_arcwalk.c mv_json.c mv_texenc.c mv_gltf.c mv_gltfprop.c mv_import.c mv_census.c mv_pose.c mv_stage.c
     "${MV_PORT_DIR}/src/gx_chan.c" "${MV_PORT_DIR}/src/sdk_gx.c" "${MV_PORT_DIR}/src/sdk_os.c")
   # zlib: the PNG reader of the importer (mv_texenc.c)
   target_link_libraries(mv_core PUBLIC decomp_env port_dat ${AURORA_LIBS} ZLIB::ZLIB)
   target_include_directories(mv_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+  # stb_image (third_party/stb): the glTF prop converter's PNG and JPEG textures (mv_gltfprop.c, its own static copy)
+  target_include_directories(mv_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb")
 
   # The tabs: tk_tab_*.cpp here, and any <folder>/*_tab.cpp directly under this directory (tk_tab.h "Adding a tab"). A folder may bring
   # more sources or libraries with a tk_tab.cmake file, included below with the target fk_toolkit defined.
