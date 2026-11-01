@@ -1,12 +1,15 @@
 /*
- * fk_stage: the Stages tab's command-line twin (STAGES.md). Makes, checks and writes new map stages without a window or a disc.
+ * fk_stage: the Stages tab's command-line twin (STAGES.md). Makes, checks and writes new map stages without a window.
  *
- *   fk_stage new <file.fkstage> [--id 27] [--sample] [--seed N] [--mission y01] [--name NAME]
- *   fk_stage check <file.fkstage> [--arenas <mod folder> [--iso <iso>]] [--console]
+ *   fk_stage new <file.fkstage> [--id 27] [--sample] [--seed N] [--tiles S] [--vanilla S --iso <iso>] [--mission y01] [--name NAME]
+ *   fk_stage check <file.fkstage> [--iso <iso>] [--arenas <mod folder>] [--console]
  *     --arenas: judge the terrain's arena ids by that mod folder's arena view (its data/*.toml [new_arena] entries, the mods its
- *     mod.ini requires among the folders beside it); --iso reads the donors' camera masks from the disc
- *   fk_stage mod <file.fkstage> --mod-dir <folder> [--name NAME]
- *   fk_stage export <file.fkstage> --out <folder>    the same files without mod.ini (to look at them)
+ *     mod.ini requires among the folders beside it); --iso reads the donors' camera masks and the tile set from the disc
+ *   fk_stage mod <file.fkstage> --mod-dir <folder> --iso <iso> [--name NAME]
+ *   fk_stage export <file.fkstage> --out <folder> --iso <iso>    the same files without mod.ini (to look at them)
+ *
+ * The pieces made from a game stage's tiles, the game's base buildings and a stage started from a game stage are read from the user's
+ * disc (--iso): the files written hold texture references and numbers, never the disc's pictures.
  */
 #define _CRT_SECURE_NO_WARNINGS
 #include "fka.h"

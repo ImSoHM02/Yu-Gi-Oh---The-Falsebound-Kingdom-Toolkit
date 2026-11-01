@@ -4,8 +4,9 @@
  * of scene3d/ with the terrain painted on its surface, the bases and scenery 1-8 moved and turned, the game's map camera), and Add to patch: one mod-only entry ("mod:stageNN") with every file of the stage, written by the Patch tab's
  * mod folder output (the patched image and the .fkp refuse it: a patched disc has no room for a new map stage).
  *
- * Nothing of a retail stage goes into a new one: a retail stage can be shown on the map for reference (read from the user's disc,
- * read only), the pieces of the disc are only named by reference (local:S:P), and a new terrain starts blank or generated.
+ * Nothing of a retail stage goes into a new one: the ground is made from a game stage's tiles and pieces by reference (fkst_vg.h; the
+ * swatches, the map's ground and the 3D view decode them from the user's disc into memory only), the pieces of the disc are named by
+ * reference (local:S:P), and a stage started from a game stage keeps only its changes (a patch on the game's terrain, read at load).
  *
  * The stage engine is stage/fkst.h (plain C, also fk_stage.exe).
  */
