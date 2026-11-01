@@ -127,6 +127,7 @@ and the patched image refuse those with the reason.
 | A new monster | New monsters (its own model from Import's **New monster**) | `data/new_monsters.toml`, `monsters/<key>/` |
 | Another basic-attack effect, an effect skin | Effect skins | `data/effect_skins.toml`, `skins/<name>/` |
 | A new battle arena (20 to 49), the empty arena 19 taken over | New arenas | `data/arena.toml`, `arena/<id>/`; `mod.ini` `requires` for another mod's arenas |
+| Models placed on arenas and stages, your own models from glTF among them | New arenas, Stages (Props; Assets, Mod, **Add glTF…**) | `data/props.toml`, `props/<name>.dat` |
 | A unit with a new monster, a duel in a mod's arena | Text & Data | `data/mod_units.toml` |
 | Any other file or fixed-size record (a sound cue slot, a movie, a memory card icon) | Patch, **Replace file…** / **Replace record…** | `files/...` |
 
@@ -780,7 +781,8 @@ building).
   middle; either way the prop lands where you put it and turns and scales round its visible middle, and the offset goes into its
   position. Meshes that cannot stand alone are greyed in the browser's mesh list with the reason in the tooltip (a mesh skinned to other
   joints, a mesh under an IK joint, a mesh on an instance joint): most of a monster's meshes. **Add file…** (Props) takes a model archive
-  of your own (an HSD archive with `scene_data`, no external symbols), copies it into the mod folder as `props/<name>` and places it.
+  of your own (an HSD archive with `scene_data`, no external symbols), copies it into the mod folder as `props/<name>` and places it;
+  **Add glTF…** (the Assets tray's Mod line) makes one from a glTF ("Props from glTF" below).
 * **Editing.** Move, turn and scale with the handles or the fields under **Selected** (free values; the scale per axis from 0.001 to 1000,
   a minus sign mirrors); several props move together and turn round the first one. Snapping, Ctrl+D (40 units beside), Delete and undo
   work as for everything in the view. The game's own pieces of a retail arena stay locked.
@@ -816,6 +818,42 @@ where they differ from the defaults, a `# group.<g> = "name"` comment, and `prop
 prop numbers stay as they were made) and `props/<name>` for model files of your own. **Open mod folder…** reads the props back too. The arena view (the game's arenas 0 to 18,
 this mod's own, those of the mods it requires) is what the Stages painter offers and checks, what the Scripts tab's checker takes in
 an engagement's `arena`, and what a debug duel's `scene_arg` in Text & Data may name.
+
+### Props from glTF
+
+A model of your own, a `.gltf` (with its `.bin` and pictures beside it) or a `.glb`, becomes a prop: **Add glTF…** on the Assets
+tray's **Mod** line (New arenas and Stages) converts it into a model file of the mod, `props/<name>.dat`, adds it to the Mod group with
+its thumbnail and places it as a prop (with the Props tool on; otherwise it waits in the Mod group). It is then an asset like any other:
+place it again, drag it in, pick one of its meshes, scale it; the game draws it with the place's lights, fog and times of day.
+
+* **What it takes.** The default scene's nodes become joints (a node without a mesh below it is left out), with their turns, scales
+  and positions; each primitive becomes a mesh with its material: the base colour texture (embedded, or a PNG or JPEG beside the file;
+  KHR_texture_transform applied), the base colour factor, vertex colours (`COLOR_0`), the alpha mode (OPAQUE; MASK, cut out at the
+  cutoff; BLEND, drawn translucent after the opaque parts), double-sided or not, and KHR_materials_unlit for an unlit material.
+  Everything else is lit the way the game's scenery is lit. Triangles, strips and fans are read; a mesh without normals gets flat ones.
+* **What it leaves out, with a line each in the report:** animations (a prop of this kind is static), skins (the mesh is drawn in its
+  rest pose), morph targets (the base shape), cameras, lights and other extensions, points and lines, and the normal, occlusion,
+  emissive and metal/roughness textures. A file that requires an extension (Draco, meshopt, Basis textures) is refused.
+* **The scale.** glTF is in metres; **10 units per metre** by default, so a 1 m cube is 10 units: a base building is about
+  90 x 44 x 60 units and a monster about 25 tall, and on a map stage everything is drawn twice as large. The **Scale** of a picked file
+  changes it (0.01 to 1000); the prop's own scale stays for each copy. The Mod line shows the options the next Add glTF uses.
+* **Textures** are resized to powers of two (the GameCube repeats and mipmaps only those), up to 1024, and encoded **Automatic**ally:
+  CMPR when opaque, RGB5A3 with alpha (a texture of an OPAQUE material counts as opaque); **Textures** forces CMPR, RGB5A3 or RGBA8 for
+  every texture of the file. **Mip levels** (on by default) adds smaller copies for the distance, as the scenery's own textures have.
+* **The report** (under the picked file, **Report** for every line, and in the log): meshes, primitives, triangles, vertices, textures
+  with their size, format and bytes, the display-list bytes, polygon objects, joints, the file's bytes and the model's size in units;
+  then the warnings: a texture that had to be made smaller, a mesh split into several polygon objects (at most 65,535 vertices each),
+  and what the game would refuse: more than 2,048 meshes, 8,192 joints or 8 MB of display lists in one model (the place's limits, so
+  the game leaves such a prop out), more than a quarter of the display-list budget, a file larger than the place's scene buffer
+  (refused).
+* **Re-import** (beside **Place**) converts the same glTF again, with the options shown: after an edit in Blender, every prop that uses
+  the file shows the new model. The source and its options are kept in `data/props.toml` as a comment line the game skips
+  (`# gltf "props/crate.dat" = "C:/models/crate.glb" scale=10 texture=auto mipmaps=1`), so **Open mod folder…** remembers them, and in
+  the Stages tab's project (`.fkstage`), which makes the file again from its glTF when the project is opened. The comment holds the
+  path on your computer: take it out of a mod you share if you mind.
+* **The same file twice** with other options gets a file of its own (`props/crate_2.dat`).
+
+The command line converts too: `fk_toolkit --gltf-prop crate.glb --prop-out crate.dat` ("Command line").
 
 ## The 3D editor
 
@@ -869,7 +907,8 @@ one click or one key away.
   keeps its slot and loses its piece).
 * **Assets.** Groups: **Arena** (the arenas' pieces), **Stage** (the stages' pieces but the base buildings), **Buildings** (one entry per
   base building type, named by the type: Fortress, Castle, Base, Fort, Capital, Town, Village, Terminal, Machine core), **Cut-scene**
-  (the cut-scene models), **Monsters** and **Mod** (the mod's own model files). A filter narrows by name or reference. Each entry has a
+  (the cut-scene models), **Monsters** and **Mod** (the mod's own model files; its line over the grid has **Add glTF…**, and a picked
+  file made from a glTF shows **Re-import**, its options and its report). A filter narrows by name or reference. Each entry has a
   thumbnail, rendered once with the game's model library and kept in the user folder (`thumbs/<game id>/`; never in a mod or a patch).
   A click shows the entry beside the grid with its single meshes (DObjs: numbered depth first through the joint tree, as the game numbers
   a model's parts; with the joint they hang on and their polygon objects); picking a mesh marks it on the preview with its box and its
@@ -970,6 +1009,8 @@ its files; the patched image and the `.fkp` refuse it (a patched disc has no roo
   groups, checks and meters, on the stage's free placements (0 to 8 and 18 on a map: 9 is the sky, 10 to 17 the base buildings, 19
   the pointer), each prop standing on the terrain with the bottom of its box where it drops. Positions are world units; the map draws
   scenery at 2, so a prop at scale 1 has the map's size (the Scale field shows the prop's own scale). Objects 20 on are the props.
+  **Add glTF…** on the Assets tray's Mod line works here too ("Props from glTF"); the project keeps each glTF's path and options and
+  converts it again when it is opened.
 * **Scatter** (beside Place): a brush that paints props of one or a few assets on the ground, with a radius, a density (props per
   100 x 100 world units, each prop kept that far from the others), a size range and a random turn; **Erase** takes them out. One
   stroke is one undo step, the meters follow it, and past a limit of the place the stroke keeps what fits and stops with the reason.
@@ -1139,6 +1180,7 @@ Settings: the view and the folder of the dialogs are remembered. Edits live unti
 | `--screenshot <png> --select S` | draw the entry once and save the window as PNG, then exit; `--screenshot-dir <dir> --shot-ids a,b,..` one PNG per monster |
 | `--shot-yaw/--shot-pitch/--shot-set/--shot-frame/--shot-no-grid/--shot-ui/--follow` | camera, pose, grid, panel and follow-the-pose camera for screenshots |
 | `--import <gltf> --donor <id> --import-out <dat>` | model import onto a donor's skeleton and animations (`IMPORT.md`); `--tex-format cmpr\|rgb5a3\|rgba8`, `--keep-matanim`; with `--screenshot` the result is drawn |
+| `--gltf-prop <in.gltf\|.glb> --prop-out <file.dat>` | a static prop from a glTF ("Props from glTF"), with the conversion report on stdout; `--prop-scale N` (units per metre, default 10), `--tex-format auto\|cmpr\|rgb5a3\|rgba8`, `--max-texture N`, `--no-mipmaps`. No window and no disc; exit code 0 written, 1 refused (`--out` works for `--prop-out`) |
 | `--override <id>=<file.dat>` | show this archive for monster `<id>` instead of the disc's (repeatable) |
 | `--roundtrip <ids\|all>`, `--roundtrip-groups g,g` | archive writer test: write back byte for byte, and with every block moved (no window) |
 | `--arcdump <sel>` | joints, DObjs, PObjs, vertex formats and envelopes of an archive as the importer sees them |
@@ -1349,7 +1391,11 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     `expectsamemiddle:<n>`, `expectplacement:<g>=<placement or -1>`, `expectmeters:<props>,<monsters>,<meshes>,<joints>`,
     `expectdl:<display-list bytes kept>,<props left out for them>`, `expectdlfirst:<n>` (the first prop left out for them, -1 none),
     `expecterrors:<n>`, `expectwarnings:<n>`, `expectline:<text>`, `expectfree:<text>` (the free placements as listed),
-    `expectshown:<n>=0|1`, `expectfile:<path in the mod>`;
+    `expectshown:<n>=0|1`, `expectfile:<path in the mod>`; props from glTF: `gltfoptions:scale=<units per metre>,texture=auto|cmpr|rgb5a3|rgba8,mipmaps=0|1`
+    (what Add glTF uses next), `addgltf:<.gltf|.glb>` (converted, added to the Mod group and placed) and `addgltfbad:` (must be refused),
+    `setgltf:<path in the mod>=scale|texture|mipmaps,<value>` (a file's options), `reimport:<path in the mod>`, `gltfreport:<path in the
+    mod>` (the report into the log), and the checks `expectgltf:<path in the mod>=<text of the source path>`, `expectreport:<path in the
+    mod>=<text of a report line or the summary>`;
   * Effect skins (`skins.`): `new[:<name>]`, `select:<name>`, `texture:<n>=<png>` and `texturebad:` (must be refused),
     `saveoriginal:<n>=<png>`, `tint:r,g,b[,a]`, `hue:<degrees>`, `flag:<tint_screen|tint_models|basic|special>=0|1`,
     `monster:<id>=<module or -1>|<skin>`, `openmod:<folder>`, `addpatch`, `expectcount:<n>`, `expecterrors:<n>`, `expectwarnings:<n>`;
@@ -1483,6 +1529,9 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `scene3d/s3d_arcinfo.cpp/.h` | a model archive read as a prop's asset (header, model sets, joints, meshes numbered as a prop's `part`, which meshes can stand alone) |
 | `scene3d/s3d_props.cpp/.h`, `scene3d/s3d_props_ui.cpp` | props: the document and `data/props.toml`, the game's checks and the meters; props in the 3D editor, the Props frame, the selected prop, the `props.` test hooks |
 | `tk_limits.h` | what the game allows a mod folder's place: the 32 MB scene buffer and the props limits (one place for the arena and stage engines and the editor) |
+| `mv_gltfprop.c/.h` | props from glTF: a `.gltf`/`.glb` into a static model archive of the mod (joints, lit materials, textures, the limits, the report) |
+| `mv_gltf.c/.h` | glTF reading shared by the importer and the prop converter (the file, its buffers, node matrices, accessors, images) and the triangle strips |
+| `tools/gltf_prop_test.py`, `tools/gltf_test_models.py` | test of props from glTF (the converter on the command line and its archives read back, Add glTF in both tabs, Re-import, the mod folder, the stage project) and its test models, written without Blender |
 | `tools/props_test.py` | test of props (numbering, refusals, placing, handles, groups, checks, limits, undo, the game's arena 6, the mod folder and its read-back) |
 | `tools/dlmeter_test.py` | test of the display-list budget (the count per asset and per mesh, the props left out past 8 MB, the warning and Go to, both tabs) |
 | `scene3d/s3d_gfx.c/.h` | its C side: a model's triangles in model space and its single meshes (DObjs) numbered with their boxes, a ray against them, drawing one mesh alone (`s3d_gfx`, on `mv_core`) |

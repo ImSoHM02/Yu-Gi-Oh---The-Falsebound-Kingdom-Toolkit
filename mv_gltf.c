@@ -7,6 +7,22 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+/* paths are UTF-8 (the toolkit's dialogs and settings) */
+static FILE* open_rb(const char* path)
+{
+#ifdef _WIN32
+    wchar_t w[1200];
+
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 1200) > 0) {
+        return _wfopen(w, L"rb");
+    }
+#endif
+    return fopen(path, "rb");
+}
 
 static void ident(float* m)
 {
@@ -37,7 +53,7 @@ static void mul44(const float* a, const float* b, float* r) /* column-major r = 
 
 uint8_t* mv_read_file(const char* path, size_t* n)
 {
-    FILE* f = fopen(path, "rb");
+    FILE* f = open_rb(path);
     long len;
     uint8_t* d;
 
