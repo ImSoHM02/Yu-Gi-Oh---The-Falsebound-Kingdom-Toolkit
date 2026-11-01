@@ -155,6 +155,10 @@ void run(Context& ctx, const GameTest& t, const std::string& program)
                 program.c_str());
         return;
     }
+    if (ctx.user_dir().empty()) {
+        ctx.log(Level::Error, "Test in game: the toolkit has no user folder for the test folder.");
+        return;
+    }
     if (ctx.disc().iso == nullptr) {
         ctx.log(Level::Error, "Test in game: a mod folder needs a plain disc image (.iso, .gcm): open one.");
         return;
@@ -182,6 +186,10 @@ void run(Context& ctx, const GameTest& t, const std::string& program)
         std::error_code e;
         fs::path root = u8p(mods);
         fs::remove_all(root, e); /* the test folder holds only this test's mods */
+        if (e) {
+            j.log(Level::Error, "the test folder " + mods + " cannot be emptied (is the last test still running?): " + e.message());
+            return false;
+        }
         fs::create_directories(root, e);
         if (e) {
             j.log(Level::Error, "cannot make the test folder " + mods + ": " + e.message());
