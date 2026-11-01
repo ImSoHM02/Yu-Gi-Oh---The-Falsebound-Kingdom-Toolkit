@@ -23,6 +23,7 @@ struct ArcPart {
     int joint = 0;       /* the joint it hangs on, numbered in walk order (instance copies not counted) */
     int depth = 0;       /* joints from the model set's root to that joint */
     int pobjs = 0;       /* polygon objects of the mesh */
+    uint32_t dl_bytes = 0; /* display-list bytes of its polygon objects (each draws n_display blocks of 32 bytes every frame) */
     int set = 0;         /* the model set */
 };
 
@@ -32,6 +33,7 @@ struct ArcInfo {
     uint32_t size = 0;   /* the archive's own size (its header's first word) */
     uint32_t data = 0;   /* its data block */
     int model_sets = 0, joints = 0, dobjs = 0;
+    uint32_t dl_bytes = 0; /* display-list bytes of every mesh: what one copy of the whole asset draws every frame */
     bool refs = false;   /* envelopes, constraints or instance joints (resolved per copy by the game) */
     std::vector<ArcPart> parts;
 };

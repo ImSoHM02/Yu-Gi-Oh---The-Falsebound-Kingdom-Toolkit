@@ -393,30 +393,60 @@ bool PropsEdit::asset_bytes(const Asset& a, std::vector<uint8_t>& out) const
 
 /* ---- panels ------------------------------------------------------------------------------------------------------------------------ */
 
+namespace {
+
+const char* const kDlTip = "Display lists of every prop: the geometry the game draws every frame, 8 MB a place, all mods together (the game leaves "
+                           "the props past it out); a single mesh counts its own";
+
+/* "Display lists 2.4 of 8 MB" (MB of 1,048,576 bytes, as the game counts them) */
+std::string dl_meter_text(const PropsReport& rep)
+{
+    double mb = (double)rep.dl / 1048576.0;
+    char b[64];
+    if (rep.dl > 0 && mb < 0.01) {
+        std::snprintf(b, sizeof b, "Display lists 0.01 of %u MB", FK_PROPS_DL_BYTES >> 20);
+    } else {
+        std::snprintf(b, sizeof b, mb < 1.0 ? "Display lists %.2f of %u MB" : "Display lists %.1f of %u MB", mb, FK_PROPS_DL_BYTES >> 20);
+    }
+    return b;
+}
+
+/* at the budget: a prop is left out for it, or the props fill it */
+bool dl_full(const PropsReport& rep)
+{
+    return !rep.dl_left_out.empty() || rep.dl >= FK_PROPS_DL_BYTES;
+}
+
+} // namespace
+
 void PropsEdit::meters(const PropsReport& rep, float width)
 {
     struct M {
         const char* name;
         long long v, lim;
-    } ms[4] = { { "Props", rep.props, FK_PROPS_PER_PLACE }, { "Monsters", rep.monsters, FK_PROPS_MONSTERS }, { "Meshes", rep.meshes, FK_PROPS_MESHES },
-                { "Joints", rep.joints, FK_PROPS_JOINTS } };
+    } ms[5] = { { "Props", rep.props, FK_PROPS_PER_PLACE }, { "Monsters", rep.monsters, FK_PROPS_MONSTERS }, { "Meshes", rep.meshes, FK_PROPS_MESHES },
+                { "Joints", rep.joints, FK_PROPS_JOINTS }, { "Display lists", (long long)rep.dl, (long long)FK_PROPS_DL_BYTES } };
     float w = width > 0 ? width : ImGui::GetContentRegionAvail().x;
-    float gap = std::round(ui::px(12)), cw = std::floor((w - gap * 3) / 4);
+    float gap = std::round(ui::px(12)), cw = std::floor((w - gap * 4) / 5);
     ImVec2 start = ImGui::GetCursorScreenPos();
     float h = std::round(ui::px(4));
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         float x = start.x + i * (cw + gap);
         ImGui::SetCursorScreenPos(ImVec2(x, start.y));
         char b[80];
-        std::snprintf(b, sizeof b, "%s %s of %s", ms[i].name, thousands((int)ms[i].v).c_str(), thousands((int)ms[i].lim).c_str());
-        bool full = ms[i].v >= ms[i].lim;
+        if (i == 4) {
+            std::snprintf(b, sizeof b, "%s", dl_meter_text(rep).c_str());
+        } else {
+            std::snprintf(b, sizeof b, "%s %s of %s", ms[i].name, thousands((int)ms[i].v).c_str(), thousands((int)ms[i].lim).c_str());
+        }
+        bool full = i == 4 ? dl_full(rep) : ms[i].v >= ms[i].lim;
         ui::text_fit(b, cw, full ? ui::status_color(ui::Status::Warn) : ui::pal().dim);
         if (ImGui::IsItemHovered()) {
-            static const char* const tips[4] = { "Props on this place, all mods together (the game leaves the props past the limit out)",
+            static const char* const tips[5] = { "Props on this place, all mods together (the game leaves the props past the limit out)",
                                                  "Monster props on this place (each animates its own skeleton)",
                                                  "Meshes of every prop (each is drawn every frame); a single mesh counts one",
-                                                 "Joints of every prop (each copy builds its own); a single mesh counts eight" };
+                                                 "Joints of every prop (each copy builds its own); a single mesh counts eight", kDlTip };
             ui::tooltip(tips[i]);
         }
         ImVec2 p(x, ImGui::GetCursorScreenPos().y);
@@ -447,6 +477,12 @@ void PropsEdit::meter_items(const PropsReport& rep, std::vector<ui::Meter>& out)
         o.tip = m.tip;
         out.push_back(o);
     }
+    ui::Meter o;
+    o.text = dl_meter_text(rep);
+    o.frac = (float)((double)rep.dl / (double)FK_PROPS_DL_BYTES);
+    o.limit = dl_full(rep);
+    o.tip = kDlTip;
+    out.push_back(o);
 }
 
 void PropsEdit::frame(Context& ctx, Editor& ed, PropsPlace& pl, const PropsBase& base, const PropsReport& rep, bool* fold, bool can_edit)
@@ -723,6 +759,11 @@ void PropsEdit::selected(Context& ctx, Editor& ed, PropsPlace& pl, const Prop& p
             ImGui::PopTextWrapPos();
         }
     }
+    if (!rep.dl_left_out.empty() && rep.dl_left_out[0] != p.id && std::find(rep.dl_left_out.begin(), rep.dl_left_out.end(), p.id) != rep.dl_left_out.end()) {
+        ImGui::PushTextWrapPos(ImGui::GetContentRegionMax().x);
+        ui::status(ui::Status::Warn, "The game leaves this prop out: the place's props would pass 8 MB of display lists.");
+        ImGui::PopTextWrapPos();
+    }
 }
 
 /* ---- "blocks units" ---------------------------------------------------------------------------------------------------------------- */
@@ -965,6 +1006,9 @@ int PropsEdit::stroke_dab(Editor& ed, Context& ctx, PropsPlace& pl, const PropsB
     }
     made.erase(std::remove_if(made.begin(), made.end(), [&](const Prop& p) { return std::find(drop.begin(), drop.end(), p.id) != drop.end(); }), made.end());
     if (!drop.empty()) {
+        if (stopped.empty() && !rep.dl_left_out.empty()) {
+            stopped = "the place's props would pass 8 MB of display lists";
+        }
         if (stopped.empty()) {
             stopped = "the place's limits are reached";
         }
@@ -1223,8 +1267,9 @@ bool PropsEdit::test_action(Context& ctx, Editor& ed, PropsPlace& pl, const Prop
         return true;
     }
     if (verb == "log") {
-        ctx.log(Level::Info, "Props: %s: %d props, %d monsters, %d meshes, %d joints, scenery %llu bytes; %d error(s), %d warning(s).", pl.key().c_str(), rep.props,
-                rep.monsters, rep.meshes, rep.joints, (unsigned long long)rep.scene, rep.errors(), rep.warnings());
+        ctx.log(Level::Info, "Props: %s: %d props, %d monsters, %d meshes, %d joints, %llu display-list bytes, scenery %llu bytes; %d error(s), %d warning(s).",
+                pl.key().c_str(), rep.props, rep.monsters, rep.meshes, rep.joints, (unsigned long long)rep.dl, (unsigned long long)rep.scene, rep.errors(),
+                rep.warnings());
         for (const auto& l : rep.lines) {
             ctx.log(l.level >= 2 ? Level::Warn : Level::Info, "Props: %s.", l.text.c_str());
         }
@@ -1283,6 +1328,15 @@ bool PropsEdit::test_action(Context& ctx, Editor& ed, PropsPlace& pl, const Prop
         char t[64];
         std::snprintf(t, sizeof t, "%d,%d,%d,%d", rep.props, rep.monsters, rep.meshes, rep.joints);
         return arg == t || fail(t);
+    }
+    if (verb == "expectdl") { /* <display-list bytes kept>,<props left out for the budget> */
+        char t[64];
+        std::snprintf(t, sizeof t, "%llu,%d", (unsigned long long)rep.dl, (int)rep.dl_left_out.size());
+        return arg == t || fail(t);
+    }
+    if (verb == "expectdlfirst") { /* the first prop left out for the budget (-1 none) */
+        int got = rep.dl_left_out.empty() ? -1 : rep.dl_left_out[0];
+        return got == std::atoi(arg.c_str()) || fail(std::to_string(got));
     }
     if (verb == "expecterrors" || verb == "expectwarnings") {
         int n = verb == "expecterrors" ? rep.errors() : rep.warnings();

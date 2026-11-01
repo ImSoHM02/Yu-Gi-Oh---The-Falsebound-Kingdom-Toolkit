@@ -959,12 +959,33 @@ void props_check(const PropsPlace* pl, const PropsBase& base, const PropsInfoFn&
                 out.left_out.push_back(p.id);
                 continue;
             }
+            uint32_t pd = p.part >= 0 ? a->parts[(size_t)p.part].dl_bytes : a->dl_bytes;
+            if (out.dl + pd > FK_PROPS_DL_BYTES) {
+                /* one warning for the place below, naming every prop this leaves out */
+                out.dl_left_out.push_back(p.id);
+                out.left_out.push_back(p.id);
+                continue;
+            }
             out.meshes += pm;
             out.joints += pj;
+            out.dl += pd;
             out.props++;
             out.monsters += monster ? 1 : 0;
             kept[g.id].push_back({ &p, a });
         }
+    }
+    if (!out.dl_left_out.empty()) {
+        size_t n = out.dl_left_out.size();
+        std::string which;
+        for (size_t i = 0; i < n && i < 8; i++) {
+            which += (i ? ", " : "") + std::string("prop.") + std::to_string(out.dl_left_out[i]);
+        }
+        if (n > 8) {
+            which += " and " + std::to_string(n - 8) + " more";
+        }
+        line(1, pn + ": the props would pass 8 MB of display lists (the geometry drawn every frame); the game leaves " + std::to_string(n) + " prop" +
+                    (n == 1 ? "" : "s") + " out: " + which,
+             out.dl_left_out[0], -1);
     }
     /* each group's combined model: its assets once each, a joint and a model set per prop (and per model set of its asset), a path of
      * joints for a single mesh; an estimate a little above what the game builds */

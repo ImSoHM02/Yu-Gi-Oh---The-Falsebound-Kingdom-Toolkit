@@ -73,6 +73,7 @@ void walk_joint(Walk& w, uint32_t j)
             for (uint32_t po = a.ptr(d + 12); po != kNone && ++w.nodes < kMaxNodes; po = a.ptr(po + 4)) {
                 uint32_t type = a.rd(po + 12) >> 16 & kPobjTypeMask;
                 p.pobjs++;
+                p.dl_bytes += (a.rd(po + 12) & 0xFFFFu) * 32u;
                 if (type == kEnvelope) {
                     w.info->refs = true;
                 }
@@ -91,6 +92,7 @@ void walk_joint(Walk& w, uint32_t j)
                 p.ok = false;
                 p.why = "sits on an instance joint";
             }
+            w.info->dl_bytes += p.dl_bytes;
             w.info->parts.push_back(p);
         }
     }

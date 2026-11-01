@@ -134,6 +134,8 @@ struct PropsReport {
     };
     std::vector<Line> lines;
     int props = 0, monsters = 0, meshes = 0, joints = 0; /* what the game keeps */
+    uint64_t dl = 0;           /* the display-list bytes of the props it keeps (FK_PROPS_DL_BYTES) */
+    std::vector<int> dl_left_out; /* props left out because they would pass the display-list budget, in the game's order */
     uint64_t scene = 0;        /* the place's scenery: its pieces and the groups (each rounded up to 32) */
     uint64_t pieces = 0;       /* of which the place's own pieces */
     std::map<int, int> placement;      /* group -> the placement it fills, -1 left out */
@@ -192,9 +194,9 @@ public:
     void frame(Context& ctx, Editor& ed, PropsPlace& pl, const PropsBase& base, const PropsReport& rep, bool* fold, bool can_edit);
     /* the selected prop's settings (inside the host's Selected frame): asset, mesh, group, place, turn and scale */
     void selected(Context& ctx, Editor& ed, PropsPlace& pl, const Prop& p, const PropsReport& rep);
-    /* one line of meters: props, monsters, meshes, joints against the place's limits */
+    /* one line of meters: props, monsters, meshes, joints, display lists against the place's limits */
     void meters(const PropsReport& rep, float width);
-    /* the same four as meters of the editor layout's tray line (tk_docks.h) */
+    /* the same five as meters of the editor layout's tray line (tk_docks.h) */
     static void meter_items(const PropsReport& rep, std::vector<ui::Meter>& out);
     /* "props.<verb>" test actions (the host passes the verb without "props."); false for an unknown verb */
     bool test_action(Context& ctx, Editor& ed, PropsPlace& pl, const PropsBase& base, const std::string& verb, const std::string& arg);

@@ -15,6 +15,8 @@
 #define FK_PROPS_MONSTERS 16      /* monster props (each animates its skeleton every tick) */
 #define FK_PROPS_MESHES 2048      /* meshes (DObjs) of every prop; a single-mesh prop counts one */
 #define FK_PROPS_JOINTS 8192      /* joints of every prop; a single-mesh prop counts eight */
+#define FK_PROPS_DL_BYTES 8388608u /* display-list bytes of every prop (8 MB: the geometry drawn every frame); a whole asset counts every
+                                    * polygon object of its meshes, a single-mesh prop that mesh's (n_display blocks of 32 bytes each) */
 #define FK_PROPS_GROUPS 20        /* group numbers 0 to 19; each placed group fills one scenery placement */
 #define FK_PROPS_INDEX_MAX 4095   /* prop numbers 0 to 4095 */
 #define FK_PROPS_SCALE_MIN 0.001f /* per axis, a minus sign mirrors */
