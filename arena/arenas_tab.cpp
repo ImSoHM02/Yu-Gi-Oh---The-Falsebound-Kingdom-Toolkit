@@ -145,6 +145,11 @@ public:
     bool duplicate(s3d::Editor& e, const std::vector<int>& sel, std::string& why) override;
     bool remove(s3d::Editor& e, const std::vector<int>& sel, std::string& why) override;
     std::string refuse_asset(const s3d::Asset& a, int part) override;
+    /* the browser's Mod group: Add glTF (a prop when the Props tool is on), and a picked glTF file's options, Re-import and report */
+    void mod_actions(s3d::Editor& e, Context& c) override { pe.mod_actions(c, e, props_mode() ? props_place(true) : nullptr); }
+    bool has_mod_actions() const override { return true; }
+    void mod_item(s3d::Editor& e, Context& c, const s3d::Asset& a, float w) override { pe.mod_item(c, e, a, w); }
+    void mod_item_actions(s3d::Editor& e, Context& c, const s3d::Asset& a) override { pe.mod_item_actions(c, e, a); }
     bool patch_version(Context&, const std::string& p, int, uint64_t& v) override
     {
         if (p != ARENAS_PATH) {

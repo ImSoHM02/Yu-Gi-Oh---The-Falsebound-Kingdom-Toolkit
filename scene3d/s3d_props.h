@@ -75,10 +75,22 @@ struct PropsPlace {
     bool empty() const { return props.empty() && groups.empty(); }
 };
 
+/* A model file of the mod made from a glTF of the modder's own (mv_gltfprop.h): where it came from and how, for Re-import. Kept in
+ * data/props.toml as a comment the game skips: # gltf "props/crate.dat" = "C:/models/crate.glb" scale=10 texture=auto mipmaps=1 */
+struct GltfSource {
+    std::string src;           /* the .gltf or .glb */
+    float scale = 10.0f;       /* model units per metre (MV_PROP_SCALE_DEFAULT) */
+    int tex_format = -1;       /* -1 automatic, 14 CMPR, 5 RGB5A3, 6 RGBA8 */
+    bool mipmaps = true;
+};
+std::string gltf_source_line(const std::string& path, const GltfSource& g); /* the comment line, without a newline */
+bool parse_gltf_source_line(const std::string& line, std::string& path, GltfSource& g);
+
 struct PropsDoc {
     std::vector<PropsPlace> places;
     std::map<std::string, std::vector<uint8_t>> files; /* the mod's own model files: their path in the mod ("props/rock.dat") -> bytes */
     std::map<std::string, std::string> file_from;      /* path in the mod -> the file it was read from (shown) */
+    std::map<std::string, GltfSource> gltf;            /* path in the mod -> the glTF it was converted from */
 
     PropsPlace* find(bool battle, int id);
     const PropsPlace* find(bool battle, int id) const;
@@ -189,6 +201,24 @@ public:
     bool remove(Editor& ed, PropsPlace& pl, const std::vector<int>& sel);
     /* a model file of the mod's own (read from `path`) as a prop: false and why when it is not a prop's archive */
     bool add_file(Editor& ed, Context& ctx, PropsPlace& pl, const std::string& path, std::string& why);
+
+    /* ---- props from glTF (mv_gltfprop.h) ---- */
+    /* converts a .gltf/.glb with the last options into props/<name>.dat, remembers its source and places it as a prop when `pl` is given
+     * (else it is only added to the Mod group); false and why when the converter refuses it. `out` (if given) gets its path in the mod */
+    bool add_gltf(Editor& ed, Context& ctx, PropsPlace* pl, const std::string& path, std::string& why, std::string* out = nullptr);
+    /* converts a file's glTF again (an edited model, or other options): the props that use it show the new model; `quiet`: no undo step
+     * and no change of the document's version (a project read back) */
+    bool reimport(Editor& ed, Context& ctx, const std::string& file, std::string& why, bool quiet = false);
+    /* the Mod group's line in the asset browser (Add glTF…), and the picked file's source, options, Re-import and report */
+    void mod_actions(Context& ctx, Editor& ed, PropsPlace* pl);
+    void mod_item(Context& ctx, Editor& ed, const Asset& a, float width);
+    void mod_item_actions(Context& ctx, Editor& ed, const Asset& a); /* Re-import and the report, on the browser's Place row */
+    struct GltfReport {
+        std::string summary;
+        std::vector<std::string> lines; /* "texture ...", "warning: ...", "dropped: ...", "note: ..." */
+        int warnings = 0;
+    };
+    std::map<std::string, GltfReport> gltf_reports; /* path in the mod -> its last conversion's report */
     /* the props' own files for the editor's Mod group, and their bytes */
     void mod_assets(std::vector<AssetItem>& out) const;
     bool asset_bytes(const Asset& a, std::vector<uint8_t>& out) const;

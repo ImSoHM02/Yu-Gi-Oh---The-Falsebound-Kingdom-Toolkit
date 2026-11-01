@@ -13,6 +13,7 @@ Writes into <folder>:
   bigmesh.glb       a 740 x 740 grid (547,600 vertices, 1,092,242 triangles) with normals, texture coordinates and vertex colours: split into
                     polygon objects of at most 65,535 vertices, and past the 8 MB display-list budget of a place (a warning)
   cube_jpeg.gltf    the cube with a JPEG texture (crate.jpg; only when Pillow is installed)
+  lines.gltf        lines only, which the converter refuses (nothing to draw); broken.gltf, a JSON that ends early
 Nothing here comes from the game.
 """
 import base64
@@ -153,7 +154,7 @@ def box(sx, sy, sz, y0=0.0):
     return pos, nrm, uv, idx
 
 
-def make_cube(path, jpeg=None):
+def make_cube(path, jpeg=None, size=64):
     b = Builder()
     pos, nrm, uv, idx = box(1, 1, 1)
     if jpeg is not None:
@@ -162,7 +163,7 @@ def make_cube(path, jpeg=None):
         b.g.setdefault('textures', []).append({'source': 0, 'sampler': 0})
         tex = 0
     else:
-        tex = b.image_png(png_bytes(64, 64, checker(64, 64)), 'checker')
+        tex = b.image_png(png_bytes(size, size, checker(size, size)), 'checker')
     b.g['materials'] = [{'name': 'crate', 'pbrMetallicRoughness': {'baseColorTexture': {'index': tex}, 'metallicFactor': 0}}]
     m = b.mesh([{'attributes': {'POSITION': b.acc(pos, 5126, 'VEC3', 24, minmax=True), 'NORMAL': b.acc(nrm, 5126, 'VEC3', 24),
                                 'TEXCOORD_0': b.acc(uv, 5126, 'VEC2', 24)},
@@ -259,8 +260,20 @@ def make_bigmesh(path, n=740):
     b.write_glb(path)
 
 
+def make_lines(path):
+    """lines only (mode 1): nothing a prop can draw, so the converter refuses the file"""
+    b = Builder()
+    pos = [0, 0, 0, 1, 0, 0, 1, 1, 0]
+    m = b.mesh([{'attributes': {'POSITION': b.acc(pos, 5126, 'VEC3', 3, minmax=True)}, 'mode': 1}], 'lines')
+    b.g['scenes'][0]['nodes'].append(b.node(name='Lines', mesh=m))
+    b.write_gltf(path)
+
+
 def make_all(folder, big=True):
     os.makedirs(folder, exist_ok=True)
+    make_lines(os.path.join(folder, 'lines.gltf'))
+    with open(os.path.join(folder, 'broken.gltf'), 'w', encoding='utf-8') as f:
+        f.write('{"asset": {"version": "2.0"}, "nodes": [')
     make_cube(os.path.join(folder, 'cube.glb'))
     make_plane(os.path.join(folder, 'plane.gltf'))
     make_hierarchy(os.path.join(folder, 'hierarchy.gltf'))

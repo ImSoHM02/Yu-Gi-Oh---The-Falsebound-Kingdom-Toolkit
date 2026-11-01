@@ -230,6 +230,11 @@ public:
     bool duplicate(s3d::Editor& e, const std::vector<int>& sel, std::string& why) override;
     bool remove(s3d::Editor& e, const std::vector<int>& sel, std::string& why) override;
     std::string refuse_asset(const s3d::Asset& a, int part) override;
+    /* the browser's Mod group: Add glTF (a prop when the Props tool is on), and a picked glTF file's options, Re-import and report */
+    void mod_actions(s3d::Editor& e, Context& c) override { pe.mod_actions(c, e, props_mode() ? props_place(true) : nullptr); }
+    bool has_mod_actions() const override { return true; }
+    void mod_item(s3d::Editor& e, Context& c, const s3d::Asset& a, float w) override { pe.mod_item(c, e, a, w); }
+    void mod_item_actions(s3d::Editor& e, Context& c, const s3d::Asset& a) override { pe.mod_item_actions(c, e, a); }
     bool tool_active(s3d::Editor& e) override;
     void tool_input(s3d::Editor& e, int phase, float sx, float sy) override;
     bool tool_wheel(s3d::Editor& e, float w) override;
@@ -803,6 +808,15 @@ bool StagesTab::save_to(Context& ctx, const std::string& p)
                 q = nl == std::string::npos ? t.size() : nl + 1;
             }
             for (const s3d::Prop& pr : pl->props) {
+                /* a model file made from a glTF: its source and options ("#@ # gltf ..."), converted again when the project is read */
+                auto gs = pe.doc.gltf.find(pr.asset);
+                if (gs != pe.doc.gltf.end()) {
+                    std::string gl = "#@ " + s3d::gltf_source_line(pr.asset, gs->second) + "\n";
+                    if (text.find(gl) == std::string::npos) {
+                        text += gl;
+                    }
+                    continue;
+                }
                 auto fr = pe.doc.file_from.find(pr.asset);
                 if (fr != pe.doc.file_from.end() && text.find("#@file " + pr.asset + " =") == std::string::npos) {
                     text += "#@file " + pr.asset + " = " + fr->second + "\n";
@@ -875,6 +889,18 @@ bool StagesTab::open_from(Context& ctx, const std::string& p)
         pe.doc.read_toml(ptoml, p, problems);
         for (const std::string& pr : problems) {
             ctx.log(Level::Warn, "Stages: %s", pr.c_str());
+        }
+        /* the model files made from glTF files: converted again from their sources */
+        if (const s3d::PropsPlace* rp = pe.doc.find(false, sid)) {
+            for (const s3d::Prop& pr : rp->props) {
+                if (pe.doc.gltf.count(pr.asset) != 0 && pe.doc.files.count(pr.asset) == 0) {
+                    std::string why;
+                    if (!pe.reimport(ed, ctx, pr.asset, why, true)) {
+                        ctx.log(Level::Warn, "Stages: the prop file %s cannot be made from %s (%s); its props are left out.", pr.asset.c_str(),
+                                pe.doc.gltf[pr.asset].src.c_str(), why.c_str());
+                    }
+                }
+            }
         }
         for (const auto& f : pfiles) {
             std::vector<uint8_t> bytes;

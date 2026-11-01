@@ -418,9 +418,18 @@ void Editor::browser(Context& ctx, ImVec2 size)
         }
     }
     float cell = std::round(ui::px(92)), img = std::round(ui::px(76));
-    if (ui::begin_well("##s3dgrid", ImVec2(grid_w, body_h))) {
+    /* the Mod group: the host's own line over the grid (Add glTF…) */
+    bool mod_row = browse_cat == CatMod && host != nullptr && host->has_mod_actions();
+    ImGui::BeginGroup();
+    if (mod_row) {
+        host->mod_actions(*this, ctx);
+    }
+    float grid_h = mod_row ? std::max(ui::px(60), body_h - ImGui::GetFrameHeightWithSpacing()) : body_h;
+    if (ui::begin_well("##s3dgrid", ImVec2(grid_w, grid_h))) {
         if (list.empty()) {
-            ui::text_dim(browse_cat == CatMod ? "The mod has no model files of its own yet." : "Nothing in this group on the disc.");
+            ui::text_dim(browse_cat != CatMod ? "Nothing in this group on the disc."
+                         : mod_row        ? "The mod has no model files of its own yet. Add glTF makes one from a model of yours."
+                                          : "The mod has no model files of its own yet.");
         }
         int per_row = std::max(1, (int)((ImGui::GetContentRegionAvail().x + ui::px(4)) / cell));
         int rows = ((int)shown.size() + per_row - 1) / per_row;
@@ -500,8 +509,10 @@ void Editor::browser(Context& ctx, ImVec2 size)
         }
     }
     ui::end_well();
+    ImGui::EndGroup();
     ImGui::SameLine(0, ui::px(8));
     ImGui::BeginGroup();
+    float right_y0 = ImGui::GetCursorPosY();
     if (browse_sel >= 0 && browse_sel < (int)list.size()) {
         const AssetItem& it = list[(size_t)browse_sel];
         const S3dMesh* m = mesh(ctx, it.asset);
@@ -557,8 +568,19 @@ void Editor::browser(Context& ctx, ImVec2 size)
                 set_status(why);
             }
         }
-        float list_h = std::max(ui::px(40), body_h - pv - ImGui::GetFrameHeightWithSpacing() * 2.6f);
+        if (it.asset.kind == Asset::File && host != nullptr) {
+            host->mod_item_actions(*this, ctx, it.asset); /* on the Place row (a glTF file's Re-import) */
+        }
+        float list_h = std::max(ui::px(40), body_h - (ImGui::GetCursorPosY() - right_y0) - (msg.empty() ? 0.0f : ImGui::GetFrameHeightWithSpacing()));
         if (ui::begin_well("##s3dparts", ImVec2(right_w, list_h))) {
+            /* a file of the mod: the host's lines first (a glTF's source, its options, Re-import, the conversion report), the meshes under them */
+            if (it.asset.kind == Asset::File && host != nullptr) {
+                float y = ImGui::GetCursorPosY();
+                host->mod_item(*this, ctx, it.asset, ImGui::GetContentRegionAvail().x);
+                if (ImGui::GetCursorPosY() > y) {
+                    ImGui::Separator();
+                }
+            }
             int np = m != nullptr ? m->n_parts : 0;
             const ArcInfo* ai = np > 0 ? arc_info(ctx, it.asset) : nullptr;
             if (ui::selectable_row("##pw", browse_part < 0)) {

@@ -15,6 +15,7 @@
 #include <fstream>
 #include <iterator>
 
+#include "mv_gltfprop.h"
 #include "tk_modelpane.h"
 #include "tk_docks.h"
 #include "tk_ui.h"
@@ -360,6 +361,299 @@ bool PropsEdit::add_file(Editor& ed, Context& ctx, PropsPlace& pl, const std::st
     return place(ed, ctx, pl, a, -1, nullptr, why);
 }
 
+/* ---- props from glTF ---------------------------------------------------------------------------------------------------------------- */
+
+namespace {
+
+const char* const k_tex_formats[4] = { "Automatic", "CMPR", "RGB5A3", "RGBA8" };
+const int k_tex_format_ids[4] = { -1, 14, 5, 6 };
+
+int tex_format_index(int fmt)
+{
+    for (int i = 0; i < 4; i++) {
+        if (k_tex_format_ids[i] == fmt) {
+            return i;
+        }
+    }
+    return 0;
+}
+
+std::string file_name(const std::string& path)
+{
+    size_t sl = path.find_last_of("/\\");
+    return sl == std::string::npos ? path : path.substr(sl + 1);
+}
+
+/* the glTF's model file: its bytes and the converter's report; false and why when it is refused */
+bool convert_gltf(const GltfSource& g, std::vector<uint8_t>& out, PropsEdit::GltfReport& rep, std::string& why)
+{
+    MvPropOptions po;
+    MvPropReport r;
+    char err[400] = "", sum[600];
+    size_t n = 0;
+
+    mv_prop_options_default(&po);
+    po.scale = g.scale;
+    po.tex_format = g.tex_format;
+    po.no_mipmaps = g.mipmaps ? 0 : 1;
+    uint8_t* b = mv_gltf_prop(g.src.c_str(), &po, &n, &r, err, sizeof err);
+    rep = PropsEdit::GltfReport{};
+    for (const char* p = r.lines; *p != '\0';) {
+        const char* nl = std::strchr(p, '\n');
+        std::string l(p, nl != nullptr ? (size_t)(nl - p) : std::strlen(p));
+        if (!l.empty()) {
+            rep.lines.push_back(l);
+        }
+        p = nl != nullptr ? nl + 1 : p + std::strlen(p);
+    }
+    rep.warnings = r.warnings;
+    if (b == nullptr) {
+        why = err;
+        return false;
+    }
+    out.assign(b, b + n);
+    std::free(b);
+    ArcInfo ai;
+    if (!arc_info(out.data(), out.size(), ai)) {
+        why = "the converted model is not a prop's archive: " + ai.why; /* a converter fault: the game would refuse it */
+        return false;
+    }
+    mv_prop_summary(&r, sum, sizeof sum);
+    rep.summary = sum;
+    return true;
+}
+
+} // namespace
+
+bool PropsEdit::add_gltf(Editor& ed, Context& ctx, PropsPlace* pl, const std::string& path, std::string& why, std::string* out)
+{
+    GltfSource g;
+    g.src = path;
+    float s = (float)std::atof(ctx.setting("props_gltf_scale", "10").c_str());
+    g.scale = s > 0 ? s : 10.0f;
+    g.tex_format = std::atoi(ctx.setting("props_gltf_tex", "-1").c_str());
+    g.mipmaps = ctx.setting("props_gltf_mip", "1") != "0";
+    std::vector<uint8_t> b;
+    GltfReport rep;
+    if (!convert_gltf(g, b, rep, why)) {
+        for (const std::string& l : rep.lines) {
+            ctx.log(Level::Info, "Props: %s: %s", file_name(path).c_str(), l.c_str());
+        }
+        return false;
+    }
+    std::string stem = file_name(path);
+    size_t dot = stem.rfind('.');
+    if (dot != std::string::npos && dot > 0) {
+        stem = stem.substr(0, dot);
+    }
+    if (changing) { /* one undo step (the host's) for the file and its prop */
+        changing();
+    } else {
+        ed.push_undo();
+    }
+    std::string p = doc.add_file(stem + ".dat", b);
+    doc.file_from[p] = file_name(path);
+    doc.gltf[p] = g;
+    gltf_reports[p] = rep;
+    for (const std::string& l : rep.lines) {
+        ctx.log(l.rfind("warning:", 0) == 0 ? Level::Warn : Level::Info, "Props: %s: %s", file_name(path).c_str(), l.c_str());
+    }
+    ctx.log(Level::Info, "Props: %s converted as %s: %s.", file_name(path).c_str(), p.c_str(), rep.summary.c_str());
+    if (out != nullptr) {
+        *out = p;
+    }
+    Asset a;
+    a.kind = Asset::File;
+    a.file = p;
+    ed.forget_model(a);
+    if (pl != nullptr) {
+        return place(ed, ctx, *pl, a, -1, nullptr, why);
+    }
+    if (changed) {
+        changed();
+    }
+    return true;
+}
+
+bool PropsEdit::reimport(Editor& ed, Context& ctx, const std::string& file, std::string& why, bool quiet)
+{
+    auto it = doc.gltf.find(file);
+    if (it == doc.gltf.end()) {
+        why = file + " was not made from a glTF";
+        return false;
+    }
+    std::vector<uint8_t> b;
+    GltfReport rep;
+    if (!convert_gltf(it->second, b, rep, why)) {
+        gltf_reports[file] = rep;
+        return false;
+    }
+    if (changing && !quiet) {
+        changing();
+    }
+    doc.files[file] = b;
+    gltf_reports[file] = rep;
+    Asset a;
+    a.kind = Asset::File;
+    a.file = file;
+    ed.forget_model(a);
+    boxes.clear(); /* the props' boxes are the model's */
+    for (const std::string& l : rep.lines) {
+        ctx.log(l.rfind("warning:", 0) == 0 ? Level::Warn : Level::Info, "Props: %s: %s", file_name(it->second.src).c_str(), l.c_str());
+    }
+    ctx.log(Level::Info, "Props: %s re-imported from %s: %s.", file.c_str(), it->second.src.c_str(), rep.summary.c_str());
+    if (changed && !quiet) {
+        changed();
+    }
+    return true;
+}
+
+void PropsEdit::mod_actions(Context& ctx, Editor& ed, PropsPlace* pl)
+{
+    if (ui::button("Add glTF" TK_ELLIPSIS, ui::Button_Small, nullptr,
+                   "A model of your own (.gltf or .glb) as a prop: converted into a model file of the mod (props/<name>.dat) and placed",
+                   !ctx.dialog_open() && !ed.rules.read_only)) {
+        PropsEdit* self = this;
+        Editor* e = &ed;
+        bool have = pl != nullptr, battle = have && pl->battle;
+        int pid = have ? pl->id : 0;
+        ctx.open_file_dialog("props_gltf", "Choose a glTF model for a prop", { { "glTF model (*.gltf, *.glb)", "gltf;glb" } }, ctx.setting("props_gltf_dir"),
+                             [self, e, have, battle, pid](Context& c, const std::string& path) {
+                                 std::string why;
+                                 size_t sl = path.find_last_of("/\\");
+                                 c.set_setting("props_gltf_dir", sl == std::string::npos ? std::string() : path.substr(0, sl));
+                                 if (!self->add_gltf(*e, c, have ? &self->doc.get(battle, pid) : nullptr, path, why)) {
+                                     c.log(Level::Error, "Props: %s: %s.", path.c_str(), why.c_str());
+                                 }
+                             });
+    }
+    ImGui::SameLine();
+    float s = (float)std::atof(ctx.setting("props_gltf_scale", "10").c_str());
+    int tf = std::atoi(ctx.setting("props_gltf_tex", "-1").c_str());
+    char b[120];
+    std::snprintf(b, sizeof b, "%g units per metre, textures %s", s > 0 ? s : 10.0f, tex_format_index(tf) == 0 ? "automatic" : k_tex_formats[tex_format_index(tf)]);
+    ImGui::AlignTextToFramePadding();
+    ui::text_fit(b, ImGui::GetContentRegionAvail().x, ui::pal().dim, false);
+    if (ImGui::IsItemHovered()) {
+        ui::tooltip("How Add glTF converts: 1 m of the model becomes this many units (a base building is about 90 x 44 x 60, a monster about "
+                    "25 tall). Pick a file made from a glTF to change them, then Re-import.");
+    }
+}
+
+void PropsEdit::mod_item(Context& ctx, Editor& ed, const Asset& a, float width)
+{
+    auto it = doc.gltf.find(a.file);
+    if (it == doc.gltf.end()) {
+        return;
+    }
+    GltfSource& g = it->second;
+    ImGui::PushID(a.file.c_str());
+    {
+        ui::FontScope fs(ui::Font::Caption);
+        ui::text_fit("From " + g.src, width, ui::pal().dim);
+    }
+    bool opts_changed = false;
+    if (ui::begin_props("##gltfopt", 74)) {
+        ui::prop_label("Scale");
+        float s = g.scale;
+        if (ui::drag_float("##gsc", &s, 0.05f, 0.01f, 1000.0f, "%.2f units/m", std::max(ui::px(60), width - ui::px(82)))) {
+            g.scale = std::clamp(s, 0.01f, 1000.0f);
+            opts_changed = true;
+        }
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("Model units per metre of the glTF (10: a 1 m cube is 10 units; a base building is about 90 x 44 x 60)");
+        }
+        ui::prop_label("Textures");
+        int ti = tex_format_index(g.tex_format);
+        if (ui::begin_combo("##gtf", k_tex_formats[ti], std::max(ui::px(60), width - ui::px(82)))) {
+            for (int i = 0; i < 4; i++) {
+                if (ImGui::Selectable(k_tex_formats[i], ti == i) && ti != i) {
+                    g.tex_format = k_tex_format_ids[i];
+                    opts_changed = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("Automatic: CMPR for opaque textures, RGB5A3 for textures with alpha. RGBA8 keeps every colour at four times "
+                        "CMPR's bytes.");
+        }
+        ui::prop_label("Mip levels");
+        bool mip = g.mipmaps;
+        if (ui::checkbox("##gmip", &mip, "Smaller copies of each texture for the distance (as the game's scenery has)")) {
+            g.mipmaps = mip;
+            opts_changed = true;
+        }
+        ui::end_props();
+    }
+    if (opts_changed) { /* the next Add glTF takes them too */
+        char b[32];
+        std::snprintf(b, sizeof b, "%g", g.scale);
+        ctx.set_setting("props_gltf_scale", b);
+        ctx.set_setting("props_gltf_tex", std::to_string(g.tex_format));
+        ctx.set_setting("props_gltf_mip", g.mipmaps ? "1" : "0");
+    }
+    auto rp = gltf_reports.find(a.file);
+    if (rp != gltf_reports.end()) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+        {
+            ui::FontScope fs(ui::Font::Caption);
+            ui::text_dim("%s", rp->second.summary.c_str());
+        }
+        int shown = 0;
+        for (const std::string& l : rp->second.lines) {
+            if (l.rfind("warning: ", 0) == 0 && shown++ < 2) {
+                ui::status(ui::Status::Warn, l.substr(9).c_str());
+            }
+        }
+        if (shown > 2) {
+            ui::text_dim("%d more warnings in the report", shown - 2);
+        }
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::PopID();
+}
+
+void PropsEdit::mod_item_actions(Context& ctx, Editor& ed, const Asset& a)
+{
+    auto it = doc.gltf.find(a.file);
+    if (it == doc.gltf.end()) {
+        return;
+    }
+    const GltfSource& g = it->second;
+    ImGui::PushID(a.file.c_str());
+    ImGui::SameLine();
+    if (ui::button("Re-import", ui::Button_Small, nullptr,
+                   ("Convert " + file_name(g.src) + " again (an edited model, or the options below): every prop that uses it shows the new model").c_str(),
+                   !ed.rules.read_only)) {
+        std::string why;
+        if (!reimport(ed, ctx, a.file, why)) {
+            ctx.log(Level::Error, "Props: %s: %s.", g.src.c_str(), why.c_str());
+        }
+    }
+    auto rp = gltf_reports.find(a.file);
+    if (rp != gltf_reports.end()) {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        if (ui::link("Report", "Every line of the last conversion")) {
+            ImGui::OpenPopup("##gltfrep");
+        }
+        if (ImGui::BeginPopup("##gltfrep")) {
+            ImGui::TextUnformatted((file_name(g.src) + " as " + a.file).c_str());
+            ui::text_dim("%s", rp->second.summary.c_str());
+            for (const std::string& l : rp->second.lines) {
+                if (l.rfind("warning: ", 0) == 0) {
+                    ui::status(ui::Status::Warn, l.substr(9).c_str());
+                } else {
+                    ImGui::TextUnformatted(l.c_str());
+                }
+            }
+            ImGui::EndPopup();
+        }
+    }
+    ImGui::PopID();
+}
+
 void PropsEdit::mod_assets(std::vector<AssetItem>& out) const
 {
     for (const auto& f : doc.files) {
@@ -376,6 +670,12 @@ void PropsEdit::mod_assets(std::vector<AssetItem>& out) const
         auto fr = doc.file_from.find(f.first);
         it.label = fr != doc.file_from.end() ? fr->second : f.first;
         it.short_label = it.label;
+        if (doc.gltf.count(f.first) != 0) { /* made from a glTF: named by its file in the mod (two scales of one glTF are two files) */
+            std::string stem = f.first.substr(f.first.find_last_of('/') + 1);
+            stem = stem.size() > 4 && stem.compare(stem.size() - 4, 4, ".dat") == 0 ? stem.substr(0, stem.size() - 4) : stem;
+            it.short_label = stem;
+            it.label = stem + " (from " + it.label + ")";
+        }
         it.size = (uint32_t)f.second.size();
         out.push_back(it);
     }
@@ -1160,6 +1460,86 @@ bool PropsEdit::test_action(Context& ctx, Editor& ed, PropsPlace& pl, const Prop
         std::string why;
         ed.push_undo();
         return add_file(ed, ctx, pl, arg, why) || fail(why);
+    }
+    /* ---- props from glTF ---- */
+    if (verb == "gltfoptions") { /* gltfoptions:scale=<units per metre>,texture=auto|cmpr|rgb5a3|rgba8,mipmaps=0|1: what Add glTF uses */
+        std::string rest = arg;
+        while (!rest.empty()) {
+            size_t c = rest.find(',');
+            std::string kv = rest.substr(0, c), k = kv.substr(0, kv.find('=')), v = kv.find('=') == std::string::npos ? "" : kv.substr(kv.find('=') + 1);
+            rest = c == std::string::npos ? std::string() : rest.substr(c + 1);
+            if (k == "scale") {
+                ctx.set_setting("props_gltf_scale", v);
+            } else if (k == "texture") {
+                ctx.set_setting("props_gltf_tex", std::to_string(mv_prop_tex_format_parse(v.c_str())));
+            } else if (k == "mipmaps") {
+                ctx.set_setting("props_gltf_mip", v == "0" ? "0" : "1");
+            } else {
+                return fail("unknown option " + k);
+            }
+        }
+        return true;
+    }
+    if (verb == "addgltf" || verb == "addgltfbad") { /* addgltf:<file.gltf|.glb>: converted and placed; addgltfbad: must be refused */
+        std::string why, p;
+        bool ok = add_gltf(ed, ctx, &pl, arg, why, &p);
+        if (verb == "addgltfbad") {
+            ctx.log(Level::Info, "Props: refused as expected: %s.", why.c_str());
+            return ok ? fail("it was converted") : true;
+        }
+        if (ok) {
+            ctx.log(Level::Info, "Props: added %s.", p.c_str());
+        }
+        return ok || fail(why);
+    }
+    if (verb == "reimport") { /* reimport:<path in the mod> */
+        std::string why;
+        return reimport(ed, ctx, arg, why) || fail(why);
+    }
+    if (verb == "setgltf") { /* setgltf:<path in the mod>=scale,<f> | texture,<name> | mipmaps,0|1 (the picked file's options) */
+        auto it = doc.gltf.find(a);
+        size_t c = b.find(',');
+        if (it == doc.gltf.end() || c == std::string::npos) {
+            return fail("no glTF file " + a);
+        }
+        std::string k = b.substr(0, c), v = b.substr(c + 1);
+        if (k == "scale") {
+            it->second.scale = (float)std::atof(v.c_str());
+        } else if (k == "texture") {
+            it->second.tex_format = mv_prop_tex_format_parse(v.c_str());
+        } else if (k == "mipmaps") {
+            it->second.mipmaps = v != "0";
+        }
+        return true;
+    }
+    if (verb == "expectgltf") { /* expectgltf:<path in the mod>=<text the source path holds> */
+        auto it = doc.gltf.find(a);
+        if (it == doc.gltf.end()) {
+            return fail(a + " has no glTF source");
+        }
+        return it->second.src.find(b) != std::string::npos || fail(a + " comes from " + it->second.src);
+    }
+    if (verb == "expectreport") { /* expectreport:<path in the mod>=<text of a line or of the summary> */
+        auto it = gltf_reports.find(a);
+        if (it == gltf_reports.end()) {
+            return fail(a + " has no report");
+        }
+        bool found = it->second.summary.find(b) != std::string::npos;
+        for (const std::string& l : it->second.lines) {
+            found = found || l.find(b) != std::string::npos;
+        }
+        return found || fail(a + ": no line holds \"" + b + "\" (" + it->second.summary + ")");
+    }
+    if (verb == "gltfreport") { /* gltfreport:<path in the mod>: the report into the log */
+        auto it = gltf_reports.find(arg);
+        if (it == gltf_reports.end()) {
+            return fail(arg + " has no report");
+        }
+        ctx.log(Level::Info, "Props: report of %s: %s", arg.c_str(), it->second.summary.c_str());
+        for (const std::string& l : it->second.lines) {
+            ctx.log(Level::Info, "Props: report of %s: %s", arg.c_str(), l.c_str());
+        }
+        return true;
     }
     if (verb == "newgroup") { /* newgroup:<name> */
         int g = pl.new_group_id();
