@@ -163,39 +163,54 @@ stage's own; its tile set too.
 
 ## The tab
 
-* **The map** (left): the terrain coloured by kind and shaded by height, or its ground (the toolbar's **Ground**), the border (the map's
-  edge, and dashed, the line units stay inside), the bases. The wheel zooms about the pointer, a right or middle drag pans, `0` fits the whole map. Cells no unit can reach
-  are tinted red. Under the map: what is under the pointer, or the legend.
-* **3D** (View): the stage in 3D, edited with the same tools (below, "The 3D view"). Map and 3D are two views of one stage: switch
-  whenever you like; undo covers both.
-* **Reference**: a retail stage on the map, read only, with its bases; in 3D its pieces, bases and terrain, read only but for props on
-  stages 0 to 22 ("Props" below). **None: your stage** returns to yours.
-* **Checks**: every problem the game would have, as you paint:
+The tab has the toolkit's editor layout (README, "Editor layout"): the view bar across the top, the **Scene** dock on the left, the map
+or the 3D view in the middle with the **Assets** tray under it, and the **Inspector** on the right with its pages **Tool**, **Selected**
+and **Stage**. Each dock folds to a thin rail (`[`, `]` and `\`, or the chevrons) and keeps its size and state between runs.
+
+* **The map** (the middle): the terrain coloured by kind and shaded by height, or its ground (the toolbar's **Ground**), the border (the
+  map's edge, and dashed, the line units stay inside), the bases. The wheel zooms about the pointer, a right or middle drag pans, `0`
+  fits the whole map. Cells no unit can reach are tinted red. Under the map: what is under the pointer, or the legend.
+* **3D** (View): the stage in 3D, edited with the same tools (below, "The 3D view"). Map and 3D are two views of one stage, wrapped by
+  the same docks: switch whenever you like; undo covers both.
+* **Scene** (the left dock): **Reference**, a retail stage on the map, read only, with its bases; in 3D its pieces, bases and terrain,
+  read only but for props on stages 0 to 22 ("Props" below); **None: your stage** returns to yours. Under it the outliner: the twenty
+  placements and what fills each, the eight bases with their names, and the props under their groups, with a filter. A click selects
+  (the Inspector shows it under Selected; in 3D the object too, when the active tool lets it be picked), a double click shows it on the
+  map or frames it in 3D.
+* **Checks** (the summary at the right end of the view bar: "No problems", or the count of errors and warnings with their icon; a click
+  lists them): every problem the game would have, as you paint:
   * an error for a base on a wall, a base outside the area units walk, an unused base slot before a used one, a stage without bases,
     cells whose id is neither an arena that can hold a battle (0 to 18) nor the wall (one error per id, with the first cell);
   * a warning for bases that walls cut off from the others, bases that overlap, wall cells that meet only at a corner (a unit moving
     diagonally can slip through);
-  * a note for open ground no unit can reach, and walls on the outer ring of cells (units never stand there).
-  A click on a check shows the place. Add to patch is refused while there are errors.
-* **Tool**:
+  * a note for open ground no unit can reach, and walls on the outer ring of cells (units never stand there);
+  * the props' checks ("Props" below).
+  **Go to** on a line shows its place: the base (selected), the cell (marked on the map), the prop or the group. Add to patch is refused
+  while there are errors.
+* **Tool** (the Inspector's first page):
   * **Terrain**: pick a kind (its swatch is the tile set's square, the game's water and river, the forest's canopy), then **Brush**
     (paints while you drag), **Line** (from where you press to where you let go; a line of one cell's width is 4-connected, so a wall
     drawn with it has no corner gaps) or **Fill** (the connected area of one kind).
   * **Height**: **Raise**, **Lower**, **Smooth**, **Flatten** (to the height where the stroke starts) on the vertices under the brush,
     with a soft edge. **Strength** sets how fast. **Carve river beds** lowers the river cells' ground into a bed.
   * **Tiles**: the tile set's squares by hand ("The ground: the game's tiles").
-  * **Bases**: drag a base on the map. Select an unused slot in the list, then click the map to place it. In 3D: click a base's model
-    and drag it on the ground, turn it with the vertical ring.
+  * **Bases**: drag a base on the map. Select an unused base in the Scene list (or the Bases list under Stage), then click the map to
+    place it. In 3D: click a base's model and drag it on the ground, turn it with the vertical ring.
   * **Scenery** (3D): move and turn placements 1 to 8.
   * **Props** (3D): any model on the stage, as many as the limits allow ("Props" below): **Place** puts one from Assets, **Scatter**
-    paints many with a brush.
+    paints many with a brush; the **Props** frame with the groups follows.
   * **Brush**: its radius in cells.
-* **Bases**: the eight slots; the selected one's position, height (from the terrain), type, radius, heading, name and description
-  (plain letters, digits and punctuation; Checks warns about other characters).
-* **Scenery**: the twenty placements and what fills each one.
-* **Stage**: the id, the mod's name, the donor (on a stage started from a game stage: that stage and a count of your changes), the
-  **Tiles**, the **Overview**, **Try it with**, the seed of New > Generated landscape, the minimap (Automatic, Made from the terrain or
-  the stage's own on a stage started from a game stage).
+  * **Map camera** (3D, "The 3D view" below).
+  When the Inspector is narrow the six tools (and the other wide switches) become a drop-down.
+* **Selected** (the second page): the selected base (its position, height from the terrain, type, radius, heading, name and description:
+  plain letters, digits and punctuation; Checks warns about other characters), the selected placement (what fills it; in 3D placements
+  1 to 8 also their place and turn), the selected prop, or the selected group.
+* **Stage** (the third page): the id, the mod's name, the donor (on a stage started from a game stage: that stage and a count of your
+  changes), the **Tiles**, the **Overview**, **Try it with**, the seed of New > Generated landscape, the minimap (Automatic, Made from
+  the terrain or the stage's own on a stage started from a game stage); then **Bases**, the eight slots with their names, types and
+  radii (a click shows one under Selected).
+* **Assets** (the tray under the view): the asset browser in 3D, and the meters on its top line (scenery bytes, props, monsters,
+  meshes, joints), which stay when the tray is folded.
 * **Toolbar**: **New** (a blank stage; a generated landscape from the seed: hills, a river in its bed, forests, roads, a walled compound
   with a gate, four bases; or **From a game stage…**), **Open…**, **Save** (`Ctrl+S`), **Save as…**, Undo and Redo (`Ctrl+Z`, `Ctrl+Y`;
   every stroke and change is one step, in the map and in 3D), Map or 3D, on the map **Kinds** or **Ground** (the ground as the game draws
@@ -206,7 +221,7 @@ stage's own; its tile set too.
 The stage as the map draws it: the ground, the scenery of placements 1 to 8, the sky and the base models, every piece at scale 2 (the
 sky at 2, 3, 2), lit by the donor's lights with its fog. The pieces made from the tiles are drawn with their textures filled from your disc,
 as the game fills them; they follow every stroke (the ground while you paint, the forest, river and sea when the stroke ends). **Day**, **Evening** and **Night** (the view's row) are the donor's three clock
-keys, 07:00, 17:00 and 19:00 (the view opens on Day). The view's row also has the editor's tool (select, move, turn; scale for props), snapping and its camera: right drag orbits
+keys, 07:00, 17:00 and 19:00 (the view opens on Day). The view bar also has the editor's tool (select, move, turn; scale for props), snapping and its camera: right drag orbits
 (or looks around in Fly), W A S D with the right button held, middle drag pans, the wheel zooms, F frames the selection.
 
 * **Painting on the ground.** With **Terrain** or **Height** the left button paints on the surface under the pointer: the terrain's own
@@ -218,8 +233,8 @@ keys, 07:00, 17:00 and 19:00 (the view opens on Day). The view's row also has th
 * **Scenery 1 to 8.** With **Scenery** a click selects a piece of placements 1 to 8; the handles or the fields move and turn it (whole
   units and degrees; there is no scale: the map draws every piece at 2). The stage writes the moved placements as
   `place.<n>.pos.<k>` and `place.<n>.rot_deg.<k>`; a placement you have not moved keeps the donor's place. The ground (placement 0)
-  and the sky (9) stay where the donor has them; the base models (10 to 17) go where the bases are. **Assets** (under the view) opens
-  the browser: a piece of the disc goes into the selected placement, or the first empty one of 1 to 8 (double-click, **Place**, or drop
+  and the sky (9) stay where the donor has them; the base models (10 to 17) go where the bases are. **Assets** (the tray under the
+  view) holds the browser: a piece of the disc goes into the selected placement, or the first empty one of 1 to 8 (double-click, **Place**, or drop
   it on the ground). With **Ground** snapping on (the default here) a moved piece stands on the surface under it.
 * **Map camera.** The game's camera on the map, looking at a point you choose: drag the diamond in the view, type the point, or pick a
   base. Its turn, pitch and distance start where every map starts (turn 180: from the south, looking north; pitch -60.2 degrees;
@@ -230,7 +245,7 @@ keys, 07:00, 17:00 and 19:00 (the view opens on Day). The view's row also has th
   would end up inside the ground. The pointer's own light (white, 40 units above the pointer) is drawn at the camera's point, where the
   pointer starts; the game also tints whatever stands under the pointer (a pulsing gold on a base), which the view leaves out.
   A mission's map starts with the camera on a base (Yugi's first mission: the player's base, with
-  the start values above), so **Base** under Map camera shows the opening picture of the map.
+  the start values above), so **Base** under Map camera (on the Tool page) shows the opening picture of the map.
 
 ### Props
 
@@ -243,7 +258,7 @@ is drawn at the map's size, as the stage's own pieces are (the map draws scenery
 * **Place.** Double-click an asset, **Place**, or drag it into the view: the bottom middle of its box stands on the ground where it
   drops. Move, turn and scale it with the handles or the fields under **Selected** (free values; the scale field is the prop's own,
   the map's 2 left out), several at once, Ctrl+D, Delete; the stage's own placements stay as they are. The **Props** frame lists the
-  groups with the placement each fills, and the meters under the view count the props, monsters, meshes and joints against the
+  groups with the placement each fills (on the Tool page), and the meters on the Assets tray's top line count the props, monsters, meshes and joints against the
   place's limits (512, 16, 2,048, 8,192) and the scenery against the scene buffer, as in the New arenas tab ("Props" in the README).
 * **Scatter.** A brush that paints props on the ground: put one or a few assets on it (select one in Assets, **Add the selected
   asset**; one is picked at random for each prop), set the radius, the density (props per 100 x 100 world units: every prop keeps
@@ -415,7 +430,10 @@ on the ground), `footprintsel[:<id>]` (the selected object's box), `benchground:
 stroke added or removed), `expectstopped:<text>|none` (why it stopped)), `scatter3d:<x0>,<z0>[,<x1>,<z1>]` (a stroke of the brush on the
 surface through the view's own input), `logfeet` (the footprint cells by row and their count), and the checks `expectfeet:<min>[,<max>]`
 (wall cells of the props' footprints), `expectwall:<cx>,<cz>,0|1` (whether the cell is a wall in the terrain the mod folder gets);
-`logbases` logs the bases of the stage shown (a retail one too). The 3D objects 20 on are the props. Dialog ids: `stage_open`,
+`logbases` logs the bases of the stage shown (a retail one too). The 3D objects 20 on are the props. The layout (README "Test hooks",
+"The editor layout"): `dock:`, `dockkey:`, `docksize:`, `page:<tool|selected|stage>`, `checks:`, `goto:`, `gototext:`, `docklog`,
+`outlfilter:<text>`, `outllog`, and the checks `expectdock:`, `expectpage:`, `expectchecks:`, `expectproblem:`, `expectgo:`,
+`expectpopup:`, `expectoutl:<rows>`, `expectpick:<none|base|piece|prop|group|marker>[:<id>]`; `assets:1|0` folds or opens the Assets tray. Dialog ids: `stage_open`,
 `stage_save`, `stage_piece`, `props_file`. `tools/stage3d_test.py` and `tools/stageprops_test.py` drive all of it.
 
 ## Painting a stage that plays well

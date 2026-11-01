@@ -334,6 +334,8 @@ private:
     bool docks_loaded = false;
     bool fold_tool = true, fold_stage = true, fold_baselist = true, fold_mapcam = true, fold_selected = true;
     char outl_filter[64] = "";
+    int outl_rows = 0;      /* the outliner's rows and how long it took to draw them (test hook outllog) */
+    double outl_us = 0;
     /* what the Inspector's Selected page shows: the last thing picked in the Scene list, on the map, in the bases list or in 3D */
     enum { PICK_NONE = 0, PICK_BASE, PICK_PIECE, PICK_PROP, PICK_GROUP, PICK_MARKER };
     int pick_kind = PICK_NONE, pick_prop = -1, pick_group = -1;
@@ -2403,6 +2405,31 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
             return true;
         }
     }
+    if (verb == "outlfilter") { /* the Scene list's filter */
+        std::snprintf(outl_filter, sizeof outl_filter, "%s", arg.c_str());
+        return true;
+    }
+    if (verb == "outllog") {
+        ctx.log(Level::Info, "[test-ui] outliner rows %d, drawn in %.0f us", outl_rows, outl_us);
+        return true;
+    }
+    if (verb == "expectoutl") { /* expectoutl:<rows> */
+        if (outl_rows != std::atoi(arg.c_str())) {
+            ctx.test_fail("stages.expectoutl: " + std::to_string(outl_rows) + " rows");
+        }
+        return true;
+    }
+    if (verb == "expectpick") { /* expectpick:<none|base|piece|prop|group|marker>[:<id>]: what the Selected page shows */
+        static const char* const kinds[] = { "none", "base", "piece", "prop", "group", "marker" };
+        std::string k = arg.substr(0, arg.find(':'));
+        int id = arg.find(':') == std::string::npos ? -1 : std::atoi(arg.substr(arg.find(':') + 1).c_str());
+        int have = pick_kind == PICK_BASE ? sel_base : pick_kind == PICK_PIECE ? sel_piece : pick_kind == PICK_PROP ? pick_prop
+                 : pick_kind == PICK_GROUP ? pick_group : -1;
+        if (k != kinds[pick_kind] || (id >= 0 && id != have)) {
+            ctx.test_fail("stages.expectpick: " + std::string(kinds[pick_kind]) + ":" + std::to_string(have));
+        }
+        return true;
+    }
     if (verb.rfind("3d.", 0) == 0) {
         sync_editor(ctx);
         bool r = ed.test_action(ctx, verb.substr(3), arg);
@@ -2982,6 +3009,7 @@ void StagesTab::go_to(int n)
  * are drawn, so hundreds of props stay quick. */
 void StagesTab::draw_scene(Context& ctx)
 {
+    auto t0 = std::chrono::steady_clock::now();
     const bool retail = ref_stage >= 0 && refst != nullptr;
     if (ui::begin_props("##refprops", 80)) {
         ui::prop_label("Reference");
@@ -3084,6 +3112,7 @@ void StagesTab::draw_scene(Context& ctx)
             } else if (pick_kind == PICK_PROP) {
                 sel_props.push_back(pick_prop);
             }
+            outl_rows = (int)rows.size();
             ImGuiListClipper clip;
             clip.Begin((int)rows.size());
             while (clip.Step()) {
@@ -3157,6 +3186,7 @@ void StagesTab::draw_scene(Context& ctx)
         ui::end_well();
     }
     ui::end_frame();
+    outl_us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
 }
 
 /* The Inspector's Tool page: the tool and its options, the props' groups and brush, the map camera (3D) */

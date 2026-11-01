@@ -113,7 +113,7 @@ public:
 
     /* Test hooks (the tab passes them without its prefix): dock:<left|right|tray|all>=1|0, dockkey:<[|]|\|left|right|tray> (the key
      * through ImGui's input queue), docksize:<left|right|tray>=<css px>, page:<tool|selected|arena|stage|0-2>, checks:1|0 (the popup),
-     * goto:<n>, docklog, and the checks expectdock:<part>=1|0, expectpage:<name>, expectchecks:<errors>,<warnings>,
+     * goto:<n>, gototext:<text> (the first problem holding it), docklog, and the checks expectdock:<part>=1|0, expectpage:<name>, expectchecks:<errors>,<warnings>,
      * expectproblem:<n>=<text>, expectgo:<n>=1|0, expectpopup:1|0.
      * Returns 0 for another verb, 1 done, -1 failed (msg says why), 2 done with msg to log. */
     int test_action(const std::string& verb, const std::string& arg, std::string& msg);

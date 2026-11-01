@@ -1592,6 +1592,10 @@ bool ArenasTab::test_action(Context& ctx, const std::string& verb, const std::st
             return true;
         }
     }
+    if (verb == "outlfilter") { /* the outliner's filter */
+        std::snprintf(outl_filter, sizeof outl_filter, "%s", arg.c_str());
+        return true;
+    }
     if (verb == "propmode") { /* propmode:prop|placement (what the browser places on a new arena) */
         prop_mode = arg == "prop" ? 1 : 0;
         return true;

@@ -704,10 +704,13 @@ hangs a battle) taken over; and **props** on any arena, the game's 0 to 18 inclu
 per axis, "Props" below). Mod folder only. The arena is edited in a 3D view (the shared editor, "The 3D editor" below) with its lists,
 members and live checks beside it.
 
-The layout: on the left the **New arenas** list, **Requires** and the **Outliner**; in the middle the view's own row of tools, the 3D view,
-the scenery meter, the props meters and the **Assets** browser; on the right **Checks**, **Arena**, **Selected**, **Props**, **Battle
-camera**, **Lights**, **Fog**, **Monsters**, **Scenery** and **Members** (the 3D frames fold away with the chevron on their border). The toolbar has Arenas (New arena…,
-Duplicate, Open mod folder…), Edit (undo, redo), View (**Battle camera**: look through it; **Frame all**) and the primary slot.
+The layout is the editor layout ("Editor layout" under "The 3D editor"): the view bar across the top (the editor's tools and the
+**Checks** summary); on the left the **Scene** dock with the **New arenas** list, **Requires** and the **Outliner** (with a filter); in
+the middle the 3D view with the **Assets** tray under it (the browser; the scenery and props meters on its top line); on the right the
+**Inspector** with three pages: **Tool** (**Assets become** Placements or Props; then **Scenery**, the placements' pieces, or **Props**,
+the groups; **Monsters**), **Selected** (the selected placement, prop or marker) and **Arena** (**Arena**, **Battle camera**, **Lights**,
+**Fog**, **Members**). Every frame folds with the chevron on its border. The toolbar has Arenas (New arena…, Duplicate, Open mod
+folder…), Edit (undo, redo), View (**Battle camera**: look through it; **Frame all**) and the primary slot.
 
 * **New arenas** (the list on the left): each arena with its donor and the arena it behaves like; **Remove**. **New arena…** picks a free
   id, then the retail arena it starts as, or Empty; **Duplicate**; **Open mod folder…** reads the `[new_arena.<id>]` sections of a
@@ -741,25 +744,27 @@ Duplicate, Open mod folder…), Edit (undo, redo), View (**Battle camera**: look
     shines from, a spot light with a line to its target; the ambient light has no marker). Drag a marker to move the light; **Lights**
     sets each light's type and colour, and the selected light's position and target;
   * **the fog** of the time of day, live: **Fog** sets its type, colour, start and end.
-* **Assets**: the shared browser, with **Placements** or **Props** on its border (what a placed asset becomes; the game's arenas take
-  props only). A placement takes a whole piece: an arena piece, a stage piece or base building (`local:<stage>:<piece>`), or a file of
+* **Assets** (the tray under the view): the shared browser; what a placed asset becomes is **Assets become** on the Inspector's Tool
+  page, **Placements** or **Props** (the game's arenas take props only). A placement takes a whole piece: an arena piece, a stage piece or base building (`local:<stage>:<piece>`), or a file of
   the mod; double-click, **Place** or drag into the view (a drop puts it on the ground there, in the first empty placement; with one
   placement selected, Place gives that placement the piece). Single meshes, cut-scene models and monsters are refused with the reason
   (switch to Props). In Props anything becomes a prop: whole pieces, single meshes, monsters, cut-scene models and the mod's own files.
-* **Checks** (live): an id outside 19 to 49 or twice in the list, a donor past 18, a bad piece reference, a piece file that is not a
+* **Checks** (live; the summary at the right end of the view bar, a click lists every problem with **Go to**, which shows the problem's
+  arena and selects and frames its placement, prop or group, or opens the Arena page): an id outside 19 to 49 or twice in the list, a donor past 18, a bad piece reference, a piece file that is not a
   scene archive, cursor masks that would hang the battle for the arena's **like** (row 1 needs a position 0 to 9, some row the start
   column, masks B and C a position 0 to 4; the start column is 2 when **like** is 14, 17 or 18, else 3), an empty arena without a
   camera. Warnings: no scenery piece, no camera position, another mod (required or beside it) that defines the same id.
-* **Arena**: the **id** (the list shows ids other mods use), the **donor** (picking one sets every placement to the donor's own piece
+* **Arena** (the Inspector's Arena page): the **id** (the list shows ids other mods use), the **donor** (picking one sets every placement to the donor's own piece
   by reference) and **like** (what it changes is in the tooltip: the trait terrain and base defence bonus, the map's sparks and water
   rings, the shore sounds of 2, the God-summon tint and camera of 14, 17 and 18), and whether a battle can use it.
-* **Selected**: the selected placement's piece, its place and turn as fields, and per time of day whether it is shown (hidden, shown,
+* **Selected** (the Inspector's Selected page; a click in the view or the outliner opens it): the selected placement's piece, its place and turn as fields, and per time of day whether it is shown (hidden, shown,
   one battle in ten) and takes fog; or the selected marker's settings.
-* **Members**: every `[arena.N]` member by group (**Camera**, **Fog**, **Lights**, **Placements**), the value (click to edit) and the
+* **Members** (the Arena page): every `[arena.N]` member by group (**Camera**, **Fog**, **Lights**, **Placements**), the value (click to edit) and the
   value it starts with; edited ones are tinted teal. **Camera** shows the cursor mask rule's verdict as you edit.
-* **Scenery**: the twenty placements, each with its piece (`battle:<arena>:<piece>`, `local:<stage>:<piece>`, read from the player's
+* **Scenery** (the Tool page, with Assets become: Placements): the twenty placements, each with its piece (`battle:<arena>:<piece>`, `local:<stage>:<piece>`, read from the player's
   disc, nothing copied; **File…** for a scene archive of your own; **Clear** for none), its size, and the total against the scene buffer
-  of a mod folder's place (32 MB, 0x2000000 bytes; pieces past it are left out by the game). The same total is the meter under the view.
+  of a mod folder's place (32 MB, 0x2000000 bytes; pieces past it are left out by the game). The same total is the Scenery meter on the
+  Assets tray's top line (a narrow Inspector drops the Bytes column; each piece's bytes stay in its tooltip).
 
 ### Props
 
@@ -779,7 +784,7 @@ building).
 * **Editing.** Move, turn and scale with the handles or the fields under **Selected** (free values; the scale per axis from 0.001 to 1000,
   a minus sign mirrors); several props move together and turn round the first one. Snapping, Ctrl+D (40 units beside), Delete and undo
   work as for everything in the view. The game's own pieces of a retail arena stay locked.
-* **Groups** (the **Props** frame): the arena's free placements, each group with its props and the placement it fills (or "left out"),
+* **Groups** (the **Props** frame on the Inspector's Tool page): the arena's free placements, each group with its props and the placement it fills (or "left out"),
   **New group**, **Move selected here**, and the selected group's **Name** (the toolkit's own, kept as a comment in the file),
   **Placement** (the first free one, or a placement you choose; one that holds a piece needs **Replace**), **Shown** per time of day,
   **Fog** and **Shadow**; **Select its props**, **Remove group** (its props go to another group). In the **Outliner** the props are listed
@@ -789,7 +794,8 @@ building).
   an occupied placement without Replace, no free placement left; the limits per arena, all mods together: 512 props, 16 monster props,
   2,048 meshes and 8,192 joints (a single mesh counts one mesh and eight joints; the props past a limit are left out); and the scene
   buffer: the arena's pieces and its groups (each group about its distinct models' archives plus a little per prop) against 32 MB. Each
-  limit has a meter under the view; the scenery meter counts the groups too. A warning when a mod folder beside the one opened, or a mod
+  limit has a meter on the Assets tray's top line (amber at the limit; it stays when the tray is folded); the scenery meter counts the
+  groups too. A warning when a mod folder beside the one opened, or a mod
   it requires, has a group that fills the same placement of the same arena: with both installed, the group of the mod later in the load
   order takes the next free placement (the game lists the conflict in its Mods tab).
 * **Times of day.** A group's **Shown** has the game's three environments, day, evening and night (`show = [day, evening, night]` in
@@ -811,6 +817,33 @@ an engagement's `arena`, and what a debug duel's `scene_arg` in Text & Data may 
 
 The New arenas tab's view is a shared editor (`scene3d/`) that other place tabs will use too: it draws the place with the game's own
 model library, its lights and fog, and edits what the tab gives it.
+
+### Editor layout
+
+The New arenas and Stages tabs share one layout (`tk_docks.h`): a view with three docks, so the view gets the room and every panel is
+one click or one key away.
+
+* **The view bar** runs across the top: the left dock's fold button at its left end, then the view's own clusters (in 3D the editor's
+  Tool, Snap, Time and Camera), and at the right end the **Checks** summary and the fold buttons of the tray and the right dock. The
+  summary is a status ("No problems" with a check, "5 warnings", "2 errors" with their icons); a click opens the list of every problem
+  (its icon, its sentence and **Go to**, which selects and frames the problem's place in the view or on the map). The problems are also
+  marked in the view and on the map as before. A narrow bar first drops the clusters' captions (they stay in the tooltips), then
+  shortens the summary to its icon and count (it is never dropped), then turns each cluster into a drop-down.
+* **Scene** (the left dock, about 300 px): New arenas has its list, Requires and the outliner; Stages has Reference and the outliner
+  (placements, bases, prop groups and props, with a filter; only the rows in sight are drawn, so 500 props stay quick).
+* **Inspector** (the right dock, about 340 px): one segmented control at its top switches three pages, **Tool** (the active tool's
+  options), **Selected** (the selection's properties, or a sentence that says what to click) and **Arena** or **Stage** (the place's own
+  settings). A pick in the view or the outliner opens Selected. Frames fold with the chevron on their border; segmented controls that do
+  not fit the dock's width become drop-downs. A game place shown for reference has a one-line note on the pages it locks.
+* **Assets** (the tray under the view, about 240 px): the asset browser. Its top line has the meters in one line (scenery bytes, props,
+  monsters, meshes, joints; dim, amber at a limit), and stays when the tray is folded.
+* **Folding.** Each dock has a splitter and folds to a thin rail (24 px; the tray to its top line) with a ghost chevron; a click on the
+  rail, its fold button or its key opens it again: `[` the Scene dock, `]` the Inspector, `\` the Assets tray (when no text field has the
+  keyboard focus and no popup is open; the editor's Q W E R, F, Delete, Ctrl+D/Z/Y and W A S D Q E keep theirs). The folded Inspector's
+  rail shows the error (or warning) count in the badge look.
+* **Remembered** per tab: the sizes and folded states (settings `arenas_docks`, `stages_docks`), restored at start.
+* **Narrow windows.** When the view would get narrower than 560 px or shorter than 360 px, the docks fold themselves: the Scene dock (for
+  the width), then the tray (for the height), then the Inspector. A dock you open stays open until the window's size changes again.
 
 * **Camera.** **Orbit** or **Fly** (the view's row; remembered): right drag orbits round the target, or in Fly looks around from where
   the camera stands; W A S D move while the right button is held, Q and E down and up, Shift four times faster; middle drag pans; the
@@ -840,7 +873,7 @@ model library, its lights and fog, and edits what the tab gives it.
   one a prop's `part` uses: model set 0 first, from its root joint depth first, a joint's own meshes before its children, no descent
   below an instance joint (the archive walk `scene3d/s3d_arcinfo.cpp` and the drawn tree agree on every mesh of the disc).
 * **Outliner groups.** A tab may list objects under headings (props in their groups); a click on a heading selects its objects.
-* **The scenery meter** under the view: the pieces' bytes (each rounded up to 32, prop groups included) against the place's scenery
+* **The scenery meter** on the Assets tray's top line: the pieces' bytes (each rounded up to 32, prop groups included) against the place's scenery
   buffer (32 MB for a mod folder's place), red when past it.
 * **What a tab adds** (the Stages tab uses all of them): a tool of its own that takes the left button in the view (a terrain brush:
   `Host::tool_active`, `tool_input`), lines of its own on the picture (`Host::overlay`, `draw_line3d`), the axes each object's handles
@@ -858,19 +891,24 @@ is made from a game stage's **tiles** by the rule the game's grounds follow, wit
 game's sky, pointer and base buildings, every one by reference to your disc (nothing of the game goes into the mod folder; the swatches,
 the map's ground and the 3D view are read from your disc into memory). **New > From a game stage…** starts from one of the game's stages
 0 to 22 and keeps only your changes as a patch (`vanilla = <stage>`, the changed cells and heights, moved bases, replaced pieces, props).
-The left side is the **Map** (the stage's terrain by kind, or its ground as the game draws it, for precise painting) or the stage in
-**3D** (the toolbar's View; both edit the same stage): **Terrain** paints kinds with a brush, a line or a fill (the palette offers the
-kinds the tile set has a look for, with its squares as swatches; the wall is a layer that blocks units over its neighbours' ground; a
-battle id the set has no square for gets a ground look), **Height** raises, lowers, smooths and flattens the vertex heights (and carves
-river beds), **Tiles** picks a cell's square of the tile set by hand, **Bases** drags the eight bases
-(each with a name and a description), **Scenery** moves and turns placements 1 to 8 (in 3D), **Props** places any model on the stage
-(in 3D: one at a time, or many with the scatter brush; buildings block units with their footprint; "Props on a stage" below). On the right: **Checks** (live: a base on a wall or outside the walkable area, bases walls
-cut off, ground no unit reaches, wall corners units can slip through; the walk check: a wall on the straight line between two bases,
-ground higher than 150 units; the tiles: patterns the tile set lacks, river cells as high as their banks), the tool, the bases, the twenty
-scenery placements (the game's, a reference to a piece on your disc, or your own model file), the **Map camera** (in 3D) and the stage
-(id 27 or 28, or 23-26; the donor stage of the lights and fog; the tile set; the overview; an optional mission to try it with; the
-minimap). **Reference** shows a
-retail stage on the map, read only. The terrain kinds also list the mod's own arenas and those of the mods it requires (New arenas
+The tab uses the editor layout ("Editor layout" under "The 3D editor"). The middle is the **Map** (the stage's terrain by kind, or its
+ground as the game draws it, for precise painting) or the stage in **3D** (the toolbar's View; both edit the same stage, and the same
+docks wrap both). The **Scene** dock on the left has **Reference** (a retail stage on the map, read only) and the outliner: the twenty
+placements with what fills each, the eight bases with their names, and the props under their groups, with a filter (a click selects, a
+double click shows it on the map or frames it in 3D). The **Inspector** on the right has three pages. **Tool**: **Terrain** paints kinds
+with a brush, a line or a fill (the palette offers the kinds the tile set has a look for, with its squares as swatches; the wall is a layer
+that blocks units over its neighbours' ground; a battle id the set has no square for gets a ground look), **Height** raises, lowers,
+smooths and flattens the vertex heights (and carves river beds), **Tiles** picks a cell's square of the tile set by hand, **Bases** drags
+the eight bases, **Scenery** moves and turns placements 1 to 8 (in 3D), **Props** places any model on the stage (in 3D: one at a time, or
+many with the scatter brush; buildings block units with their footprint; "Props on a stage" below), then the **Props** groups and the
+**Map camera** (in 3D). **Selected**: the selected base (place, type, radius, heading, name and description), placement (its model; in 3D
+placements 1 to 8 also their place and turn as fields), prop or group. **Stage**: the id (27 or 28, or 23-26), the mod name, the donor
+stage of the lights and fog (or the game stage it starts from and a count of the changes), the tile set, the overview, an optional
+mission to try it with, the seed, the minimap, and the **Bases** list with their names. The **Checks** summary in the view bar lists the
+checks (live: a base on a wall or outside the walkable area, bases walls cut off, ground no unit reaches, wall corners units can slip
+through; the walk check: a wall on the straight line between two bases, ground higher than 150 units; the tiles: patterns the tile set
+lacks, river cells as high as their banks; and the props' checks) with **Go to** (the base, the cell, the prop or the group). The
+**Assets** tray under the view holds the browser in 3D, and the meters on its top line. The terrain kinds also list the mod's own arenas and those of the mods it requires (New arenas
 tab); another mod's arenas are shown unavailable with the hint to require it. **New** (blank, a generated landscape, or from a game stage), **Open…**, **Save**, **Save as…** (`.fkstage`, text),
 Undo and Redo. The primary slot adds the stage as one entry, "New stage 27 (mod folder only)": the Patch tab's **Mod folder…** writes
 its files; the patched image and the `.fkp` refuse it (a patched disc has no room for a new map stage: its stage, base and minimap tables are full).
@@ -885,11 +923,11 @@ its files; the patched image and the `.fkp` refuse it (a patched disc has no roo
 * **Terrain** and **Height** paint on the surface under the pointer (the terrain's own heights, where units walk) with a ring for the
   brush drawn on the ground; every stroke is one undo step, as on the map; the Line tool shows its line on the ground;
 * **Bases**: a click on a base's model selects it; the move handle drags it on the ground (its height is the terrain's), the turn ring
-  (only the vertical one) turns its heading; the fields under Bases do the same. Every base's radius is a ring on the ground with a line
+  (only the vertical one) turns its heading; the fields under Selected do the same. Every base's radius is a ring on the ground with a line
   for its heading. A base without a model has a marker to drag;
-* **Scenery**: placements 1 to 8 are moved and turned with the handles or the fields (whole units and whole degrees; no scale: the map
-  draws every piece at 2); the ground (0) and the sky (9) are not movable, 10 to 17 follow the bases. **Assets** (under the view) is the
-  shared browser: a disc piece goes into the selected placement or the first empty one of 1 to 8 (double-click, Place, or drop it on
+* **Scenery**: placements 1 to 8 are moved and turned with the handles or the fields under Selected (whole units and whole degrees; no
+  scale: the map draws every piece at 2); the ground (0) and the sky (9) are not movable, 10 to 17 follow the bases. **Assets** (the tray
+  under the view) is the shared browser: a disc piece goes into the selected placement or the first empty one of 1 to 8 (double-click, Place, or drop it on
   the ground); single meshes, cut-scene models and monsters are props (the Props tool). Ground snapping is on (a moved piece stands on the surface);
 * **Map camera**: the game's own map camera at a point you pick (drag its diamond, type it, or pick a base): turn, pitch and distance
   as the game sets them (the start: turn 180, pitch -60.2 degrees, distance 500; the C stick's range -80.2 to -5.7, the triggers' 100 to
@@ -899,7 +937,7 @@ its files; the patched image and the `.fkp` refuse it (a patched disc has no roo
 
 **Props on a stage** (`STAGES.md`, "Props", has the details):
 
-* **Props** (the Tool frame, in 3D) places props as the New arenas tab does ("Props" above): the same browser, handles, snapping,
+* **Props** (the Tool page, in 3D) places props as the New arenas tab does ("Props" above): the same browser, handles, snapping,
   groups, checks and meters, on the stage's free placements (0 to 8 and 18 on a map: 9 is the sky, 10 to 17 the base buildings, 19
   the pointer), each prop standing on the terrain with the bottom of its box where it drops. Positions are world units; the map draws
   scenery at 2, so a prop at scale 1 has the map's size (the Scale field shows the prop's own scale). Objects 20 on are the props.
@@ -1254,6 +1292,14 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     group, numbered alike by the archive walk, which is how a prop's `part` is numbered, and by the drawn tree; logs the meshes that cannot
     stand alone), `expectpartok:<reference>,<mesh>=0|1`, `saverawall:<group>=<folder>` (every asset of a group as its archive bytes and a
     line per asset with the walk's counts; disc content, for a scratch folder only);
+  * The editor layout (`arenas.` and `stages.`, "Editor layout"): `dock:<left|right|tray|all>=1|0` (as the fold buttons),
+    `dockkey:<[|]|\|left|right|tray>` (the key through ImGui's input queue), `docksize:<left|right|tray>=<CSS px>` (as a splitter),
+    `page:<tool|selected|arena|stage>`, `checks:1|0` (the Checks popup), `goto:<n>` and `gototext:<text>` (Go to of problem n, or of the
+    first problem holding the text), `outlfilter:<text>` (the outliner's filter), `docklog` (logs the docks' states and sizes, the view's
+    size, the page and the counts), and the checks `expectdock:<part>=1|0`, `expectpage:<page>`, `expectchecks:<errors>,<warnings>`,
+    `expectproblem:<n>=<text>`, `expectgo:<n>=1|0` (Go to offered), `expectpopup:1|0`; Stages also `outllog` (the outliner's rows and the
+    time it took), `expectoutl:<rows>` and `expectpick:<none|base|piece|prop|group|marker>[:<id>]` (what the Selected page shows).
+    `tools/layout_test.py` drives them;
   * New arenas (`arenas.`): `new:<id>,<donor or -1>`, `select:<id>`, `set:<entry>=<value>` (`id`, `donor` (`none`), `like` (`donor`),
     `scenery.<n>` (a reference or `none`), a member as typed, or `<member>=revert`) and `setbad:` (must be refused), `piecefile:<n>=<file>`,
     `require:<mod folder>`, `openmod:<folder>`, `group:<0-3>` (Camera, Fog, Lights, Placements), `addpatch`, and the checks
@@ -1490,6 +1536,16 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### The editor layout of New arenas and Stages (2026-11-01)
+
+`tools/layout_test.py` (1600 x 900, then 1280 x 720 and text size 150 %): the three docks open at first (Stages with the tray folded), fold
+and open by their test hooks and by `[`, `]` and `\` through ImGui's input queue; the Inspector's pages; a real click on an object in the
+view opens Selected; the Checks summary counts a props group on placement 19 and an empty arena, its popup opens, and Go to selects the
+group's prop or opens the Arena page; in Stages a base on a wall goes to that base on Selected; 400 scattered props in the Stages
+outliner and its filter; the sizes and folded states come back in a second run; at 1280 x 720 the docks fold themselves and a dock the
+user opens stays open. The other suites pass unchanged but for the pages their controls moved to (`new_arena_test.py` opens the Arena
+page instead of scrolling the old right column).
 
 ### Props on map stages in the Stages tab (2026-11-01)
 

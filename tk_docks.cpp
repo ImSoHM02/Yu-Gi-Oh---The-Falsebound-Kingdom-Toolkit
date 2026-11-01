@@ -654,6 +654,23 @@ int Docks::test_action(const std::string& verb, const std::string& arg, std::str
         popup_close_ = true;
         return 1;
     }
+    if (verb == "gototext") { /* Go to of the first problem holding the text */
+        for (int n = 0; n < (int)problems_.size(); n++) {
+            if (problems_[(size_t)n].text.find(arg) != std::string::npos) {
+                if (!problems_[(size_t)n].can_go) {
+                    msg = "problem " + std::to_string(n) + " has no place: " + problems_[(size_t)n].text;
+                    return -1;
+                }
+                if (on_goto) {
+                    on_goto(n);
+                }
+                popup_close_ = true;
+                return 1;
+            }
+        }
+        msg = "no problem holds \"" + arg + "\" (" + std::to_string(problems_.size()) + " problems)";
+        return -1;
+    }
     if (verb == "docklog") {
         char b2[256];
         std::snprintf(b2, sizeof b2, "docks %s: left %s %d, right %s %d, tray %s %d, view %dx%d, page %s, %d errors, %d warnings", id_.c_str(),
