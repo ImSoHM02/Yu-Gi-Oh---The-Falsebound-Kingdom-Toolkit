@@ -5,6 +5,9 @@ it, the tab checks it the way the game reads it, and **Add to patch** puts it in
 folder** only (Patch tab, **Mod folder…**): a patched disc has no room for a new map stage (its stage, base and minimap tables are full), so a patched image or an `.fkp` file
 cannot carry one and refuses it with that reason.
 
+The tab also places **props** (any model, as many as the limits allow, with a scatter brush and footprints that stop units) on a new
+stage and on the game's own stages 0 to 22 ("Props" below).
+
 `fk_stage` is the command-line twin (below).
 
 Nothing of the game goes into a new stage. The terrain starts blank or generated; the scenery is generated, a model of your own, or a
@@ -93,7 +96,8 @@ with blocks for walls and trees on most forest cells.
   are tinted red. Under the map: what is under the pointer, or the legend.
 * **3D** (View): the stage in 3D, edited with the same tools (below, "The 3D view"). Map and 3D are two views of one stage: switch
   whenever you like; undo covers both.
-* **Reference**: a retail stage on the map, read only, with its bases. **None: your stage** returns to yours.
+* **Reference**: a retail stage on the map, read only, with its bases; in 3D its pieces, bases and terrain, read only but for props on
+  stages 0 to 22 ("Props" below). **None: your stage** returns to yours.
 * **Checks**: every problem the game would have, as you paint:
   * an error for a base on a wall, a base outside the area units walk, an unused base slot before a used one, a stage without bases,
     cells whose id is neither an arena that can hold a battle (0 to 18) nor the wall (one error per id, with the first cell);
@@ -109,6 +113,8 @@ with blocks for walls and trees on most forest cells.
   * **Bases**: drag a base on the map. Select an unused slot in the list, then click the map to place it. In 3D: click a base's model
     and drag it on the ground, turn it with the vertical ring.
   * **Scenery** (3D): move and turn placements 1 to 8.
+  * **Props** (3D): any model on the stage, as many as the limits allow ("Props" below): **Place** puts one from Assets, **Scatter**
+    paints many with a brush.
   * **Brush**: its radius in cells.
 * **Bases**: the eight slots; the selected one's position, height (from the terrain), type, radius, heading, name and description
   (plain letters, digits and punctuation; Checks warns about other characters).
@@ -122,7 +128,7 @@ with blocks for walls and trees on most forest cells.
 
 The stage as the map draws it: the ground, the scenery of placements 1 to 8, the sky and the base models, every piece at scale 2 (the
 sky at 2, 3, 2), lit by the donor's lights with its fog. **Day**, **Evening** and **Night** (the view's row) are the donor's three clock
-keys, 07:00, 17:00 and 19:00. The view's row also has the editor's tool (select, move, turn), snapping and its camera: right drag orbits
+keys, 07:00, 17:00 and 19:00 (the view opens on Day). The view's row also has the editor's tool (select, move, turn; scale for props), snapping and its camera: right drag orbits
 (or looks around in Fly), W A S D with the right button held, middle drag pans, the wheel zooms, F frames the selection.
 
 * **Painting on the ground.** With **Terrain** or **Height** the left button paints on the surface under the pointer: the terrain's own
@@ -148,19 +154,60 @@ keys, 07:00, 17:00 and 19:00. The view's row also has the editor's tool (select,
   A mission's map starts with the camera on a base (Yugi's first mission: the player's base, with
   the start values above), so **Base** under Map camera shows the opening picture of the map.
 
+### Props
+
+The **Props** tool (3D) puts models on the stage beyond its twenty placements: arena and stage pieces, single meshes of them, base
+buildings, cut-scene models, monsters (playing their idle) or model files of your own, each with a position, a turn and a scale per axis,
+in groups. The game builds each group into one model that fills one free placement of the stage (on a map 0 to 8 and 18: 9 is the sky,
+10 to 17 the base buildings, 19 the pointer), so twenty copies of a house cost one house. Positions are world units; a prop at scale 1
+is drawn at the map's size, as the stage's own pieces are (the map draws scenery at 2).
+
+* **Place.** Double-click an asset, **Place**, or drag it into the view: the bottom middle of its box stands on the ground where it
+  drops. Move, turn and scale it with the handles or the fields under **Selected** (free values; the scale field is the prop's own,
+  the map's 2 left out), several at once, Ctrl+D, Delete; the stage's own placements stay as they are. The **Props** frame lists the
+  groups with the placement each fills, and the meters under the view count the props, monsters, meshes and joints against the
+  place's limits (512, 16, 2,048, 8,192) and the scenery against the scene buffer, as in the New arenas tab ("Props" in the README).
+* **Scatter.** A brush that paints props on the ground: put one or a few assets on it (select one in Assets, **Add the selected
+  asset**; one is picked at random for each prop), set the radius, the density (props per 100 x 100 world units: every prop keeps
+  about that spacing from every other), the size range and **Random turn**, then drag on the ground. Each prop stands on the terrain
+  with the bottom of its box. **Erase** takes out the brush's assets inside the ring (every prop when the brush has none). One stroke
+  is one undo step; the meters follow it. Past a limit the stroke keeps what fits and stops, with the reason under the brush (the
+  props, monsters, meshes, joints, or the scene buffer, as the game counts them).
+* **Blocks units.** A prop that blocks units turns its footprint (the box of its model or mesh, at its place, size and turn about the
+  vertical) into wall cells of the terrain, so units walk round it. On by default for the game's buildings: every base building model
+  (the Buildings group of Assets: fortress, castle, base, fort, capital, town, village, terminal, machine core), whole or one of its
+  meshes; off for everything else (trees, rocks, torches, monsters, cut-scene models, arena pieces: an arena's castle and its ring of
+  trees are the same size, so size cannot tell them apart). **Blocks units** under Selected switches it per prop (**Default** goes back).
+  The cells are tinted in the view and drawn as walls on the map; they follow the prop when it moves, turns, grows or goes, and undo
+  brings them back. They are not painted into the stage: the terrain file the mod folder gets has them, the generated ground and the
+  minimap are made from what you painted (no wall block stands inside a house). Checks and the walk check see them (a house on the
+  straight line between two bases: "the straight line between them crosses a wall").
+* **The game's stages.** With **Reference** on a retail stage 0 to 22, the 3D view shows it as the map draws it (its pieces, the base
+  buildings at its bases, its terrain, lights and fog), read only, and the Props tool places props on it: written as
+  `[props.stage.<n>]`, the free placements are the stage's own (stage 3: 2, 4, 8, 18). Its terrain is the disc's, which a mod folder
+  cannot change today, so **Blocks units** is shown unavailable there. The tab's primary slot then adds the props alone.
+* **One file.** The New arenas tab and the Stages tab edit one set of props: one mod folder, one `data/props.toml` (both tabs' entries
+  write the same file; when the props change, both entries are out of date and the Patch tab's **Update all** rebuilds them). Each tab's
+  undo covers its own places. The New arenas tab's **Open mod folder…** reads a folder's stage props too.
+
 ### The stage project
 
 **Save** writes a `.fkstage` file: a text file with the id, donor, bases, pieces, the placements moved in 3D (`[place.<n>]` with
-`pos` and `rot`) and the whole terrain (90 rows of ids in hex, 91 rows of heights). It holds only your own work.
+`pos` and `rot`) and the whole terrain (90 rows of ids in hex, 91 rows of heights). It holds only your own work. The stage's props
+follow at the end as comment lines (`#@ ` and the lines of `data/props.toml`; `#@file <path in the mod> = <the file it came from>` for a
+model file of your own, read again from there when the project opens); `fk_stage` skips them.
 
 ## The mod folder
 
-Add to patch puts one entry in the Patch tab's list, "New stage 27 (mod folder only)". **Mod folder…** writes:
+Add to patch puts one entry in the Patch tab's list, "New stage 27 (mod folder only)", and when the stage has props a second one,
+"Props (mod folder only)". **Mod folder…** writes:
 
     <mod folder>/
       mod.ini
       data/stage27.toml                  the stage entry: donor, scenery pieces, bases, placement flags (and the Try it with mission)
-      files/map027_map_027.dat           the terrain (41,248 bytes)
+      data/props.toml                    the props of every place: [props.stage.27], [props.stage.3], [props.arena.20] ...
+      props/<name>                       model files of your own that props use
+      files/map027_map_027.dat           the terrain (41,248 bytes), with the footprints of the props that block units as wall cells
       files/MAP027W.DAT                  1,236 zero bytes, a file the game reads with every mission
       files/Texture/MINIMAP.MRG/027.tpl  the minimap (a 90 x 90 CMPR texture of 4,672 bytes)
       stage27/ground.dat ...             the generated pieces and your own
@@ -196,6 +243,19 @@ The entry in `data/stage27.toml`:
     [mission.0.0]            # Try it with y01
     stage = 27
 
+And in `data/props.toml` (README, "Props"; `# prop.<n>.blocks` is the toolkit's own note of a prop whose **Blocks units** differs
+from the default, read back by the toolkit, skipped by the game):
+
+    [props.stage.27]
+    # group.0 = "Village"
+    prop.0.asset = "local:0:10"
+    prop.0.pos = [-100, 0, 805]
+    prop.0.rot = [0, 37, 0]
+    prop.0.scale = 0.6
+    prop.1.asset = "monster:24"
+    prop.1.pos = [-300, 0, -600]
+    # prop.1.blocks = true
+
 ## fk_stage
 
     fk_stage new <file.fkstage> [--id 27] [--sample] [--seed N] [--mission y01] [--name NAME]
@@ -229,8 +289,15 @@ world units, through the view's own input), `mapcam:<x>,<z>[,<yaw>,<pitch>,<dist
 on the ground), `footprintsel[:<id>]` (the selected object's box), `benchground:<n>` (logs how long the generated ground takes),
 `logbases` (logs the bases and the moved placements), and the checks `expectmapcam:<x>,<y>,<z>` (the camera's eye, 1 unit),
 `expectcamnote:1|0` (the camera's warning), `expectcamscan:<min>[,<max>]` (cells where it ends in the ground), `expectplace:<n>:<x>,<y>,<z>,<rx>,<ry>,<rz>|unset`,
-`expectheading:<n>:<deg>`, `expectgroundbuilds:<min>[,<max>]`, `expectstrokes3d:<n>`. Dialog ids: `stage_open`, `stage_save`, `stage_piece`.
-`tools/stage3d_test.py` drives all of it.
+`expectheading:<n>:<deg>`, `expectgroundbuilds:<min>[,<max>]`, `expectstrokes3d:<n>`. Props: `mode:props`, `ptool:place|scatter`,
+`props.<verb>` on the stage shown (the New arenas tab's props verbs, README "Test hooks", plus `blocks:<n>=0|1|auto`,
+`expectblocks:<n>=0|1`, `logbox:<n>` (the prop's box at its size and whether it blocks units), `brushasset:<reference>[,<mesh>]|none`,
+`brush:radius=<units>|density=<per 100 x 100>|size=<min>,<max>|turn=0|1|mode=paint|erase`, `expectstroke:<n>[,<max>]` (props the last
+stroke added or removed), `expectstopped:<text>|none` (why it stopped)), `scatter3d:<x0>,<z0>[,<x1>,<z1>]` (a stroke of the brush on the
+surface through the view's own input), `logfeet` (the footprint cells by row and their count), and the checks `expectfeet:<min>[,<max>]`
+(wall cells of the props' footprints), `expectwall:<cx>,<cz>,0|1` (whether the cell is a wall in the terrain the mod folder gets);
+`logbases` logs the bases of the stage shown (a retail one too). The 3D objects 20 on are the props. Dialog ids: `stage_open`,
+`stage_save`, `stage_piece`, `props_file`. `tools/stage3d_test.py` and `tools/stageprops_test.py` drive all of it.
 
 ## Painting a stage that plays well
 
@@ -264,3 +331,6 @@ Found by playing painted stages; **Checks** warns about the first two (the walk 
 * Two new ids (27, 28) and the four unused ones (23-26): six stages at most.
 * The generated scenery is coloured by its vertices, without textures.
 * Battles in the open use the retail arenas the terrain ids name; new arenas are not part of a stage.
+* Props that block units do so only on new stages: a retail stage's terrain is the disc's.
+* The 3D view can draw only so much geometry a frame: some twenty copies of a heavy model (a whole arena piece such as arena 1's ring
+  of trees, 400 KB) close the toolkit (also in the New arenas tab). Scatter light models, single meshes, or fewer copies.

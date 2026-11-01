@@ -113,6 +113,7 @@ void PropsEdit::fill(Editor& ed, Context& ctx, const PropsPlace* pl, const Props
         for (int k = 0; k < 3; k++) {
             o.scale[k] = p.scale[k] * world_scale;
         }
+        o.scale_unit = world_scale;
         const PropGroup* g = pl->group(p.group);
         o.shown = g == nullptr || g->show[t];
         o.fog = g == nullptr || g->fog;
@@ -610,8 +611,13 @@ void PropsEdit::frame(Context& ctx, Editor& ed, PropsPlace& pl, const PropsBase&
             ed.active_group = -1;
         }
     } else {
-        ui::empty_state("No props yet", "Switch the asset browser to **Props** and place any model: whole pieces, single meshes, monsters, cut-scene models "
-                                        "or a file of your own.");
+        ui::empty_state("No props yet", world_scale > 1.0f ? "Place any model from Assets: whole pieces, single meshes, monsters, cut-scene models or a "
+                                                             "file of your own; or paint many with Scatter."
+                                                           : "Switch the asset browser to **Props** and place any model: whole pieces, single meshes, "
+                                                             "monsters, cut-scene models or a file of your own.");
+    }
+    if (frame_extra) {
+        frame_extra();
     }
     end_fold();
 }
@@ -647,7 +653,47 @@ void PropsEdit::selected(Context& ctx, Editor& ed, PropsPlace& pl, const Prop& p
             ImGui::EndCombo();
         }
         ed.transform_fields(ctx);
+        if (blocks_ui != 0) {
+            ui::prop_label("Blocks units");
+            bool on = blocks(ed, ctx, p);
+            std::string tip = blocks_ui == 2 ? blocks_note
+                                             : "Its footprint becomes wall cells in the terrain, so units walk round it. By default on for the game's buildings (every base "
+                                               "building model), off for everything else (trees, rocks, torches, monsters, arena pieces): switch it on for any other building.";
+            if (ui::checkbox("##propblocks", &on, tip.c_str(), blocks_ui == 1)) {
+                int v = on ? 1 : 0;
+                edit([&]() {
+                    for (int i : ed.sel) {
+                        if (i >= 0 && i < (int)ed.objs.size() && is_prop(ed.objs[(size_t)i])) {
+                            if (Prop* q = pl.prop(ed.objs[(size_t)i].tag - kPropTag)) {
+                                q->blocks = v;
+                            }
+                        }
+                    }
+                });
+            }
+            ImGui::SameLine();
+            if (blocks_ui == 2) {
+                ui::text_dim("unavailable");
+            } else if (p.blocks < 0) {
+                ui::text_dim("the default");
+            } else if (ui::button("Default", ui::Button_Small, nullptr, "Back to the default: on for the game's buildings, off for everything else")) {
+                edit([&]() {
+                    for (int i : ed.sel) {
+                        if (i >= 0 && i < (int)ed.objs.size() && is_prop(ed.objs[(size_t)i])) {
+                            if (Prop* q = pl.prop(ed.objs[(size_t)i].tag - kPropTag)) {
+                                q->blocks = -1;
+                            }
+                        }
+                    }
+                });
+            }
+        }
         ui::end_props();
+    }
+    if (blocks_ui == 2) {
+        ImGui::PushTextWrapPos(ImGui::GetContentRegionMax().x);
+        ui::status(ui::Status::Info, blocks_note.c_str());
+        ImGui::PopTextWrapPos();
     }
     for (const PropsReport::Line& l : rep.lines) {
         if (l.prop == p.id) {
@@ -655,6 +701,342 @@ void PropsEdit::selected(Context& ctx, Editor& ed, PropsPlace& pl, const Prop& p
             ui::status(l.level >= 2 ? ui::Status::Error : ui::Status::Warn, l.text.c_str());
             ImGui::PopTextWrapPos();
         }
+    }
+}
+
+/* ---- "blocks units" ---------------------------------------------------------------------------------------------------------------- */
+
+bool PropsEdit::box(Editor& ed, Context& ctx, const Asset& a, int part, V3& lo, V3& hi)
+{
+    std::string k = a.key() + "#" + std::to_string(part);
+    auto it = boxes.find(k);
+    if (it == boxes.end()) {
+        if (ctx.engine_busy()) {
+            return false; /* not cached: asked again later */
+        }
+        Object o;
+        o.asset = a;
+        o.part = part;
+        BoxSlot b;
+        b.ok = a.kind != Asset::None && ed.object_box(ctx, o, b.lo, b.hi);
+        it = boxes.emplace(k, b).first;
+    }
+    lo = it->second.lo, hi = it->second.hi;
+    return it->second.ok;
+}
+
+bool PropsEdit::footprint(Editor& ed, Context& ctx, const Prop& p, float& x, float& z, float& hx, float& hz, float& deg)
+{
+    Asset a;
+    V3 lo, hi;
+    if (!Asset::parse(p.asset, a) || !box(ed, ctx, a, p.part, lo, hi)) {
+        return false;
+    }
+    float s[3];
+    for (int k = 0; k < 3; k++) {
+        s[k] = p.scale[k] * world_scale;
+    }
+    float m[9];
+    mv_euler_to_mtx(p.rot, m);
+    /* the box's middle in the plane, turned and scaled as the model is; its turn about the vertical (as a base's heading is read) */
+    float mx = (lo.x + hi.x) * 0.5f * s[0], my = (lo.y + hi.y) * 0.5f * s[1], mz = (lo.z + hi.z) * 0.5f * s[2];
+    x = p.pos[0] + m[0] * mx + m[1] * my + m[2] * mz;
+    z = p.pos[2] + m[6] * mx + m[7] * my + m[8] * mz;
+    hx = (hi.x - lo.x) * 0.5f * std::fabs(s[0]);
+    hz = (hi.z - lo.z) * 0.5f * std::fabs(s[2]);
+    deg = std::atan2(m[2], m[8]) * 180.0f / 3.14159265f;
+    return hx > 0 && hz > 0;
+}
+
+bool PropsEdit::blocks(Editor& ed, Context& ctx, const Prop& p)
+{
+    (void)ed, (void)ctx;
+    return p.blocks >= 0 ? p.blocks != 0 : props_blocks_default(p.asset);
+}
+
+/* ---- the scatter brush ------------------------------------------------------------------------------------------------------------- */
+
+void PropsEdit::stroke_begin(uint32_t seed)
+{
+    stroke_on = true;
+    stopped.clear();
+    stroke_count = 0;
+    stroke_rng = seed * 2654435761u + 0x9E3779B9u;
+    if (stroke_rng == 0) {
+        stroke_rng = 1;
+    }
+    stroke_has_last = false;
+}
+
+int PropsEdit::stroke_end()
+{
+    stroke_on = false;
+    return stroke_count;
+}
+
+int PropsEdit::stroke_dab(Editor& ed, Context& ctx, PropsPlace& pl, const PropsBase& base, float x, float z)
+{
+    if (!stroke_on) {
+        return 0;
+    }
+    float r = std::max(4.0f, brush.radius);
+    if (stroke_has_last && std::hypot(x - stroke_last[0], z - stroke_last[1]) < r * 0.5f) {
+        return 0; /* the next dab once the brush has moved half its size */
+    }
+    stroke_last[0] = x, stroke_last[1] = z;
+    stroke_has_last = true;
+    auto rnd = [this]() {
+        stroke_rng ^= stroke_rng << 13;
+        stroke_rng ^= stroke_rng >> 17;
+        stroke_rng ^= stroke_rng << 5;
+        return (float)(stroke_rng & 0xFFFFFF) / (float)0x1000000;
+    };
+    /* where each prop stands on the ground: its box's middle (its position for a model that cannot be read) */
+    auto middle = [&](const Prop& p, float& mx, float& mz) {
+        float hx, hz, deg;
+        if (!footprint(ed, ctx, p, mx, mz, hx, hz, deg)) {
+            mx = p.pos[0], mz = p.pos[2];
+        }
+    };
+    auto in_brush = [&](const Prop& p) {
+        if (brush.assets.empty()) {
+            return true;
+        }
+        for (const auto& b : brush.assets) {
+            if (b.first.key() == p.asset && b.second == p.part) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (brush.mode == 1) {
+        std::vector<int> ids;
+        for (const Prop& p : pl.props) {
+            float mx, mz;
+            middle(p, mx, mz);
+            if (in_brush(p) && std::hypot(mx - x, mz - z) <= r) {
+                ids.push_back(p.id);
+            }
+        }
+        if (ids.empty()) {
+            return 0;
+        }
+        apply([&]() {
+            pl.props.erase(std::remove_if(pl.props.begin(), pl.props.end(), [&](const Prop& p) { return std::find(ids.begin(), ids.end(), p.id) != ids.end(); }),
+                           pl.props.end());
+        });
+        ed.sel.clear();
+        stroke_count += (int)ids.size();
+        return (int)ids.size();
+    }
+    if (brush.assets.empty()) {
+        stopped = "Add an asset to the brush first (select one in Assets, then Add).";
+        stroke_on = false;
+        return 0;
+    }
+    float density = std::clamp(brush.density, 0.05f, 50.0f);
+    float spacing = 100.0f / std::sqrt(density) * 0.6f; /* about the mean distance the density gives, a little less */
+    int want = std::max(1, (int)std::lround(density * 3.14159265f * r * r / 10000.0f));
+    std::vector<std::pair<float, float>> taken;
+    for (const Prop& p : pl.props) {
+        float mx, mz;
+        middle(p, mx, mz);
+        if (std::hypot(mx - x, mz - z) <= r + spacing) {
+            taken.emplace_back(mx, mz);
+        }
+    }
+    int group = group_for_new(ed, pl);
+    std::vector<Prop> made;
+    int next = pl.new_prop_id();
+    for (int tries = 0; tries < want * 4 && (int)made.size() < want; tries++) {
+        float ang = rnd() * 6.2831853f, d = r * std::sqrt(rnd());
+        float px = x + std::cos(ang) * d, pz = z + std::sin(ang) * d;
+        bool near = false;
+        for (const auto& t : taken) {
+            near = near || std::hypot(t.first - px, t.second - pz) < spacing;
+        }
+        size_t pick = std::min(brush.assets.size() - 1, (size_t)(rnd() * (float)brush.assets.size()));
+        float sc = brush.size_min + (brush.size_max - brush.size_min) * rnd();
+        float turn = brush.turn ? std::round(rnd() * 360.0f - 180.0f) : 0.0f;
+        if (near) {
+            continue;
+        }
+        if (next < 0 || next > FK_PROPS_INDEX_MAX) {
+            stopped = "Every prop number (0 to 4095) is taken on this place.";
+            break;
+        }
+        const Asset& a = brush.assets[pick].first;
+        int part = brush.assets[pick].second;
+        Prop p;
+        p.id = next++;
+        p.asset = a.key();
+        p.part = part;
+        p.group = group;
+        p.rot[1] = turn == -0.0f ? 0.0f : turn;
+        for (int k = 0; k < 3; k++) {
+            p.scale[k] = std::round(sc * 1000.0f) / 1000.0f;
+        }
+        /* the bottom middle of its box onto the ground (as a drop puts it) */
+        V3 lo, hi;
+        float foot[3] = { 0, 0, 0 };
+        if (box(ed, ctx, a, part, lo, hi)) {
+            foot[0] = (lo.x + hi.x) * 0.5f, foot[1] = lo.y, foot[2] = (lo.z + hi.z) * 0.5f;
+        }
+        float m[9];
+        mv_euler_to_mtx(p.rot, m);
+        float f[3];
+        for (int k = 0; k < 3; k++) {
+            f[k] = foot[k] * p.scale[k] * world_scale;
+        }
+        float gy = 0;
+        if (!ground || !ground(px, pz, gy)) {
+            gy = 0;
+        }
+        p.pos[0] = std::round((px - (m[0] * f[0] + m[1] * f[1] + m[2] * f[2])) * 10.0f) / 10.0f;
+        p.pos[1] = std::round((gy - (m[3] * f[0] + m[4] * f[1] + m[5] * f[2])) * 10.0f) / 10.0f;
+        p.pos[2] = std::round((pz - (m[6] * f[0] + m[7] * f[1] + m[8] * f[2])) * 10.0f) / 10.0f;
+        made.push_back(p);
+        taken.emplace_back(px, pz);
+    }
+    if (made.empty()) {
+        if (!stopped.empty()) {
+            stroke_on = false;
+        }
+        return 0;
+    }
+    /* the place's limits as the game counts them: keep what fits, stop the stroke past a limit */
+    PropsReport before;
+    check(ed, ctx, &pl, base, before);
+    auto pb = before.placement.find(group);
+    bool group_was_in = pb == before.placement.end() || pb->second >= 0 || before.group_props[group] == 0;
+    PropsPlace trial = pl;
+    trial.need_group(group);
+    for (const Prop& p : made) {
+        trial.props.push_back(p);
+    }
+    trial.tidy();
+    PropsReport rep;
+    check(ed, ctx, &trial, base, rep);
+    std::vector<int> drop;
+    for (int id : rep.left_out) {
+        for (const Prop& p : made) {
+            if (p.id == id) {
+                drop.push_back(id);
+                for (const auto& l : rep.lines) {
+                    if (l.prop == id && stopped.empty()) {
+                        stopped = l.text;
+                    }
+                }
+            }
+        }
+    }
+    auto pa = rep.placement.find(group);
+    if (group_was_in && pa != rep.placement.end() && pa->second < 0) {
+        /* the group would lose its placement (the scene buffer): none of this dab */
+        for (const Prop& p : made) {
+            drop.push_back(p.id);
+        }
+        for (const auto& l : rep.lines) {
+            if (l.group == group && l.prop < 0 && stopped.empty()) {
+                stopped = l.text;
+            }
+        }
+    }
+    made.erase(std::remove_if(made.begin(), made.end(), [&](const Prop& p) { return std::find(drop.begin(), drop.end(), p.id) != drop.end(); }), made.end());
+    if (!drop.empty()) {
+        if (stopped.empty()) {
+            stopped = "the place's limits are reached";
+        }
+        stroke_on = false;
+    }
+    if (made.empty()) {
+        return 0;
+    }
+    apply([&]() {
+        pl.need_group(group);
+        for (const Prop& p : made) {
+            pl.props.push_back(p);
+        }
+        pl.tidy();
+    });
+    ed.active_group = group;
+    stroke_count += (int)made.size();
+    return (int)made.size();
+}
+
+void PropsEdit::brush_panel(Context& ctx, Editor& ed, const std::function<bool(Asset&, int&)>& pick)
+{
+    static const char* const modes[2] = { "Paint", "Erase" };
+    ui::segmented("##brmode", &brush.mode, modes, 2);
+    if (ImGui::IsItemHovered()) {
+        ui::tooltip("Paint scatters the brush's assets on the ground; Erase takes props of those assets out (every prop when the list is empty)");
+    }
+    /* the brush's assets */
+    int remove_at = -1;
+    if (ui::begin_table("##brassets", 2, ImGuiTableFlags_SizingStretchProp, ImVec2(0, ui::px(24) * (float)std::max<size_t>(2, std::min<size_t>(5, brush.assets.size() + 1))))) {
+        ImGui::TableSetupColumn("Asset");
+        ImGui::TableSetupColumn("##rm", ImGuiTableColumnFlags_WidthFixed, ui::px(64));
+        static const char* const hd[] = { "Brush assets", "" };
+        ui::table_headers(hd, 2);
+        for (size_t i = 0; i < brush.assets.size(); i++) {
+            ImGui::PushID((int)i);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            {
+                ui::FontScope fs(ui::Font::MonoCaption);
+                ui::text_fit(brush.assets[i].first.key() + (brush.assets[i].second >= 0 ? "  mesh " + std::to_string(brush.assets[i].second) : std::string()));
+            }
+            ImGui::TableNextColumn();
+            if (ui::button("Remove", ui::Button_Small, nullptr, "Take the asset off the brush")) {
+                remove_at = (int)i;
+            }
+            ImGui::PopID();
+        }
+        ui::end_table();
+    }
+    if (remove_at >= 0) {
+        brush.assets.erase(brush.assets.begin() + remove_at);
+    }
+    Asset a;
+    int part = -1;
+    bool have = pick && pick(a, part);
+    std::string why = have ? refuse(ed, ctx, a, part) : std::string("Select an asset in Assets first");
+    if (ui::button("Add the selected asset", ui::Button_Small, nullptr, why.empty() ? "Put the asset selected in Assets (and its mesh) on the brush" : why.c_str(),
+                   have && why.empty())) {
+        bool dup = false;
+        for (const auto& b : brush.assets) {
+            dup = dup || (b.first == a && b.second == part);
+        }
+        if (!dup) {
+            brush.assets.emplace_back(a, part);
+        }
+    }
+    if (ui::begin_props("##brprops", 84)) {
+        ui::prop_label("Radius");
+        ui::slider_float("##brrad", &brush.radius, 16.0f, 480.0f, "%.0f units", ImGui::GetContentRegionAvail().x);
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("The brush's radius on the ground, in world units (a cell is 32)");
+        }
+        ui::prop_label("Density");
+        ui::slider_float("##brden", &brush.density, 0.2f, 20.0f, "%.1f per 100 x 100", ImGui::GetContentRegionAvail().x);
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("Props per 100 x 100 world units; props keep about that spacing from every other prop");
+        }
+        ui::prop_label("Size");
+        float sz[2] = { brush.size_min, brush.size_max };
+        if (ui::drag_floatn("##brsize", sz, 2, 0.01f, 0.05f, 20.0f, "%.2f", ImGui::GetContentRegionAvail().x)) {
+            brush.size_min = std::min(sz[0], sz[1]);
+            brush.size_max = std::max(sz[0], sz[1]);
+        }
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("Each prop's scale is picked between these two (1 is the model's size on the map)");
+        }
+        ui::prop_label("Turn");
+        ui::checkbox("Random turn##brturn", &brush.turn, "Each prop turned at random about the vertical");
+        ui::end_props();
+    }
+    if (!stopped.empty()) {
+        ui::banner(ui::Status::Warn, "The stroke stopped", stopped);
     }
 }
 
@@ -940,6 +1322,95 @@ bool PropsEdit::test_action(Context& ctx, Editor& ed, PropsPlace& pl, const Prop
     }
     if (verb == "expectfile") { /* a model file of the mod's own is held under this path */
         return doc.files.count(arg) != 0 || fail("not held");
+    }
+    if (verb == "blocks") { /* blocks:<n>=0|1|auto (a map stage: its footprint as wall cells) */
+        Prop* p = pl.prop(std::atoi(a.c_str()));
+        if (p == nullptr || (b != "0" && b != "1" && b != "auto")) {
+            return fail("<n>=0|1|auto on an existing prop");
+        }
+        int v = b == "auto" ? -1 : std::atoi(b.c_str());
+        edit([&]() { pl.prop(std::atoi(a.c_str()))->blocks = v; });
+        return true;
+    }
+    if (verb == "logbox") { /* <n>: the prop's box at its size (world units) and whether it blocks units */
+        const Prop* p = pl.prop(std::atoi(arg.c_str()));
+        Asset as;
+        V3 lo, hi;
+        if (p == nullptr || !Asset::parse(p->asset, as) || !box(ed, ctx, as, p->part, lo, hi)) {
+            return fail("no prop " + arg + " with a model");
+        }
+        float w = (hi.x - lo.x) * std::fabs(p->scale[0]) * world_scale, d = (hi.z - lo.z) * std::fabs(p->scale[2]) * world_scale,
+              h = (hi.y - lo.y) * std::fabs(p->scale[1]) * world_scale;
+        ctx.log(Level::Info, "Props: prop %d %s box %.1f x %.1f, %.1f tall; blocks units %d (by default %d).", p->id, p->asset.c_str(), w, d, h,
+                (int)blocks(ed, ctx, *p), (int)props_blocks_default(p->asset));
+        return true;
+    }
+    if (verb == "expectblocks") { /* <n>=0|1: whether it blocks units (its setting, or the default) */
+        const Prop* p = pl.prop(std::atoi(a.c_str()));
+        if (p == nullptr) {
+            return fail("no prop " + a);
+        }
+        bool on = blocks(ed, ctx, *p);
+        return (int)on == std::atoi(b.c_str()) || fail(on ? "1" : "0");
+    }
+    if (verb == "brushasset") { /* brushasset:<reference>[,<mesh>] | none: put an asset on the scatter brush (none: empty it) */
+        if (arg == "none") {
+            brush.assets.clear();
+            return true;
+        }
+        Asset as;
+        int part = -1;
+        std::string ref = arg;
+        size_t c = arg.rfind(',');
+        if (c != std::string::npos) {
+            ref = arg.substr(0, c), part = std::atoi(arg.c_str() + c + 1);
+        }
+        if (!Asset::parse(ref, as)) {
+            return fail("<reference>[,<mesh>]|none");
+        }
+        std::string why = refuse(ed, ctx, as, part);
+        if (!why.empty()) {
+            return fail(why);
+        }
+        brush.assets.emplace_back(as, part);
+        return true;
+    }
+    if (verb == "brush") { /* brush:radius=<units>|density=<per 100x100>|size=<min>,<max>|turn=0|1|mode=paint|erase */
+        if (a == "radius") {
+            brush.radius = (float)std::atof(b.c_str());
+        } else if (a == "density") {
+            brush.density = (float)std::atof(b.c_str());
+        } else if (a == "size") {
+            float s0 = 1, s1 = 1;
+            if (std::sscanf(b.c_str(), "%f,%f", &s0, &s1) != 2) {
+                return fail("size=<min>,<max>");
+            }
+            brush.size_min = std::min(s0, s1), brush.size_max = std::max(s0, s1);
+        } else if (a == "turn") {
+            brush.turn = b == "1";
+        } else if (a == "mode") {
+            brush.mode = b == "erase" ? 1 : 0;
+        } else {
+            return fail("radius|density|size|turn|mode");
+        }
+        return true;
+    }
+    if (verb == "expectstroke") { /* <n>[,<max>]: props the last stroke added or removed */
+        int lo = 0, hi = -1;
+        int k = std::sscanf(arg.c_str(), "%d,%d", &lo, &hi);
+        if (k < 1) {
+            return fail("<n>[,<max>]");
+        }
+        if (k == 1) {
+            hi = lo;
+        }
+        return (stroke_count >= lo && stroke_count <= hi) || fail(std::to_string(stroke_count));
+    }
+    if (verb == "expectstopped") { /* <text>|none: why the last stroke stopped */
+        if (arg == "none") {
+            return stopped.empty() || fail(stopped);
+        }
+        return stopped.find(arg) != std::string::npos || fail(stopped.empty() ? std::string("it did not stop") : stopped);
     }
     return false;
 }

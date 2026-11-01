@@ -403,6 +403,9 @@ std::string PropsDoc::toml() const
             if (pr.group != 0) {
                 o += p + "group = " + std::to_string(pr.group) + "\n";
             }
+            if (pr.blocks >= 0) { /* the toolkit's own setting (the game reads no such member) */
+                o += "# " + p + "blocks = " + (pr.blocks ? "true" : "false") + "\n";
+            }
         }
     }
     return o;
@@ -472,6 +475,23 @@ int PropsDoc::read_toml(const std::string& text, const std::string& file, std::v
                 Val v;
                 if (parse_val(line, k, v) && v.kind == Val::Str) {
                     pl->need_group(g).name = v.s;
+                }
+            }
+            /* and "blocks units": # prop.<n>.blocks = true|false */
+            int pn = -1;
+            used = 0;
+            if (pl != nullptr && std::sscanf(line.c_str() + i, "# prop.%d.blocks =%n", &pn, &used) == 1 && used > 0 && pn >= 0 && pn <= FK_PROPS_INDEX_MAX) {
+                size_t k = i + (size_t)used;
+                Val v;
+                if (parse_val(line, k, v) && v.kind == Val::Bool) {
+                    Prop* p = pl->prop(pn);
+                    if (p == nullptr) {
+                        Prop np;
+                        np.id = pn;
+                        pl->props.push_back(np);
+                        p = &pl->props.back();
+                    }
+                    p->blocks = v.b ? 1 : 0;
                 }
             }
             continue;
@@ -712,11 +732,14 @@ std::vector<std::string> PropsDoc::used_files() const
     return std::vector<std::string>(s.begin(), s.end());
 }
 
-std::string PropsDoc::snapshot() const
+std::string PropsDoc::snapshot(int kind) const
 {
     /* every place, the empty ones too (a group just made), as the file writes them */
     std::string o;
     for (const PropsPlace& pl : places) {
+        if ((kind == 1 && !pl.battle) || (kind == 2 && pl.battle)) {
+            continue;
+        }
         o += "[" + pl.key() + "]\n";
         for (const PropGroup& g : pl.groups) {
             o += "# group." + std::to_string(g.id) + " = " + quote(g.name) + "\n";
@@ -732,11 +755,57 @@ std::string PropsDoc::snapshot() const
     return o;
 }
 
-void PropsDoc::restore(const std::string& s)
+void PropsDoc::restore(const std::string& s, int kind)
 {
     std::vector<std::string> problems;
-    places.clear();
-    read_toml(s, "undo", problems);
+    if (kind == 0) {
+        places.clear();
+        read_toml(s, "undo", problems);
+        return;
+    }
+    /* one kind only: the other kind's places stay as they are */
+    bool battle = kind == 1;
+    places.erase(std::remove_if(places.begin(), places.end(), [&](const PropsPlace& p) { return p.battle == battle; }), places.end());
+    PropsDoc tmp;
+    tmp.read_toml(s, "undo", problems);
+    for (PropsPlace& p : tmp.places) {
+        if (p.battle == battle) {
+            places.push_back(std::move(p));
+        }
+    }
+    std::stable_sort(places.begin(), places.end(), [](const PropsPlace& a, const PropsPlace& b) { return a.battle != b.battle ? a.battle : a.id < b.id; });
+}
+
+uint64_t PropsDoc::fingerprint() const
+{
+    std::string t = toml();
+    uint64_t k = 1469598103934665603ull;
+    auto mix = [&](const void* p, size_t n) {
+        for (size_t i = 0; i < n; i++) {
+            k = (k ^ ((const uint8_t*)p)[i]) * 1099511628211ull;
+        }
+    };
+    mix(t.data(), t.size());
+    for (const std::string& f : used_files()) {
+        auto it = files.find(f);
+        mix(f.data(), f.size());
+        if (it != files.end()) {
+            mix(it->second.data(), it->second.size());
+        }
+    }
+    return k;
+}
+
+PropsDoc& shared_props_doc()
+{
+    static PropsDoc doc;
+    return doc;
+}
+
+bool props_blocks_default(const std::string& asset)
+{
+    Asset a;
+    return Asset::parse(asset, a) && a.kind == Asset::Local && a.p >= 10 && a.p <= 17; /* a base building */
 }
 
 /* ---- placements -------------------------------------------------------------------------------------------------------------------- */

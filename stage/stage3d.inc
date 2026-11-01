@@ -36,6 +36,8 @@ const ImU32 k_ring_sel = IM_COL32(255, 220, 60, 255);
 const ImU32 k_shadow = IM_COL32(0, 0, 0, 150);
 const ImU32 k_too_near = IM_COL32(255, 110, 40, 110);
 const ImU32 k_cam = IM_COL32(110, 210, 255, 255);
+const ImU32 k_foot = IM_COL32(235, 70, 200, 70);       /* cells a prop's footprint makes walls */
+const ImU32 k_foot_line = IM_COL32(235, 70, 200, 170);
 
 const char* gen_file(int g)
 {
@@ -69,14 +71,14 @@ void StagesTab::map_cam_eye(float eye[3], float at[3], int* pushed) const
 {
     at[0] = mc_focus[0];
     at[2] = mc_focus[1];
-    at[1] = fkst_height_at(st.get(), at[0], at[2]);
+    at[1] = fkst_height_at(shown(), at[0], at[2]);
     float sp = std::sin(mc_pitch), cp = std::cos(mc_pitch), sy = std::sin(mc_yaw), cy = std::cos(mc_yaw);
     eye[0] = at[0] + mc_dist * sp * sy;
     eye[1] = at[1] + mc_dist * cp;
     eye[2] = at[2] + mc_dist * sp * cy;
     eye[0] = std::clamp(eye[0], -1440.0f, 1440.0f);
     eye[2] = std::clamp(eye[2], -1440.0f, 1440.0f);
-    float g = fkst_height_at(st.get(), eye[0], eye[2]);
+    float g = fkst_height_at(shown(), eye[0], eye[2]);
     if (pushed != nullptr) {
         *pushed = eye[1] < 1.0f + g;
     }
@@ -95,15 +97,15 @@ std::string StagesTab::map_cam_note() const
     if (pushed) {
         char b[200];
         std::snprintf(b, sizeof b, "The ground under the camera (%.0f) is above the eye: the game lifts the eye to 1 unit over it, inside the hill.",
-                      fkst_height_at(st.get(), eye[0], eye[2]));
+                      fkst_height_at(shown(), eye[0], eye[2]));
         return b;
     }
     for (int k = 1; k < 64; k++) {
         float t = (float)k / 64.0f;
         float x = eye[0] + (at[0] - eye[0]) * t, y = eye[1] + (at[1] - eye[1]) * t, z = eye[2] + (at[2] - eye[2]) * t;
-        if (fkst_height_at(st.get(), x, z) > y + 2.0f) {
+        if (fkst_height_at(shown(), x, z) > y + 2.0f) {
             char b[200];
-            std::snprintf(b, sizeof b, "A rise at %.0f, %.0f (height %.0f) stands between the camera and the point.", x, z, fkst_height_at(st.get(), x, z));
+            std::snprintf(b, sizeof b, "A rise at %.0f, %.0f (height %.0f) stands between the camera and the point.", x, z, fkst_height_at(shown(), x, z));
             return b;
         }
     }
@@ -120,9 +122,9 @@ int StagesTab::map_cam_scan(std::vector<uint8_t>* flags) const
     float sp = std::sin(mc_pitch), cp = std::cos(mc_pitch), sy = std::sin(mc_yaw), cy = std::cos(mc_yaw);
     for (int cz = 1; cz < FKST_CELLS - 1; cz++) {
         for (int cx = 1; cx < FKST_CELLS - 1; cx++) {
-            float x = fkst_world(cx) + 16.0f, z = fkst_world(cz) + 16.0f, y = fkst_height_at(st.get(), x, z);
+            float x = fkst_world(cx) + 16.0f, z = fkst_world(cz) + 16.0f, y = fkst_height_at(shown(), x, z);
             float ex = std::clamp(x + mc_dist * sp * sy, -1440.0f, 1440.0f), ez = std::clamp(z + mc_dist * sp * cy, -1440.0f, 1440.0f);
-            if (y + mc_dist * cp < 1.0f + fkst_height_at(st.get(), ex, ez)) {
+            if (y + mc_dist * cp < 1.0f + fkst_height_at(shown(), ex, ez)) {
                 n++;
                 if (flags != nullptr) {
                     (*flags)[(size_t)(cz * FKST_CELLS + cx)] = 1;
@@ -143,7 +145,7 @@ bool StagesTab::terrain_hit(float sx, float sy, float out[3]) const
     d = s3d::norm(d);
     auto above = [&](float t) {
         s3d::V3 p = o + d * t;
-        return p.y > fkst_height_at(st.get(), p.x, p.z);
+        return p.y > fkst_height_at(shown(), p.x, p.z);
     };
     auto inside = [&](float t) {
         s3d::V3 p = o + d * t;
@@ -164,7 +166,7 @@ bool StagesTab::terrain_hit(float sx, float sy, float out[3]) const
                 (above(m) ? lo : hi) = m;
             }
             s3d::V3 hit = o + d * hi;
-            hit.y = fkst_height_at(st.get(), hit.x, hit.z);
+            hit.y = fkst_height_at(shown(), hit.x, hit.z);
             hit.to(out);
             return true;
         }
@@ -225,9 +227,9 @@ void StagesTab::refresh_ground(bool force)
 
 void StagesTab::sync_editor(Context& ctx)
 {
-    ed.rules.whole_units = true;
+    ed.rules.whole_units = true;    /* the placements' s16 values (props are free: Object::whole false) */
     ed.rules.whole_degrees = true;
-    ed.rules.scale = false;
+    ed.rules.scale = true;          /* props scale; a placement never does (Object::scalable false) */
     ed.rules.keep_scale = true;     /* the map draws every piece at 2 */
     ed.rules.reverse_order = true;  /* the last placement first, as the scenery slots are drawn */
     ed.rules.host_undo = true;
@@ -242,13 +244,20 @@ void StagesTab::sync_editor(Context& ctx)
     uint64_t k = st3d::fnv(&version, sizeof version);
     int keys[] = { ed.time, mode, sel_base, mc_on, mc_show, env_ok, ground_builds, (int)std::lround(mc_focus[0]), (int)std::lround(mc_focus[1]),
                    (int)std::lround(mc_yaw * 1000), (int)std::lround(mc_pitch * 1000), (int)std::lround(mc_dist), mc_ptr_set,
-                   (int)std::lround(mc_ptr[0]), (int)std::lround(mc_ptr[1]) };
+                   (int)std::lround(mc_ptr[0]), (int)std::lround(mc_ptr[1]), ref_stage, refst != nullptr, ref_env_ok, props_tool, feet_cells };
     k = st3d::fnv(keys, sizeof keys, k);
+    k = st3d::fnv(&props_fp, sizeof props_fp, k);
     if (k == synced) {
         return;
     }
     synced = k;
-    ed.place_label = "Stage " + std::to_string(st->id);
+    const bool retail = ref_stage >= 0 && refst != nullptr;
+    const MvEnvDef& E = retail ? ref_env : envdef;
+    const bool E_ok = retail ? ref_env_ok : env_ok;
+    ed.place_label = retail ? "Stage " + std::to_string(ref_stage) + " (the game's)" : "Stage " + std::to_string(st->id);
+    pe.blocks_ui = retail ? 2 : 1;
+    pe.blocks_note = "The game's stages keep the disc's terrain: a mod folder cannot change their wall cells yet, so props here stop no unit "
+                     "(the game would need to take wall cells for a retail stage's terrain at load).";
     int msel_kind = -1, msel_id = -1;
     if (ed.marker_sel >= 0 && ed.marker_sel < (int)ed.markers.size()) {
         msel_kind = ed.markers[(size_t)ed.marker_sel].kind;
@@ -257,7 +266,42 @@ void StagesTab::sync_editor(Context& ctx)
     /* the placements */
     std::vector<s3d::Object> objs(FKST_PIECES);
     uint64_t used = 0;
-    for (int i = 0; i < FKST_PIECES; i++) {
+    for (int i = 0; retail && i < FKST_PIECES; i++) {
+        /* the game's stage: its own pieces where its table puts them (10-17 at the bases), locked */
+        s3d::Object& o = objs[(size_t)i];
+        o.tag = i;
+        o.asset.kind = s3d::Asset::Local, o.asset.a = ref_stage, o.asset.p = i;
+        bool have = ed.entry(ctx, o.asset) != nullptr;
+        if (!have) {
+            o.asset = s3d::Asset();
+        }
+        o.name = std::string(k_job[i]) + (have ? ": " + o.asset.key() : std::string());
+        bool base_model = i >= 10 && i <= 17;
+        const FkstBase& b = refst->base[base_model ? i - 10 : 0];
+        if (base_model) {
+            o.pos[0] = b.x, o.pos[1] = fkst_height_at(shown(), b.x, b.z), o.pos[2] = b.z;
+            o.rot[1] = (float)b.heading;
+        } else if (E_ok) {
+            std::memcpy(o.pos, E.place[i].pos, sizeof o.pos);
+            std::memcpy(o.rot, E.place[i].rot_deg, sizeof o.rot);
+        }
+        o.scale[0] = o.scale[1] = o.scale[2] = 2.0f;
+        if (i == 9) {
+            o.scale[1] = 3.0f;
+        }
+        int t = std::clamp(ed.time, 0, 2);
+        o.fog = E_ok ? E.place[i].fog[0] != 0 : true;
+        o.pobj_mask = E_ok ? E.place[i].pobj_mask[t] : 0;
+        /* the map draws a placement whose time-0 "shown" bit is set (stage 3's wall, placement 7, has it clear and is never drawn) */
+        o.shown = have && i != 18 && i != 19 && (!base_model || b.used) && (base_model || !E_ok || E.place[i].shown[0] != 0);
+        o.locked = true;
+        o.scalable = false;
+        o.selectable = false;
+        if (have) {
+            used += (ed.asset_size(ctx, o.asset) + 31u) & ~31u;
+        }
+    }
+    for (int i = 0; !retail && i < FKST_PIECES; i++) {
         s3d::Object& o = objs[(size_t)i];
         const FkstPiece& p = st->piece[i];
         o.tag = i;
@@ -267,7 +311,7 @@ void StagesTab::sync_editor(Context& ctx)
         if (base_model) {
             const FkstBase& b = st->base[i - 10];
             o.pos[0] = b.x;
-            o.pos[1] = fkst_height_at(st.get(), b.x, b.z);
+            o.pos[1] = fkst_height_at(shown(), b.x, b.z);
             o.pos[2] = b.z;
             o.rot[1] = (float)b.heading;
             o.move_axes = 5; /* on the ground: its height is the terrain's */
@@ -289,18 +333,29 @@ void StagesTab::sync_editor(Context& ctx)
         o.fog = i == 9 && p.kind == FKST_PIECE_GEN ? false : donor_used ? envdef.place[i].fog[0] != 0 : true; /* the map reads the day bit */
         o.shown = p.kind != FKST_PIECE_NONE && i != 18 && i != 19 && (!base_model || st->base[i - 10].used);
         o.selectable = o.shown && ((mode == MODE_SCENERY && i >= FKST_PLACE_FIRST && i <= FKST_PLACE_LAST) || (mode == MODE_BASES && base_model));
+        o.scalable = false;
         if (p.kind != FKST_PIECE_NONE && !(base_model && !st->base[i - 10].used)) {
             used += (ed.asset_size(ctx, o.asset) + 31u) & ~31u;
         }
     }
     ed.objs = objs;
-    ed.budget_used = used;
+    /* the props of the place after the placements (objects 20 on), checked as the game checks them */
+    ed.mod_assets.clear();
+    pe.mod_assets(ed.mod_assets);
+    props_base(ctx, pbase);
+    s3d::PropsPlace* ppl = props_place(false);
+    pe.check(ed, ctx, ppl, pbase, prep);
+    pe.fill(ed, ctx, ppl, &prep);
+    for (size_t i = FKST_PIECES; i < ed.objs.size(); i++) {
+        ed.objs[i].selectable = props_mode() && ed.objs[i].shown;
+    }
+    ed.budget_used = ppl != nullptr && !ppl->props.empty() ? prep.scene : used;
     ed.budget_limit = FKST_SCENE_MAX;
     /* the lights and fog of the clock key, as the map makes them */
     std::memset(&ed.env, 0, sizeof ed.env);
-    ed.has_env = env_ok;
-    if (env_ok) {
-        ed.env = envdef.env[std::clamp(ed.time, 0, 2)];
+    ed.has_env = E_ok;
+    if (E_ok) {
+        ed.env = E.env[std::clamp(ed.time, 0, 2)];
         static const int types[3] = { 1, 2, 3 }; /* light_set_ambient, light_set_infinite, light_set_point */
         for (int l = 0; l < 8; l++) {
             ed.env.light[l].type = l < 3 ? types[l] : 0;
@@ -315,7 +370,7 @@ void StagesTab::sync_editor(Context& ctx)
             pl.color[0] = pl.color[1] = pl.color[2] = pl.color[3] = 255;
             const float* pp = mc_ptr_set ? mc_ptr : mc_focus;
             pl.pos[0] = pp[0];
-            pl.pos[1] = fkst_height_at(st.get(), pp[0], pp[1]) + 40.0f;
+            pl.pos[1] = fkst_height_at(shown(), pp[0], pp[1]) + 40.0f;
             pl.pos[2] = pp[1];
             float k2 = 0.0002f;
             std::memcpy(&pl.desc[5], &k2, 4);
@@ -323,13 +378,13 @@ void StagesTab::sync_editor(Context& ctx)
     }
     /* markers: a base without a model, the map camera */
     std::vector<s3d::Marker> mk;
-    for (int b = 0; b < FKST_BASES; b++) {
+    for (int b = 0; !retail && b < FKST_BASES; b++) {
         if (!st->base[b].used || st->piece[10 + b].kind != FKST_PIECE_NONE) {
             continue;
         }
         s3d::Marker m;
         m.kind = st3d::MK_BASE, m.id = b;
-        m.pos[0] = st->base[b].x, m.pos[1] = fkst_height_at(st.get(), st->base[b].x, st->base[b].z), m.pos[2] = st->base[b].z;
+        m.pos[0] = st->base[b].x, m.pos[1] = fkst_height_at(shown(), st->base[b].x, st->base[b].z), m.pos[2] = st->base[b].z;
         m.color = mapview::side_color(3);
         m.label = st->base[b].name[0] ? std::string(st->base[b].name) : "Base " + std::to_string(b);
         m.movable = mode == MODE_BASES;
@@ -380,6 +435,9 @@ void StagesTab::sync_editor(Context& ctx)
 
 bool StagesTab::asset_bytes(const s3d::Asset& a, std::vector<uint8_t>& out)
 {
+    if (pe.asset_bytes(a, out)) {
+        return true;
+    }
     if (a.kind != s3d::Asset::File) {
         return false;
     }
@@ -413,6 +471,15 @@ bool StagesTab::asset_bytes(const s3d::Asset& a, std::vector<uint8_t>& out)
 void StagesTab::edited(s3d::Editor& e, bool)
 {
     bool changed = false;
+    if (s3d::PropsPlace* pl = props_place(false)) {
+        changed = pe.take_edits(e, *pl);
+    }
+    if (ref_stage >= 0 && refst != nullptr) {
+        if (changed) {
+            bump();
+        }
+        return; /* the game's stage: only its props move */
+    }
     for (const s3d::Object& o : e.objs) {
         int i = o.tag;
         if (i >= FKST_PLACE_FIRST && i <= FKST_PLACE_LAST && st->piece[i].kind != FKST_PIECE_NONE) {
@@ -493,15 +560,22 @@ void StagesTab::marker_moved(s3d::Editor& e, int index, const float pos[3], bool
 
 std::string StagesTab::refuse_asset(const s3d::Asset& a, int part)
 {
+    if (props_mode()) {
+        std::string r = props_refusal();
+        if (!r.empty()) {
+            return r;
+        }
+        return ctx_ != nullptr ? pe.refuse(ed, *ctx_, a, part) : std::string("not ready");
+    }
     if (ref_stage >= 0) {
         return "A retail stage is shown for reference; choose Reference: none first.";
     }
     if (part >= 0) {
-        return "A placement takes a whole piece; single meshes come with props.";
+        return "A placement takes a whole piece; single meshes are props (the Props tool).";
     }
     if (a.kind != s3d::Asset::Battle && a.kind != s3d::Asset::Local) {
-        return a.kind == s3d::Asset::File ? "A file of your own goes in through Scenery: Your file."
-                                          : "A placement takes a scenery piece (an arena or stage piece); other models come with props.";
+        return a.kind == s3d::Asset::File ? "A file of your own goes in through Scenery: Your file (or as a prop: the Props tool)."
+                                          : "A placement takes a scenery piece (an arena or stage piece); other models are props (the Props tool).";
     }
     return std::string();
 }
@@ -522,6 +596,14 @@ bool StagesTab::place_asset(s3d::Editor& e, const s3d::Asset& as, int part, cons
     if (!why.empty()) {
         return false;
     }
+    if (props_mode()) {
+        s3d::PropsPlace* pl = props_place(true);
+        if (pl == nullptr || ctx_ == nullptr) {
+            why = props_refusal().empty() ? "not ready" : props_refusal();
+            return false;
+        }
+        return pe.place(e, *ctx_, *pl, as, part, at, why);
+    }
     int k = -1;
     if (at == nullptr && e.sel.size() == 1 && e.sel[0] >= FKST_PLACE_FIRST && e.sel[0] <= FKST_PLACE_LAST) {
         k = e.sel[0]; /* the selected placement takes the piece */
@@ -530,7 +612,7 @@ bool StagesTab::place_asset(s3d::Editor& e, const s3d::Asset& as, int part, cons
         k = free_placement();
     }
     if (k < 0) {
-        why = "Placements 1 to 8 all hold a piece: select one to give it this piece (more objects come with props).";
+        why = "Placements 1 to 8 all hold a piece: select one to give it this piece (or place it as a prop: the Props tool).";
         return false;
     }
     FkstPiece& p = st->piece[k];
@@ -556,48 +638,86 @@ bool StagesTab::place_asset(s3d::Editor& e, const s3d::Asset& as, int part, cons
 
 bool StagesTab::add_objects(s3d::Editor& e, const std::vector<s3d::Object>& v, std::string& why)
 {
-    /* until props exist, many objects can only fill the free placements 1-8 (whole pieces, whole units and degrees, no scale) */
-    std::vector<int> freev;
-    for (int p = FKST_PLACE_FIRST; p <= FKST_PLACE_LAST; p++) {
-        if (st->piece[p].kind == FKST_PIECE_NONE) {
-            freev.push_back(p);
+    /* many objects at once (a paste, Editor::scatter) become props of the place, in the active group: all of them or none (the place's
+     * limits as the game counts them) */
+    why = props_refusal();
+    s3d::PropsPlace* pl0 = why.empty() ? props_place(true) : nullptr;
+    if (pl0 == nullptr || ctx_ == nullptr) {
+        if (why.empty()) {
+            why = "not ready";
         }
-    }
-    if (v.size() > freev.size()) {
-        why = std::to_string(v.size()) + " objects, but only " + std::to_string(freev.size()) + " free placements (1 to 8); more come with props.";
         return false;
     }
     for (const s3d::Object& o : v) {
-        why = refuse_asset(o.asset, o.part);
+        why = pe.refuse(e, *ctx_, o.asset, o.part);
         if (!why.empty()) {
             return false;
         }
     }
-    std::vector<int> made;
-    for (size_t n = 0; n < v.size(); n++) {
-        int k = freev[n];
-        st->piece[k] = FkstPiece{};
-        st->piece[k].kind = FKST_PIECE_REF;
-        std::snprintf(st->piece[k].ref, sizeof st->piece[k].ref, "%s", v[n].asset.key().c_str());
-        st->place_set[k] = 1;
-        for (int c = 0; c < 3; c++) {
-            st->place_pos[k][c] = (int)std::lround(v[n].pos[c]);
-            st->place_rot[k][c] = (int)std::lround(v[n].rot[c]);
+    int group = pe.group_for_new(e, *pl0);
+    s3d::PropsPlace trial = *pl0;
+    std::vector<int> ids;
+    int next = trial.new_prop_id();
+    for (const s3d::Object& o : v) {
+        if (next < 0 || next > FK_PROPS_INDEX_MAX) {
+            why = "Every prop number (0 to 4095) is taken on this place.";
+            return false;
         }
-        made.push_back(k);
+        s3d::Prop p;
+        p.id = next++;
+        p.asset = o.asset.key();
+        p.part = o.part;
+        p.group = group;
+        for (int c = 0; c < 3; c++) {
+            p.pos[c] = o.pos[c];
+            p.rot[c] = o.rot[c];
+            p.scale[c] = o.scale[c] / pe.world_scale;
+        }
+        trial.props.push_back(p);
+        ids.push_back(p.id);
     }
-    mode = MODE_SCENERY;
+    trial.need_group(group);
+    trial.tidy();
+    s3d::PropsReport rep;
+    pe.check(e, *ctx_, &trial, pbase, rep);
+    for (int id : rep.left_out) {
+        if (std::find(ids.begin(), ids.end(), id) != ids.end()) {
+            for (const auto& l : rep.lines) {
+                if (l.prop == id) {
+                    why = l.text;
+                    break;
+                }
+            }
+            if (why.empty()) {
+                why = "the place's limits would leave props out";
+            }
+            return false;
+        }
+    }
+    *pl0 = trial;
+    mode = MODE_PROPS;
     bump();
     synced = 0;
     sync_editor(*ctx_);
-    e.sel = made;
+    e.sel.clear();
     e.marker_sel = -1;
-    ctx_->log(Level::Info, "Stages: %d objects put into placements %d to %d.", (int)made.size(), made.front(), made.back());
+    for (int i = 0; i < (int)e.objs.size(); i++) {
+        if (s3d::PropsEdit::is_prop(e.objs[(size_t)i]) && std::find(ids.begin(), ids.end(), e.objs[(size_t)i].tag - s3d::kPropTag) != ids.end()) {
+            e.sel.push_back(i);
+        }
+    }
+    ctx_->log(Level::Info, "Stages: %d props added to %s.", (int)ids.size(), trial.key().c_str());
     return true;
 }
 
 bool StagesTab::duplicate(s3d::Editor& e, const std::vector<int>& selv, std::string& why)
 {
+    for (int i : selv) {
+        if (i >= 0 && i < (int)e.objs.size() && s3d::PropsEdit::is_prop(e.objs[(size_t)i])) {
+            s3d::PropsPlace* pl = props_place(true);
+            return pl != nullptr && pe.duplicate(e, *pl, selv, why); /* props selected: the props are copied */
+        }
+    }
     std::vector<int> made;
     for (int k : selv) {
         if (k < FKST_PLACE_FIRST || k > FKST_PLACE_LAST || st->piece[k].kind == FKST_PIECE_NONE) {
@@ -630,8 +750,22 @@ bool StagesTab::duplicate(s3d::Editor& e, const std::vector<int>& selv, std::str
     return true;
 }
 
-bool StagesTab::remove(s3d::Editor&, const std::vector<int>& selv, std::string& why)
+bool StagesTab::remove(s3d::Editor& e, const std::vector<int>& selv, std::string& why)
 {
+    for (int i : selv) {
+        if (i >= 0 && i < (int)e.objs.size() && s3d::PropsEdit::is_prop(e.objs[(size_t)i])) {
+            s3d::PropsPlace* pl = props_place(true);
+            if (pl != nullptr && pe.remove(e, *pl, selv)) {
+                return true;
+            }
+            why = "The selected props cannot be removed.";
+            return false;
+        }
+    }
+    if (ref_stage >= 0 && refst != nullptr) {
+        why = "The game's own pieces stay; only props can be removed.";
+        return false;
+    }
     bool any = false;
     for (int k : selv) {
         if (k >= FKST_PLACE_FIRST && k <= FKST_PLACE_LAST) {
@@ -650,14 +784,48 @@ bool StagesTab::remove(s3d::Editor&, const std::vector<int>& selv, std::string& 
 
 bool StagesTab::tool_active(s3d::Editor&)
 {
-    return view_mode == 1 && ref_stage < 0 && (mode == MODE_PAINT || mode == MODE_HEIGHT) && !mc_on;
+    if (view_mode != 1 || mc_on) {
+        return false;
+    }
+    if (props_mode() && props_tool == 1) {
+        return props_refusal().empty(); /* the scatter brush */
+    }
+    return ref_stage < 0 && (mode == MODE_PAINT || mode == MODE_HEIGHT);
 }
 
-void StagesTab::tool_input(s3d::Editor&, int phase, float sx, float sy)
+void StagesTab::tool_input(s3d::Editor& e, int phase, float sx, float sy)
 {
     float p[3];
     bool hit = terrain_hit(sx, sy, p);
     hover_frame = hit ? ImGui::GetFrameCount() : -1;
+    if (props_mode() && props_tool == 1) {
+        /* the scatter brush: one undo step per stroke (dropped when the stroke changed nothing) */
+        if (hit) {
+            std::memcpy(hover_pt, p, sizeof hover_pt);
+        }
+        s3d::PropsPlace* pl = props_place(true);
+        if (pl == nullptr || ctx_ == nullptr) {
+            return;
+        }
+        if (phase == 0 && hit) {
+            push_undo();
+            scatter_stroke = true;
+            pe.stroke_begin(stroke_seed++);
+            pe.stroke_dab(e, *ctx_, *props_place(true), pbase, p[0], p[2]);
+            strokes3d++;
+        } else if (phase == 1 && scatter_stroke && pe.stroking() && hit) {
+            pe.stroke_dab(e, *ctx_, *props_place(true), pbase, p[0], p[2]);
+        } else if (phase == 2 && scatter_stroke) {
+            scatter_stroke = false;
+            int n = pe.stroke_end();
+            if (n == 0 && !undo_.empty()) {
+                undo_.pop_back(); /* the stroke changed nothing */
+            }
+            ctx_->log(pe.stopped.empty() ? Level::Info : Level::Warn, "Stages: the stroke %s %d prop%s%s%s.", pe.brush.mode == 1 ? "erased" : "scattered", n,
+                      n == 1 ? "" : "s", pe.stopped.empty() ? "" : "; it stopped: ", pe.stopped.c_str());
+        }
+        return;
+    }
     if (hit) {
         std::memcpy(hover_pt, p, sizeof hover_pt);
         char b[96];
@@ -690,7 +858,7 @@ void StagesTab::ground_ring(ImDrawList* dl, float x, float z, float r, ImU32 col
     for (int s = 0; s <= n; s++) {
         float a = (float)s / (float)n * 6.2831853f;
         float px = x + std::cos(a) * r, pz = z + std::sin(a) * r;
-        s3d::V3 q(px, fkst_height_at(st.get(), px, pz) + 1.0f, pz);
+        s3d::V3 q(px, fkst_height_at(shown(), px, pz) + 1.0f, pz);
         if (s > 0) {
             s3d::draw_line3d(dl, vp, prev, q, st3d::k_shadow, th + 1.5f);
             s3d::draw_line3d(dl, vp, prev, q, col, th);
@@ -704,15 +872,15 @@ void StagesTab::overlay(s3d::Editor& e, ImDrawList* dl)
     const s3d::ViewProj vp = e.viewproj();
     /* every base: its radius on the ground and its heading (the direction its model faces) */
     for (int b = 0; b < FKST_BASES; b++) {
-        const FkstBase& bs = st->base[b];
+        const FkstBase& bs = shown()->base[b];
         if (!bs.used) {
             continue;
         }
         bool on = b == sel_base && mode == MODE_BASES;
         float r = 10.0f * (float)bs.radius;
         ground_ring(dl, bs.x, bs.z, r, on ? st3d::k_ring_sel : st3d::k_ring, on ? 2.0f : 1.2f);
-        float h = (float)bs.heading * 3.14159265f / 180.0f, y = fkst_height_at(st.get(), bs.x, bs.z) + 1.0f;
-        s3d::V3 c(bs.x, y, bs.z), tip(bs.x + std::sin(h) * r, fkst_height_at(st.get(), bs.x + std::sin(h) * r, bs.z + std::cos(h) * r) + 1.0f, bs.z + std::cos(h) * r);
+        float h = (float)bs.heading * 3.14159265f / 180.0f, y = fkst_height_at(shown(), bs.x, bs.z) + 1.0f;
+        s3d::V3 c(bs.x, y, bs.z), tip(bs.x + std::sin(h) * r, fkst_height_at(shown(), bs.x + std::sin(h) * r, bs.z + std::cos(h) * r) + 1.0f, bs.z + std::cos(h) * r);
         s3d::draw_line3d(dl, vp, c, tip, on ? st3d::k_ring_sel : st3d::k_ring, on ? 2.0f : 1.2f);
         float sx, sy;
         if (vp.project(s3d::V3(bs.x, y + 40.0f, bs.z), sx, sy)) {
@@ -731,8 +899,8 @@ void StagesTab::overlay(s3d::Editor& e, ImDrawList* dl)
                     continue;
                 }
                 float x0 = fkst_world(cx), z0 = fkst_world(cz), x1 = x0 + 32.0f, z1 = z0 + 32.0f;
-                s3d::V3 q[4] = { { x0, st->h[cz][cx] + 1.0f, z0 }, { x1, st->h[cz][cx + 1] + 1.0f, z0 }, { x1, st->h[cz + 1][cx + 1] + 1.0f, z1 },
-                                 { x0, st->h[cz + 1][cx] + 1.0f, z1 } };
+                s3d::V3 q[4] = { { x0, shown()->h[cz][cx] + 1.0f, z0 }, { x1, shown()->h[cz][cx + 1] + 1.0f, z0 }, { x1, shown()->h[cz + 1][cx + 1] + 1.0f, z1 },
+                                 { x0, shown()->h[cz + 1][cx] + 1.0f, z1 } };
                 ImVec2 s[4];
                 bool ok = true;
                 for (int i = 0; i < 4 && ok; i++) {
@@ -745,8 +913,44 @@ void StagesTab::overlay(s3d::Editor& e, ImDrawList* dl)
         }
     }
     /* the brush on the ground under the pointer, and a line while the Line tool draws */
-    if (tool_active(e) && (hover_frame >= ImGui::GetFrameCount() - 1 || stroke)) {
-        float r = (mode == MODE_PAINT && shape == SHAPE_FILL ? 0.5f : brush) * FKST_CELL;
+    /* the cells the props' footprints make walls (a new stage; "blocks units") */
+    if (ref_stage < 0 && feet_cells > 0) {
+        /* one plain quad per cell (4 vertices: every cell of the map stays inside one draw list's 16-bit indices), and a line along the
+         * footprints' outer edges */
+        ImDrawListFlags fl = dl->Flags;
+        dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+        auto wall = [&](int x, int z) { return x >= 0 && z >= 0 && x < FKST_CELLS && z < FKST_CELLS && feet[(size_t)(z * FKST_CELLS + x)] != 0; };
+        auto pt = [&](int vx, int vz, ImVec2& s) {
+            s3d::V3 q(fkst_world(vx), st->h[vz][vx] + 1.5f, fkst_world(vz));
+            return vp.to_view(q).z < -1.0f && vp.project(q, s.x, s.y);
+        };
+        for (int cz = 0; cz < FKST_CELLS; cz++) {
+            for (int cx = 0; cx < FKST_CELLS; cx++) {
+                if (!wall(cx, cz)) {
+                    continue;
+                }
+                ImVec2 s[4];
+                if (pt(cx, cz, s[0]) && pt(cx + 1, cz, s[1]) && pt(cx + 1, cz + 1, s[2]) && pt(cx, cz + 1, s[3])) {
+                    dl->AddQuadFilled(s[0], s[1], s[2], s[3], st3d::k_foot);
+                    if (!wall(cx, cz - 1)) {
+                        dl->AddLine(s[0], s[1], st3d::k_foot_line, 1.0f);
+                    }
+                    if (!wall(cx + 1, cz)) {
+                        dl->AddLine(s[1], s[2], st3d::k_foot_line, 1.0f);
+                    }
+                    if (!wall(cx, cz + 1)) {
+                        dl->AddLine(s[2], s[3], st3d::k_foot_line, 1.0f);
+                    }
+                    if (!wall(cx - 1, cz)) {
+                        dl->AddLine(s[3], s[0], st3d::k_foot_line, 1.0f);
+                    }
+                }
+            }
+        }
+        dl->Flags = fl;
+    }
+    if (tool_active(e) && (hover_frame >= ImGui::GetFrameCount() - 1 || stroke || scatter_stroke)) {
+        float r = props_mode() && props_tool == 1 ? pe.brush.radius : (mode == MODE_PAINT && shape == SHAPE_FILL ? 0.5f : brush) * FKST_CELL;
         ground_ring(dl, hover_pt[0], hover_pt[2], r, st3d::k_ring, 1.5f);
     }
     if (stroke && mode == MODE_PAINT && shape == SHAPE_LINE && line_x >= 0) {
@@ -754,7 +958,7 @@ void StagesTab::overlay(s3d::Editor& e, ImDrawList* dl)
         s3d::V3 prev;
         for (int k = 0; k <= 32; k++) {
             float t = (float)k / 32.0f, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
-            s3d::V3 q(x, fkst_height_at(st.get(), x, z) + 1.0f, z);
+            s3d::V3 q(x, fkst_height_at(shown(), x, z) + 1.0f, z);
             if (k > 0) {
                 s3d::draw_line3d(dl, vp, prev, q, st3d::k_shadow, std::max(2.0f, brush * 2.0f) + 1.5f);
                 s3d::draw_line3d(dl, vp, prev, q, st3d::k_ring, std::max(2.0f, brush * 2.0f));
@@ -788,6 +992,152 @@ int StagesTab::footprint_walls(Context& ctx, const s3d::Object& o, int id)
     return n;
 }
 
+/* ---- props ------------------------------------------------------------------------------------------------------------------- */
+
+/* Which placements of the shown stage hold a piece (a group fills a free one: 0-8 and 18 on a map). */
+void StagesTab::props_base(Context& ctx, s3d::PropsBase& b)
+{
+    b = s3d::PropsBase();
+    b.battle = false;
+    b.id = props_id();
+    for (int i = 0; i < FKST_PIECES; i++) {
+        s3d::Asset a;
+        if (ref_stage >= 0 && refst != nullptr) {
+            a.kind = s3d::Asset::Local, a.a = ref_stage, a.p = i;
+            if (ed.entry(ctx, a) == nullptr) {
+                continue;
+            }
+        } else {
+            if (st->piece[i].kind == FKST_PIECE_NONE) {
+                continue;
+            }
+            a = piece_asset(i);
+        }
+        b.piece[i] = true;
+        b.piece_size[i] = a.kind != s3d::Asset::None ? ed.asset_size(ctx, a) : 0;
+    }
+}
+
+/* The wall cells of the new stage's props that block units: rebuilt when a prop moves, turns, scales, changes its setting, comes or
+ * goes (undo restores the props, so it restores the cells). */
+void StagesTab::sync_feet(Context& ctx)
+{
+    const s3d::PropsPlace* pl = pe.doc.find(false, st->id);
+    uint64_t k = st3d::fnv(&st->id, sizeof st->id);
+    if (pl != nullptr) {
+        for (const s3d::Prop& p : pl->props) {
+            k = st3d::fnv(&p.id, sizeof p.id, k);
+            k = st3d::fnv(p.asset.data(), p.asset.size(), k);
+            k = st3d::fnv(&p.part, sizeof p.part, k);
+            k = st3d::fnv(p.pos, sizeof p.pos, k);
+            k = st3d::fnv(p.rot, sizeof p.rot, k);
+            k = st3d::fnv(p.scale, sizeof p.scale, k);
+            k = st3d::fnv(&p.blocks, sizeof p.blocks, k);
+        }
+    }
+    if (k == feet_key || ctx.engine_busy() || !ctx.has_disc()) {
+        return;
+    }
+    std::unique_ptr<FkstStage> tmp(new FkstStage());
+    std::memset(tmp->ids, 0, sizeof tmp->ids);
+    bool complete = true;
+    int n_props = 0;
+    for (size_t i = 0; pl != nullptr && i < pl->props.size(); i++) {
+        const s3d::Prop& p = pl->props[i];
+        float x, z, hx, hz, deg;
+        if (!pe.blocks(ed, ctx, p)) {
+            continue;
+        }
+        if (!pe.footprint(ed, ctx, p, x, z, hx, hz, deg)) {
+            complete = complete && !ctx.engine_busy();
+            continue;
+        }
+        fkst_footprint(tmp.get(), x, z, hx, hz, deg, FKST_WALL);
+        n_props++;
+    }
+    if (!complete) {
+        return; /* a model not loaded yet: again next frame */
+    }
+    feet_key = k;
+    feet_cells = 0;
+    for (int cz = 0; cz < FKST_CELLS; cz++) {
+        for (int cx = 0; cx < FKST_CELLS; cx++) {
+            uint8_t w = tmp->ids[cz][cx] == FKST_WALL ? 1 : 0;
+            feet[(size_t)(cz * FKST_CELLS + cx)] = w;
+            feet_cells += w;
+        }
+    }
+    feet_props = n_props;
+    check_version = 0;
+    view_version = 0;
+    eff_feet = ~0ull;
+}
+
+const FkstStage* StagesTab::effective()
+{
+    if (eff_ver != version || eff_feet != feet_key) {
+        eff_ver = version;
+        eff_feet = feet_key;
+        *eff = *st;
+        for (int cz = 0; cz < FKST_CELLS; cz++) {
+            for (int cx = 0; cx < FKST_CELLS; cx++) {
+                if (feet[(size_t)(cz * FKST_CELLS + cx)]) {
+                    eff->ids[cz][cx] = FKST_WALL;
+                }
+            }
+        }
+    }
+    return eff.get();
+}
+
+void StagesTab::frame_props(Context& ctx)
+{
+    std::string why = props_refusal();
+    s3d::PropsPlace* pl = why.empty() ? props_place(true) : nullptr;
+    if (pl == nullptr) {
+        if (ui::begin_frame("Props")) {
+            ui::banner(ui::Status::Info, "No props here", why.empty() ? std::string("Open a disc first.") : why);
+        }
+        ui::end_frame();
+        return;
+    }
+    /* "blocks units": what the footprints do on this stage, at the end of the Props frame */
+    pe.frame_extra = [this]() {
+        ImGui::PushTextWrapPos(ImGui::GetContentRegionMax().x);
+        if (ref_stage >= 0 && refst != nullptr) {
+            ui::status(ui::Status::Info, pe.blocks_note.c_str());
+        } else if (!pe.doc.find(false, st->id) || pe.doc.find(false, st->id)->props.empty()) {
+            ui::text_dim("%s", "Props that block units (buildings, by default) turn their footprint into wall cells.");
+        } else {
+            std::string t = feet_props == 0 ? std::string("No prop blocks units: units walk through them all.")
+                                            : std::to_string(feet_props) + " prop" + (feet_props == 1 ? "" : "s") + " block" + (feet_props == 1 ? "s" : "") +
+                                                  " units: " + std::to_string(feet_cells) + " wall cell" + (feet_cells == 1 ? "" : "s") +
+                                                  " in the terrain (tinted in the view; the walk check under Checks sees them).";
+            ui::text_dim("%s", t.c_str());
+        }
+        ImGui::PopTextWrapPos();
+    };
+    pe.frame(ctx, ed, *pl, pbase, prep, &fold_props, true);
+    if (!fold_props) {
+        return;
+    }
+    /* the selected prop */
+    const s3d::Prop* sp = nullptr;
+    if (!ed.sel.empty() && ed.sel[0] >= 0 && ed.sel[0] < (int)ed.objs.size() && s3d::PropsEdit::is_prop(ed.objs[(size_t)ed.sel[0]])) {
+        sp = pl->prop(ed.objs[(size_t)ed.sel[0]].tag - s3d::kPropTag);
+    }
+    if (sp != nullptr) {
+        std::string sub = "Prop " + std::to_string(sp->id) + (ed.sel.size() > 1 ? " and " + std::to_string(ed.sel.size() - 1) + " more" : std::string());
+        ui::FrameOpts fo;
+        fo.sub = sub.c_str();
+        if (ui::begin_frame("Selected", fo)) {
+            s3d::Prop copy = *sp;
+            pe.selected(ctx, ed, *pl, copy, prep);
+        }
+        ui::end_frame();
+    }
+}
+
 /* ---- the panels -------------------------------------------------------------------------------------------------------------- */
 
 void StagesTab::frame_mapcam(Context& ctx)
@@ -815,12 +1165,12 @@ void StagesTab::frame_mapcam(Context& ctx)
         char cur[32] = "Pick a base";
         if (ui::begin_combo("##mcbase", cur, ImGui::GetContentRegionAvail().x)) {
             for (int b = 0; b < FKST_BASES; b++) {
-                if (!st->base[b].used) {
+                if (!shown()->base[b].used) {
                     continue;
                 }
-                std::string l = "Base " + std::to_string(b) + (st->base[b].name[0] ? std::string(": ") + st->base[b].name : std::string());
+                std::string l = "Base " + std::to_string(b) + (shown()->base[b].name[0] ? std::string(": ") + shown()->base[b].name : std::string());
                 if (ImGui::Selectable(l.c_str())) {
-                    mc_focus[0] = st->base[b].x, mc_focus[1] = st->base[b].z;
+                    mc_focus[0] = shown()->base[b].x, mc_focus[1] = shown()->base[b].z;
                 }
             }
             ImGui::EndCombo();
@@ -880,19 +1230,27 @@ void StagesTab::draw_view3d(Context& ctx, ImVec2 a)
     ImGui::EndChild();
     float top = ImGui::GetFrameHeight() + ui::px(6);
     float assets_h = show_assets ? std::round(std::max(ui::px(150), (a.y - top) * 0.3f)) : 0.0f;
-    float foot = ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetFrameHeight() + ui::px(14);
+    bool pm = props_mode();
+    float meters_h = pm ? ImGui::GetTextLineHeightWithSpacing() + ui::px(8) : 0.0f;
+    float foot = ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetFrameHeight() + ui::px(14) + meters_h;
     float vh = std::max(ui::px(120), a.y - top - foot - assets_h);
     ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + top));
     ed.view(ctx, "##stage3d", ImVec2(a.x, vh));
     ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + top + vh + ui::px(4)));
     ed.budget_meter(a.x);
+    if (pm) {
+        pe.meters(prep, a.x);
+    }
     ImGui::Dummy(ImVec2(1, ui::px(2)));
-    const char* hint = mode == MODE_PAINT || mode == MODE_HEIGHT ? "Left drag paints on the ground; right drag orbits, middle drag pans, the wheel zooms."
+    const char* hint = pm && props_tool == 1 ? "Left drag scatters the brush's assets on the ground (Erase takes them out); right drag orbits."
+                     : pm                    ? "Drop an asset on the ground, then move, turn and scale it with the handles. Right drag orbits."
+                     : mode == MODE_PAINT || mode == MODE_HEIGHT ? "Left drag paints on the ground; right drag orbits, middle drag pans, the wheel zooms."
                      : mode == MODE_BASES ? "Click a base's model, then drag its handles: on the ground, and its heading (Turn). Right drag orbits."
                                           : "Click scenery 1-8, then move and turn it with the handles (whole units and degrees). Right drag orbits.";
-    ui::checkbox("Assets", &show_assets, "The disc's pieces to put into placements 1-8 (double-click, Place, or drag into the view)");
+    ui::checkbox("Assets", &show_assets, pm ? "Models to place as props (double-click, Place, or drag into the view) and to put on the scatter brush"
+                                            : "The disc's pieces to put into placements 1-8 (double-click, Place, or drag into the view)");
     ImGui::SameLine(0, ui::px(12));
-    if (!last_hover.empty() && (mode == MODE_PAINT || mode == MODE_HEIGHT)) {
+    if (!last_hover.empty() && (mode == MODE_PAINT || mode == MODE_HEIGHT) && !pm) {
         ui::text_dim("%s", last_hover.c_str());
     } else {
         ui::text_dim("%s", hint);
@@ -900,7 +1258,7 @@ void StagesTab::draw_view3d(Context& ctx, ImVec2 a)
     if (show_assets) {
         ui::FrameOpts fo;
         fo.height = -1;
-        std::string sub = std::to_string(ed.items(0).size() + ed.items(1).size()) + " pieces on the disc";
+        std::string sub = pm ? std::string("as props") : std::to_string(ed.items(0).size() + ed.items(1).size()) + " pieces on the disc";
         fo.sub = sub.c_str();
         if (ui::begin_frame("Assets", fo)) {
             ed.browser(ctx, ImVec2(0, 0));
@@ -924,12 +1282,12 @@ bool StagesTab::test_3d(Context& ctx, const std::string& verb, const std::string
         }
         sync_editor(ctx);
         char b[200];
-        float y0 = fkst_height_at(st.get(), v[0], v[1]);
+        float y0 = fkst_height_at(shown(), v[0], v[1]);
         if (n == 2) {
             std::snprintf(b, sizeof b, "%f,%f,%f", v[0], y0, v[1]);
             return ed.test_action(ctx, "clickworld", b);
         }
-        std::snprintf(b, sizeof b, "%f,%f,%f,%f,%f,%f,24", v[0], y0, v[1], v[2], fkst_height_at(st.get(), v[2], v[3]), v[3]);
+        std::snprintf(b, sizeof b, "%f,%f,%f,%f,%f,%f,24", v[0], y0, v[1], v[2], fkst_height_at(shown(), v[2], v[3]), v[3]);
         return ed.test_action(ctx, "dragworld", b);
     }
     if (verb == "mapcam") { /* x,z[,yaw deg,pitch deg,distance] */
@@ -959,10 +1317,10 @@ bool StagesTab::test_3d(Context& ctx, const std::string& verb, const std::string
     }
     if (verb == "mapcambase") { /* n: the point at base n, the game's start angles, the unit list's distance unchanged */
         int b = std::atoi(arg.c_str());
-        if (b < 0 || b >= FKST_BASES || !st->base[b].used) {
+        if (b < 0 || b >= FKST_BASES || !shown()->base[b].used) {
             return fail("no base " + arg);
         }
-        mc_focus[0] = st->base[b].x, mc_focus[1] = st->base[b].z;
+        mc_focus[0] = shown()->base[b].x, mc_focus[1] = shown()->base[b].z;
         return true;
     }
     if (verb == "mapcamstart") {
@@ -1078,10 +1436,10 @@ bool StagesTab::test_3d(Context& ctx, const std::string& verb, const std::string
         }
         return true;
     }
-    if (verb == "logbases") { /* one line per used base: position, heading */
+    if (verb == "logbases") { /* one line per used base of the stage shown (a retail one too): position, heading */
         for (int b = 0; b < FKST_BASES; b++) {
-            if (st->base[b].used) {
-                ctx.log(Level::Info, "[test-ui] base %d: %.0f %.0f heading %d", b, st->base[b].x, st->base[b].z, st->base[b].heading);
+            if (shown()->base[b].used) {
+                ctx.log(Level::Info, "[test-ui] base %d: %.0f %.0f heading %d", b, shown()->base[b].x, shown()->base[b].z, shown()->base[b].heading);
             }
         }
         for (int i = 0; i < FKST_PIECES; i++) {
@@ -1094,6 +1452,69 @@ bool StagesTab::test_3d(Context& ctx, const std::string& verb, const std::string
     }
     if (verb == "expectstrokes3d") {
         return strokes3d == std::atoi(arg.c_str()) || fail(std::to_string(strokes3d));
+    }
+    if (verb.rfind("props.", 0) == 0) { /* props.<verb>: the props of the shown stage (s3d_props.h PropsEdit::test_action) */
+        std::string r = props_refusal();
+        if (!r.empty()) {
+            return fail(r);
+        }
+        sync_editor(ctx);
+        bool ok = pe.test_action(ctx, ed, *props_place(true), pbase, verb.substr(6), arg);
+        synced = 0;
+        sync_feet(ctx);
+        return ok || fail("unknown props verb");
+    }
+    if (verb == "ptool") { /* place | scatter: the Props tool's own tool */
+        props_tool = arg == "scatter" ? 1 : 0;
+        return true;
+    }
+    if (verb == "scatter3d") { /* x0,z0[,x1,z1]: a stroke of the scatter brush on the surface, world units, through the view's input */
+        int n = cell_arg(arg, v, 4) ? 4 : cell_arg(arg, v, 2) ? 2 : 0;
+        if (n == 0 || view_mode != 1 || !props_mode() || props_tool != 1) {
+            return fail(view_mode != 1 ? "the 3D view is not shown" : !props_mode() || props_tool != 1 ? "the scatter brush is not the tool" : "x0,z0[,x1,z1]");
+        }
+        sync_editor(ctx);
+        char b[200];
+        float y0 = fkst_height_at(shown(), v[0], v[1]);
+        if (n == 2) {
+            std::snprintf(b, sizeof b, "%f,%f,%f", v[0], y0, v[1]);
+            return ed.test_action(ctx, "clickworld", b);
+        }
+        std::snprintf(b, sizeof b, "%f,%f,%f,%f,%f,%f,24", v[0], y0, v[1], v[2], fkst_height_at(shown(), v[2], v[3]), v[3]);
+        return ed.test_action(ctx, "dragworld", b);
+    }
+    if (verb == "expectfeet") { /* <min>[,<max>]: wall cells the props' footprints make */
+        sync_feet(ctx);
+        int lo = 0, hi = 1 << 30;
+        if (std::sscanf(arg.c_str(), "%d,%d", &lo, &hi) == 1) {
+            hi = lo;
+        }
+        return (feet_cells >= lo && feet_cells <= hi) || fail(std::to_string(feet_cells) + " cells");
+    }
+    if (verb == "expectwall") { /* cx,cz,0|1: whether the cell is a wall in the terrain the game gets (painted or a prop's footprint) */
+        sync_feet(ctx);
+        if (!cell_arg(arg, v, 3)) {
+            return fail("cx,cz,0|1");
+        }
+        int cx = std::clamp((int)v[0], 0, FKST_CELLS - 1), cz = std::clamp((int)v[1], 0, FKST_CELLS - 1);
+        bool w = effective()->ids[cz][cx] == FKST_WALL;
+        return (int)w == (int)v[2] || fail(w ? "a wall" : "open (id " + std::to_string(effective()->ids[cz][cx]) + ")");
+    }
+    if (verb == "logfeet") { /* the footprint cells, one line per row that has any */
+        sync_feet(ctx);
+        for (int cz = 0; cz < FKST_CELLS; cz++) {
+            std::string row;
+            for (int cx = 0; cx < FKST_CELLS; cx++) {
+                if (feet[(size_t)(cz * FKST_CELLS + cx)]) {
+                    row += " " + std::to_string(cx);
+                }
+            }
+            if (!row.empty()) {
+                ctx.log(Level::Info, "[test-ui] footprint row %d:%s", cz, row.c_str());
+            }
+        }
+        ctx.log(Level::Info, "[test-ui] footprints: %d props, %d cells", feet_props, feet_cells);
+        return true;
     }
     if (verb == "footprint") { /* x,z,hx,hz,deg[,id]: wall cells (or the id) under a box on the ground */
         int n = cell_arg(arg, v, 6) ? 6 : cell_arg(arg, v, 5) ? 5 : 0;

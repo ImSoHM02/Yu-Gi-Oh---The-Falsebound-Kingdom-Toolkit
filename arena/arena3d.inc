@@ -603,7 +603,7 @@ void ArenasTab::edited(s3d::Editor& e, bool)
 std::string ArenasTab::snapshot()
 {
     FkaArena* a = cur();
-    std::string props = "@props\n" + pe.doc.snapshot();
+    std::string props = "@props\n" + pe.doc.snapshot(1); /* the arenas' props: the Stages tab keeps the stages' in its own undo list */
     if (a == nullptr || ref_arena >= 0) {
         return props;
     }
@@ -624,7 +624,7 @@ void ArenasTab::restore(s3d::Editor&, const std::string& s0)
 {
     size_t at = s0.rfind("@props\n");
     if (at != std::string::npos) {
-        pe.doc.restore(s0.substr(at + 7));
+        pe.doc.restore(s0.substr(at + 7), 1);
         bump();
     }
     std::string s = at == std::string::npos ? s0 : s0.substr(0, at);

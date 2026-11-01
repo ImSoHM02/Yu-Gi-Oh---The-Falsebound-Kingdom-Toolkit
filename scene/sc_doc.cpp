@@ -300,7 +300,7 @@ bool scene_load(const std::string& path, SceneSettings& s, std::vector<SceneObje
         n.stage = 0;
     }
     if (n.time < 0 || n.time > 2) {
-        n.time = 1;
+        n.time = 0;
     }
 
     std::vector<SceneObject> no;
