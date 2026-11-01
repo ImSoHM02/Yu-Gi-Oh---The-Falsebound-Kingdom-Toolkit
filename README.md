@@ -854,7 +854,8 @@ model library, its lights and fog, and edits what the tab gives it.
 ## Stages tab
 
 A painter for new map stages that look like the game's own (`STAGES.md` is the guide; `fk_stage` is the command-line twin). The ground
-is made from a game stage's **tiles** by the rule the game's grounds follow, with the game's forest, river, sea and surf over it, the
+is made from a game stage's **tiles** by the rule the game's grounds follow, with the game's forest, river, sea and surf over it (shaped
+as the game's: smooth rivers with forks, smooth shorelines with the surf's three bands, smooth canopy outlines), the
 game's sky, pointer and base buildings, every one by reference to your disc (nothing of the game goes into the mod folder; the swatches,
 the map's ground and the 3D view are read from your disc into memory). **New > From a game stage…** starts from one of the game's stages
 0 to 22 and keeps only your changes as a patch (`vanilla = <stage>`, the changed cells and heights, moved bases, replaced pieces, props).
@@ -1490,6 +1491,19 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### Smooth rivers, coasts and forests in the Stages tab (2026-11-01)
+
+* `tools/vground_test.py` measures the shapes on a stage written by `fk_stage` (a river at 45 degrees forking south and east, a coast
+  drawn as a stair of single cells): the river's sections lie within 15 degrees of square to it and turn with it (none along the grid),
+  a 3-cell river's strip is 39 units wide, the fork is one mesh with a 15-triangle fan, the surf's u takes 1, 2/3, 1/3 and 0 (three
+  quads across), 95% of the shoreline's turns are under 12 degrees with none of its points on grid points, the ground has 106 sunk rim
+  points off the grid and the sea 474 points in its cut cells; the tab: a road against a forest's corner gives the forest cell the
+  road's single-corner transition, the cells inside keep the forest floor. All the earlier checks pass.
+* In the game (stage 27 painted again with the earlier lane's actions, carved by the new rule; day and night, the same views as before;
+  a retail stage 3 coast and stage 7 river beside them): the river a smooth strip, the coast a smooth shoreline with the surf's bands,
+  the road beside the forest without notches; a stage started from stage 5 keeps 97.4% of stage 5's ground polygons on its unchanged
+  cells exactly, as before.
 
 ### Props on map stages in the Stages tab (2026-11-01)
 

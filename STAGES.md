@@ -110,7 +110,9 @@ The ground is made the way the game's own are: one quad per land cell over your 
 of its four cells have (a forest cell counts as the set's choice, usually field; water is not counted, or counts as the beach on stages 0
 and 4; a tie goes by the set's priority); each cell shows the square of the tile set whose four corners hold those materials, turned to
 fit, with the UVs the set's stage uses. The squares and turns are read from that stage's own ground and terrain on your disc. Forest cells
-show the forest floor; water cells have no ground (the sea lies there).
+show the forest floor; water cells have no ground (the sea lies there). The game's forests are always ringed by field: a forest cell next
+to another ground (a road painted against a forest) shows that ground's transition instead of the forest floor, so the road's edge meets
+a matching edge rather than a hard line.
 
 * **Patterns the set lacks.** A cell whose corners the set has no square for (two materials corner to corner, three materials at one
   cell, two materials the set has no edge between, such as wasteland against mountain on stage 3) shows a plain square and looks blocky.
@@ -129,17 +131,24 @@ Each is the game's piece of that job, made over your cells, with the textures of
 when it has one, else the nearest look: stage 3's forest, stage 7's river, stage 0's sea), that piece's materials and texture settings,
 and its material animations read from your disc and written again with the same values:
 
-* **Forest** (placement 6): a canopy over the forest cells (8 model units over the ground inside, cut round the forest's outline) and a
-  skirt of trunks along its edge.
-* **River** (placements 2 and 4): the game's two layers, the added ripples and the water body with its banks faded, as strips along each
-  run of river cells; they scroll as the game's do. The game's rivers lie in a bed 8 units below their banks, so their water sits between
-  the banks: **Carve river beds** (Tool: Height) lowers the ground under the river cells that way, and Checks warns about river cells as
-  high as their banks (their water floats over the ground). A river takes the brightness of the stage's lights: next to stage 7's look
-  it takes stage 7's (Lights, fog).
-* **Sea and shore**, as the game's sea stages have them: the ground goes on one cell into the water, sunk under the sea's upper layer
-  at its outer edge (the sand shows through the surf), with that ring's corners rounded; the **sea** (placements 1 and 3) begins a cell
-  out; the **surf** (placement 0) is a band one cell wide along every coast, with the game's scrolling foam. Water counts as the beach
-  on the tile sets of stages 0 and 4; on the others paint wasteland along the coast for a sandy beach.
+The shapes follow the game's own, measured on its stages: smooth lines over the cell grid, not the cells' stairs.
+
+* **Forest** (placement 6): a canopy over the forest cells (8 model units over the ground inside) with a smooth outline slightly inside
+  the forest's cells, as the game's, and a skirt of trunks along it.
+* **River** (placements 2 and 4): the game's two layers, the added ripples and the water body with its banks faded, as a strip along the
+  smooth middle line of the river cells, with a cross-section about every cell square to it; the strip is a little narrower than the
+  river cells (the game's are: the outer river cells show their ground at the banks). Where a river forks, the arms meet in one piece,
+  closed with a fan. A river that ends on the map (a road painted across it) narrows at its end. They scroll as the game's do. The
+  game's rivers lie in a bed 8 units below their banks, so their water sits between the banks: **Carve river beds** (Tool: Height)
+  lowers the ground along the river's middle line that way, and Checks warns where a river's middle lies as high as its banks (its
+  water floats over the ground). A river takes the brightness of the stage's lights: next to stage 7's look it takes stage 7's (Lights,
+  fog).
+* **Sea and shore**, as the game's sea stages have them: a smooth shoreline round the land cells (touching their outer corners,
+  bridging the notches between them); the ground goes past the land cells to it and on to a line a cell further out, sunk under the
+  sea's upper layer (the ground shows through the surf); the **sea** (placements 1 and 3) begins on that line; the **surf** (placement
+  0) is a band three quads wide from the shoreline to three cells out, with the game's scrolling foam and its fade, which makes the
+  water lighter near the coast and darker further out. Water counts as the beach on the tile sets of stages 0 and 4; on the others
+  paint wasteland along the coast for a sandy beach. A narrow inlet (under about six cells) fills with surf from both sides.
 
 ### A stage started from a game stage
 
@@ -447,9 +456,9 @@ Found by playing painted stages; **Checks** warns about the first two (the walk 
 ## Limits
 
 * Two new ids (27, 28) and the four unused ones (23-26): six stages at most.
-* The ground follows the game's rule, not the game's hand work: the modellers turned some plain squares and rounded the coasts with extra
-  polygons, and the game's forests and rivers have outlines cut by hand; a river is a strip along each run of river cells (a sharp bend or
-  a fork makes separate strips).
+* The ground follows the game's rule, not the game's hand work: the modellers turned some plain squares. The coasts, forests and rivers
+  follow the rules measured on the game's own (shorelines within about a tenth of a cell of the game's, canopy outlines within 0.1 to
+  0.2 cells), not their exact hand-cut outlines; a fork is closed with a fan of the toolkit's own.
 * Stages 16 and 17 have no tiles (their grounds are modelled corridors); a stage started from them keeps their ground.
 * Battles in the open use the retail arenas the terrain ids name; new arenas are not part of a stage.
 * Props that block units do so only on new stages (a stage started from a game stage is one: its patch carries them); a retail stage
