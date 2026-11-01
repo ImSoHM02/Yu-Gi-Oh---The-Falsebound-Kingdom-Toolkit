@@ -10,7 +10,7 @@ after it may still fit). In a temporary folder (deleted afterwards; TK_KEEP=1 ke
   1. arena 20 from arena 1: a single mesh of arena 6's castle (battle:6:2 part 12) and tree rings (battle:1:3, 174,816 bytes each) in
      two groups; the meter's bytes after each step; past the budget the warning names how many props the game leaves out and which,
      Go to selects the first one left out, and a single mesh (160 bytes) placed after them still fits;
-  2. the game's arena 6 with a few props, well under the budget;
+  2. the game's arena 6 with a tree ring, the castle's mesh and the whole castle (147,744 bytes), well under the budget;
   3. the mod folder written (for a check against the game's own log of the same mod);
   4. pictures of the meter and the warning (only with a picture folder).
 Exits non-zero when a check fails.
@@ -24,6 +24,7 @@ import tempfile
 
 failed = 0
 RING = 174816          # battle:1:3, the game's asset line: "(174816 display-list bytes)"
+CASTLE = 147744        # battle:6:2 whole: "(147744 display-list bytes)"
 BUDGET = 8 << 20
 
 
@@ -110,6 +111,7 @@ def main():
             'arenas.ref:6',
             'arenas.props.place:battle:1:3=0,0,-150',
             'arenas.props.place:battle:6:2,12=0,0,150',
+            'arenas.props.place:battle:6:2=0,0,0',
             'arenas.props.log',
             'arenas.props.expectwarnings:0',
         ]
@@ -135,7 +137,7 @@ def main():
               'past 8 MB the game keeps %d rings (%s bytes kept, %d props)' % (kept, logs[2][3] if len(logs) > 2 else '?', int(logs[2][1]) if len(logs) > 2 else -1))
         check(len(logs) >= 5 and int(logs[3][3]) == 2 * part + kept * RING and int(logs[3][1]) == 2 + kept,
               'a single mesh after the rings left out still fits (%s bytes, %s props)' % (logs[3][3] if len(logs) > 3 else '?', logs[3][1] if len(logs) > 3 else '?'))
-        check(len(logs) >= 5 and logs[4][0] == 'props.arena.6' and int(logs[4][3]) == part + RING,
+        check(len(logs) >= 5 and logs[4][0] == 'props.arena.6' and int(logs[4][3]) == part + RING + CASTLE,
               'arena 6 counts its own props (%s bytes)' % (logs[4][3] if len(logs) > 4 else '?'))
         tp = os.path.join(mod, 'data', 'props.toml')
         check(os.path.exists(tp) and 'prop.49.asset = "battle:1:3"' in open(tp, encoding='utf-8').read() and
