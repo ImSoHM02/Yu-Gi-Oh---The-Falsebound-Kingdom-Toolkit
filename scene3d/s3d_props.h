@@ -53,6 +53,10 @@ struct Prop {
     int blocks = -1;
 };
 
+/* A map stage keeps its last group and the prop numbers from 4032 for the Stages tab's automatic bridges, which the stage's own entry
+ * writes (stage/fkst_coast.h FKST_BRIDGE_GROUP, FKST_BRIDGE_PROP_FIRST). */
+enum { kStageBridgeGroup = 19, kStageBridgeProps = 4032 };
+
 struct PropsPlace {
     bool battle = true;        /* props.arena.<id>, else props.stage.<id> */
     int id = 0;
