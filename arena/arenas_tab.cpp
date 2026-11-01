@@ -7,6 +7,7 @@
  * painter's ids, the Scripts checker's engagements) and for the mods it requires through link_values("requires") (the mod folder's
  * mod.ini).
  */
+#include "tk_docks.h"
 #include "tk_tab.h"
 #include "tk_ui.h"
 
@@ -159,6 +160,16 @@ public:
     void link_values(Context& ctx, const std::string& what, std::vector<std::pair<std::string, std::string>>& out) override;
 
 private:
+    /* a line under Checks and where it is (an arena id, a placement, a prop, a group; -1 when it has none) */
+    struct Issue {
+        int level = 1; /* 1 warning, 2 error */
+        std::string text;
+        int arena = -1, place = -1, prop = -1, group = -1;
+        Issue(int l, std::string t, int a = -1, int pl = -1, int pr = -1, int g = -1)
+            : level(l), text(std::move(t)), arena(a), place(pl), prop(pr), group(g)
+        {
+        }
+    };
     struct Req {
         std::string dir;
         FkaSet s{};
@@ -191,9 +202,9 @@ private:
     uint64_t version = 1;
     uint64_t view_version = 0;
     std::unique_ptr<FkaView> view{ new FkaView() };
-    float list_w = 0;
     int group = 0;
     char filter[64] = "";
+    char outl_filter[64] = "";
     bool new_popup = false;
     int new_id = 20;
     std::string edit_id;
@@ -211,8 +222,20 @@ private:
     bool frame_after_sync = true;
     Context* ctx_ = nullptr; /* frame the arena once its view is built (a new arena or reference shown) */
     int mon_ids[2][3] = { { -1, -1, -1 }, { -1, -1, -1 } };
-    float right_w = 0, view_frac = 0.62f;
-    bool fold_sel = true, fold_cam = true, fold_lights = true, fold_fog = true, fold_mon = false, fold_scen = false, fold_mem = false;
+    bool fold_sel = true, fold_cam = true, fold_lights = false, fold_fog = false, fold_mon = false, fold_scen = true, fold_mem = false;
+    bool fold_arena = true, fold_list = true, fold_req = true;
+    /* the layout (tk_docks.h): Scene on the left, the Inspector on the right, Assets under the view */
+    ui::Docks docks{ "arenas", "Scene", "Inspector", "Assets" };
+    bool docks_loaded = false;
+    std::vector<Issue> shown_issues; /* the Checks list as last drawn (Go to) */
+    struct Go {
+        bool on = false;
+        int place = -1, prop = -1, group = -1;
+    } go;
+    void go_to(int n);
+    void apply_go();
+    void page_tool(Context& ctx);
+    void page_arena(Context& ctx);
     /* props (scene3d/s3d_props.h): [props.arena.<id>] of the mod, on its new arenas and on the game's 0-18 */
     s3d::PropsEdit pe;
     int prop_mode = 0;         /* what the browser places on a new arena: 0 placements, 1 props (the game's arenas: props only) */
@@ -220,7 +243,7 @@ private:
     s3d::PropsReport prep;     /* the shown place's props, checked (at the last sync) */
     s3d::PropsBase pbase;
     uint64_t pissues_version = 0;
-    std::vector<std::pair<int, std::string>> pissues; /* every place's props, checked */
+    std::vector<Issue> pissues; /* every place's props, checked */
     int view_id() const { return ref_arena >= 0 ? ref_arena : (sel >= 0 && sel < set.n ? set.v[sel].id : -1); }
     s3d::PropsPlace* props_place(bool make)
     {
@@ -229,7 +252,7 @@ private:
     }
     bool props_mode() const { return ref_arena >= 0 || prop_mode == 1; }
     void props_base(Context& ctx, const FkaArena* a, s3d::PropsBase& b);
-    const std::vector<std::pair<int, std::string>>& props_issues();
+    const std::vector<Issue>& props_issues();
     const FkaArena* view_arena();
     void sync_editor(Context& ctx);
     std::string mtext(const FkaArena* a, const std::string& key);
@@ -259,7 +282,7 @@ private:
     void sync_view();
     int free_id(int from) const;
     std::string id_note(int id) const;
-    std::vector<std::pair<int, std::string>> issues();
+    std::vector<Issue> issues();
     int errors();
     uint32_t piece_size(const FkaArena& a, int k) const;
     bool add_to_patch(Context& ctx);
@@ -271,7 +294,6 @@ private:
     bool set_entry(const std::string& key, const std::string& value, std::string& why);
     bool edit_text(const std::string& id, const std::string& value, std::string& out, float w);
     void draw_new_popup(Context& ctx);
-    void frame_checks();
     void frame_arena(Context& ctx, FkaArena& a);
     void frame_scenery(Context& ctx, FkaArena& a);
     void frame_members(Context& ctx, FkaArena& a);
@@ -290,7 +312,6 @@ void ArenasTab::on_disc_opened(Context& ctx)
     if (d->dol_size > 0 && fk_disc_read(d, d->dol_off, dol.data(), dol.size())) {
         db = fkd_db_open(dol.data(), dol.size(), err, sizeof err);
     }
-    list_w = (float)std::atoi(ctx.setting("arenas_list_w", "300").c_str());
     ed.disc_opened(ctx);
     bump();
 }
@@ -372,13 +393,17 @@ uint32_t ArenasTab::piece_size(const FkaArena& a, int k) const
     return 0; /* filled in by the caller from the catalogue (needs the disc) */
 }
 
-std::vector<std::pair<int, std::string>> ArenasTab::issues()
+std::vector<ArenasTab::Issue> ArenasTab::issues()
 {
-    std::vector<std::pair<int, std::string>> v;
+    std::vector<Issue> v;
     FkdDiag d{};
     fka_check(db, &set, &d);
     for (int i = 0; i < d.n; i++) {
-        v.emplace_back(d.v[i].level, d.v[i].text);
+        int id = -1;
+        if (std::sscanf(d.v[i].text, "arena %d", &id) != 1) { /* every line of the arena check starts with its id */
+            id = -1;
+        }
+        v.emplace_back(d.v[i].level, d.v[i].text, id);
     }
     fkd_diag_free(&d);
     for (int i = 0; i < set.n; i++) {
@@ -389,15 +414,15 @@ std::vector<std::pair<int, std::string>> ArenasTab::issues()
                 std::string why;
                 if (it == files.end()) {
                     v.emplace_back(2, "arena " + std::to_string(a.id) + " placement " + std::to_string(k) + ": the file " + a.piece[k].path +
-                                          " was not read");
+                                          " was not read", a.id, k);
                 } else if (!piece_file_ok(it->second, why)) {
-                    v.emplace_back(2, "arena " + std::to_string(a.id) + " placement " + std::to_string(k) + ": " + why);
+                    v.emplace_back(2, "arena " + std::to_string(a.id) + " placement " + std::to_string(k) + ": " + why, a.id, k);
                 }
             }
         }
         std::string note = id_note(a.id);
         if (!note.empty()) {
-            v.emplace_back(1, "arena " + std::to_string(a.id) + ": " + note + "; with both installed the later mod in the load order wins");
+            v.emplace_back(1, "arena " + std::to_string(a.id) + ": " + note + "; with both installed the later mod in the load order wins", a.id);
         }
     }
     for (const auto& pi : props_issues()) {
@@ -420,7 +445,7 @@ int ArenasTab::errors()
 {
     int n = 0;
     for (const auto& i : issues()) {
-        n += i.first >= 2 ? 1 : 0;
+        n += i.level >= 2 ? 1 : 0;
     }
     return n;
 }
@@ -954,37 +979,10 @@ void ArenasTab::draw_new_popup(Context&)
     ImGui::EndPopup();
 }
 
-void ArenasTab::frame_checks()
-{
-    std::vector<std::pair<int, std::string>> is = issues();
-    int e = 0, w = 0;
-    for (const auto& i : is) {
-        (i.first >= 2 ? e : w)++;
-    }
-    ui::FrameOpts fo;
-    char sub[48];
-    std::snprintf(sub, sizeof sub, "%d errors, %d warnings", e, w);
-    fo.sub = sub;
-    if (ui::begin_frame("Checks", fo)) {
-        if (is.empty()) {
-            ui::status(ui::Status::Ok, set.n == 0 ? "Nothing yet." : "Battles can use these arenas.");
-        }
-        for (const auto& i : is) {
-            ui::Status s = i.first >= 2 ? ui::Status::Error : ui::Status::Warn;
-            ui::icon(s == ui::Status::Error ? ui::Icon::Error : ui::Icon::Warning, ui::status_color(s));
-            ImGui::SameLine();
-            ImGui::PushTextWrapPos(ImGui::GetContentRegionMax().x);
-            ImGui::TextWrapped("%s", i.second.c_str());
-            ImGui::PopTextWrapPos();
-        }
-    }
-    ui::end_frame();
-}
-
 void ArenasTab::frame_arena(Context&, FkaArena& a)
 {
     sync_view();
-    if (ui::begin_frame("Arena")) {
+    if (begin_fold("Arena", &fold_arena, (std::string("id ") + std::to_string(a.id)).c_str())) {
         if (ui::begin_props("##arprops", 96)) {
             std::string why;
             ui::prop_label("Id");
@@ -1044,7 +1042,7 @@ void ArenasTab::frame_arena(Context&, FkaArena& a)
             ui::end_props();
         }
     }
-    ui::end_frame();
+    end_fold();
 }
 
 void ArenasTab::frame_scenery(Context& ctx, FkaArena& a)
@@ -1072,19 +1070,35 @@ void ArenasTab::frame_scenery(Context& ctx, FkaArena& a)
     std::snprintf(sub, sizeof sub, "0x%X of 0x%X bytes", total, FKA_SCENE_MAX);
     fo.sub = sub;
     fo.sub_color = total > FKA_SCENE_MAX ? ui::status_color(ui::Status::Error) : 0;
-    if (ui::begin_frame("Scenery", fo)) {
+    fo.header = [this]() {
+        if (ui::icon_button("##fold", fold_scen ? ui::Icon::ChevronDown : ui::Icon::ChevronRight, fold_scen ? "Hide" : "Show", true,
+                            ui::Button_Ghost | ui::Button_Small)) {
+            fold_scen = !fold_scen;
+        }
+    };
+    if (ui::begin_frame("Scenery", fo) && fold_scen) {
         if (total > FKA_SCENE_MAX) {
             ui::status(ui::Status::Warn, "The pieces pass the scene buffer: the game leaves the pieces past it out.");
         }
         ImGui::PushID("scen");
-        if (ui::begin_table("##scen", 4, ImGuiTableFlags_SizingStretchProp)) {
-            ImGui::TableSetupColumn("Placement", ImGuiTableColumnFlags_WidthFixed, ui::px(70));
+        /* a narrow Inspector drops the Bytes column first (each piece's bytes stay in its tooltip) */
+        const bool bytes_col = ImGui::GetContentRegionAvail().x >= ui::px(440);
+        if (ui::begin_table("##scen", bytes_col ? 4 : 3, ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Placement", ImGuiTableColumnFlags_WidthFixed, ui::px(bytes_col ? 70 : 34));
             ImGui::TableSetupColumn("Piece");
-            ImGui::TableSetupColumn("Bytes", ImGuiTableColumnFlags_WidthFixed, ui::px(80));
-            ImGui::TableSetupColumn("##b", ImGuiTableColumnFlags_WidthFixed, ui::px(110));
+            if (bytes_col) {
+                ImGui::TableSetupColumn("Bytes", ImGuiTableColumnFlags_WidthFixed, ui::px(80));
+            }
+            ImGui::TableSetupColumn("##b", ImGuiTableColumnFlags_WidthFixed, ui::button_width("File" TK_ELLIPSIS, ui::Button_Small) +
+                                                                              ui::button_width("Clear", ui::Button_Small) + ui::px(8));
             static const char* const hd[] = { "Placement", "Piece", "Bytes", "" };
+            static const char* const hd3[] = { "#", "Piece", "" };
             static const bool right[] = { false, false, true, false };
-            ui::table_headers(hd, 4, right);
+            if (bytes_col) {
+                ui::table_headers(hd, 4, right);
+            } else {
+                ui::table_headers(hd3, 3, right);
+            }
             for (int k = 0; k < FKA_PLACES; k++) {
                 FkaPiece& p = a.piece[k];
                 ImGui::PushID(k);
@@ -1110,11 +1124,17 @@ void ArenasTab::frame_scenery(Context& ctx, FkaArena& a)
                     }
                 }
                 if (ImGui::IsItemHovered()) {
-                    ui::tooltip("battle:<arena 0-18>:<piece> or local:<stage 0-26>:<piece> (read from the player's disc, nothing copied), a file of "
-                                "your own (File…), or empty for none");
+                    std::string tip = "battle:<arena 0-18>:<piece> or local:<stage 0-26>:<piece> (read from the player's disc, nothing copied), a file "
+                                      "of your own (File…), or empty for none";
+                    if (!bytes_col && sizes[k] > 0) {
+                        tip += "; " + ui::thousands(sizes[k]) + " bytes";
+                    }
+                    ui::tooltip(tip.c_str());
                 }
-                ImGui::TableNextColumn();
-                ui::cell_right(sizes[k] > 0 ? std::to_string(sizes[k]).c_str() : "", ui::Font::MonoCaption);
+                if (bytes_col) {
+                    ImGui::TableNextColumn();
+                    ui::cell_right(sizes[k] > 0 ? std::to_string(sizes[k]).c_str() : "", ui::Font::MonoCaption);
+                }
                 ImGui::TableNextColumn();
                 if (ui::button("File" TK_ELLIPSIS, ui::Button_Small, nullptr, "A scenery piece of your own (an HSD scene archive, .dat)", !ctx.dialog_open())) {
                     int kk = k;
@@ -1143,8 +1163,17 @@ void ArenasTab::frame_members(Context& ctx, FkaArena& a)
     static const char* const groups[] = { "Camera", "Fog", "Lights", "Placements" };
     static const char* const tabs[] = { "arena_camera", "arena_fog", "arena_light", "arena_place" };
     ui::FrameOpts fo;
-    fo.header = [&] { ui::segmented("##grp", &group, groups, 4); };
-    if (ui::begin_frame("Members", fo)) {
+    fo.header = [&] {
+        if (fold_mem) {
+            ui::segmented("##grp", &group, groups, 4);
+            ImGui::SameLine(0, ui::px(4));
+        }
+        if (ui::icon_button("##fold", fold_mem ? ui::Icon::ChevronDown : ui::Icon::ChevronRight, fold_mem ? "Hide" : "Show", true,
+                            ui::Button_Ghost | ui::Button_Small)) {
+            fold_mem = !fold_mem;
+        }
+    };
+    if (ui::begin_frame("Members", fo) && fold_mem) {
         if (group == 0) {
             char why[300];
             uint16_t m[5];
@@ -1216,9 +1245,15 @@ void ArenasTab::draw_left(Context& ctx, float w, float h)
     std::string sub = std::to_string(set.n) + " of 31";
     fo.sub = sub.c_str();
     fo.width = w;
-    fo.height = std::round(h * 0.34f);
-    fo.scroll = true;
-    if (ui::begin_frame("New arenas", fo)) {
+    fo.height = fold_list ? std::round(h * 0.34f) : 0.0f;
+    fo.scroll = fold_list;
+    fo.header = [this]() {
+        if (ui::icon_button("##fold", fold_list ? ui::Icon::ChevronDown : ui::Icon::ChevronRight, fold_list ? "Hide" : "Show", true,
+                            ui::Button_Ghost | ui::Button_Small)) {
+            fold_list = !fold_list;
+        }
+    };
+    if (ui::begin_frame("New arenas", fo) && fold_list) {
         if (set.n == 0) {
             ui::empty_state("No new arenas yet", "**New arena…** makes one from a retail arena; **Open mod folder…** reads the arenas of a mod folder "
                                                  "back. New arenas exist only in a mod folder.");
@@ -1274,9 +1309,15 @@ void ArenasTab::draw_left(Context& ctx, float w, float h)
     std::string rs = std::to_string(set.nreq);
     fr.sub = rs.c_str();
     fr.width = w;
-    fr.height = std::round(h * 0.2f);
-    fr.scroll = true;
-    if (ui::begin_frame("Requires", fr)) {
+    fr.height = fold_req ? std::round(h * 0.2f) : 0.0f;
+    fr.scroll = fold_req;
+    fr.header = [this]() {
+        if (ui::icon_button("##fold", fold_req ? ui::Icon::ChevronDown : ui::Icon::ChevronRight, fold_req ? "Hide" : "Show", true,
+                            ui::Button_Ghost | ui::Button_Small)) {
+            fold_req = !fold_req;
+        }
+    };
+    if (ui::begin_frame("Requires", fr) && fold_req) {
         ui::rich("~~Mods whose arenas this mod may use (mod.ini's requires).~~");
         static int rsel = -1;
         for (int q = 0; q < set.nreq; q++) {
@@ -1325,13 +1366,17 @@ void ArenasTab::draw_left(Context& ctx, float w, float h)
     fl.width = w;
     fl.height = -1;
     if (ui::begin_frame("Outliner", fl)) {
-        ed.outliner(ctx, ImVec2(0, ImGui::GetContentRegionAvail().y));
+        if (view_arena() == nullptr) {
+            ui::empty_state("Nothing shown", "Make an arena with **New arena…**, pick one in the list, or show one of **The game's** arenas.");
+        } else {
+            ui::input_filter("##outlf", "Filter", outl_filter, sizeof outl_filter);
+            ed.outliner(ctx, ImVec2(0, ImGui::GetContentRegionAvail().y), outl_filter);
+        }
     }
     ui::end_frame();
 }
 void ArenasTab::draw_panel(Context& ctx)
 {
-    ImVec2 avail = ImGui::GetContentRegionAvail();
     ctx_ = &ctx;
     draw_new_popup(ctx);
     if (db == nullptr) {
@@ -1340,100 +1385,182 @@ void ArenasTab::draw_panel(Context& ctx)
     }
     if (!ctx.engine_busy()) {
         sync_editor(ctx);
+        apply_go();
     }
-    float split_w = std::round(ui::px(8)), gap = ui::px(12);
-    right_w = std::round(std::min(ui::px(400), std::max(ui::px(320), avail.x * 0.3f)));
-    if (list_w <= 0) {
-        list_w = ui::px(300);
+    if (!docks_loaded) {
+        static const char* const pages[] = { "Tool", "Selected", "Arena" };
+        docks.page_labels = pages;
+        docks.page_count = 3;
+        docks.load(ctx.setting("arenas_docks"));
+        docks.on_goto = [this](int n) { go_to(n); };
+        docks_loaded = true;
     }
-    float max_left = std::max(ui::px(220), avail.x - right_w - ui::px(320) - split_w - gap);
-    list_w = std::round(std::min(std::max(list_w, ui::px(220)), max_left));
-    ImGui::BeginChild("##arleft", ImVec2(list_w, avail.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    draw_left(ctx, list_w, avail.y);
-    ImGui::EndChild();
-    ImGui::SameLine(0, ui::px(2));
-    float w = list_w;
-    if (ui::splitter("##arsplit", &w, ui::px(220), max_left, avail.y)) {
-        list_w = w;
+    shown_issues = issues();
+    std::vector<ui::Problem> pr;
+    for (const Issue& i : shown_issues) {
+        ui::Problem q;
+        q.level = i.level >= 2 ? ui::Status::Error : ui::Status::Warn;
+        q.text = i.text;
+        q.can_go = i.arena >= 0 && (fka_find_c(&set, i.arena) != nullptr || i.arena <= FKA_DONOR_LAST);
+        pr.push_back(q);
     }
-    if (ImGui::IsItemDeactivated()) {
-        ctx.set_setting("arenas_list_w", std::to_string((int)list_w));
+    docks.follow_picks(ed.picks);
+    docks.begin(pr);
+    if (docks.left_begin()) {
+        ImVec2 a = ImGui::GetContentRegionAvail();
+        draw_left(ctx, a.x, a.y);
     }
-    ImGui::SameLine(0, ui::px(2));
-    /* the middle: the view, the scenery meter and the asset browser */
-    float top = std::round(ui::font(ui::Font::FrameTitle)->FontSize * 0.5f);
-    ImVec2 c = ImGui::GetCursorScreenPos();
-    float vw = std::max(ui::px(160), avail.x - list_w - split_w - ui::px(4) - gap - right_w);
-    float vh = std::round(std::max(ui::px(120), (avail.y - top) * view_frac));
-    ImGui::SetCursorScreenPos(ImVec2(c.x, c.y));
-    ImGui::BeginChild("##arbar", ImVec2(vw, ImGui::GetFrameHeight() + ui::px(2)), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    ed.view_bar(ctx);
-    ImGui::EndChild();
-    top = ImGui::GetFrameHeight() + ui::px(6);
-    vh = std::round(std::max(ui::px(120), (avail.y - top) * view_frac));
-    ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + top));
-    ed.view(ctx, "##arview", ImVec2(vw, vh));
-    ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + top + vh + ui::px(4)));
-    ImGui::BeginChild("##armid", ImVec2(vw, avail.y - top - vh - ui::px(4)), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
-    ed.budget_meter(vw);
+    docks.left_end();
+    docks.bar([&](float) { ed.view_bar(ctx); }, set.n == 0 ? "Nothing yet." : "Battles can use these arenas.");
+    ImGui::SetCursorScreenPos(docks.view_pos());
+    ed.view(ctx, "##arview", docks.view_size());
+    std::vector<ui::Meter> ms;
+    ed.budget_meter_item(ms);
     if (view_arena() != nullptr) {
-        pe.meters(prep, vw);
+        s3d::PropsEdit::meter_items(prep, ms);
     }
-    ImGui::Dummy(ImVec2(1, ui::px(2)));
-    ui::FrameOpts fo;
-    fo.height = -1;
-    std::string sub = std::to_string(ed.items(0).size() + ed.items(1).size()) + " pieces on the disc";
-    fo.sub = sub.c_str();
+    if (docks.tray_begin(ms)) {
+        ed.browser(ctx, ImVec2(0, 0));
+    }
+    docks.tray_end();
+    if (docks.right_begin()) {
+        draw_right(ctx, 0, 0);
+    }
+    docks.right_end();
+    docks.end();
+    if (docks.take_dirty()) {
+        ctx.set_setting("arenas_docks", docks.save());
+    }
+}
+
+/* Go to: show the problem's arena, then (once its view is built) select and frame its placement, prop or group */
+void ArenasTab::go_to(int n)
+{
+    if (n < 0 || n >= (int)shown_issues.size()) {
+        return;
+    }
+    const Issue& is = shown_issues[(size_t)n];
+    if (is.arena >= 0 && is.arena != view_id()) {
+        int idx = -1;
+        for (int i = 0; i < set.n; i++) {
+            idx = set.v[i].id == is.arena ? i : idx;
+        }
+        if (idx >= 0) {
+            sel = idx;
+            ref_arena = -1;
+        } else if (is.arena <= FKA_DONOR_LAST) {
+            ref_arena = is.arena;
+        }
+        ed.sel.clear();
+        ed.marker_sel = -1;
+        synced = ~0ull;
+        frame_after_sync = true;
+    }
+    go.on = true;
+    go.place = is.place, go.prop = is.prop, go.group = is.group;
+    docks.page = is.place >= 0 || is.prop >= 0 || is.group >= 0 ? ui::Docks::PageSelected : ui::Docks::PagePlace;
+}
+
+void ArenasTab::apply_go()
+{
+    if (!go.on) {
+        return;
+    }
+    go.on = false;
+    frame_after_sync = false;
+    ed.marker_sel = -1;
+    ed.sel.clear();
+    if (go.prop >= 0) {
+        for (int i = 0; i < (int)ed.objs.size(); i++) {
+            if (ed.objs[(size_t)i].tag == s3d::kPropTag + go.prop) {
+                ed.sel.assign(1, i);
+            }
+        }
+    } else if (go.group >= 0) {
+        ed.select_group(go.group);
+    } else if (go.place >= 0 && go.place < (int)ed.objs.size()) {
+        ed.sel.assign(1, go.place);
+    }
+    if (!ed.sel.empty()) {
+        ed.frame_selection();
+    } else {
+        ed.frame_all();
+    }
+}
+
+/* The Inspector's Tool page: what a placed asset becomes, the placements' pieces or the props' groups, the monsters standing */
+void ArenasTab::page_tool(Context& ctx)
+{
+    FkaArena* a = cur();
+    if (view_arena() == nullptr) {
+        ui::empty_state("No arena shown", "**New arena…** makes one from a retail arena; or show one of **The game's** arenas (under the list on "
+                                          "the left) to place props on it.");
+        return;
+    }
+    if (ref_arena >= 0) {
+        ui::status(ui::Status::Info, ("The game's arena " + std::to_string(ref_arena) + ": read only; props stay editable.").c_str());
+    }
     /* what a placed asset becomes: a placement's piece, or a prop (the game's arenas take props only) */
-    static const char* const modes[] = { "Placements", "Props" };
-    fo.header = [&]() {
+    if (ui::begin_props("##armodep", 96)) {
+        ui::prop_label("Assets become");
+        static const char* const modes[] = { "Placements", "Props" };
         int m = props_mode() ? 1 : 0;
         ImGui::BeginDisabled(ref_arena >= 0);
         if (ui::segmented("##armode", &m, modes, 2) && ref_arena < 0) {
             prop_mode = m;
         }
         ImGui::EndDisabled();
-        if (ImGui::IsItemHovered()) {
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             ui::tooltip("What a placed asset becomes: the piece of a placement (whole scenery pieces), or a prop (any model, a single mesh, scaled; "
                         "the game's arenas take props only)");
         }
-    };
-    if (ui::begin_frame("Assets", fo)) {
-        ed.browser(ctx, ImVec2(0, 0));
+        ui::end_props();
     }
-    ui::end_frame();
-    ImGui::EndChild();
-    ImGui::SetCursorScreenPos(ImVec2(c.x + vw + gap, c.y));
-    ImGui::BeginChild("##arright", ImVec2(right_w, avail.y), ImGuiChildFlags_NavFlattened);
-    draw_right(ctx, right_w, avail.y);
-    ImGui::EndChild();
+    if (props_mode()) {
+        if (s3d::PropsPlace* pl = props_place(true)) {
+            pe.frame(ctx, ed, *pl, pbase, prep, &fold_props, true);
+        }
+    } else if (a != nullptr) {
+        frame_scenery(ctx, *a);
+    }
+    frame_monsters(ctx);
 }
 
-void ArenasTab::draw_right(Context& ctx, float, float)
+/* The Inspector's Arena page: the arena's identity, its battle camera, lights, fog and every member */
+void ArenasTab::page_arena(Context& ctx)
 {
-    frame_checks();
     FkaArena* a = cur();
-    if (ref_arena >= 0) {
-        ui::banner(ui::Status::Info, "The game's arena",
-                   "Arena " + std::to_string(ref_arena) + "'s own pieces, lights, fog and camera are read only (**New arena…** starts one from it). Props "
-                   "placed on it go into the mod folder's `[props.arena." + std::to_string(ref_arena) + "]`.");
-    } else if (a != nullptr) {
-        frame_arena(ctx, *a);
-    }
     if (view_arena() == nullptr) {
+        ui::empty_state("No arena yet", "**New arena…** in the toolbar makes one from a retail arena; **Open mod folder…** reads the arenas of a "
+                                        "mod folder back.");
         return;
     }
-    frame_selected(ctx);
-    if (s3d::PropsPlace* pl = props_place(true)) {
-        pe.frame(ctx, ed, *pl, pbase, prep, &fold_props, true);
+    if (ref_arena >= 0) {
+        ui::status(ui::Status::Info, ("The game's arena " + std::to_string(ref_arena) + ": read only (New arena… starts one from it).").c_str());
+    } else if (a != nullptr) {
+        frame_arena(ctx, *a);
     }
     frame_camera(ctx);
     frame_lights(ctx);
     frame_fog(ctx);
-    frame_monsters(ctx);
     if (ref_arena < 0 && a != nullptr) {
-        frame_scenery(ctx, *a);
         frame_members(ctx, *a);
+    }
+}
+
+void ArenasTab::draw_right(Context& ctx, float, float)
+{
+    if (docks.page == ui::Docks::PageTool) {
+        page_tool(ctx);
+    } else if (docks.page == ui::Docks::PagePlace) {
+        page_arena(ctx);
+    } else if (view_arena() == nullptr) {
+        ui::empty_state("Nothing selected", "Make or pick an arena first; then click a piece in the view or a placement in the **Outliner**.");
+    } else {
+        if (ref_arena >= 0) {
+            ui::status(ui::Status::Info, "The game's pieces are locked; its props stay editable.");
+        }
+        frame_selected(ctx);
     }
 }
 
@@ -1451,6 +1578,19 @@ bool ArenasTab::test_action(Context& ctx, const std::string& verb, const std::st
         bool r = ed.test_action(ctx, verb.substr(3), arg);
         synced = ~0ull;
         return r;
+    }
+    {
+        std::string msg;
+        int r = docks.test_action(verb, arg, msg);
+        if (r == -1) {
+            return fail(msg);
+        }
+        if (r == 2) {
+            ctx.log(Level::Info, "[test-ui] %s", msg.c_str());
+        }
+        if (r != 0) {
+            return true;
+        }
     }
     if (verb == "propmode") { /* propmode:prop|placement (what the browser places on a new arena) */
         prop_mode = arg == "prop" ? 1 : 0;
@@ -1515,7 +1655,7 @@ bool ArenasTab::test_action(Context& ctx, const std::string& verb, const std::st
     if (verb == "expecterrors" || verb == "expectwarnings") {
         int n = 0;
         for (const auto& i : issues()) {
-            n += (verb == "expecterrors") == (i.first >= 2) ? 1 : 0;
+            n += (verb == "expecterrors") == (i.level >= 2) ? 1 : 0;
         }
         return n == std::atoi(arg.c_str()) || fail(std::to_string(n));
     }
@@ -1530,10 +1670,10 @@ bool ArenasTab::test_action(Context& ctx, const std::string& verb, const std::st
     if (verb == "expectissue") { /* a line under Checks holds the text */
         std::string seen;
         for (const auto& i : issues()) {
-            if (i.second.find(arg) != std::string::npos) {
+            if (i.text.find(arg) != std::string::npos) {
                 return true;
             }
-            seen = i.second;
+            seen = i.text;
         }
         return fail(seen.empty() ? std::string("no lines") : "not found; last line: " + seen);
     }

@@ -707,6 +707,16 @@ void draw_icon(ImDrawList* dl, Icon ic, ImVec2 o, float size, ImU32 col)
         dl->AddPolyline(t, 3, col, ImDrawFlags_None, std::max(1.0f, 1.8f * s));
         break;
     }
+    case Icon::ChevronLeft: {
+        ImVec2 t[3] = { P(9.8f, 4), P(5.8f, 8), P(9.8f, 12) };
+        dl->AddPolyline(t, 3, col, ImDrawFlags_None, std::max(1.0f, 1.8f * s));
+        break;
+    }
+    case Icon::ChevronUp: {
+        ImVec2 t[3] = { P(4, 9.8f), P(8, 5.8f), P(12, 9.8f) };
+        dl->AddPolyline(t, 3, col, ImDrawFlags_None, std::max(1.0f, 1.8f * s));
+        break;
+    }
     case Icon::Undo:
     case Icon::Redo: {
         bool r = ic == Icon::Redo;
@@ -1421,7 +1431,7 @@ bool checkbox(const char* label, bool* v, const char* tip, bool enabled)
     return changed;
 }
 
-bool segmented(const char* id_str, int* current, const char* const* labels, int n)
+bool segmented(const char* id_str, int* current, const char* const* labels, int n, float width)
 {
     ImGuiWindow* w = ImGui::GetCurrentWindow();
     if (w->SkipItems) {
@@ -1436,6 +1446,15 @@ bool segmented(const char* id_str, int* current, const char* const* labels, int 
     for (int i = 0; i < n; i++) {
         ws[(size_t)i] = std::round(fb->CalcTextSizeA(fb->FontSize, FLT_MAX, 0, labels[i]).x + padx * 2.0f);
         total += ws[(size_t)i];
+    }
+    if (width > total && n > 0) { /* the extra width shared out, the segments' edges on whole pixels */
+        float extra = std::round(width - total), acc = 0;
+        for (int i = 0; i < n; i++) {
+            float add = std::round(extra * (float)(i + 1) / (float)n) - acc;
+            ws[(size_t)i] += add;
+            acc += add;
+        }
+        total += extra;
     }
     ImVec2 p = ImGui::GetCursorScreenPos();
     p.y += std::round((ImGui::GetFrameHeight() - h) * 0.5f);
@@ -2030,6 +2049,66 @@ bool splitter(const char* id_str, float* size, float min_size, float max_size, f
     return changed;
 }
 
+bool splitter_h(const char* id_str, float* size, float min_size, float max_size, float width)
+{
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    ImGuiID id = w->GetID(id_str);
+    float th = std::round(px(8));
+    float wd = width > 0 ? width : ImGui::GetContentRegionAvail().x;
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    ImRect bb(p, ImVec2(p.x + wd, p.y + th));
+    bool changed = false;
+
+    ImGui::ItemSize(bb.GetSize(), 0.0f);
+    if (!ImGui::ItemAdd(bb, id, nullptr, ImGuiItemFlags_NoNav)) {
+        return false;
+    }
+    bool hovered, held;
+    ImGui::ButtonBehavior(bb, id, &hovered, &held, ImGuiButtonFlags_FlattenChildren);
+    if (hovered || held) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+    }
+    if (held) {
+        float d = -ImGui::GetIO().MouseDelta.y; /* up: the panel below grows */
+        if (d != 0) {
+            float ns = std::clamp(*size + d, min_size, std::max(min_size, max_size));
+            changed = ns != *size;
+            *size = ns;
+        }
+    }
+    ImDrawList* dl = w->DrawList;
+    ImU32 col = held || hovered ? g_pal.text : g_pal.dim;
+    float cy = std::floor(bb.GetCenter().y), cx = bb.GetCenter().x, gw = px(28);
+    for (float x = std::round(cx - gw * 0.5f); x < cx + gw * 0.5f; x += 3.0f) {
+        dl->AddRectFilled(ImVec2(x, cy - 2), ImVec2(x + 1, cy - 1), col);
+        dl->AddRectFilled(ImVec2(x, cy + 1), ImVec2(x + 1, cy + 2), col);
+    }
+    if (hovered && !held) {
+        ImGui::SetItemTooltip("Drag to resize");
+    }
+    return changed;
+}
+
+float badge_width(const char* text)
+{
+    ImFont* f = font(Font::CaptionBold);
+    return std::round(f->CalcTextSizeA(f->FontSize, FLT_MAX, 0, text).x + px(10));
+}
+
+void badge(const char* text)
+{
+    ImFont* f = font(Font::CaptionBold);
+    float bw = badge_width(text), bh = std::round(f->FontSize + px(2));
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float lh = ImGui::GetTextLineHeight();
+    float by = std::round(p.y + (lh - bh) * 0.5f);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(ImVec2(p.x, by), ImVec2(p.x + bw, by + bh), g_pal.well, px(3));
+    dl->AddRect(ImVec2(p.x + 0.5f, by + 0.5f), ImVec2(p.x + bw - 0.5f, by + bh - 0.5f), g_pal.line, px(3), 0, 1.0f);
+    dl->AddText(f, f->FontSize, ImVec2(p.x + px(5), by + std::round((bh - f->FontSize) * 0.5f)), g_pal.text, text);
+    ImGui::Dummy(ImVec2(bw, lh));
+}
+
 /* ---- the gallery ------------------------------------------------------------------------------------------------------------------ */
 
 void gallery(bool* open)
@@ -2098,7 +2177,7 @@ void gallery(bool* open)
         end_frame();
         if (begin_frame("Icons")) {
             const Icon all[] = { Icon::Check, Icon::Warning, Icon::Info, Icon::Error, Icon::Superseded, Icon::ChevronDown, Icon::ChevronRight,
-                                 Icon::Undo, Icon::Redo, Icon::Search, Icon::Close };
+                                 Icon::ChevronLeft, Icon::ChevronUp, Icon::Undo, Icon::Redo, Icon::Search, Icon::Close };
             for (Icon i : all) {
                 icon(i, g_pal.text, px(16));
                 ImGui::SameLine(0, px(10));

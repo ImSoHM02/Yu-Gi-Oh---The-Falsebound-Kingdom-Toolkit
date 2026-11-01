@@ -194,6 +194,8 @@ public:
     void selected(Context& ctx, Editor& ed, PropsPlace& pl, const Prop& p, const PropsReport& rep);
     /* one line of meters: props, monsters, meshes, joints against the place's limits */
     void meters(const PropsReport& rep, float width);
+    /* the same four as meters of the editor layout's tray line (tk_docks.h) */
+    static void meter_items(const PropsReport& rep, std::vector<ui::Meter>& out);
     /* "props.<verb>" test actions (the host passes the verb without "props."); false for an unknown verb */
     bool test_action(Context& ctx, Editor& ed, PropsPlace& pl, const PropsBase& base, const std::string& verb, const std::string& arg);
 

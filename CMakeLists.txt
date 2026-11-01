@@ -90,7 +90,7 @@ if (AURORA_LIBS)
   # more sources or libraries with a tk_tab.cmake file, included below with the target fk_toolkit defined.
   file(GLOB TK_TABS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tk_tab_*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/*/*_tab.cpp")
   file(GLOB TK_TAB_CMAKE CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*/tk_tab.cmake")
-  add_executable(fk_toolkit WIN32 tk_main.cpp tk_app.cpp tk_ui.cpp tk_modelpane.cpp ${TK_TABS}
+  add_executable(fk_toolkit WIN32 tk_main.cpp tk_app.cpp tk_ui.cpp tk_docks.cpp tk_modelpane.cpp ${TK_TABS}
     "${MV_PORT_DIR}/src/win_console.c" "${MV_PORT_DIR}/src/port_screenshot.c")
   set_target_properties(fk_toolkit PROPERTIES CXX_STANDARD 20 CXX_EXTENSIONS OFF
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
