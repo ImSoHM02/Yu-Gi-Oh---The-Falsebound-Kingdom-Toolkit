@@ -83,6 +83,7 @@ def main():
         eye = map_eye(900, -900, 0)
         acts = [
             'tab:stages', 'stages.new:blank', 'stages.id:27', 'stages.donor:0', 'stages.name:Stage3D', 'stages.mission:y01',
+            'stages.piece:1:none', 'stages.piece:2:none',  # placements 1 and 2 free for the scenery put in below (the sea and the river would take them)
             'stages.base:2:-500,-400,10,3,0', 'stages.base:3:600,500,9,6,0',
             'stages.view:3d', 'wait:10', 'stages.expectpreview:6',
             # the map camera on flat ground at base 0, the game's start values
@@ -160,10 +161,10 @@ def main():
         rc, out2 = toolkit(tk, iso, tmp, acts2, None, 'reopen')
         check(rc == 0 and '0 failures' in out2, 'the project read back: placements, headings, terrain', out2)
         check(places(out2) == p, 'the same placements after reading back')
-        r = subprocess.run([fst, 'check', proj], capture_output=True, text=True)
+        r = subprocess.run([fst, 'check', proj, '--iso', iso], capture_output=True, text=True)
         check(r.returncode == 0, 'fk_stage check of the project', r.stdout + r.stderr)
         out_dir = os.path.join(tmp, 'fkst_mod')
-        r = subprocess.run([fst, 'export', proj, '--out', out_dir], capture_output=True, text=True)
+        r = subprocess.run([fst, 'export', proj, '--out', out_dir, '--iso', iso], capture_output=True, text=True)
         t2 = os.path.join(out_dir, 'data', 'stage27.toml')
         same = os.path.isfile(t2) and open(t2, encoding='utf-8').read() == toml
         check(r.returncode == 0 and same, 'fk_stage writes the same stage entry', r.stdout + r.stderr)

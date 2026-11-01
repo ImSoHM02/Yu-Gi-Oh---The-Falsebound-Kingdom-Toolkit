@@ -207,8 +207,9 @@ s3d::Asset StagesTab::piece_asset(int i) const
     return a;
 }
 
-/* The generated ground follows the terrain: rebuilt when the heights, the ids, the trees or the seed change (about 1 ms to generate and
- * 4 ms to load with its triangles); while a stroke paints, at most at the game's 30 frames a second (the last one when it ends). */
+/* The pieces made from the tiles follow the terrain: the ground is made again when the heights, the ids, the tiles, the looks, the
+ * hand-picked tiles or the bases change, while a stroke paints at most at the game's 30 frames a second (the last one when it ends); the
+ * forest, river and sea when the stroke ends. Each is made when the view next asks for it. */
 void StagesTab::refresh_ground(bool force)
 {
     uint64_t k = st3d::fnv(st->h, sizeof st->h);
@@ -218,6 +219,19 @@ void StagesTab::refresh_ground(bool force)
     k = st3d::fnv(st->look, sizeof st->look, k);
     k = st3d::fnv(st->tile_ov, sizeof st->tile_ov, k);
     k = st3d::fnv(st->base, sizeof st->base, k); /* the overview's spots under the bases */
+    auto drop = [this](int g) {
+        gen_bytes.erase(st3d::gen_file(g));
+        s3d::Asset a;
+        a.kind = s3d::Asset::File;
+        a.file = st3d::gen_file(g);
+        ed.forget_model(a);
+    };
+    if (k != rest_hash && !stroke) {
+        rest_hash = k;
+        for (int g = FKST_GEN_VFOREST; g <= FKST_GEN_VSURF; g++) {
+            drop(g);
+        }
+    }
     if (k == ground_hash) {
         return;
     }
@@ -227,21 +241,7 @@ void StagesTab::refresh_ground(bool force)
     }
     ground_hash = k;
     ground_time = now;
-    /* every vanilla-style piece follows the terrain: made again when the view next asks for it (the ground first, while a stroke paints) */
-    for (int g = FKST_GEN_VGROUND; g <= FKST_GEN_VSURF; g++) {
-        if (stroke && g != FKST_GEN_VGROUND) {
-            continue; /* the forest, river and sea follow when the stroke ends */
-        }
-        gen_bytes.erase(st3d::gen_file(g));
-        s3d::Asset a;
-        a.kind = s3d::Asset::File;
-        a.file = st3d::gen_file(g);
-        ed.forget_model(a);
-    }
-    if (stroke) {
-        ground_hash = 0; /* the rest follows after the stroke */
-        ground_hash = k ^ 1;
-    }
+    drop(FKST_GEN_VGROUND);
     ground_builds++;
 }
 
@@ -509,6 +509,9 @@ bool StagesTab::asset_bytes(const s3d::Asset& a, std::vector<uint8_t>& out)
         return false;
     }
     out.assign(d, d + n);
+    if (ctx_ != nullptr && vgx(*ctx_) != nullptr) {
+        fkst_vg_fill(vg_, out.data(), out.size()); /* a model file of your own with texture references: shown with the disc's images */
+    }
     std::free(d);
     return true;
 }

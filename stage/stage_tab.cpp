@@ -311,7 +311,7 @@ private:
     bool env_ok = false;
     int env_donor = -2;
     std::map<std::string, std::vector<uint8_t>> gen_bytes; /* the generated pieces' archives, by their file name in the view */
-    uint64_t ground_hash = 0;
+    uint64_t ground_hash = 0, rest_hash = 0;
     double ground_time = 0;
     int ground_builds = 0, strokes3d = 0, hover_frame = -1;
     float hover_pt[3] = { 0, 0, 0 }, stroke_pt[2] = { 0, 0 };
@@ -473,7 +473,7 @@ void StagesTab::on_disc_opened(Context& ctx)
     fkst_vg_free(vg_);
     vg_ = fkst_vg_new(&d);
     gen_bytes.clear();
-    ground_hash = 0;
+    ground_hash = rest_hash = 0;
     tiles_ver = 0;
     check_version = 0;
     if (st->vanilla >= 0 && !st->have_retail) {
@@ -1387,6 +1387,8 @@ void StagesTab::draw_map(Context& ctx, ImVec2 size)
         if (mode == MODE_BASES && r.clicked_ground && !st->base[sel_base].used) {
             push_undo();
             st->base[sel_base].used = 1;
+            st->piece[10 + sel_base].kind = FKST_PIECE_GEN; /* the game's building of its type */
+            st->piece[10 + sel_base].gen = FKST_GEN_BUILDING;
             st->base[sel_base].x = std::round(r.mx);
             st->base[sel_base].z = std::round(r.mz);
             bump();
@@ -2594,6 +2596,10 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
         }
         push_undo();
         FkstBase& b = st->base[n];
+        if (!b.used || (k == 5 && (int)v[3] != b.type)) {
+            st->piece[10 + n].kind = FKST_PIECE_GEN; /* a new base, or another type: the game's building of its type */
+            st->piece[10 + n].gen = FKST_GEN_BUILDING;
+        }
         b.used = 1;
         b.x = v[0];
         b.z = v[1];
@@ -2812,7 +2818,7 @@ bool StagesTab::test_action(Context& ctx, const std::string& verb, const std::st
         } else {
             return false;
         }
-    } else if (verb == "look") { /* id,material | id,auto: the ground look of a battle id */
+    } else if (verb == "groundlook") { /* id,material | id,auto: the ground look of a battle id */
         int id = std::atoi(arg.c_str());
         size_t c = arg.find(',');
         if (id < 0 || id > 255 || c == std::string::npos) {

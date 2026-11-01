@@ -10,20 +10,24 @@ stage and on the game's own stages 0 to 22 ("Props" below).
 
 `fk_stage` is the command-line twin (below).
 
-Nothing of the game goes into a new stage. The terrain starts blank or generated; the scenery is generated, a model of your own, or a
-reference such as `local:0:19` (stage 0's piece 19), which the game reads from your disc when it plays. A retail stage can be shown on
-the map for reference (from your disc, read only), never copied.
+A new stage looks like the game's own maps: its ground is made from a game stage's **tiles** by the rule the game's grounds follow, with
+the game's forests, rivers and sea over it, the game's sky, pointer and base buildings. Every one of them is a **reference**: the mod
+names a piece or an image of your disc (`local:3:5`, stage 3's ground), and the game reads it from your disc when it plays. Nothing of
+the game goes into the mod folder; the pictures the tab shows of them (the palette's swatches, the map's ground, the 3D view) are read from
+your disc and stay in memory. A stage can also **start from one of the game's stages** (New > From a game stage), keeping only your
+changes ("A stage started from a game stage" below).
 
 ## What a stage is
 
 | Part | What it does |
 |---|---|
 | Id | 27 and 28 are free. 23 to 26 are stages the game has but never uses; a new stage with one of those ids replaces it. |
-| Lights and fog | Copied from a retail stage (the donor): its lights and fog at the three times of day. |
+| Tiles | The game stage (0 to 22 but 16 and 17, whose grounds are modelled corridors) whose ground tiles, forest, river and sea the ground is made with. |
+| Lights and fog | Copied from a retail stage (the donor): its lights and fog at the three times of day. It starts as the tiles' stage. |
 | Terrain | 90 x 90 cells of 32 world units (the map runs from -1440 to 1440 on x and z) and 91 x 91 vertex heights. |
 | Bases | Up to 8: position, radius, node type, heading. The list ends at the first unused slot. |
 | Scenery | 20 placements with fixed jobs (below). |
-| Minimap | 90 x 90 pixels, one per cell, made from the terrain. |
+| Minimap | 90 x 90 pixels, one per cell, made from the terrain in the game's minimap colours. |
 | Base names | A name and a description per base, shown in the map's status window, base list and popups. Without them the game names the bases "Base 1" to "Base 8" with no description. |
 
 A mission is played on a stage when its table entry names it. **Try it with** (in the Stage frame) adds that entry for one mission
@@ -31,20 +35,28 @@ A mission is played on a stage when its table entry names it. **Try it with** (i
 
 ### Terrain kinds
 
-A cell's id is the arena a battle in the open on that cell is fought in; the wall stops units.
+A cell's id is the arena a battle in the open on that cell is fought in; the wall stops units. The palette (Tool: Terrain) offers the
+kinds the chosen tile set has a look for, each with the set's own square as its swatch:
 
-| Kind | Id | In the game |
-|---|---|---|
-| Road | 0 | arena 0, a road |
-| Forest | 1 | arena 1, a forest; falling leaves over it on the map |
-| Water | 2 | arena 2, water; splashes over it, the unit rings stay at height 0 |
-| Wasteland | 4 | arena 4, a wasteland |
-| Mountain | 5 | arena 5, the mountains; sparks of rock over it |
-| Castle or town | 6 | arena 6, a castle courtyard |
-| Field | 16 | arena 16, a field |
-| Wall | 99 | no unit stands on it: a move that would put a unit's middle on it is refused |
+| Kind | Id | In the game | Its look |
+|---|---|---|---|
+| Field | 16 | arena 16, a field | the set's field square |
+| Road | 0 | arena 0, a road | the set's road square |
+| Wasteland | 4 | arena 4, a wasteland | the set's sand square |
+| Mountain | 5 | arena 5, the mountains; sparks of rock over it | the set's rock square |
+| Barren earth | 15 | arena 15 | the set's earth square |
+| Forest | 1 | arena 1, a forest; falling leaves over it on the map | the forest floor under the game's canopy and trunks |
+| River | 17 | arena 3, the forest river | the game's river water over grass (the game's rivers lie on cells of 17 and 3) |
+| Water | 2 | arena 2, water; splashes over it, the unit rings stay at height 0 | the game's sea and surf (no ground) |
+| Blocks units | 99 | no unit stands on it: a move that would put a unit's middle on it is refused | none of its own: the ground of its neighbours |
 
-**Other id** paints any id. Ids 0 to 18 are arenas (17 is fought as 3); any other id but the wall stops the game when a battle starts
+A kind the set has no square for is left out: wasteland on a set without it, field and road on the desert sets (6 and 19), and the castle
+(6) on every set. **Blocks units** is a layer over the ground, as the walls on the game's maps are models standing on the ground: its
+cells show the ground round them. A visible wall is a prop (a model that blocks units, "Props" below).
+
+**Other id** paints any id. An id the set has no square for (a mod's arena, the castle, arenas 7 to 14...) is a battle layer too: the cells
+keep their id (the arena the game fights there) and show a **Ground look** of the set picked beside it (Automatic: the look of the arena
+it is like when the set has it, else field). Ids 0 to 18 are arenas (17 is fought as 3); any other id but the wall stops the game when a battle starts
 on it: arena 19 has no camera positions, so the battle hangs, and there is no arena 20 or above, so the battle crashes. Checks shows
 those cells as errors, and the stage is not written while they are there. Water does not stop units; only the wall does.
 
@@ -81,18 +93,76 @@ The radius is in tens of world units. The mission script decides who owns each b
 | 18 | nothing |
 | 19 | the map's pointer (the white glove) |
 
-Every piece can be **Generated** (the ground from your terrain, the sky, a fort sized by the base's radius), **Your file** (an HSD
-model archive, such as one the Import tab saved) or **From the disc** (`local:<stage>:<piece>` or `battle:<arena>:<piece>`, read by
-the game from your disc). The scenery is drawn at scale 2: one model unit is two world units. All the pieces of a stage together may
-take at most 32 MB (0x2000000 bytes; each rounded up to 32).
+On the game's stages placements 0 to 8 have fixed jobs: 0 the surf, 1 and 3 the sea, 2 and 4 the river, 5 the ground, 6 the forests, 7
+walls, 8 bridges. A new stage puts its pieces at the same places.
 
-The generated ground is one quad per cell over your heights, split along the same diagonal the game walks on, coloured by terrain kind,
-with blocks for walls and trees on most forest cells.
+Every piece is the game's or your own: **the game's** (the pieces made from the tile set, below; the game's building of the base's node
+type), **From the disc** (`local:<stage>:<piece>` or `battle:<arena>:<piece>`, read by the game from your disc) or **Your file** (an HSD
+model archive, such as one the Import tab saved). A new stage starts with the ground, forest, river and sea made from the tiles at 5, 6,
+2 and 4, 1 and 3, and 0; the tiles' stage's sky (`local:3:9`) and pointer (`local:3:19`); and at each base the game's building of its node
+type, from a game stage that has a base of that type (the tiles' stage first), which follows the type when it changes. A forest, river or
+sea piece with nothing to cover (no cells of its kind) writes nothing and leaves its placement free. The scenery is drawn at scale 2:
+one model unit is two world units. All the pieces of a stage together may take at most 32 MB (0x2000000 bytes; each rounded up to 32).
+
+### The ground: the game's tiles
+
+The ground is made the way the game's own are: one quad per land cell over your heights; each grid point's material is the material most
+of its four cells have (a forest cell counts as the set's choice, usually field; water is not counted, or counts as the beach on stages 0
+and 4; a tie goes by the set's priority); each cell shows the square of the tile set whose four corners hold those materials, turned to
+fit, with the UVs the set's stage uses. The squares and turns are read from that stage's own ground and terrain on your disc. Forest cells
+show the forest floor; water cells have no ground (the sea lies there).
+
+* **Patterns the set lacks.** A cell whose corners the set has no square for (two materials corner to corner, three materials at one
+  cell, two materials the set has no edge between, such as wasteland against mountain on stage 3) shows a plain square and looks blocky.
+  Checks warns with the count and the first cell; widen one region by a cell, or pick the tile by hand.
+* **Tiles by hand** (Tool: **Tiles**): the set's atlas, read from your disc; click a square, pick a turn, and paint it on cells with the
+  brush. **Automatic** paints the rule's own square back. The map's **Ground** view marks hand-picked cells with a yellow frame. The
+  picks are saved in the `.fkstage` and drawn into the mod's ground.
+* **The overview** (Stage: **Overview**): the ground's second texture, a painting of the whole map that gives half its colour. **Made from
+  the terrain** paints your own the way the game's look: the tiles' colours softly blurred with a grain, forests darker (their canopy's
+  shadow), river beds grey-brown, the sea as the beach, a dark spot under each base; it is the mod's own picture (256 x 256, in the
+  ground's file). **The stage's own** takes the tiles' stage's by reference, which suits a stage started from it.
+
+### Forests, rivers and the sea
+
+Each is the game's piece of that job, made over your cells, with the textures of a game stage's piece by reference (the tiles' stage's
+when it has one, else the nearest look: stage 3's forest, stage 7's river, stage 0's sea), that piece's materials and texture settings,
+and its material animations read from your disc and written again with the same values:
+
+* **Forest** (placement 6): a canopy over the forest cells (8 model units over the ground inside, cut round the forest's outline) and a
+  skirt of trunks along its edge.
+* **River** (placements 2 and 4): the game's two layers, the added ripples and the water body with its banks faded, as strips along each
+  run of river cells; they scroll as the game's do. The game's rivers lie in a bed 8 units below their banks, so their water sits between
+  the banks: **Carve river beds** (Tool: Height) lowers the ground under the river cells that way, and Checks warns about river cells as
+  high as their banks (their water floats over the ground). A river takes the brightness of the stage's lights: next to stage 7's look
+  it takes stage 7's (Lights, fog).
+* **Sea** (placements 1 and 3) over the water cells and a few cells round them, and the **surf** (placement 0) in bands along every
+  coast, with the game's scrolling foam.
+
+### A stage started from a game stage
+
+**New > From a game stage…** (0 to 22) opens that stage as the new one: its terrain, bases (with their names and descriptions, shown as
+the name fields' hints), pieces, lights and fog, all read from your disc. The mod writes `vanilla = <stage>` and only what you change:
+
+| You change | The mod writes |
+|---|---|
+| cells (painted, filled, a prop's footprint that blocks units) | `terrain.cells`: the changed rectangles, `[row, column, id]` or `[row0, column0, row1, column1, id]` |
+| heights | `terrain.heights`: the changed grid points (world units) |
+| a base (moved, its type, radius, heading; removed) | its `base.<n>.*` (`y` from the patched terrain) |
+| a base's name or description | `base.<n>.name`, `base.<n>.desc` (empty: the game's own) |
+| a piece | `scenery.<n>` (**Stage N's own** keeps the game's) |
+| the ground under changed cells or heights | the ground made again by the rule with the stage's tiles and its own overview (by reference), the forest, river or sea made again where the changes touch them |
+| props | `[props.stage.<id>]`, as on any new stage |
+
+**Minimap**: Automatic keeps the game stage's minimap until you change cells, then writes one made from the changed terrain in the game's
+colours; **The stage's own** keeps the game's (Checks warns that it does not show the changed cells). The project file keeps only the
+changes (`vanilla = 5` and the changed cells, heights and bases); opening it reads the stage from your disc. Lights and fog are the
+stage's own; its tile set too.
 
 ## The tab
 
-* **The map** (left): the terrain coloured by kind and shaded by height, the border (the map's edge, and dashed, the line units stay
-  inside), the bases. The wheel zooms about the pointer, a right or middle drag pans, `0` fits the whole map. Cells no unit can reach
+* **The map** (left): the terrain coloured by kind and shaded by height, or its ground (the toolbar's **Ground**), the border (the map's
+  edge, and dashed, the line units stay inside), the bases. The wheel zooms about the pointer, a right or middle drag pans, `0` fits the whole map. Cells no unit can reach
   are tinted red. Under the map: what is under the pointer, or the legend.
 * **3D** (View): the stage in 3D, edited with the same tools (below, "The 3D view"). Map and 3D are two views of one stage: switch
   whenever you like; undo covers both.
@@ -106,10 +176,12 @@ with blocks for walls and trees on most forest cells.
   * a note for open ground no unit can reach, and walls on the outer ring of cells (units never stand there).
   A click on a check shows the place. Add to patch is refused while there are errors.
 * **Tool**:
-  * **Terrain**: pick a kind, then **Brush** (paints while you drag), **Line** (from where you press to where you let go; a line of
-    one cell's width is 4-connected, so a wall drawn with it has no corner gaps) or **Fill** (the connected area of one kind).
+  * **Terrain**: pick a kind (its swatch is the tile set's square, the game's water and river, the forest's canopy), then **Brush**
+    (paints while you drag), **Line** (from where you press to where you let go; a line of one cell's width is 4-connected, so a wall
+    drawn with it has no corner gaps) or **Fill** (the connected area of one kind).
   * **Height**: **Raise**, **Lower**, **Smooth**, **Flatten** (to the height where the stroke starts) on the vertices under the brush,
-    with a soft edge. **Strength** sets how fast.
+    with a soft edge. **Strength** sets how fast. **Carve river beds** lowers the river cells' ground into a bed.
+  * **Tiles**: the tile set's squares by hand ("The ground: the game's tiles").
   * **Bases**: drag a base on the map. Select an unused slot in the list, then click the map to place it. In 3D: click a base's model
     and drag it on the ground, turn it with the vertical ring.
   * **Scenery** (3D): move and turn placements 1 to 8.
@@ -119,21 +191,25 @@ with blocks for walls and trees on most forest cells.
 * **Bases**: the eight slots; the selected one's position, height (from the terrain), type, radius, heading, name and description
   (plain letters, digits and punctuation; Checks warns about other characters).
 * **Scenery**: the twenty placements and what fills each one.
-* **Stage**: the id, the mod's name, the donor, **Try it with**, trees, the seed of the generated colours and trees, the minimap.
-* **Toolbar**: **New** (a blank stage, or a generated landscape from the seed: hills, a river, forests, roads, a walled compound with a
-  gate, four bases), **Open…**, **Save** (`Ctrl+S`), **Save as…**, Undo and Redo (`Ctrl+Z`, `Ctrl+Y`; every stroke and change is one
-  step, in the map and in 3D), Map or 3D, and the patch slot.
+* **Stage**: the id, the mod's name, the donor (on a stage started from a game stage: that stage and a count of your changes), the
+  **Tiles**, the **Overview**, **Try it with**, the seed of New > Generated landscape, the minimap (Automatic, Made from the terrain or
+  the stage's own on a stage started from a game stage).
+* **Toolbar**: **New** (a blank stage; a generated landscape from the seed: hills, a river in its bed, forests, roads, a walled compound
+  with a gate, four bases; or **From a game stage…**), **Open…**, **Save** (`Ctrl+S`), **Save as…**, Undo and Redo (`Ctrl+Z`, `Ctrl+Y`;
+  every stroke and change is one step, in the map and in 3D), Map or 3D, on the map **Kinds** or **Ground** (the ground as the game draws
+  it: each cell's tile, the sea, the river's water, the forests darker, the cells that block units darker), and the patch slot.
 
 ### The 3D view
 
 The stage as the map draws it: the ground, the scenery of placements 1 to 8, the sky and the base models, every piece at scale 2 (the
-sky at 2, 3, 2), lit by the donor's lights with its fog. **Day**, **Evening** and **Night** (the view's row) are the donor's three clock
+sky at 2, 3, 2), lit by the donor's lights with its fog. The pieces made from the tiles are drawn with their textures filled from your disc,
+as the game fills them; they follow every stroke (the ground while you paint, the forest, river and sea when the stroke ends). **Day**, **Evening** and **Night** (the view's row) are the donor's three clock
 keys, 07:00, 17:00 and 19:00 (the view opens on Day). The view's row also has the editor's tool (select, move, turn; scale for props), snapping and its camera: right drag orbits
 (or looks around in Fly), W A S D with the right button held, middle drag pans, the wheel zooms, F frames the selection.
 
 * **Painting on the ground.** With **Terrain** or **Height** the left button paints on the surface under the pointer: the terrain's own
   heights, the ground units walk on. A ring on the ground shows the brush; the Line tool draws its line on the ground while you drag.
-  The generated ground follows every stroke as you paint. Each stroke is one undo step.
+  The ground follows every stroke as you paint. Each stroke is one undo step.
 * **Bases.** With **Bases** a click on a base's model selects it. The move handle (W) drags it on the ground, the turn ring (E, only the
   vertical one) turns its heading, in whole units and degrees; its model follows, standing on the terrain. Every base's radius is drawn
   as a ring on the ground, with a line for the way it faces. Checks follow every move.
@@ -184,16 +260,21 @@ is drawn at the map's size, as the stage's own pieces are (the map draws scenery
   straight line between two bases: "the straight line between them crosses a wall").
 * **The game's stages.** With **Reference** on a retail stage 0 to 22, the 3D view shows it as the map draws it (its pieces, the base
   buildings at its bases, its terrain, lights and fog), read only, and the Props tool places props on it: written as
-  `[props.stage.<n>]`, the free placements are the stage's own (stage 3: 2, 4, 8, 18). Its terrain is the disc's, which a mod folder
-  cannot change today, so **Blocks units** is shown unavailable there. The tab's primary slot then adds the props alone.
+  `[props.stage.<n>]`, the free placements are the stage's own (stage 3: 2, 4, 8, 18). Its terrain is the disc's, so **Blocks units** is
+  shown unavailable there; to change a game stage's terrain, start a new stage from it (New > From a game stage): its props block units
+  through the patch. The tab's primary slot then adds the props alone.
 * **One file.** The New arenas tab and the Stages tab edit one set of props: one mod folder, one `data/props.toml` (both tabs' entries
   write the same file; when the props change, both entries are out of date and the Patch tab's **Update all** rebuilds them). Each tab's
   undo covers its own places. The New arenas tab's **Open mod folder…** reads a folder's stage props too.
 
 ### The stage project
 
-**Save** writes a `.fkstage` file: a text file with the id, donor, bases, pieces, the placements moved in 3D (`[place.<n>]` with
-`pos` and `rot`) and the whole terrain (90 rows of ids in hex, 91 rows of heights). It holds only your own work. The stage's props
+**Save** writes a `.fkstage` file: a text file with the id, donor, tile set, overview and minimap choices, bases, pieces, the placements
+moved in 3D (`[place.<n>]` with `pos` and `rot`), the ground looks of battle ids (`[look]`), the hand-picked tiles (`[tiles]`, `cell = row
+column square turn`) and the whole terrain (90 rows of ids in hex, 91 rows of heights); a stage started from a game stage keeps only its
+changes there (`cell = row column id`, `height = row column value`) and its changed bases. It holds only your own work. Projects of
+earlier versions open with their generated pieces (coloured ground, generated sky and forts) replaced by the game's, with a note in the
+log. The stage's props
 follow at the end as comment lines (`#@ ` and the lines of `data/props.toml`; `#@file <path in the mod> = <the file it came from>` for a
 model file of your own, read again from there when the project opens); `fk_stage` skips them.
 
@@ -210,24 +291,40 @@ Add to patch puts one entry in the Patch tab's list, "New stage 27 (mod folder o
       files/map027_map_027.dat           the terrain (41,248 bytes), with the footprints of the props that block units as wall cells
       files/MAP027W.DAT                  1,236 zero bytes, a file the game reads with every mission
       files/Texture/MINIMAP.MRG/027.tpl  the minimap (a 90 x 90 CMPR texture of 4,672 bytes)
-      stage27/ground.dat ...             the generated pieces and your own
+      stage27/ground.dat                 the ground made from the tiles (its atlas by reference, its overview the mod's own picture)
+      stage27/forest.dat, river.dat, river_body.dat, sea.dat, sea_lower.dat, surf.dat
+                                         the forest, river and sea pieces (their textures by reference), when there are cells to cover
+      stage27/piece05_<file> ...         your own files
+
+A piece made from the tiles is an HSD model archive whose textures are **texture references**: a slot of zeros of the image's size and
+format, and a table (public symbol `texture_refs`) naming the image of the disc it takes (`local:3:5`, image 0); the game fills the slot
+from your disc when it reads the archive.
+
+A stage started from a game stage writes only `data/stage27.toml` (and the files of what you replaced, and a minimap of its own once cells
+change).
 
 The entry in `data/stage27.toml`:
 
     [new_stage.27]
-    donor = 0
-    scenery.0 = "stage27/ground.dat"
+    donor = 3
     scenery.1 = "local:0:10"           # a piece of the disc (a building) in placement 1
-    scenery.9 = "stage27/sky.dat"
-    scenery.10 = "stage27/fort_large.dat"
-    scenery.19 = "local:0:19"
+    scenery.2 = "stage27/river.dat"
+    scenery.4 = "stage27/river_body.dat"
+    scenery.5 = "stage27/ground.dat"
+    scenery.6 = "stage27/forest.dat"
+    scenery.9 = "local:3:9"            # stage 3's sky
+    scenery.10 = "local:3:10"          # the game's building of base 0's type
+    scenery.19 = "local:3:19"
     place.1.pos.0 = 340                # placement 1 moved and turned in 3D (with scenery.1 = "local:0:10" above)
     place.1.pos.1 = 10
     place.1.pos.2 = 180
     place.1.rot_deg.0 = 0
     place.1.rot_deg.1 = 30
     place.1.rot_deg.2 = 0
-    place.9.flags_f = 0
+    place.5.pos.0 = 0                  # a piece made from the tiles: at the middle, unturned, shown at every time with fog
+    place.5.flags_e = 43
+    place.5.flags_f = 192
+    place.5.joint_mask.0 = 0           # (the same for each such piece)
     place.19.flags_e = 0
     place.19.flags_f = 0
     base.0.x = 450.00        # half the world position
@@ -242,6 +339,19 @@ The entry in `data/stage27.toml`:
 
     [mission.0.0]            # Try it with y01
     stage = 27
+
+A stage started from stage 5:
+
+    [new_stage.28]
+    vanilla = 5
+    scenery.5 = "stage28/ground.dat"   # the ground made again under the changed cells
+    base.1.x = -100.00
+    base.1.z = -450.00
+    base.1.y = 0.00
+    base.1.radius = 7
+    base.1.type = 6
+    base.1.heading = 0
+    terrain.cells = [[40, 40, 41, 42, 4], [62, 52, 63, 55, 99]]
 
 And in `data/props.toml` (README, "Props"; `# prop.<n>.blocks` is the toolkit's own note of a prop whose **Blocks units** differs
 from the default, read back by the toolkit, skipped by the game):
@@ -258,31 +368,38 @@ from the default, read back by the toolkit, skipped by the game):
 
 ## fk_stage
 
-    fk_stage new <file.fkstage> [--id 27] [--sample] [--seed N] [--mission y01] [--name NAME]
-    fk_stage check <file.fkstage> [--arenas <mod folder> [--iso <iso>]] [--console]
-    fk_stage mod <file.fkstage> --mod-dir <folder> [--name NAME]
-    fk_stage export <file.fkstage> --out <folder>
+    fk_stage new <file.fkstage> [--id 27] [--sample] [--seed N] [--tiles S] [--vanilla S --iso <iso>] [--mission y01] [--name NAME]
+    fk_stage check <file.fkstage> [--iso <iso>] [--arenas <mod folder>] [--console]
+    fk_stage mod <file.fkstage> --mod-dir <folder> --iso <iso> [--name NAME]
+    fk_stage export <file.fkstage> --out <folder> --iso <iso>
 
-`new` writes a blank stage project, or with `--sample` the generated landscape. `check` prints every check and ends with status 1 when
-there are errors. `mod` writes the mod folder (the same files as the tab, and `mod.ini` when the folder has none); `export` writes the
-files without `mod.ini`. No disc is needed. `--arenas` judges the terrain's ids by a mod folder's arenas (its `data/*.toml`
+`new` writes a blank stage project, with `--sample` the generated landscape, with `--tiles` another tile set, with `--vanilla` a stage
+started from a game stage. `check` prints every check and ends with status 1 when there are errors (with `--iso`, the tile checks too).
+`mod` writes the mod folder (the same files as the tab, and `mod.ini` when the folder has none); `export` writes the files without
+`mod.ini`. The pieces made from the tiles, the game's buildings and a stage started from a game stage are read from your disc: `--iso`
+names it (`mod` without it refuses them). `--arenas` judges the terrain's ids by a mod folder's arenas (its `data/*.toml`
 `[new_arena]` entries and those of the mods its `mod.ini` requires, found beside it); `--iso` reads the donors' camera masks from the
 disc (without it a donor's masks count as passing). `mod` judges by the folder it writes into. `--console` adds the console's walk
 check (open ground on the two sides of a wall within 220 units; "Painting a stage that plays well").
 
 ## Test hooks
 
-`stages.<verb>` (README, "Test hooks"): `new:blank|sample[:seed]`, `id:<n>`, `donor:<n>`, `name:<text>`, `mission:<y01|none>`,
-`open:<path>`, `save:<path>`, `mode:paint|height|bases`, `shape:brush|line|fill`, `kind:<id>`, `htool:raise|lower|smooth|flatten`,
+`stages.<verb>` (README, "Test hooks"): `new:blank|sample[:seed]`, `vanilla:<stage>` (New > From a game stage), `tiles:<stage>`,
+`id:<n>`, `donor:<n>`, `name:<text>`, `mission:<y01|none>`, `open:<path>`, `save:<path>`, `mode:paint|height|tiles|bases`,
+`tile:<x>,<z>,<square>,<turn>|<x>,<z>,auto` (a hand-picked tile), `tilebrush:<square>,<turn>|auto` (the Tiles tool's square),
+`groundlook:<id>,<material>|<id>,auto`, `overview:own|stage`, `minimap:auto|own|game`, `carve`, `mapshow:kinds|ground`, `shape:brush|line|fill`, `kind:<id>`, `htool:raise|lower|smooth|flatten`,
 `brush:<cells>`, `rate:<strength>`, `paint:<x>,<z>` (one dab at a cell), `line:<x0>,<z0>,<x1>,<z1>`, `rect:<x0>,<z0>,<x1>,<z1>`, `fill:<x>,<z>`,
 `height:<x>,<z>,<amount>[,<level>]` (the height tool at a vertex), `base:<n>:<x>,<z>[,<radius>,<type>,<heading>]` (world units),
-`basename:<n>:<text>`, `basedesc:<n>:<text>`, `baseoff:<n>`, `selectbase:<n>`, `piece:<n>:gen:<ground|sky|fort|fort_large|fort_small>|file:<path>|ref:<local:S:P>|none`, `undo`,
+`basename:<n>:<text>`, `basedesc:<n>:<text>`, `baseoff:<n>`, `selectbase:<n>`, `piece:<n>:gen:<vground|vforest|vriver|vriver2|vsea|vsea2|vsurf|building>|file:<path>|ref:<local:S:P>|vanilla|none`, `undo`,
 `redo`, `view:map|3d`, `tod:<0..2>`, `cam:<yaw deg>,<pitch deg>,<distance>`, `camtarget:<x>,<y>,<z>`, `ref:<stage>|none`, `fit`,
 `addpatch`, `mapdrag:<x0>,<z0>,<x1>,<z1>` and `mapclick:<x>,<z>` (real mouse events on the map, world units; they paint, drag bases or
 place them as the current tool does), `info` (logs the cell counts and the checks), and the checks `expecterrors:<n>`,
 `expectwarnings:<n>`, `expectissue:<text>`, `expectnoissue:<text>`, `expectunreachable:<n>`, `expectcell:<x>,<z>,<id>`,
 `expectheight:<x>,<z>,<min>,<max>` (a vertex), `expectbase:<n>:<x>,<z>|off`, `expectpreview:<pieces>` (the pieces the 3D view draws),
-`expectundo:<steps>`. The 3D view: `mode:scenery`, `3d.<verb>` (the shared editor's verbs, README "Test hooks": objects 0 to 19 are the
+`expectundo:<steps>`, `expecttile:<x>,<z>,<square>[,<turn>]` (the ground's tile of a cell), `expectfallback:<min>[,<max>]` (cells the
+tile set has no square for), `expectpalette:<ids>` (the palette's kinds in order, the wall last), `expectpiece:<n>:<text>` (the
+placement's model in words), `expectvanilla:<stage>|none`, `expectmod:<text>` and `expectnomod:<text>` (a file of the mod folder or a
+text of its stage entry), `logmod` (logs the files and the entry). `tools/vground_test.py` drives them. The 3D view: `mode:scenery`, `3d.<verb>` (the shared editor's verbs, README "Test hooks": objects 0 to 19 are the
 placements, the base models are 10 to 17), `paint3d:<x0>,<z0>[,<x1>,<z1>]` (a click or a stroke of the current tool on the surface,
 world units, through the view's own input), `mapcam:<x>,<z>[,<yaw>,<pitch>,<distance>]` (degrees), `mapcambase:<n>`, `mapcamstart`, `mappointer:<x>,<z>|off` (where the pointer and its light stand; off: at the camera's point),
 `look:1|0`, `mapcamshow:1|0`, `mapcamscan:1|0`, `assets:1|0`, `footprint:<x>,<z>,<hx>,<hz>,<deg>[,<id>]` (wall cells, or the id, under a box
@@ -316,9 +433,8 @@ Found by playing painted stages; **Checks** warns about the first two (the walk 
   safe. On the console the original game crashes when that point is a wall cell: a terrain meant for a patched disc needs open ground on
   the two sides of a wall more than 220 units apart. The toolkit writes new stages to mod folders (PC only), so the Stages tab does not
   show this one; `fk_stage check --console` does.
-* **Bases**: a blank stage starts with two bases (so the "stage without bases" error cannot come from **New > Blank**), and generated
-  forts in all eight scenery slots of the bases. The scenery choice **fort** is written as `fort_large` or `fort_small` by the base's
-  radius.
+* **Bases**: a blank stage starts with two bases (so the "stage without bases" error cannot come from **New > Blank**), each with the
+  game's building of its node type; a base put in later, or given another type, gets the building of its type again.
 * **Placing a new mission's units on a new stage**: the Scripts tab's Map view shows the Stages tab's stage of that number (or the
   stage of the mod folder the missions were read from), with its bases, so units can be dropped into them.
 * **Bases a script sets up**: give each base an owner, an attitude and its gold. Retail bases in play are `owner=other` (or a side)
@@ -329,8 +445,12 @@ Found by playing painted stages; **Checks** warns about the first two (the walk 
 ## Limits
 
 * Two new ids (27, 28) and the four unused ones (23-26): six stages at most.
-* The generated scenery is coloured by its vertices, without textures.
+* The ground follows the game's rule, not the game's hand work: the modellers turned some plain squares and rounded the coasts with extra
+  polygons, and the game's forests and rivers have outlines cut by hand; a river is a strip along each run of river cells (a sharp bend or
+  a fork makes separate strips).
+* Stages 16 and 17 have no tiles (their grounds are modelled corridors); a stage started from them keeps their ground.
 * Battles in the open use the retail arenas the terrain ids name; new arenas are not part of a stage.
-* Props that block units do so only on new stages: a retail stage's terrain is the disc's.
+* Props that block units do so only on new stages (a stage started from a game stage is one: its patch carries them); a retail stage
+  shown as the Reference keeps the disc's terrain.
 * The 3D view can draw only so much geometry a frame: some twenty copies of a heavy model (a whole arena piece such as arena 1's ring
   of trees, 400 KB) close the toolkit (also in the New arenas tab). Scatter light models, single meshes, or fewer copies.
