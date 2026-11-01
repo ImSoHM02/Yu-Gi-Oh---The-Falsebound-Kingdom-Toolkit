@@ -79,6 +79,15 @@ void fkst_vg_source(FkstVg* vg, const FkstStage* s, int gen, char out[32]);
 void fkst_vg_overview(FkstVg* vg, const FkstStage* s, uint8_t rgb[256 * 256 * 3]);
 /* The minimap in the game's colours (the tile set's stage's minimap colours per terrain id, else the game's other stages'). */
 void fkst_vg_minimap(FkstVg* vg, const FkstStage* s, uint8_t out[FKST_MINIMAP_SIZE]);
+/* The same colours as a 96 x 96 RGB picture (90 x 90 used), for the tab's preview. */
+void fkst_vg_minimap_rgb(FkstVg* vg, const FkstStage* s, uint8_t rgb[96 * 96 * 3]);
+/* An image of a piece of the disc ("local:S:P", image `index` in the reference numbering) as RGBA (malloc'd): the palette's swatches of
+ * the game's water and forest. In memory only. */
+int fkst_vg_piece_image(FkstVg* vg, const char* src, int index, uint8_t** rgba, int* w, int* h);
+/* The tile set's plain square of a terrain id (the forest square for 1), -1 when the set has none: the palette's swatches. */
+int fkst_vg_square_of(FkstVg* vg, int tiles, int id);
+/* The material whose look cells of `id` take (the id itself when the set has a square for it; walls -1: their neighbours'). */
+int fkst_vg_look_of(FkstVg* vg, const FkstStage* s, int id);
 /* Whether the stage writes a minimap of its own (a vanilla start keeps the game's until its cells change, FKST_MINIMAP_AUTO). */
 int fkst_vg_own_minimap(const FkstStage* s);
 /* The game's building for a base of node type `type`: "local:S:P" of a stage whose base of that type has a model (the tile set's

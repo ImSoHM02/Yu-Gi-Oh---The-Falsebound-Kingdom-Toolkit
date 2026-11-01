@@ -1272,6 +1272,115 @@ void fkst_vg_overview(FkstVg* vg, const FkstStage* s, uint8_t rgb[256 * 256 * 3]
     }
 }
 
+/* ---- pictures for the tab (in memory only) ----------------------------------------------------------------------------------- */
+
+static void tile_decode(const uint8_t* src, size_t n, int w, int h, int fmt, uint8_t* rgba)
+{
+    int bw = fmt == 0 ? 8 : fmt == 1 || fmt == 2 ? 8 : 4, bh = fmt == 0 ? 8 : 4, bx, by, x, y;
+    size_t p = 0;
+
+    for (by = 0; by < h; by += bh) {
+        for (bx = 0; bx < w; bx += bw) {
+            for (y = 0; y < bh; y++) {
+                for (x = 0; x < bw; x++) {
+                    uint8_t c[4] = { 0, 0, 0, 255 };
+                    int px = bx + x, py = by + y;
+
+                    if (fmt == 0) { /* I4 */
+                        int v = p / 2 < n ? (src[p / 2] >> ((p & 1) ? 0 : 4)) & 15 : 0;
+
+                        c[0] = c[1] = c[2] = (uint8_t)(v * 17);
+                        p++;
+                    } else if (fmt == 1) { /* I8 */
+                        c[0] = c[1] = c[2] = p < n ? src[p] : 0;
+                        p++;
+                    } else if (fmt == 2) { /* IA4 */
+                        int v = p < n ? src[p] : 0;
+
+                        c[0] = c[1] = c[2] = (uint8_t)((v & 15) * 17);
+                        c[3] = (uint8_t)((v >> 4) * 17);
+                        p++;
+                    } else if (fmt == 3) { /* IA8 */
+                        c[3] = p < n ? src[p] : 0;
+                        c[0] = c[1] = c[2] = p + 1 < n ? src[p + 1] : 0;
+                        p += 2;
+                    } else if (fmt == 4 || fmt == 5) { /* RGB565, RGB5A3 */
+                        int v = p + 1 < n ? (src[p] << 8 | src[p + 1]) : 0;
+
+                        if (fmt == 4) {
+                            c[0] = (uint8_t)(((v >> 11) & 31) * 255 / 31), c[1] = (uint8_t)(((v >> 5) & 63) * 255 / 63), c[2] = (uint8_t)((v & 31) * 255 / 31);
+                        } else if (v & 0x8000) {
+                            c[0] = (uint8_t)(((v >> 10) & 31) * 255 / 31), c[1] = (uint8_t)(((v >> 5) & 31) * 255 / 31), c[2] = (uint8_t)((v & 31) * 255 / 31);
+                        } else {
+                            c[3] = (uint8_t)(((v >> 12) & 7) * 255 / 7);
+                            c[0] = (uint8_t)(((v >> 8) & 15) * 17), c[1] = (uint8_t)(((v >> 4) & 15) * 17), c[2] = (uint8_t)((v & 15) * 17);
+                        }
+                        p += 2;
+                    }
+                    if (px < w && py < h) {
+                        memcpy(rgba + ((size_t)py * (size_t)w + (size_t)px) * 4, c, 4);
+                    }
+                }
+            }
+        }
+    }
+}
+
+int fkst_vg_piece_image(FkstVg* vg, const char* src, int index, uint8_t** rgba, int* w, int* h)
+{
+    int stage, piece;
+    VgPiece* p;
+    const FkstImg* im;
+
+    *rgba = NULL;
+    if (vg == NULL || sscanf(src, "local:%d:%d", &stage, &piece) != 2 || (p = vg_piece(vg, stage, piece)) == NULL || index < 0 || index >= p->nimg) {
+        return 0;
+    }
+    im = &p->img[index];
+    if (im->pixels == FKST_NONE || im->pixels + fkst_tex_size(im->w, im->h, im->fmt, 0, 1) > p->a.dsize || im->fmt > 14 || (im->fmt > 6 && im->fmt != 14)) {
+        return 0;
+    }
+    *rgba = (uint8_t*)malloc((size_t)im->w * (size_t)im->h * 4);
+    if (*rgba == NULL) {
+        return 0;
+    }
+    if (im->fmt == 14) {
+        cmpr_decode(p->a.d + im->pixels, im->w, im->h, *rgba);
+    } else if (im->fmt == 6) {
+        memset(*rgba, 128, (size_t)im->w * (size_t)im->h * 4);
+    } else {
+        tile_decode(p->a.d + im->pixels, fkst_tex_size(im->w, im->h, im->fmt, 0, 1), im->w, im->h, im->fmt, *rgba);
+    }
+    *w = im->w;
+    *h = im->h;
+    return 1;
+}
+
+int fkst_vg_square_of(FkstVg* vg, int tiles, int id)
+{
+    VgTiles* t = vg_tiles(vg, tiles);
+
+    if (t == NULL || id < 0 || id > 255) {
+        return -1;
+    }
+    if (id == FKST_FOREST) {
+        return t->forest_sq;
+    }
+    return t->plain[id];
+}
+
+int fkst_vg_look_of(FkstVg* vg, const FkstStage* s, int id)
+{
+    VgTiles* t = vg_tiles(vg, s->tiles);
+
+    if (t == NULL) {
+        return -1;
+    }
+    if (id == FKST_FOREST || id == FKST_WATER) {
+        return id;
+    }
+    return id == FKST_WALL ? -1 : vg_look(t, s, id);
+}
 /* ---- the minimap ------------------------------------------------------------------------------------------------------------- */
 
 static void vg_palettes(FkstVg* vg)
@@ -1369,14 +1478,30 @@ int fkst_vg_own_minimap(const FkstStage* s)
 void fkst_vg_minimap(FkstVg* vg, const FkstStage* s, uint8_t out[FKST_MINIMAP_SIZE])
 {
     static uint8_t img[96 * 96 * 3];
-    int r, c, k, st = s->vanilla >= 0 ? s->vanilla : s->tiles;
 
     if (vg == NULL || vg->d.file == NULL) {
         fkst_minimap(s, out);
         return;
     }
+    fkst_vg_minimap_rgb(vg, s, img);
+    fkst_minimap_from(img, out);
+}
+
+void fkst_vg_minimap_rgb(FkstVg* vg, const FkstStage* s, uint8_t img[96 * 96 * 3])
+{
+    int r, c, k, st = s->vanilla >= 0 ? s->vanilla : s->tiles;
+
+    if (vg == NULL || vg->d.file == NULL) {
+        memset(img, 0, 96 * 96 * 3);
+        for (r = 0; r < FKST_CELLS; r++) {
+            for (c = 0; c < FKST_CELLS; c++) {
+                fkst_cell_colour(s, c, r, img + (r * 96 + c) * 3);
+            }
+        }
+        return;
+    }
     vg_palettes(vg);
-    memset(img, 0, sizeof(img));
+    memset(img, 0, 96 * 96 * 3);
     for (r = 0; r < FKST_CELLS; r++) {
         for (c = 0; c < FKST_CELLS; c++) {
             int id = s->ids[r][c];
@@ -1406,7 +1531,6 @@ void fkst_vg_minimap(FkstVg* vg, const FkstStage* s, uint8_t out[FKST_MINIMAP_SI
             }
         }
     }
-    fkst_minimap_from(img, out);
 }
 
 /* ---- the game's buildings ---------------------------------------------------------------------------------------------------- */
