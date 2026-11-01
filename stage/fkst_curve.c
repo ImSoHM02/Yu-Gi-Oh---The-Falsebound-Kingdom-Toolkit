@@ -437,6 +437,8 @@ int fkst_curves_apply(FkstStage* s)
                         } else {
                             continue;
                         }
+                    } else if (c->kind == FKST_CURVE_RIVER && (k[z][x] == FKST_WATER || (k[z][x] == 0xFF && s->ids[z][x] == FKST_WATER))) {
+                        continue; /* a river ends at the sea or a lake: no river cells in the water */
                     } else {
                         k[z][x] = c->kind == FKST_CURVE_COAST ? FKST_WATER : c->kind == FKST_CURVE_RIVER ? FKST_RIVER : FKST_ROAD;
                     }
@@ -738,6 +740,69 @@ static int clip_runs(const float* p, int n, Poly* runs, int max_runs)
     return nr;
 }
 
+/* a river's runs end where they enter the sea (water cells), a cell past the shore so the surf covers the joint; a river crossing a lake
+ * becomes two */
+static int cut_at_sea(const FkstStage* s, Poly* runs, int nr, int max)
+{
+    Poly out[16];
+    int no = 0, j, k;
+
+    for (j = 0; j < nr; j++) {
+        Poly* r = &runs[j];
+        int start = -1, dry = 0;
+        float wet = 0;
+
+        for (k = 0; k <= r->n; k++) {
+            int water = 0;
+
+            if (k < r->n) {
+                int cx = (int)floorf(r->v[2 * k]), cz = (int)floorf(r->v[2 * k + 1]);
+
+                cx = cx < 0 ? 0 : cx >= FKST_CELLS ? FKST_CELLS - 1 : cx;
+                cz = cz < 0 ? 0 : cz >= FKST_CELLS ? FKST_CELLS - 1 : cz;
+                water = s->ids[cz][cx] == FKST_WATER;
+                if (water && k > 0) {
+                    wet += hypotf(r->v[2 * k] - r->v[2 * k - 2], r->v[2 * k + 1] - r->v[2 * k - 1]);
+                } else if (!water) {
+                    wet = 0;
+                }
+                dry |= !water && start >= 0;
+            }
+            if (k < r->n && (!water || wet < 1.0f) && start < 0) {
+                /* a run starts: back up a cell into the water it comes from */
+                float back = 0;
+                start = k;
+                while (start > 0 && back < 1.0f) {
+                    back += hypotf(r->v[2 * start] - r->v[2 * start - 2], r->v[2 * start + 1] - r->v[2 * start - 1]);
+                    start--;
+                }
+            }
+            if (start >= 0 && (k == r->n || (water && wet >= 1.0f))) {
+                if (k - start >= 2 && dry && no < 16) { /* a stub wholly in the sea is left out */
+                    Poly* o = &out[no++];
+                    int m;
+
+                    memset(o, 0, sizeof(*o));
+                    for (m = start; m < k; m++) {
+                        poly_put(o, r->v[2 * m], r->v[2 * m + 1], 0);
+                    }
+                }
+                start = -1;
+                dry = 0;
+            }
+        }
+        poly_free(r);
+    }
+    for (j = 0; j < no; j++) {
+        if (j < max) {
+            runs[j] = out[j];
+        } else {
+            poly_free(&out[j]);
+        }
+    }
+    return no < max ? no : max;
+}
+
 typedef struct CLine {
     Poly p;
     float hw;
@@ -760,6 +825,7 @@ int vg_curve_rivers(const FkstStage* s, VgRiverNet* net)
         }
         dense(c, 0.1f, &d);
         nr = clip_runs(d.v, d.n, runs, 8);
+        nr = cut_at_sea(s, runs, nr, 8);
         for (j = 0; j < nr; j++) {
             float lo, hi, def, w;
 

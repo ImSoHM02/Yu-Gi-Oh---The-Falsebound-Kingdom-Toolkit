@@ -111,6 +111,17 @@ void StagesTab::curve_finish()
         cpts.clear();
         return;
     }
+    if (ckind != FKST_CURVE_COAST) {
+        /* an end placed within a cell of the map's edge goes onto it: the road or river runs off the map, with no sliver of ground */
+        for (int e = 0; e < 2; e++) {
+            float* p = &cpts[e == 0 ? 0 : 2 * (size_t)(n - 1)];
+            float d[4] = { p[0], p[1], (float)FKST_CELLS - p[0], (float)FKST_CELLS - p[1] };
+            int k = (int)(std::min_element(d, d + 4) - d);
+            if (d[k] > 0.0f && d[k] < 1.0f) {
+                p[k & 1] = k < 2 ? 0.0f : (float)FKST_CELLS;
+            }
+        }
+    }
     push_undo();
     int i = fkst_curve_add(st.get(), ckind, cpts.data(), n, cwidth[ckind]);
     cpts.clear();
@@ -351,8 +362,12 @@ const uint8_t* StagesTab::curve_tint()
     }
     uint64_t k = version * 131 + (uint64_t)sel_curve;
     if (k != tint_key) {
-        tint_key = k;
-        fkst_curve_cells(st.get(), sel_curve, (uint8_t(*)[FKST_CELLS])tint_cells.data());
+        tint_key = k; /* the cells it sets (after the order between curves, the painted walls, the water a river stops at) */
+        for (int z = 0; z < FKST_CELLS; z++) {
+            for (int x = 0; x < FKST_CELLS; x++) {
+                tint_cells[(size_t)(z * FKST_CELLS + x)] = st->cov[z][x] == sel_curve + 1;
+            }
+        }
     }
     return tint_cells.data();
 }
@@ -481,7 +496,7 @@ void StagesTab::draw_grid(ImDrawList* dl)
     }
     float cs = 32.0f * mapview::scale(mv);
     int step = cs >= 5.0f ? 1 : cs >= 1.0f ? 10 : 30;
-    ImU32 c = IM_COL32(0, 0, 0, step == 1 ? 60 : 90);
+    ImU32 c = IM_COL32(255, 255, 255, step == 1 ? 70 : 110); /* light lines: they read over the dark ground and the kinds alike */
     for (int i = 0; i <= FKST_CELLS; i += step) {
         ImVec2 a = mapview::to_screen(mv, fkst_world(i), fkst_world(0)), b = mapview::to_screen(mv, fkst_world(i), fkst_world(FKST_CELLS));
         dl->AddLine(ImVec2(std::floor(a.x) + 0.5f, a.y), ImVec2(std::floor(b.x) + 0.5f, b.y), c);
@@ -535,7 +550,7 @@ void StagesTab::draw_curves_map(ImDrawList* dl)
         dl->AddPolyline(pts.data(), n, stcurve::k_shadow, closed ? ImDrawFlags_Closed : 0, sel ? 4.0f : 3.0f);
         dl->AddPolyline(pts.data(), n, sel ? stcurve::k_sel : stcurve::k_line, closed ? ImDrawFlags_Closed : 0, sel ? 2.0f : 1.4f);
     };
-    for (int i = 0; i < st->n_curves; i++) {
+    for (int i = 0; i < st->n_curves && mode == MODE_CURVES; i++) { /* the curves show with their tool: elsewhere the stage is shown as it is */
         line(st->curve[i], i == sel_curve && mode == MODE_CURVES, false);
     }
     FkstCurve c;
@@ -603,7 +618,7 @@ void StagesTab::draw_curves_3d(ImDrawList* dl)
             s3d::draw_line3d(dl, vp, a, b, sel ? stcurve::k_sel : stcurve::k_line, sel ? 2.0f : 1.4f);
         }
     };
-    for (int i = 0; i < st->n_curves; i++) {
+    for (int i = 0; i < st->n_curves && mode == MODE_CURVES; i++) {
         line(st->curve[i], i == sel_curve && mode == MODE_CURVES, false);
     }
     FkstCurve c;

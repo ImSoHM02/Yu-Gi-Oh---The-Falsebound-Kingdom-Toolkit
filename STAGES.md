@@ -162,7 +162,8 @@ from the lines themselves.
 * **River**: the game's river water along the line, its **width** the water's (1 to 9 cells). Its cells reach a little wider (the water
   is 0.82 of them, as on the game's stages, so the outer cells show their ground at the banks). The strip follows the drawn middle line
   and width, with a cross-section a cell apart square to it. A river that ends on another (its end within the other's water and a
-  cell) makes a fork, closed with a fan; one that ends in the sea keeps its width; one that ends on dry land narrows.
+  cell) makes a fork, closed with a fan; one that runs into the sea or a lake keeps its width and ends a cell past the shore (the surf
+  covers the joint), taking no cells in the water; one that ends on dry land narrows.
 * **Coast**: a closed shape of sea or lake, or of land (**Island**): its line is the shoreline. The surf's first line lies on it and the
   sea's edge, the sunk ground's rim and the surf's outer edge a cell, a cell and three cells out, as on the game's coasts. A sea that
   meets the map's edge is a shape that runs past it: points may lie up to 8 cells beyond the edge, and only the line inside the map
@@ -170,7 +171,7 @@ from the lines themselves.
   lake is the same tool.
 
 **Drawing.** Click points on the map or on the ground in 3D, then Enter or a double click (Esc cancels; clicking a coast's first point
-closes it); or drag freehand: the stroke is simplified to a few points of a smooth line. **Editing.** Click a curve's line to select it
+closes it); or drag freehand: the stroke is simplified to a few points of a smooth line. A road's or river's end placed within a cell of the map's edge goes onto the edge (it runs off the map). **Editing.** Click a curve's line to select it
 (the Inspector shows it under Selected: its kind, width or inside, its cells and points): drag its points, double-click its line to
 add a point, Delete removes the selected point (or the curve when none is selected). Every edit is one undo step. While a curve is
 drawn or selected the cells it takes are tinted (**Show the cells a curve takes**).
@@ -210,7 +211,7 @@ and **Stage**. Each dock folds to a thin rail (`[`, `]` and `\`, or the chevrons
 
 * **The map** (the middle): the ground as the game draws it (the toolbar's **Ground**, the default: each cell's tile, the sea up to the
   shoreline the pieces use with a light line on it, the river strips along their lines, the forests darker inside the canopy's outline,
-  the cells that block units darker), or the terrain coloured by kind and shaded by height (**Kinds**); the curves (white lines, the
+  the cells that block units darker), or the terrain coloured by kind and shaded by height (**Kinds**); with the Curves tool the curves (white lines, the
   selected one yellow with its points), the brush (a circle, or its rough outline), the border (the map's edge, and dashed, the line
   units stay inside), the bases. **Grid** draws the cell grid over either view (every cell when cells are 5 pixels or more, else every
   tenth). The wheel zooms about the pointer (Ctrl + the wheel sizes the brush), a right or middle drag pans, `0` fits the whole map.
