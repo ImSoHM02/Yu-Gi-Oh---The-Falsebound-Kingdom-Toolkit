@@ -12,7 +12,8 @@ after it may still fit). In a temporary folder (deleted afterwards; TK_KEEP=1 ke
      Go to selects the first one left out, and a single mesh (160 bytes) placed after them still fits;
   2. the game's arena 6 with a tree ring, the castle's mesh and the whole castle (147,744 bytes), well under the budget;
   3. the mod folder written (for a check against the game's own log of the same mod);
-  4. pictures of the meter and the warning (only with a picture folder).
+  4. pictures of the meter and the warning (only with a picture folder);
+  5. the same meter in the Stages tab (a new stage with a tree ring and the castle).
 Exits non-zero when a check fails.
 """
 import os
@@ -148,6 +149,14 @@ def main():
             shutil.rmtree(dst, ignore_errors=True)
             shutil.copytree(mod, dst)
             print('mod copied to ' + dst)
+        # 5. the Stages tab shows the same meter: a new stage with a tree ring and the castle
+        acts2 = ['tab:stages', 'stages.view:3d', 'wait:3', 'stages.new:blank', 'stages.id:27', 'stages.donor:0', 'stages.name:DlMeter',
+                 'stages.mission:y01', 'wait:5', 'stages.cam:0,900,1800', 'stages.camtarget:0,0,0', 'wait:3', 'stages.mode:props',
+                 'stages.props.place:battle:1:3=0,0,0', 'stages.props.place:battle:6:2=400,0,0', 'stages.props.log',
+                 'stages.props.expectdl:%d,0' % (RING + CASTLE)]
+        acts2 += shot('meter_stage27.png')
+        rc, out2 = toolkit(tk, iso, tmp, acts2, None, 'stage')
+        check(rc == 0, 'the Stages tab counts the same display lists (%d bytes)' % (RING + CASTLE), out2)
         for l in logs:
             print('  %s: %s props, %s meshes, %s display-list bytes' % l)
     finally:

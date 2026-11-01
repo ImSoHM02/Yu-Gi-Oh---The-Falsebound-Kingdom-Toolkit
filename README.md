@@ -792,7 +792,11 @@ building).
 * **Checks** (live, as the game makes them when it loads the mod): an unknown asset or mesh, a mesh that cannot stand alone, a group on
   placement 19 (never drawn in battles), on arena 10's screens or on the God-summon tint placements 0 and 1 (arenas like 14, 17, 18), on
   an occupied placement without Replace, no free placement left; the limits per arena, all mods together: 512 props, 16 monster props,
-  2,048 meshes and 8,192 joints (a single mesh counts one mesh and eight joints; the props past a limit are left out); and the scene
+  2,048 meshes and 8,192 joints (a single mesh counts one mesh and eight joints; the props past a limit are left out); 8 MB of display
+  lists, the geometry the game draws every frame (a whole asset counts the display lists of every mesh, a single mesh its own; counted
+  group by group and prop by prop as the game lays the place out, so each prop that would pass the budget is left out and a smaller one
+  after it may still fit; one warning names how many props the game leaves out and which, and Go to selects the first; the selected
+  prop says so for the others); and the scene
   buffer: the arena's pieces and its groups (each group about its distinct models' archives plus a little per prop) against 32 MB. Each
   limit has a meter on the Assets tray's top line (amber at the limit; it stays when the tray is folded); the scenery meter counts the
   groups too. A warning when a mod folder beside the one opened, or a mod
@@ -836,7 +840,7 @@ one click or one key away.
   settings). A pick in the view or the outliner opens Selected. Frames fold with the chevron on their border; segmented controls that do
   not fit the dock's width become drop-downs. A game place shown for reference has a one-line note on the pages it locks.
 * **Assets** (the tray under the view, about 240 px): the asset browser. Its top line has the meters in one line (scenery bytes, props,
-  monsters, meshes, joints; dim, amber at a limit), and stays when the tray is folded.
+  monsters, meshes, joints, display lists; dim, amber at a limit), and stays when the tray is folded.
 * **Folding.** Each dock has a splitter and folds to a thin rail (24 px; the tray to its top line) with a ghost chevron; a click on the
   rail, its fold button or its key opens it again: `[` the Scene dock, `]` the Inspector, `\` the Assets tray (when no text field has the
   keyboard focus and no popup is open; the editor's Q W E R, F, Delete, Ctrl+D/Z/Y and W A S D Q E keep theirs). The folded Inspector's
@@ -1317,6 +1321,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     place's checks, meters, placements and every prop with its middle), and the checks `expectcount:<n>`, `expectgroups:<n>`,
     `expectprop:<n>=<asset>[,<mesh>][,g<group>]`, `expectpos|expectrot|expectscale:<n>=x,y,z`, `expectfoot|expectmiddle:<n>=x,y,z`,
     `expectsamemiddle:<n>`, `expectplacement:<g>=<placement or -1>`, `expectmeters:<props>,<monsters>,<meshes>,<joints>`,
+    `expectdl:<display-list bytes kept>,<props left out for them>`, `expectdlfirst:<n>` (the first prop left out for them, -1 none),
     `expecterrors:<n>`, `expectwarnings:<n>`, `expectline:<text>`, `expectfree:<text>` (the free placements as listed),
     `expectshown:<n>=0|1`, `expectfile:<path in the mod>`;
   * Effect skins (`skins.`): `new[:<name>]`, `select:<name>`, `texture:<n>=<png>` and `texturebad:` (must be refused),
@@ -1452,6 +1457,7 @@ Every Tab and Context call is on the main thread; nothing may block it.
 | `scene3d/s3d_props.cpp/.h`, `scene3d/s3d_props_ui.cpp` | props: the document and `data/props.toml`, the game's checks and the meters; props in the 3D editor, the Props frame, the selected prop, the `props.` test hooks |
 | `tk_limits.h` | what the game allows a mod folder's place: the 32 MB scene buffer and the props limits (one place for the arena and stage engines and the editor) |
 | `tools/props_test.py` | test of props (numbering, refusals, placing, handles, groups, checks, limits, undo, the game's arena 6, the mod folder and its read-back) |
+| `tools/dlmeter_test.py` | test of the display-list budget (the count per asset and per mesh, the props left out past 8 MB, the warning and Go to, both tabs) |
 | `scene3d/s3d_gfx.c/.h` | its C side: a model's triangles in model space and its single meshes (DObjs) numbered with their boxes, a ray against them, drawing one mesh alone (`s3d_gfx`, on `mv_core`) |
 | `arena/arenas_tab.cpp`, `arena/arena3d.inc` | New arenas tab; `arena3d.inc` is its 3D view (the host of the shared editor, the overlays and their frames) |
 | `tools/arena3d_test.py` | test of the 3D editor and the New arenas tab in 3D (edits, overlays, browser, thumbnails, the mod folder and its read-back) |
@@ -1536,6 +1542,19 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### The display-list budget of props (2026-11-01)
+
+* `tools/dlmeter_test.py`: 101 actions plus a Stages run, all pass. Arena 20: one mesh of arena 6's castle (`battle:6:2` part 12: 160
+  bytes), then 49 tree rings (`battle:1:3`, 174,816 bytes each) in a second group: 47 fit (8,216,512 bytes), props 48 and 49 are left
+  out with one warning naming them, Go to selects prop 48, and one more castle mesh after them still fits (8,216,672 bytes). Arena 6: a
+  ring, the mesh and the whole castle, 322,720 bytes. Stages: a new stage with a ring and the castle, 322,560 bytes.
+* Against the game, with the test's mod folder (two places): its asset lines give 174,816 bytes for `battle:1:3` and 147,744 for
+  `battle:6:2`, the toolkit's counts; it left out exactly props 48 and 49 of arena 20 ("would pass 8 MB of display lists") and built
+  that group with 48 props, and arena 6 with all 3. The game prints no per-mesh count; a single mesh's bytes are checked by that boundary
+  only.
+* The other suites (`vground`, `stage3d`, `stageprops`, `props`, `arena3d`, `new_arena`, `mod_folder`, `routes`, `script_mode`,
+  `layout`) pass unchanged.
 
 ### The editor layout of New arenas and Stages (2026-11-01)
 
