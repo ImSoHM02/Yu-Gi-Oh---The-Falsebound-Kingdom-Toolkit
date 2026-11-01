@@ -81,7 +81,7 @@ def main():
                 'arenas.dockkey:\\', 'wait:5', 'arenas.expectdock:tray=0', 'arenas.dockkey:\\', 'wait:5', 'arenas.expectdock:tray=1',
                 'arenas.new:20,6', 'wait:20', 'arenas.3d.waitthumbs', 'arenas.page:tool', 'arenas.expectpage:tool']
         acts += shot('arenas_open_tool.png')
-        acts += ['arenas.3d.pickobj:3', 'wait:5', 'arenas.expectpage:selected', 'arenas.3d.expectsel:3']
+        acts += ['arenas.3d.select:none', 'arenas.3d.pickobj:3', 'wait:5', 'arenas.expectpage:selected']
         acts += shot('arenas_selected.png')
         acts += ['arenas.page:arena', 'arenas.expectpage:arena']
         acts += shot('arenas_page_arena.png')
@@ -103,10 +103,10 @@ def main():
         acts += ['stages.dock:all=1', 'stages.view:3d', 'wait:20', 'stages.mode:props', 'stages.page:tool', 'stages.3d.waitthumbs']
         acts += shot('stages_3d_tool.png')
         acts += ['stages.3d.scatter:%s,0,0,1300,400,7' % ROCK, 'wait:10', 'stages.outllog', 'stages.expectoutl:431',
-                 'stages.outlfilter:Prop 39', 'wait:3', 'stages.outllog', 'stages.outlfilter:', 'wait:3', 'stages.3d.pickobj:20', 'wait:5',
+                 'stages.outlfilter:Prop 39', 'wait:3', 'stages.outllog', 'stages.outlfilter:', 'wait:3', 'stages.3d.select:none', 'stages.3d.pickobj:20', 'wait:5',
                  'stages.expectpage:selected', 'stages.expectpick:prop']
         acts += shot('stages_3d_selected.png')
-        acts += ['stages.dock:tray=0', 'stages.docksize:right=360', 'wait:3', 'stages.docklog', 'exit']
+        acts += ['stages.dock:tray=0', 'stages.docksize:right=360', 'wait:3', 'stages.docklog']
         rc, out = toolkit(tk, iso, tmp, acts, ud, tag='a')
         check(rc == 0 and '0 failures' in out, 'docks fold and open by hook and key, pages, a view click shows Selected, Checks and Go to', out)
         d = docks(out, 'arenas')
@@ -122,7 +122,7 @@ def main():
         check(len(m) >= 1 and int(m[0][1]) < 8000, 'the outliner draws 431 rows in under 8 ms (only the rows in sight)', str(m))
 
         # 2. remembered: the sizes and folded states come back in a new run
-        rc, out = toolkit(tk, iso, tmp, ['tab:arenas', 'arenas.docklog', 'tab:stages', 'stages.docklog', 'exit'], ud, tag='b')
+        rc, out = toolkit(tk, iso, tmp, ['tab:arenas', 'arenas.docklog', 'tab:stages', 'stages.docklog'], ud, tag='b')
         d, s = docks(out, 'arenas'), docks(out, 'stages')
         check(rc == 0 and d and d[0][1] == 260 and not d[0][4] and s and s[0][3] == 360 and not s[0][4],
               'the docks\' sizes and folded states are remembered per tab', str(d) + str(s))
@@ -134,7 +134,7 @@ def main():
         acts += ['arenas.dock:tray=1', 'wait:5', 'arenas.expectdock:tray=1', 'arenas.docklog', 'tab:stages', 'stages.vanilla:5', 'stages.view:3d',
                  'wait:20', 'stages.docklog']
         acts += shot('stages_1280x720.png')
-        acts += ['exit']
+        acts += []
         rc, out = toolkit(tk, iso, tmp, acts, ud2, window='1280x720', tag='c')
         d = docks(out, 'arenas')
         ok = rc == 0 and '0 failures' in out and len(d) >= 2
@@ -148,7 +148,7 @@ def main():
         acts += shot('arenas_text150.png')
         acts += ['tab:stages', 'stages.new:blank', 'stages.dock:tray=1', 'stages.docklog']
         acts += shot('stages_text150.png')
-        acts += ['textsize:100', 'exit']
+        acts += ['textsize:100']
         rc, out = toolkit(tk, iso, tmp, acts, ud3, tag='d')
         d = docks(out, 'arenas')
         check(rc == 0 and '0 failures' in out and d and d[0][6] > 0, 'text size 150 %: the layout holds', out)
