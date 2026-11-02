@@ -761,6 +761,13 @@ int main(int argc, char* argv[])
     if (!o.user_dir.empty()) {
         mv_mkdir(o.user_dir.c_str());
         config.userPath = o.user_dir.c_str();
+        config.cachePath = o.user_dir.c_str(); /* the shader caches go with the settings */
+    }
+    /* PORT_CACHE_DIR, when set, moves the shader caches (dawn_cache.db, pipeline_cache.db) on its own, over --user-dir. */
+    if (const char* cache = std::getenv("PORT_CACHE_DIR"); cache != nullptr && cache[0] != '\0') {
+        mv_mkdir(cache);
+        config.cachePath = cache; /* the environment block outlives the call; Aurora copies it */
+        std::printf("fk_toolkit: cache folder (PORT_CACHE_DIR): %s\n", cache);
     }
     AuroraInfo init_info = aurora_initialize(argc, argv, &config);
     SDL_SetWindowTitle(aurora_get_window(), "Falsebound Kingdom Toolkit");

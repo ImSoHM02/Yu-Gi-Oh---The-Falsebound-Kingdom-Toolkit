@@ -1197,7 +1197,7 @@ Settings: the view and the folder of the dialogs are remembered. Edits live unti
 |---|---|
 | `--disc <iso>` | open this image at start (`YUGIOH_DISC` works too); a wrong image ends the program with the reason |
 | `--window-pos X,Y`, `--window WxH` | window place and size (default 1280x720; test runs use the second monitor, `2080,100`) |
-| `--user-dir <dir>` | Aurora's user path (settings, ImGui state); the toolkit never touches a memory card |
+| `--user-dir <dir>` | the user folder (settings, ImGui state) and the shader caches (`dawn_cache.db`, `pipeline_cache.db`); `PORT_CACHE_DIR` moves the caches on their own; the toolkit never touches a memory card |
 | `--no-verify` | accept a disc that is not the USA GYFEA4 (warnings instead) |
 | `--no-reopen` | do not reopen the last image at start |
 | `--list` | print the catalogue (904 entries), no window |
@@ -1227,12 +1227,15 @@ The screenshot is the window as the compositor shows it (PrintWindow); a capture
 has not updated yet is one flat colour and is repeated up to six times. Screenshots, exports and imports from the command line are the
 same as the former `fk_modelview` (checked pixel by pixel and byte by byte, "Verification").
 
-Environment: `MV_DEBUG=1` prints the camera and viewport of the first frames.
+Environment: `MV_DEBUG=1` prints the camera and viewport of the first frames. `PORT_CACHE_DIR=<dir>` puts the shader caches in `<dir>` (over
+`--user-dir`); without either they are in `%APPDATA%\fk_toolkit\`.
 
 ## Test hooks
 
 Every tab can be driven without clicks (the native dialogs cannot be scripted, and a test run must never open one):
 
+* **Run folders**: every test run passes `--user-dir <scratch>`. It holds the settings and the shader caches, so a run writes nothing
+  into `%APPDATA%\fk_toolkit\`; `PORT_CACHE_DIR=<dir>` moves only the caches (for example to start from an empty cache).
 * `--test-ui a,b,c` or `--test-ui-file <file>` (one action per line, `#` comments) runs actions in order and exits when all ran
   (status 1 when one failed). The runner waits between actions until no job runs, no dialog is waiting, no disc is loading and every
   tab is idle.
@@ -1655,6 +1658,17 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   handled. A texture is written once per archive image.
 
 ## Verification
+
+### The shader caches in the user folder; long curves drawn whole (2026-11-02)
+
+* With `--user-dir <dir>` the toolkit's shader caches (`dawn_cache.db`, `pipeline_cache.db`) are written into `<dir>`: during the
+  `paint`, `props`, `layout`, `vground` and `testgame` runs (each with `--user-dir`) the two files in `%APPDATA%\fk_toolkit\` kept
+  their modification times, and the caches appeared in the run folder. With `PORT_CACHE_DIR=<dir>` as well, the caches went into
+  `<dir>` and only the settings into the user folder.
+* `tools/paint_test.py` adds a winding coast of 120 points (about 2,500 cells of line): drawn whole on the map and in 3D
+  (`expectcurvedrawn`: 2,764 points at a step of 0.92 cells, the closing line under a cell). With the fine step alone the same check
+  fails: 4,096 points cut off and a closing line of 74 cells across the map. Suites: `paint` 29, `props` 25, `layout` 11, `vground` 30,
+  `testgame` 9 against `tk_argrec` and 4 with the real game program, all pass.
 
 ### Props from glTF (2026-11-01)
 

@@ -17,6 +17,8 @@ In a temporary folder (deleted afterwards; TK_KEEP=1 keeps it):
   6. fk_stage: the same files as the tab for the same project; check covering curves off the map, past the margin, crossing themselves,
      rivers crossing without a fork, a river turning tighter than its width; the river strip along the drawn line (sections square to it,
      about a cell apart, the water's width), the shoreline on the drawn coast, a river ending on another making a fork.
+  7. a very long winding coast (more line than the views' sample buffers hold at the fine step) drawn whole on the map and in 3D,
+     with no line across the map.
 Exits non-zero when a check fails.
 """
 import math
@@ -347,6 +349,20 @@ def main():
             body = [q for mm2 in read_meshes(os.path.join(bd, 'stage27', 'river_body.dat')) for q in mm2] if code == 0 else []
             under = [q for q in body if all(abs((v[9][0] + 720) / 16 - 45) < 2.0 for v in q)]
             check(len(under) > 0, 'the drawn river runs on under the bridge (%d quads at the crossing)' % len(under), o7)
+        # a very long winding coast (about 4,400 cells of line, past the 4,096 points the views sample at the fine step): drawn whole on
+        # the map and in 3D, with no line across the map from a cut-off end back to the start
+        down = ['%g,%g' % (42 if (k + 1) // 2 % 2 else 5, 3 + k // 2 * 2.8) for k in range(60)]
+        up = ['%g,%g' % (88 if (k + 1) // 2 % 2 else 50, 87 - k // 2 * 2.8) for k in range(60)]
+        acts = ['tab:stages', 'stages.new:blank', 'stages.tiles:3', 'stages.view:map', 'stages.fit', 'wait:5', 'stages.mode:curves',
+                'stages.curve:coast:' + ' '.join(down + up), 'wait:3', 'stages.expectcurves:1', 'stages.expectcurve:0,coast,120',
+                'stages.selectcurve:0', 'wait:10', 'stages.expectcurvedrawn:0'] + sh('paint_long_coast_map.png') + [
+                'stages.view:3d', 'wait:10', 'stages.cam:0,85,3200', 'stages.camtarget:0,0,0', 'stages.mode:curves', 'wait:20'] + sh(
+                'paint_long_coast_3d.png') + ['stages.view:map', 'stages.logcurves']
+        code, o = toolkit(exe, iso, tmp, acts, 'longcoast')
+        check(code == 0 and not fails(o), 'a very long winding coast is drawn whole, with no line across the map', o)
+        for line in o.splitlines():
+            if 'drawn at step' in line:
+                print('    ' + line.strip())
     finally:
         if not os.environ.get('TK_KEEP'):
             shutil.rmtree(tmp, ignore_errors=True)

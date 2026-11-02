@@ -18,6 +18,26 @@ const ImU32 k_shadow = IM_COL32(0, 0, 0, 150);
 const ImU32 k_sel = IM_COL32(255, 220, 60, 255);
 const ImU32 k_edge = IM_COL32(255, 255, 255, 120);
 const ImU32 k_tint = IM_COL32(255, 255, 255, 56);
+
+/* the step to sample a curve at for drawing: `fine` cells, or coarser for a curve so long its samples would not fit in `max` (a long
+ * wandering coast drawn at the fine step was cut short, and its closing line drawn across the map) */
+inline float draw_step(const FkstCurve& c, float fine, int max)
+{
+    float len = 0.0f;
+    for (int k = 1; k < c.n; k++) {
+        len += std::hypot(c.p[k][0] - c.p[k - 1][0], c.p[k][1] - c.p[k - 1][1]);
+    }
+    if (c.kind == FKST_CURVE_COAST && c.n >= 3) {
+        len += std::hypot(c.p[0][0] - c.p[c.n - 1][0], c.p[0][1] - c.p[c.n - 1][1]);
+    }
+    return std::max(fine, len * 1.5f / (float)(max - 8)); /* the spline runs a little longer than its control polygon */
+}
+
+/* a curve's points as drawn: `fine` cells apart, coarser for a long curve (draw_step); the count, at most `max` */
+inline int draw_sample(const FkstCurve& c, float fine, float* out, int max)
+{
+    return fkst_curve_sample(&c, draw_step(c, fine, max), out, max);
+}
 const ImU32 k_river = IM_COL32(111, 105, 95, 200);   /* the river's water, as the game's minimap paints it */
 const ImU32 k_forest = IM_COL32(10, 30, 8, 110);     /* under the game's canopy */
 const ImU32 k_foam = IM_COL32(235, 245, 240, 150);   /* the shoreline */
@@ -526,7 +546,7 @@ void StagesTab::draw_curves_map(ImDrawList* dl)
     static std::vector<float> buf((size_t)2 * 4096);
     std::vector<ImVec2> pts;
     auto line = [&](const FkstCurve& c, bool sel, bool preview) {
-        int n = fkst_curve_sample(&c, 0.25f, buf.data(), 4096);
+        int n = stcurve::draw_sample(c, 0.25f, buf.data(), 4096);
         if (n < 2) {
             return;
         }
@@ -610,7 +630,7 @@ void StagesTab::draw_curves_3d(ImDrawList* dl)
     }
     static std::vector<float> buf((size_t)2 * 4096);
     auto line = [&](const FkstCurve& c, bool sel, bool preview) {
-        int n = fkst_curve_sample(&c, 0.5f, buf.data(), 4096);
+        int n = stcurve::draw_sample(c, 0.5f, buf.data(), 4096);
         bool closed = c.kind == FKST_CURVE_COAST && c.n >= 3 && !preview;
         for (int k = 0; k + 1 < n + (closed ? 1 : 0); k++) {
             int k2 = (k + 1) % n;
@@ -1103,6 +1123,33 @@ bool StagesTab::test_curves(Context& ctx, const std::string& verb, const std::st
         const FkstCurve& cv = st->curve[i];
         if (cv.kind != k || (n > 0 && cv.n != n) || (c != std::string::npos && std::fabs(cv.width - std::strtof(arg.c_str() + c + 1, nullptr)) > 0.01f)) {
             return fail(std::string(fkst_curve_kind_name(cv.kind)) + " with " + std::to_string(cv.n) + " points, width " + std::to_string(cv.width));
+        }
+        return true;
+    }
+    if (verb == "expectcurvedrawn") { /* i: drawn whole on the map and in 3D (no point cut off, no long jump, a coast closed nearby) */
+        int i = std::atoi(arg.c_str());
+        if (arg.empty() || i < 0 || i >= st->n_curves) {
+            return fail("no curve " + arg);
+        }
+        const FkstCurve& cv = st->curve[i];
+        bool closed = cv.kind == FKST_CURVE_COAST && cv.n >= 3;
+        std::vector<float> b((size_t)2 * 4096);
+        for (float fine : { 0.25f, 0.5f }) { /* the map's step, the 3D view's */
+            float step = stcurve::draw_step(cv, fine, 4096), gap = 0.0f, shut = 0.0f;
+            int n = stcurve::draw_sample(cv, fine, b.data(), 4096);
+            for (int k = 1; k < n; k++) {
+                gap = std::max(gap, std::hypot(b[2 * k] - b[2 * k - 2], b[2 * k + 1] - b[2 * k - 1]));
+            }
+            if (closed && n >= 2) {
+                shut = std::hypot(b[0] - b[2 * (n - 1)], b[1] - b[2 * (n - 1) + 1]);
+            }
+            float lim = std::max(1.0f, step * 3.0f);
+            ctx.log(Level::Info, "[test-ui] curve %d drawn at step %.3f (fine %.2f): %d points, longest step %.2f, closing line %.2f", i, step, fine,
+                    n, gap, shut);
+            if (n < 2 || n >= 4096 || gap > lim || shut > lim) {
+                return fail("drawn " + std::to_string(n) + " points at step " + std::to_string(step) + ", longest step " + std::to_string(gap) +
+                            ", closing line " + std::to_string(shut));
+            }
         }
         return true;
     }
