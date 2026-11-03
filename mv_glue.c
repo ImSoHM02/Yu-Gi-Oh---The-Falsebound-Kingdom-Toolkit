@@ -150,6 +150,39 @@ void port_gx3d_log_lightobj(const char* what, const GXLightObj* obj, int id)
     (void)id;
 }
 
+/* port_gx3d.h: the port's turned camera view, never on here */
+int port_vs_mirror_on;
+
+int port_vs_mirror_pos_mtx(const float in[3][4], float out[3][4], unsigned int id)
+{
+    (void)in;
+    (void)out;
+    (void)id;
+    return 0;
+}
+
+int port_vs_mirror_nrm_mtx(const float in[3][4], float out[3][4], unsigned int id)
+{
+    (void)in;
+    (void)out;
+    (void)id;
+    return 0;
+}
+
+void port_vs_mirror_light_pos(float* x, float* y, float* z)
+{
+    (void)x;
+    (void)y;
+    (void)z;
+}
+
+void port_vs_mirror_light_dir(float* x, float* y, float* z)
+{
+    (void)x;
+    (void)y;
+    (void)z;
+}
+
 /* ---- CodeWarrior's reciprocal square root estimate (port/src/compat.c) ---------------------------------------------- */
 
 #include <math.h>
