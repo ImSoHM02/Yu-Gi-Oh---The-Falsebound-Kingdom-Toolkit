@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "mv_core.h"
+#include "port_test_window.h" /* the game's --minimized / --offscreen for test runs */
 #include "mv_gltfprop.h"
 #include "mv_import.h"
 #include "mv_arcwalk.h"
@@ -105,6 +106,8 @@ void usage()
 {
     std::printf("fk_toolkit [--disc <iso>] [--window-pos X,Y] [--window WxH] [--user-dir D] [--out D]\n"
                 "  (no options: the GUI with a start screen; File > Open ISO...)\n"
+                "  --minimized, --offscreen     start minimized without taking the focus, or beyond the desktop's right edge\n"
+                "                               (window screenshots need --offscreen); PORT_WINDOW_MINIMIZED=1|offscreen\n"
                 "  --list                       print the catalogue\n"
                 "  --text <id>                  print a message of the text bank\n"
                 "  --info <sel,sel,..>          print what model archives hold (no window); sel = monster id, or group:id (1 scenes, 2 arena pieces id = arena*100+piece, 3 stage pieces)\n"
@@ -709,6 +712,8 @@ int main(int argc, char* argv[])
         }
         else if (s == "--roundtrip-groups" && i + 1 < argc) o.roundtrip_groups = argv[++i];
         else if (s == "--window-pos" && i + 1 < argc) std::sscanf(argv[++i], "%d,%d", &o.win_x, &o.win_y);
+        else if (s == "--minimized") port_test_window_set_mode(PORT_TEST_WINDOW_MINIMIZED); /* test runs */
+        else if (s == "--offscreen") port_test_window_set_mode(PORT_TEST_WINDOW_OFFSCREEN);
         else if (s == "--window" && i + 1 < argc) std::sscanf(argv[++i], "%dx%d", &o.win_w, &o.win_h);
         else if (s == "--help" || s == "-h") {
             usage();
@@ -754,7 +759,7 @@ int main(int argc, char* argv[])
     config.mem2Size = 0;
     config.windowWidth = (uint32_t)o.win_w;
     config.windowHeight = (uint32_t)o.win_h;
-    config.windowPosX = o.win_x;
+    config.windowPosX = port_test_window_create_x(o.win_x, o.win_y, 0); /* o.win_x, or beyond the desktop for --minimized / --offscreen */
     config.windowPosY = o.win_y;
     config.vsync = true;
     config.msaa = 4;
@@ -771,6 +776,7 @@ int main(int argc, char* argv[])
     }
     AuroraInfo init_info = aurora_initialize(argc, argv, &config);
     SDL_SetWindowTitle(aurora_get_window(), "Falsebound Kingdom Toolkit");
+    port_test_window_apply(aurora_get_window());
     if (!mv_gfx_init()) {
         std::fprintf(stderr, "fk_toolkit: the HSD library did not start\n");
         aurora_shutdown();
