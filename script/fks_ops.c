@@ -1,6 +1,6 @@
 /*
  * fk_script: the opcode table. One row per opcode 12..65 of the mission script interpreters. The meaning of every argument comes
- * from the map interpreter (map_script_step, src/game/map.c: CB_066c(o) = byte, CW_066c(o) = u16, CS_066c(o) = s16 at command
+ * from the map interpreter (map_script_step, src/game/map.c: ARG_B(o) = byte, ARG_W(o) = u16, ARG_S(o) = s16 at command
  * offset o) and the hub's (hub_script_step, src/game/hub.c); the byte offsets agree with port/src/script_layout.c, which
  * port/tools/check_script_layout.py re-derives from those functions. Display order is the table order, not the byte order.
  * The descriptions follow the handbook's command reference (docs/game-engine.md 3.3, audited 2026-10-28/29).
