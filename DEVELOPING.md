@@ -486,5 +486,5 @@ The files under `tools/` are listed in "Tests".
 * Wireframe and normals views; per-scene lighting presets taken from the game's tables; a mask editor for the 256-bit PObj visibility mask
   the game uses to hide parts.
 * Name the animation sets once their uses are catalogued (the game's cue tables give the animation id of each cue).
-* Model importer stage 2 (`IMPORT.md`), more tabs (a block graph for the Scripts tab), drag and drop
+* The model importer's next steps (`IMPORT.md`, "Not supported yet"), more tabs (a block graph for the Scripts tab), drag and drop
   of files onto the window, a texture atlas view, HD texture packs by texture hash.

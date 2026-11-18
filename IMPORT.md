@@ -1,15 +1,15 @@
-# Model import and disc patching (stage 1, 2026-10-15; in the toolkit GUI since 2026-10-15)
+# Model import and disc patching
 
-Replace a monster's model with one edited in Blender (or any glTF tool), in a patched copy of the user's own disc image that runs on
-Dolphin and the console. Two programs of the Falsebound Kingdom Toolkit (`README.md`):
+Replace a monster's model with one edited in Blender (or any glTF tool), in a patched copy of your own disc image that runs in an
+emulator or on the console, or in a mod folder. Two programs of the Falsebound Kingdom Toolkit (`README.md`):
 
-* **`fk_toolkit`** (formerly `fk_modelview`; its Import and Patch tabs, "The workflow in the toolkit" below) and its command line:
+* **`fk_toolkit`** (its Import and Patch tabs, "The workflow in the toolkit" below) and its command line:
   `--import <file.gltf|.glb> --donor <monster id>` writes a new model
   archive built on the donor's skeleton and animations, and `--override` shows any archive file in place of the disc's.
-* **`fk_isotool`** (`isotool/fk_isotool.c`, the Patch tab's command-line twin; both use `isotool/fk_iso.c`) writes a patched **copy** of the disc image and
+* **`fk_isotool`** (the Patch tab's command-line twin) writes a patched **copy** of the disc image and
   small `.fkp` patch files that carry only the modder's work.
 
-Everything here reads the user's own disc and never writes to it. Exports, imported archives, patch files built from them and
+Everything here reads your own disc and never writes to it. Exports, imported archives, patch files built from them and
 patched images are derived from the game: keep them private ("Sharing a model" below says what can be shared).
 
 ## Build
@@ -18,9 +18,9 @@ patched images are derived from the game: keep them private ("Sharing a model" b
 
 ## The workflow in the toolkit
 
-Double-click `fk_toolkit.exe` and open your disc image (File > Open ISO...).
+Double-click `fk_toolkit.exe` and open your disc image (File > Open disc image…).
 
-1. **Export** the donor: Model Viewer tab, pick the monster, "glTF (this model)" (choose an export folder the first time).
+1. **Export** the donor: Model Viewer tab, pick the monster, **Export glTF…** (choose an export folder the first time).
 2. **Edit** in Blender ("Blender" below). Keep the armature: bone names stay `joint_N`.
 3. **Import** tab: "Choose glTF / glb...", search the donor in the list (the monster whose skeleton and animations you kept), set the
    texture format and "Keep the material animations" if needed, **Import**. The importer's warnings and, when it refuses, the reason are
@@ -28,17 +28,17 @@ Double-click `fk_toolkit.exe` and open your disc image (File > Open ISO...).
 4. **Try it** in the Model Viewer: **Show in Model Viewer** (the `--override` path; "Remove the viewer override" undoes it), or save the
    archive with **Save .dat...**.
 5. **Install**: **Add to patch**, then in the **Patch** tab:
-   * **Patched ISO...** for Dolphin and the console (a new file; never the open image), then "Verify the image just written";
-   * **.fkp patch file...** to share; whoever has the game applies it in their Patch tab ("Apply .fkp to the list...", "Apply .fkp
-     to a new ISO...") or with `fk_isotool patch --patch`.
-   * **Mod folder...** for a game that loads mods from a folder: the archive goes to `files/Model/MONSTER.MRG/<id>.dat` (README,
+   * **Write patched ISO…** for an emulator or the console (a new file; never the open image), then "Verify the image just written";
+   * **Write .fkp patch…** to share; whoever has the game applies it in their Patch tab (**Apply a .fkp patch…**, or its arrow for a
+     new image straight away) or with `fk_isotool patch --patch`.
+   * **Mod folder…** for a game that loads mods from a folder: the archive goes to `files/Model/MONSTER.MRG/<id>.dat` (README,
      "Patch tab", has the whole layout).
 
-   Any other disc file or record can be replaced by hand in the Patch tab (select it, "Replace file..." / "Replace record...").
+   Any other disc file or record can be replaced by hand in the Patch tab (select it, **Replace file…** / **Replace record…**).
 
 ## The workflow on the command line
 
-1. **Export** the donor: `fk_toolkit --disc <iso> --export-all <dir> --export-ids 42` (or the panel's "glTF (this model)"). You get
+1. **Export** the donor: `fk_toolkit --disc <iso> --export-all <dir> --export-ids 42`. You get
    `monster_042.gltf`, `.bin`, `monster_042_tex<N>.png`: nodes `joint_N` (the skeleton), materials `mat_N`, one skinned mesh and one mesh
    per joint that carries rigid parts.
 2. **Edit** in Blender (below). Keep the armature: bone names stay `joint_N`.
@@ -47,7 +47,7 @@ Double-click `fk_toolkit.exe` and open your disc image (File > Open ISO...).
    with the reason; the new archive is loaded back through the converter before it is written.
 4. **Try it**: `fk_toolkit --disc <iso> --override 42=monster_042.dat --select monster:42` shows it with its animations.
 5. **Install**:
-   * Dolphin / console: `fk_isotool patch --disc <iso> --record Model/MONSTER.MRG:42=monster_042.dat --out <new.iso>` and
+   * Emulator or console: `fk_isotool patch --disc <iso> --record Model/MONSTER.MRG:42=monster_042.dat --out <new.iso>` and
      `fk_isotool verify --disc <iso> --patched <new.iso>`.
    * To share: `fk_isotool make-patch --disc <iso> --record Model/MONSTER.MRG:42=monster_042.dat --out mymonster.fkp`; whoever has the
      game applies it with `fk_isotool patch --disc <their iso> --patch mymonster.fkp --out <new.iso>`.
@@ -55,7 +55,9 @@ Double-click `fk_toolkit.exe` and open your disc image (File > Open ISO...).
 The same `--record`/`--file` replacements work for any file (`--file y01.lsc=my_script.lsc`) and for the other fixed-size record
 archives (`Texture/PICTURE.MRG`, `MINIMAP.MRG`, `GENERAL.MRG`, `BASE.MRG`, `sd_intr/SECTL.MRG`).
 
-## Blender (recommended settings; not tried with Blender in this task)
+## Blender (recommended settings)
+
+These settings follow what the importer reads; they have not been tried in Blender itself yet.
 
 * **Import** (File > Import > glTF 2.0): the defaults (Guess Original Bind Pose on). Do not rename bones; do not apply or change the
   armature object's transform (the importer reads skinned positions in model space).
@@ -70,7 +72,7 @@ archives (`Texture/PICTURE.MRG`, `MINIMAP.MRG`, `GENERAL.MRG`, `BASE.MRG`, `sd_i
 
 ## What the importer does
 
-* The donor archive is cut into its blocks (`mv_hsdarc.c`), walked as the viewer numbers it (`mv_arcwalk.c`), and edited as a graph:
+* The donor archive is cut into its blocks, walked as the viewer numbers it, and edited as a graph:
   every visible mesh (DObjs of non-hidden joints of the skinned model set) is detached; the new DObjs are attached; material and shape
   animations of the detached joints are detached too (they apply by DObj order; `--keep-matanim` keeps them); everything only the old
   meshes used is dropped; the archive is written with a fresh relocation table. Joints, inverse bind matrices, the 16 attach points
@@ -81,8 +83,7 @@ archives (`Texture/PICTURE.MRG`, `MINIMAP.MRG`, `GENERAL.MRG`, `BASE.MRG`, `sd_i
   every distinct weighting is one envelope; at most 10 envelopes per PObj (GX has ten position matrices), so a mesh is split into PObjs
   greedily in triangle order. Rigid glTF meshes (on a `joint_N` node or under one) become weight-1 envelopes on that joint; the frame of
   the file's joint is mapped onto the donor's through the bind pose both describe (the skin's inverse bind matrix of that joint). A
-  donor joint that has no inverse bind matrix of its own takes the one the glTF's skin gives it (so older exports, which put
-  such joints at their rest pose, import the same as newer ones). The export's helper joints `joint_N_dobj_M` and
+  donor joint that has no inverse bind matrix of its own takes the one the glTF's skin gives it. The export's helper joints `joint_N_dobj_M` and
   `joint_N_dobj_M_stretch` count as `joint_N` (in the bind pose they sit on it), and so do `joint_N_stretch`, the extra parent node of
   a joint the export writes as two nodes, and the bind helpers `joint_N_bind` / `joint_N_bind_stretch` (vertices of a joint whose bind
   matrix holds a scale are bound to them; the vertex positions are the same bind-space positions). A joint whose node says
@@ -116,43 +117,18 @@ texture transforms, more than one model set, PObj order for the game's PObj mask
 
 ## The archive writer and the round trip
 
-`mv_hsdarc.c` reads an archive as blocks: a block starts at offset 0, at every public symbol and at every address a relocated pointer
+The writer reads an archive as blocks: a block starts at offset 0, at every public symbol and at every address a relocated pointer
 holds, and runs to the next start, so it carries the padding and unreferenced bytes that follow it. Pointer slots are kept as (target
 block, offset). Written in the original order, nothing moves; the relocation table is rebuilt in ascending order, the public/extern
 tables and the string table from the names. Display lists, vertex descriptor lists and texels are glued, so a pointer into their
 middle (arena 8 piece 3, the shape-animated forest, points into a PObj's vertex descriptor list) never separates them; reads walk
 across such splits.
 
-`fk_toolkit --disc <iso> --roundtrip all [--roundtrip-groups 0,1,2,3]` (no window):
+Every monster, event-scene and scenery archive of the disc is written back byte for byte, and written again with every block moved
+loads and decodes the same (`--roundtrip`, `DEVELOPING.md`).
 
-* **All 187 monster archives and all 414 event-scene and scenery archives are written back byte for byte** (601 of 601).
-* Each archive is written again with **every block moved** (reverse order): every relocation of that image is checked against the
-  graph (601 of 601), and the image is loaded through the converter and decoded like the viewer does (joints, rest and bind
-  matrices, every primitive's vertices, normals, UVs, colours, weights and indices, materials, decoded textures, animation lengths):
-  identical for 601 of 601.
-* 22 of the 187 `MONSTER.MRG` records are not zero after the archive: a `0x30` ('0') byte every 1 KB (the packing tool's filler; the
+22 of the 187 `MONSTER.MRG` records are not zero after the archive: a `0x30` ('0') byte every 1 KB (the packing tool's filler; the
   game never reads past the archive's size word). The patcher writes zeros there.
-
-## Verification (2026-10-15)
-
-* **Unchanged export -> import, viewer**: rendered by the viewer (HSD through Aurora, 800x600, same camera) against the original:
-  silhouette IoU 0.994-1.000 and 0-190 pixels more than 8 levels off (of 19,000-97,000 model pixels) for Blue-Eyes (0), Curse of Dragon
-  (5), Cosmo Queen (28), Hitotsu-Me Giant (64, IK), Dark Witch (100, IK), Dark Plant (150), Robotic Knight (129, rigid) and the three title
-  Gods (184-186, DObjs on non-root joints), at the rest pose and in animation set 1 frame 12 (0, 28, 100) / set 0 frame 100 (184-186).
-* **Modified models** (`tools/gltf_edit_test.py`: textures tinted, one primitive scaled 1.5-1.6x, no Blender): a red Obelisk (184, the
-  title's centre model) and a green Robotic Knight (129, in the battle demo of arena 1, mission 0, army slot 1):
-  * viewer: `viewer_184_red.png`, `viewer_129_orig_vs_mod.png`;
-  * **Dolphin from the patched image** (only through the guarded launcher, frame dumps, no screen capture): the red Obelisk on the title
-    (`title_red_obelisk_dolphin.png`) and the green knight in the steered battle demo, in different poses over the
-    battle, with the battle's effects (`dolphin_demo_green_knight.png`); boot, logos, intro, title and demo battle all ran.
-* **Patched image**: `fk_isotool verify`: 178 files identical, `Model/MONSTER.MRG` changed in records 129 and 184 only, no overlap, the
-  boot block identical; a grown whole file (16,688 -> 40,000 bytes) was moved into the free area and verified the same way.
-* **Patch files**: the two models above as one `.fkp` of 548 KB; applied to the disc they rebuild both records with matching SHA-1; a
-  patch made against another disc state is refused ("differs from the disc the patch was made for").
-* Refusals tried: renamed bones, `JOINTS_1`, a JPEG texture, a line primitive, a primitive without a material.
-
-Not verified: a real Blender round trip (Blender is not installed here); the console itself (Dolphin only); every monster through the
-importer (10 were); models whose glTF has several skins; a real edited mesh with new topology (only scaled and recoloured donors).
 
 ## fk_isotool
 
@@ -174,7 +150,7 @@ importer (10 were); models whose glTF has several skins; a real edited mesh with
   grow. The Text & Data tab and `fk_data` (`DATA.md`) make such a `main.dol`; nothing else changes it.
 * The output image is refused when it is the disc image itself under any spelling or link (same volume and file id), and when its drive
   has less free space than the image needs; it is written as `<out>.partial` and renamed at the end, so a failed or cancelled write
-  leaves nothing (since the toolkit, 2026-10-15). An `.fkp` whose entries do not all rebuild adds nothing.
+  leaves nothing. An `.fkp` whose entries do not all rebuild adds nothing.
 * `mod` (or `patch ... --mod-dir <folder>`, also with `--no-iso`) writes the replacements as a mod folder: `mod.ini`, `files/<disc
   path>` for whole files, `files/<archive>/<index>.<ext>` for records, and for `main.dol` its table and text edits in
   `data/toolkit_edits.toml` and its cut-scene block in `data/events.bin` (README, "Patch tab", has the layout and what is refused).
@@ -187,8 +163,7 @@ importer (10 were); models whose glTF has several skins; a real edited mesh with
 
 A `.fkp` patch holds, per replaced file or record: its path, the SHA-1 of the original bytes on the disc, the SHA-1 of the result, and a
 list of COPY (a range of the original bytes, i.e. of the user's own disc) and ADD (new bytes) operations. Only ADD carries data: the
-new mesh, textures and the rewritten pointer words; the donor's skeleton and animations are copied from the receiver's own disc. The red
-Obelisk test patch is 88% ADD (a full-size new texture and the re-encoded mesh), the green knight 49%. A model made from scratch on a
+new mesh, textures and the rewritten pointer words; the donor's skeleton and animations are copied from the receiver's own disc. A model made from scratch on a
 donor's skeleton is in practice all the modder's own data plus pointer words. Applying checks the source SHA-1, so a patch only applies
 to the disc it was made for, and checks the result. Share the `.fkp` (or the glTF of your own mesh), never an image, an exported donor
 glTF or an imported archive (they contain the game's data).
@@ -197,25 +172,15 @@ glTF or an imported archive (they contain the game's data).
 
 The game can hide parts of a model through a 256-bit mask over its PObjs in visiting order (set from battle
 placements, from event scripts and from the scene code). An imported model has different PObjs, so a mask the game
-applies to that monster hides other parts. Not catalogued yet which monsters get masks.
+applies to that monster hides other parts. Which monsters get masks is not known yet.
 
-## Files
-
-`mv_hsdarc.c/.h` (archive graph, writer, check), `mv_arcwalk.c/.h` (model structures on the raw graph, `--arcdump`),
-`mv_arctest.c` (round trip), `mv_import.c/.h` (glTF import), `mv_json.c/.h` (JSON reader), `mv_texenc.c/.h` (PNG reader, GX encoders),
-`isotool/fk_iso.c/.h` (the patcher library), `isotool/fk_isotool.c` (its command line), `tk_tab_import.cpp` and
-`tk_tab_patch.cpp` (the GUI tabs), `tools/gltf_edit_test.py` (test edits without Blender). Changed: `mv_model.c` (load from bytes, overrides),
-`mv_core.h`, `tk_main.cpp` (formerly `mv_main.cpp`: `--roundtrip`, `--arcdump`, `--import`, `--donor`, `--import-out`, `--override`, `--tex-format`,
-`--keep-matanim`).
-
-## Stage 2
+## Not supported yet
 
 * Other archives: arena and stage scenery (`BATTLEnn`/`LOCALnn` records through the DOL offset tables, sizes change), event scenes,
-  monster pictures (PICTURE.MRG TPL from PNG), minimaps.
-* New skeletons (new joints, IBMs, animation sets from glTF clips: keyframe encoding of `HSD_FObj` streams) and new monsters with new ids
-  .
+  minimaps.
+* New skeletons (new joints, IBMs, animation sets from glTF clips: keyframe encoding of `HSD_FObj` streams).
 * Larger than 0x80000: the disc needs the game's record stride changed (a DOL patch).
-* Blender add-on presets (the importer panel is done: the toolkit's Import tab).
+* Blender add-on presets.
 * Strip quality (smaller archives), quantised positions/UVs when a model is close to the cap, shape keys as shape animations.
 * A table of which monsters get PObj masks and a way to map them onto an imported model.
 * `fk_isotool` for compressed images (RVZ through nod) and a full repack when the free area is used up.
