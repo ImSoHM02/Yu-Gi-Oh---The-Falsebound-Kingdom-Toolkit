@@ -39,7 +39,7 @@ subroutine at offset 0x5947 that sets up the credits windows.
 number=0` plays script 2). The game looks the id up in the id table, first match wins, and the mission script waits until the cut-scene
 has ended. An id that is not there plays nothing: the mission script goes on at once, except inside a script scene (between
 `map_windows mode=close` and `mode=open`), where script -1 is running and the `event` line waits for it instead; script -1 waits for
-the windows to close and may never end there, so the mission would stop (likely, not tested). On the disc the mission scripts use 43 different ids, all in the table. Some scripts are started by
+the windows to close and may never end there, so the mission would likely stop. On the disc the mission scripts use 43 different ids, all in the table. Some scripts are started by
 their number, or by the game itself, instead of a mission script:
 
 | Script | Started by |
@@ -431,11 +431,9 @@ Runs the commands at `target` until `return`, then goes on (4 levels; a call dee
 
 Goes back after the last call (outside a call it does nothing).
 
-
 ### 18 `end` (1 byte)
 
 The script is over: the windows, pictures and models it opened go with it.
-
 
 ### 19 `mark` (3 bytes)
 
@@ -453,31 +451,9 @@ on=1 skips the shadow pass of the 3D scene while the script runs (0 draws it).
 |---|---|---|---|
 | `on` | 1 | 1 skip shadows, 0 draw them |  |
 
-
 ## Notes on what is certain
 
 Everything above is read from the game's own code (the player's 21 command handlers, its start and id lookup, the 3D pass) and checked
-against the retail block: every one of the 5,909 commands decodes, every target and start is a command, every script ends, and the
-dump builds back byte for byte (`fk_event roundtrip`, with and without comments). `fk_event fuzz` builds 2,000 damaged copies back byte for
-byte too. Names of commands and arguments are the toolkit's own. The meaning of some operands is known only as far as the handler
+against the retail block: every command decodes, every target and start is a command, every script ends, and the dump builds back
+byte for byte (`fk_event roundtrip`, with and without comments). Names of commands and arguments are the toolkit's own. The meaning of some operands is known only as far as the handler
 shows it (what an `effect` argument does is up to the effect module; `camera` and `anim` sets are the model's own).
-
-## Tested
-
-* `fk_event roundtrip` and `fk_event check` on the retail image: byte-identical, 0 errors, 0 warnings; `fk_event fuzz` 2,000 damaged
-  blocks: 0 round-trip failures.
-* The worked example built by `fk_event` and by the tab gives the same block (the tab's Save block file, the patched image's block and
-  `fk_event build --block` compare equal); the image passes the Patch tab's verify. Played (outside the toolkit): the edited block
-  showed the changed and the added line at the right places, the rest of the scene unchanged, and the game went on
-  through the rest of the opening into mission 1's map, with every script after it moved by the removed marks.
-* The tab through test hooks: the retail block rebuilt byte for byte, message texts beside talk lines, the lookup, Insert command, every
-  check refusal above (each taken back with Undo), find and replace in one or all scripts, label jumps and Back, revert, Open text,
-  Save text and block file, Add to patch alone and together with a Text & Data edit (one `main.dol` with both), the patched image and
-  `.fkp`; the Scripts tab's link from an `event` line. The Scripts tab's and Text & Data tab's own flows still pass.
-* More cut-scene numbers: a new script 51 (id 9100/0) built by the tab and by `fk_event build --extend` gives the same block; mission 1
-  started by its edited `event` line plays story 1's opening, the new scene (three lines with Joey's and Yugi's portraits over the lab
-  picture), a later scene of the game's own (script 38, by its id) and mission 1's map talk. The patched `main.dol` reads back exactly
-  (`fk_event roundtrip`, 0 errors, 2,000 damaged copies round-trip); removing the new script gives the retail `main.dol` byte for byte;
-  the Text & Data tab's edit added before or after the cut-scenes gives the same `main.dol` byte for byte; a `main.dol` with another
-  change to the 15 instructions, counts that disagree or no area header is refused.
-* Not tested: the edited images on a console or in Dolphin (left to the user), real clicks and keys in the tab.
