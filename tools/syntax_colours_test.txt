@@ -1,6 +1,6 @@
 # Test hooks: the syntax classes of both code editors (README "Colour key"). Each class gets its colour and weight on sample lines of
-# y01 and cut-scene 2, in the dark and the light theme. Run with your own disc, the window on the second monitor, a scratch user folder:
-#   fk_toolkit --disc <iso> --no-reopen --user-dir <scratch> --window-pos 2080,100 --test-ui-file tools/syntax_colours_test.txt
+# y01 and cut-scene 2, in the dark and the light theme. Run with your own disc and a scratch user folder:
+#   fk_toolkit --disc <iso> --no-reopen --user-dir <scratch> --test-ui-file tools/syntax_colours_test.txt
 # It ends with "[test-ui] done: 87 actions, 0 failures". The inserted lines are reverted at the end; nothing is written.
 tab:scripts
 scripts.select:y01

@@ -2456,7 +2456,7 @@ void App::Impl::draw_about()
             ui::rich("The guides come with the toolkit, in `guides/` next to the program (Help > Guides opens them):");
             ImGui::Spacing();
             if (ui::begin_props("##docs", 110)) {
-                ui::prop_rich("README.md", "What the toolkit is, every tab, the command-line options and the test hooks.");
+                ui::prop_rich("README.md", "What the toolkit is, every tab and the command-line options.");
                 ui::prop_rich("SCRIPTS.md", "Mission scripts: commands, the checker, a worked example (`fk_script`).");
                 ui::prop_rich("EVENTS.md", "Cut-scenes and new cut-scene numbers (`fk_event`).");
                 ui::prop_rich("DATA.md", "The game's tables and the text bank (`fk_data`).");

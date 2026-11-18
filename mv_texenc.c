@@ -2,7 +2,7 @@
  * Model import, textures: a PNG reader (8-bit and 16-bit greyscale, grey+alpha, RGB, RGBA and palette images, not interlaced)
  * and encoders to the GameCube texture formats the game's models use (CMPR with optional 1-bit alpha, RGB5A3, RGBA8), with box-
  * filtered mipmaps. The encoders write the big-endian tiled layout the GPU reads (the decoder is mv_texdec.c).
- * See port/modelview/IMPORT.md "Textures".
+ * See IMPORT.md "Textures".
  */
 #include "mv_texenc.h"
 

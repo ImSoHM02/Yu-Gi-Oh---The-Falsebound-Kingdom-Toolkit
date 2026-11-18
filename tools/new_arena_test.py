@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test of the New arenas tab and the arena view (README "New arenas tab", STAGES.md "Terrain ids", SCRIPTS.md "battle_point").
+"""Test of the New arenas tab and the arena view (README "New arenas tab", STAGES.md "Terrain kinds", SCRIPTS.md "battle_point").
 
     python tools/new_arena_test.py <folder with fk_toolkit, fk_stage, fk_script> <iso>
 

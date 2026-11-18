@@ -1,6 +1,6 @@
 """Makes the toolkit's embedded fallback UI face (Noto Sans, OFL, no Reserved Font Name) from the variable release:
 static Regular (wght 400) and SemiBold (wght 600) instances, subset to Latin-1, Latin Extended-A and common punctuation,
-then written as C byte arrays for port/toolkit/third_party/fonts/. Usage: python make_fonts.py <NotoSans[wdth,wght].ttf> <out dir>"""
+then written as C byte arrays for third_party/fonts/. Usage: python make_fonts.py <NotoSans[wdth,wght].ttf> <out dir>"""
 import os
 import sys
 
