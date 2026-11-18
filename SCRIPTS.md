@@ -7,8 +7,6 @@ and edit, builds the text back into a file, and checks that the game can run the
 goes into a patched disc copy or an `.fkp` patch with `fk_isotool` or the Patch tab. Everything here comes from reading the game's own script
 interpreters (the map scene's and the story hub's).
 
-The engine is plain C (`script/`, no Aurora); `fk_script` is the command line tool, `fks_core` the library the Scripts tab of the toolkit links.
-
 ## Quick start
 
     fk_script list <iso>                                    the 56 scripts of the disc
@@ -121,8 +119,8 @@ map of the campaign between missions, and the **map scene** carries on from the 
 * **Markers in blocks called from the set-up part.** A marker sets the mode only while the mode is below 4, and the set-up part runs in mode 3.
   So a block that the set-up part calls must have **no marker, or `marker mode=3`**: a `marker mode=40` there makes the mode 40 for the rest of
   the mission, the mode 4 marker no longer resets it, and the main loop's `skip` (which jumps back only in mode 4) runs on into the block
-  after it instead of looping (tested with the new block placed right after the loop: the block ran a second time at once, then reached its
-  `return` with no call open). `check` warns about both lines.
+  after it instead of looping (a block placed right after the loop then runs a second time at once and reaches its `return` with no
+  call open). `check` warns about both lines.
   Blocks called from the main loop (mode 4) can carry any marker.
 * **Calls.** A condition has two targets. `next` carries on with the next command, `return` pops the call stack, anything else **calls** that label:
   the address after the condition is pushed and the block runs until `return` (opcode 30) pops it. `return_all` (31) drops the whole stack and
@@ -190,11 +188,8 @@ copies that pattern.
 4. Put the file in a patched disc copy: `fk_isotool patch --disc <iso> --file y01.lsc=y01.lsc --out recruit.iso` (or add it to the Patch tab's
    list from the Scripts tab), start it, choose NEW GAME and STORY with a save in which one story is cleared, take base 2.
 
-**Tested.** The same edit with the test changed to what can be reached from a fresh game was run in the game (into mission 1's map scene): with the hook on base 1 (the player's own headquarters, true at once) and the story test inverted
-(`taken=return not_taken=next`), the event fires at the first loop pass: the briefing closes, Mako's portrait and "I heard you were fighting, so I
-thought I'd lend you a hand!" appear, Yugi answers "Thanks!", and the window "Blue-Eyes White Dragon (Azrael) has joined your army!" shows. With
-the story test as written above (later playthrough only) and the same hook, a fresh game shows nothing: the map scene opens normally. Not played:
-base 2 actually captured, and a save with a cleared story.
+To see it from a fresh game, put the hook on base 1 (the player's own headquarters, true at once) and invert the story test
+(`taken=return not_taken=next`): the event fires at the first loop pass, after the briefing closes.
 
 ## Worked example in the editor: a gift when the first map opens
 
@@ -245,10 +240,8 @@ push every later command back by one or eleven slots; every jump, call and entry
    "Thanks!", a jingle and "Blue-Eyes White Dragon (Azrael) has joined your army!", then Shimon's briefing and the rest of the mission as on
    the original disc. A retry of the mission does not give the monster again (the owned test).
 
-**Tested.** A test run types exactly these steps into the editor (keys and characters through the toolkit's test hooks, Autocomplete on);
-the saved `.lsc` is byte for byte the file of the same edit built with `fk_script build` (SHA-1 `3064d0cadd78b78d809498fe1c750579590bd1bf`),
-whose patched image was played to the end of mission 1 (the gift once, in the place above, and every later event). The `;~` bytes of the
-existing lines stay with them; the new lines have none, as in a text-file edit.
+The saved `.lsc` is byte for byte the file `fk_script build` makes from the same text. The `;~` bytes of the existing lines stay with
+them; the new lines have none, as in a text-file edit.
 
 ## The bytes (`fk_script hexdump`, `bytediff`, the Bytes view)
 
@@ -407,8 +400,8 @@ big-endian halfword in bytes the game reads for nothing else:
 Write the id as a number (`remove kind=monster id=5000`, `enemy_squad ... mon0=5000`) or by the monster's name: the assembler writes the
 extended form, the listing reads it back (ids above 255 are shown in decimal), and the Bytes view and `hexdump --annotate` show the
 halfword as part of the argument. 0xBA itself is a title model, not a monster: 0xBA in such a byte always means the extended form, so a
-plain 0xBA (a halfword below 256) is refused. Ids 187 to 254 fit the byte and are written as they are. Only the game on the PC reads
-the extended form (no retail script uses 0xBA there); the ids exist only in mod folders.
+plain 0xBA (a halfword below 256) is refused. Ids 187 to 254 fit the byte and are written as they are. The game on the disc does not
+read the extended form (no retail script uses 0xBA there): it is for a game that loads mod folders, where these ids exist.
 
 ## Conditions that misbehave
 
@@ -436,8 +429,7 @@ window, 1 and 2 the upper ones, seen for 0 and 2). A marshal slot (`remove kind=
 `slot:` comment. Bytes of a command that its opcode does not read are kept in the `;~` comment and do nothing. Message ids are indexes into the
 game's text bank (monster names are `id + 0xB7`, marshal names `0x172 + id`, skill cards `0x552 + id`).
 
-**Names that changed.** Some names of the first versions of this tool were guesses that the game's code has since answered; the assembler still
-reads the old ones, so older text files build to the same bytes: `load_model` is `load_picture` (it loads a portrait or card picture, no model),
+**Older names.** The assembler also reads the names that older text files use, so they build to the same bytes: `load_model` is `load_picture` (it loads a portrait or card picture, no model),
 `if_map_bit` is `if_cannon_fired`, `msg=keep` is `msg=none`, `if_marshal_owned marshal=` is `slot=`, and the `.node` keys `unk1` and `unk6` are
 `attitude` and `card`.
 
