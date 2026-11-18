@@ -1,7 +1,7 @@
 /*
  * Model viewer and extractor: glTF 2.0 export (.gltf + .bin + PNG textures) of a model archive.
  *
- * What is written (docs: port/docs/modelview.md): the joint tree as nodes with the rest pose of the file (translation, rotation
+ * What is written (docs: README.md "glTF export"): the joint tree as nodes with the rest pose of the file (translation, rotation
  * from the joint's XYZ Euler angles, scale), every DObj/PObj as a mesh primitive (positions, normals, TEXCOORD_0, COLOR_0 where
  * the material uses vertex colours), materials with the first UV texture layer as base colour, envelope (weighted) PObjs as
  * skinned meshes with JOINTS_0/WEIGHTS_0 and the inverse bind matrices of the file, optionally the animation sets baked at a

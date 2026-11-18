@@ -1,7 +1,7 @@
 /*
  * Model viewer and extractor: the user's own disc image, read through nod (the library Aurora's DVD layer uses), and the
  * game's main.dol as the disc carries it (the offset tables of the archives and the text bank live in the DOL).
- * Nothing is copied anywhere; every function only reads. See port/docs/modelview.md.
+ * Nothing is copied anywhere; every function only reads. See README.md.
  */
 #ifndef MV_DISC_H
 #define MV_DISC_H

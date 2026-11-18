@@ -1,6 +1,6 @@
 /*
  * Model import: a glTF (as fk_modelview exports it, edited in Blender) back into the game's model archive, on the donor's
- * skeleton and animations; and the archive round trip that proves the writer. See port/docs/model-import.md.
+ * skeleton and animations; and the archive round trip that proves the writer. See IMPORT.md.
  */
 #ifndef MV_IMPORT_H
 #define MV_IMPORT_H

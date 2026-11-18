@@ -1,7 +1,7 @@
 /*
  * Model viewer and extractor: the C side (catalogue of the disc's archives, loading a model archive through the port's
  * converter, the game's own HSD library for drawing it, the neutral mesh form used by the glTF exporter, texture
- * decoding and PNG output). The window and the Dear ImGui panel are in mv_main.cpp. See port/docs/modelview.md.
+ * decoding and PNG output). The window and the Dear ImGui panel are in mv_main.cpp. See README.md.
  */
 #ifndef MV_CORE_H
 #define MV_CORE_H

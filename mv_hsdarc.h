@@ -4,7 +4,7 @@
  * An archive is cut into blocks: a block starts at offset 0, at every public symbol and at every address a relocated pointer
  * refers to, and runs to the next start (so a block carries any padding or unreferenced bytes that follow it). Pointer slots are
  * kept as (target block, offset inside it), so blocks can be moved, added, copied and dropped and the relocation table is rebuilt
- * on write. Written in the original order, an unedited archive comes out byte for byte as it was read (port/docs/model-import.md).
+ * on write. Written in the original order, an unedited archive comes out byte for byte as it was read (IMPORT.md).
  */
 #ifndef MV_HSDARC_H
 #define MV_HSDARC_H
