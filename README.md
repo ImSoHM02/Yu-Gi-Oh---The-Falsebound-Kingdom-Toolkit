@@ -1785,7 +1785,7 @@ page instead of scrolling the old right column).
   `[props.stage.3]`, the group names, `# prop.1.blocks = false`), and the terrain file with the village as wall cells; the stage project
   read back with its 30 props and the same walk check. `stage3d_test.py` (many objects at once are now props), `props_test.py`,
   `arena3d_test.py`, `new_arena_test.py`, `mod_folder_test.py`, `routes_test.py` and `script_mode_test.py` still pass.
-* In the game (`<scratch>/review/files/tkstageprops/`, in-app captures only): the Riverlands stage 27 with a village of six base buildings
+* In the game (in-app captures): the Riverlands stage 27 with a village of six base buildings
   across the road from the camp to the sand fort and a scattered forest of 16 trees and rocks, and the game's stage 3 with four props,
   written to one mod folder (with the Riverlands mission y23 and Try it with y01): the Mods tab lists it with no refusal and no
   conflict; the village and the forest stand where the toolkit's map camera shows them, by day and by night (`tk_stage27_*` against
