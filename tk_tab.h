@@ -2,7 +2,7 @@
  * The Falsebound Kingdom Toolkit: the tab framework. Every tool of fk_toolkit is a tab: a class derived from tk::Tab, registered
  * with one TK_REGISTER_TAB line in its own .cpp file. The app (tk_app.cpp) owns the window, the menu bar, the toolbar row, the
  * status bar and log, the open disc, the settings file, background jobs, file dialogs and the Patch tab's pending list; a tab
- * reaches all of them through tk::Context. README.md "Writing a tab" walks through a minimal tab.
+ * reaches all of them through tk::Context. DEVELOPING.md "Writing a tab" walks through a minimal tab.
  *
  * Adding a tab:
  *   1. one file `<folder>/<name>_tab.cpp` (any folder directly under port/toolkit; CMake globs `*_tab.cpp` there, and a folder

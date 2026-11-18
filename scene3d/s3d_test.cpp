@@ -1,5 +1,5 @@
 /*
- * The 3D editor's test hooks (README "Test hooks", the `3d.` verbs a place tab passes on). Drags and clicks in the view go through the
+ * The 3D editor's test hooks (DEVELOPING.md "Test hooks", the `3d.` verbs a place tab passes on). Drags and clicks in the view go through the
  * editor's own input code with a stand-in mouse, one step per frame (the platform layer would put the real pointer into ImGui every
  * frame while the window has the focus).
  */

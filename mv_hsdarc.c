@@ -1,5 +1,5 @@
 /*
- * HSD archive reader and writer on raw bytes. See mv_hsdarc.h and port/docs/model-import.md.
+ * HSD archive reader and writer on raw bytes. See mv_hsdarc.h and IMPORT.md.
  *
  * The format (src/sysdolphin/baselib/archive.c HSD_ArchiveParse): a 0x20-byte header (file size, data size, relocation count,
  * public count, extern count, version, two pad words), the data section, the relocation table (data offsets of the words that

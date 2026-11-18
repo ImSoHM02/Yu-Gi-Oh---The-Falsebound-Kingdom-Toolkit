@@ -1,5 +1,5 @@
 /*
- * fkst_vg: vanilla-style grounds and stages started from a game stage (STAGES.md "Game tiles" and "From a game stage"). Plain C; what it
+ * fkst_vg: vanilla-style grounds and stages started from a game stage (STAGES.md "The ground: the game's tiles" and "From a game stage"). Plain C; what it
  * needs from the user's disc comes through FkstDisc (the Stages tab reads the open disc, fk_stage an image named with --iso).
  *
  *   - the tile set of a game stage (its ground's atlas by reference): which square and turn the stage shows for each pattern of corner

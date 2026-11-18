@@ -216,7 +216,7 @@ road across a river takes those cells; with **Bridges** on, the crossing goes ba
 game's stages, and the drawn river's water runs on under it). **A wall painted by hand stays a wall** under any curve. The painted cell
 under a curve is kept: painting there changes the kept cell (the curve's stays shown), and it comes back when the curve moves away or
 goes. Fill fills the cells as shown and stops at curves. The automatic sand beach follows a drawn coast as it follows a painted one.
-Cell-painted rivers and coasts (no curves) are made as before, from their cells.
+Cell-painted rivers and coasts (no curves) are made from their cells.
 
 ### A stage started from a game stage
 
@@ -383,11 +383,9 @@ moved in 3D (`[place.<n>]` with `pos` and `rot`), the ground looks of battle ids
 column square turn`), the beach and bridges (`[coast]`: `beach`, `beach_width`, `bridges`, the erased sand as `no_beach = row column0
 column1`, each bridge changed by hand as `bridge = x z removed dx dz turn`, x and z its automatic middle), the curves (`[curve.<n>]` with
 `kind = road|river|coast`, `width` or `land`, `points = column,row ...` in cells)
-and the whole terrain (90 rows of ids in hex: the painted cells, the curves' cells follow from the curves; 91 rows of heights). Projects
-without curves open and save as before. A stage started from a game stage keeps only its
-changes there (`cell = row column id`, `height = row column value`) and its changed bases. It holds only your own work. Projects of
-earlier versions open with their generated pieces (coloured ground, generated sky and forts) replaced by the game's, with a note in the
-log. The stage's props
+and the whole terrain (90 rows of ids in hex: the painted cells, the curves' cells follow from the curves; 91 rows of heights).
+A stage started from a game stage keeps only its
+changes there (`cell = row column id`, `height = row column value`) and its changed bases. It holds only your own work. The stage's props
 follow at the end as comment lines (`#@ ` and the lines of `data/props.toml`; `#@file <path in the mod> = <the file it came from>` for a
 model file of your own, read again from there when the project opens); `fk_stage` skips them.
 
@@ -513,61 +511,11 @@ check (open ground on the two sides of a wall within 220 units; "Painting a stag
 
 ## Test hooks
 
-`stages.<verb>` (README, "Test hooks"): `new:blank|sample[:seed]`, `vanilla:<stage>` (New > From a game stage), `tiles:<stage>`,
-`id:<n>`, `donor:<n>`, `name:<text>`, `mission:<y01|none>`, `open:<path>`, `save:<path>`, `mode:paint|height|tiles|bases`,
-`tile:<x>,<z>,<square>,<turn>|<x>,<z>,auto` (a hand-picked tile), `tilebrush:<square>,<turn>|auto` (the Tiles tool's square),
-`groundlook:<id>,<material>|<id>,auto`, `overview:own|stage`, `minimap:auto|own|game`, `carve`, `mapshow:kinds|ground`, the beach and
-bridges (`beach:on|off`, `beachwidth:<cells>`, `bridges:on|off`, `beachbrush:leave|erase|back` (then `paint:` dabs it), `bridgeoff:<n>`,
-`bridgeon:<n>`, `bridgenudge:<n>:<dx>,<dz>[,<turn>]`, `selectbridge:<n>`, `logcoast`, and the checks `expectbeach:<min>[,<max>]` (sand
-cells), `expectcrossing:<min>[,<max>]` (road cells made river), `expectbridges:<min>[,<max>]` (standing), `expectbridge:<n>:<x>,<z>,<turn>,<scale>[,<tolerance>]`,
-`expectpick:bridge[:<n>]`; bridges count from 1), `shape:brush|line|fill`, `kind:<id>`, `htool:raise|lower|smooth|flatten`,
-`brush:<cells>`, `rate:<strength>`, `paint:<x>,<z>` (one dab at a cell), `line:<x0>,<z0>,<x1>,<z1>`, `rect:<x0>,<z0>,<x1>,<z1>`, `fill:<x>,<z>`,
-`height:<x>,<z>,<amount>[,<level>]` (the height tool at a vertex), `base:<n>:<x>,<z>[,<radius>,<type>,<heading>]` (world units),
-`basename:<n>:<text>`, `basedesc:<n>:<text>`, `baseoff:<n>`, `selectbase:<n>`, `piece:<n>:gen:<vground|vforest|vriver|vriver2|vsea|vsea2|vsurf|building>|file:<path>|ref:<local:S:P>|vanilla|none`, `undo`,
-`redo`, `view:map|3d`, `tod:<0..2>`, `cam:<yaw deg>,<pitch deg>,<distance>`, `camtarget:<x>,<y>,<z>`, `ref:<stage>|none`, `fit`,
-`addpatch`, `mapdrag:<x0>,<z0>,<x1>,<z1>` and `mapclick:<x>,<z>` (real mouse events on the map, world units; they paint, drag bases or
-place them as the current tool does), `info` (logs the cell counts and the checks), and the checks `expecterrors:<n>`,
-`expectwarnings:<n>`, `expectissue:<text>`, `expectnoissue:<text>`, `expectunreachable:<n>`, `expectcell:<x>,<z>,<id>`,
-`expectheight:<x>,<z>,<min>,<max>` (a vertex), `expectbase:<n>:<x>,<z>|off`, `expectpreview:<pieces>` (the pieces the 3D view draws),
-`expectundo:<steps>`, `expecttile:<x>,<z>,<square>[,<turn>]` (the ground's tile of a cell), `expectfallback:<min>[,<max>]` (cells the
-tile set has no square for), `expectpalette:<ids>` (the palette's kinds in order, the wall last), `expectpiece:<n>:<text>` (the
-placement's model in words), `expectvanilla:<stage>|none`, `expectmod:<text>` and `expectnomod:<text>` (a file of the mod folder or a
-text of its stage entry), `logmod` (logs the files and the entry). `tools/vground_test.py` drives them. The 3D view: `mode:scenery`, `3d.<verb>` (the shared editor's verbs, README "Test hooks": objects 0 to 19 are the
-placements, the base models are 10 to 17), `paint3d:<x0>,<z0>[,<x1>,<z1>]` (a click or a stroke of the current tool on the surface,
-world units, through the view's own input), `mapcam:<x>,<z>[,<yaw>,<pitch>,<distance>]` (degrees), `mapcambase:<n>`, `mapcamstart`, `mappointer:<x>,<z>|off` (where the pointer and its light stand; off: at the camera's point),
-`look:1|0`, `mapcamshow:1|0`, `mapcamscan:1|0`, `assets:1|0`, `footprint:<x>,<z>,<hx>,<hz>,<deg>[,<id>]` (wall cells, or the id, under a box
-on the ground), `footprintsel[:<id>]` (the selected object's box), `benchground:<n>` (logs how long the generated ground takes),
-`logbases` (logs the bases and the moved placements), and the checks `expectmapcam:<x>,<y>,<z>` (the camera's eye, 1 unit),
-`expectcamnote:1|0` (the camera's warning), `expectcamscan:<min>[,<max>]` (cells where it ends in the ground), `expectplace:<n>:<x>,<y>,<z>,<rx>,<ry>,<rz>|unset`,
-`expectheading:<n>:<deg>`, `expectgroundbuilds:<min>[,<max>]`, `expectstrokes3d:<n>`. Props: `mode:props`, `ptool:place|scatter`,
-`props.<verb>` on the stage shown (the New arenas tab's props verbs, README "Test hooks", plus `blocks:<n>=0|1|auto`,
-`expectblocks:<n>=0|1`, `logbox:<n>` (the prop's box at its size and whether it blocks units), `brushasset:<reference>[,<mesh>]|none`,
-`brush:radius=<units>|density=<per 100 x 100>|size=<min>,<max>|turn=0|1|mode=paint|erase`, `expectstroke:<n>[,<max>]` (props the last
-stroke added or removed), `expectstopped:<text>|none` (why it stopped)), `scatter3d:<x0>,<z0>[,<x1>,<z1>]` (a stroke of the brush on the
-surface through the view's own input), `logfeet` (the footprint cells by row and their count), and the checks `expectfeet:<min>[,<max>]`
-(wall cells of the props' footprints), `expectwall:<cx>,<cz>,0|1` (whether the cell is a wall in the terrain the mod folder gets);
-`logbases` logs the bases of the stage shown (a retail one too). The 3D objects 20 on are the props. The layout (README "Test hooks",
-"The editor layout"): `dock:`, `dockkey:`, `docksize:`, `page:<tool|selected|stage>`, `checks:`, `goto:`, `gototext:`, `docklog`,
-`outlfilter:<text>`, `outllog`, and the checks `expectdock:`, `expectpage:`, `expectchecks:`, `expectproblem:`, `expectgo:`,
-`expectpopup:`, `expectoutl:<rows>`, `expectpick:<none|base|piece|prop|group|marker|curve>[:<id>]`; `assets:1|0` folds or opens the Assets tray. Dialog ids: `stage_open`,
-`stage_save`, `stage_piece`, `props_file`. `tools/stage3d_test.py` and `tools/stageprops_test.py` drive all of it.
-
-Curves, brushes and the map (cells: column and row, 0 to 90 across the map): `mode:curves`, `ckind:road|river|coast`, `cwidth:<cells>`,
-`cland:0|1`, `ctint:0|1`, `curve:<kind>[,w=<cells>][,land]:<x,z x,z ...>` (a curve added, one undo step), `selectcurve:<i>[,<point>]|none`,
-`curveclick:<x>,<z>` and `curvedblclick:<x>,<z>` (a real click or double click on the view shown, map or 3D, with the current tool),
-`curvedrag:<x,z x,z ...>` (a real press at the first point, moved through the others, let go at the last), `curvekey:enter|escape|delete`,
-`curvepoint:<i>,<k>,<x>,<z>`, `curvewidth:<i>,<w>`, `curvedelete:<i>`, `rough:<0..1>`, `paintrough:<x>,<z>` (one dab with the rough
-edge), `brushwheel:<amount>` (Ctrl + the wheel over the view), `grid:0|1`, `logcurves`, `logwater` (the river lines and sea points the
-map's Ground view draws), and the checks `expectcurves:<n>`, `expectcurve:<i>,<kind>,<points>[,<width>]` (points 0: any),
-`expectcurvepoints:<i>,<min>,<max>`, `expectcurvedrawn:<i>` (drawn whole on the map and in 3D: no point cut off, no long
-jump, a coast's closing line short), `expectcovered:<x>,<z>,<0|curve + 1>`, `expecthand:<x>,<z>,<id>` (the painted cell, under a curve the
-kept one), `expectsel:<curve>[,<point>]`, `expectdrawing:<points>`, `expectkindcount:<id>,<min>,<max>`, `expectbrush:<min>,<max>`,
-`expectmapshow:kinds|ground`, `expectgrid:0|1`, `expectshore:<gx>,<gz>,<min>,<max>` (the shore field at a grid point),
-`expectriverlines:<min>[,<max>]`. `tools/paint_test.py` drives them.
+The Stages tab's test hooks (`stages.<verb>`) are described in `DEVELOPING.md` in the toolkit's source.
 
 ## Painting a stage that plays well
 
-Found by playing painted stages; **Checks** warns about the first two (the walk check; warnings, never errors):
+**Checks** warns about the first two (the walk check; warnings, never errors):
 
 * **Units walk in straight lines** between where they are and where they are sent. A gate in a wall must lie on the straight line
   between the bases on either side of it, or units bump into the wall and stay there (an enemy stood at a compound's corner for a whole
@@ -578,9 +526,9 @@ Found by playing painted stages; **Checks** warns about the first two (the walk 
   the hill. Checks counts the points above 150 and shows the highest; in 3D, **Map camera** shows it from the player's eye and tints the
   places where it happens.
 * **Walls stop units, not fights.** Two teams pressed against the two faces of a wall can touch through it (their radii reach 110 units
-  each), and the battle takes the point between them. On the PC the game moves that point off the wall, so a wall of any thickness is
-  safe. On the console the original game crashes when that point is a wall cell: a terrain meant for a patched disc needs open ground on
-  the two sides of a wall more than 220 units apart. The toolkit writes new stages to mod folders (PC only), so the Stages tab does not
+  each), and the battle takes the point between them. A game that loads mod folders moves that point off the wall, so there a wall of
+  any thickness is safe. The game on the disc crashes when that point is a wall cell: a terrain meant for a patched disc needs open
+  ground on the two sides of a wall more than 220 units apart. The Stages tab writes new stages to mod folders only, so it does not
   show this one; `fk_stage check --console` does.
 * **Bases**: a blank stage starts with two bases (so the "stage without bases" error cannot come from **New > Blank**), each with the
   game's building of its node type; a base put in later, or given another type, gets the building of its type again.

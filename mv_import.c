@@ -7,7 +7,7 @@
  * space, weighted ones in bind space; at most ten envelopes per PObj (GX has ten position matrices). Materials named "mat_N" reuse
  * the donor's material N (its TEV setup, render mode and textures); a changed texture or colour clones that material with the new
  * image encoded to a GameCube format; other materials are cloned from a donor template. The result is written with the archive
- * writer (mv_hsdarc.c) after dropping what only the old meshes used. See port/modelview/IMPORT.md.
+ * writer (mv_hsdarc.c) after dropping what only the old meshes used. See IMPORT.md.
  */
 #include "mv_import.h"
 

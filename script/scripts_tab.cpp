@@ -4148,7 +4148,7 @@ int ScriptsTab::read_routes_folder(Context& ctx, const std::string& dir)
     return (int)entries.size();
 }
 
-/* The route editor's test hooks (README "Test hooks"): the edits a click, a drag, a key or a field makes, on the open mission. */
+/* The route editor's test hooks (DEVELOPING.md "Test hooks"): the edits a click, a drag, a key or a field makes, on the open mission. */
 bool ScriptsTab::route_test_action(Context& ctx, Script& s, const std::string& verb, const std::string& arg)
 {
     const std::string id = route_id(s);

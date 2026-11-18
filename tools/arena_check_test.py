@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test of the checks that keep a battle from hanging or crashing at its start (STAGES.md "Terrain ids", DATA.md "Battle camera
+"""Test of the checks that keep a battle from hanging or crashing at its start (STAGES.md "Terrain kinds", DATA.md "Battle camera
 masks", SCRIPTS.md "battle_point").
 
     python tools/arena_check_test.py <folder with fk_stage, fk_data, fk_script> <iso>

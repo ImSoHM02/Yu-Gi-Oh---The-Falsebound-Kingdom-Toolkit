@@ -2,7 +2,7 @@
  * Round trip of model archives through the archive writer (mv_hsdarc.c): read, write back in the original layout and compare
  * byte for byte; write again with every block moved (reversed order), check every relocation of that image against the graph,
  * load it through the port's converter and compare the decoded model (joints, meshes, materials, textures) with the original's.
- * See port/docs/model-import.md "Round trip".
+ * See IMPORT.md "The archive writer and the round trip".
  */
 #include "mv_import.h"
 #include "mv_arcwalk.h"

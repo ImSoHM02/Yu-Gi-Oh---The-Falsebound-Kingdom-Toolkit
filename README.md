@@ -6,9 +6,8 @@ maker and an attack-effect skin editor in one window, with more tools to come as
 change a mod folder can carry. The models are drawn by the game's own model library (HSD) through
 Aurora.
 
-* `fk_toolkit.exe`: the GUI (formerly `fk_modelview.exe`; every command-line option of the viewer still works, see below).
-* `fk_isotool.exe`: the Patch tab's command-line twin (`IMPORT.md`, "fk_isotool"). Both use the same patcher library,
-  `isotool/fk_iso.c` (`fk_iso.h`).
+* `fk_toolkit.exe`: the GUI (its options are under "Command line").
+* `fk_isotool.exe`: the Patch tab's command-line twin (`IMPORT.md`, "fk_isotool"). Both use the same patcher.
 * `fk_script.exe`: the Scripts tab's command-line twin (`SCRIPTS.md`).
 * `fk_data.exe`: the Text & Data tab's command-line twin (`DATA.md`).
 * `fk_event.exe`: the Cut-scenes tab's command-line twin (`EVENTS.md`).
@@ -21,7 +20,7 @@ model").
 ## Build
 
 The toolkit builds inside a checkout of the PC port repository
-(`https://github.com/ImSoHM02/Yu-Gi-Oh---The-Falsebound-Kingdom-PC`, placeholder name), which provides Aurora (a GameCube SDK
+(`https://github.com/ImSoHM02/Yu-Gi-Oh---The-Falsebound-Kingdom-PC`), which provides Aurora (a GameCube SDK
 reimplementation on SDL3 and WebGPU), the game-format converter and the game's model library (HSD):
 
     git clone --recurse-submodules https://github.com/ImSoHM02/Yu-Gi-Oh---The-Falsebound-Kingdom-PC.git fbk
@@ -40,7 +39,7 @@ C compiler.
 Double-click `fk_toolkit.exe`. The start screen has **Open disc image…** (a native file dialog for `.iso`/`.gcm`; `Ctrl+O`) and
 **Apply someone's .fkp patch…** (it asks for the `.fkp` file, then for your disc image, and opens the Patch tab with the patch's entries in
 the pending list, ready to write a patched copy), the recently opened images with when they were opened (**Open** on each; a missing file
-says so), the option to reopen the last image at start (on by default), the guides (README, SCRIPTS, EVENTS, DATA and IMPORT, opened with
+says so), the option to reopen the last image at start (on by default), the guides (README, SCRIPTS, EVENTS, DATA, IMPORT and STAGES, opened with
 the program Windows uses for `.md` files, else Notepad; they are copied to `guides/` next to the program) and what each tab does. The tabs
 stay disabled until a disc is open. Opening runs in the background with a progress bar; the image is checked first:
 
@@ -53,7 +52,7 @@ After loading, the SHA-1 of the whole image is computed in the background (about
 Patch tab shows it. **File > Close disc image** and opening another image work without a
 restart: running jobs are cancelled first, the tabs free what they hold, and the pending patch list is emptied.
 
-`fk_toolkit --disc <iso>` opens the image at start (a wrong image ends the program with the reason, as before).
+`fk_toolkit --disc <iso>` opens the image at start (a wrong image ends the program with the reason).
 
 ### The window
 
@@ -61,8 +60,8 @@ restart: running jobs are cancelled first, the tabs free what they hold, and the
   edit commands), View (Theme: dark or light; Text size: 90 to 150 %; Log; the current tab's view options), Tools (switch tabs, the
   current tab's tools, open the settings folder), Help (Guides, where the documentation is, About). The open disc is named at the right
   of the menu bar (file name, game id, retail or not; the full path as a tooltip).
-* **Tabs.** Model Viewer, Scene, Import, Scripts, Cut-scenes, Stages, Text & Data, Patch (and every tab that registers itself, see "Writing a
-  tab"). The Patch tab carries the number of pending entries. `Ctrl+Tab` and `Ctrl+Shift+Tab` go to the next and previous tab.
+* **Tabs.** Model Viewer, Scene, Import, Scripts, Cut-scenes, New arenas, Stages, New monsters, Effect skins, Text & Data,
+  Patch. The Patch tab carries the number of pending entries. `Ctrl+Tab` and `Ctrl+Shift+Tab` go to the next and previous tab.
 * **Toolbar row.** A full-width row under the tabs with the current tab's actions in named clusters, and the tab's one primary action at
   the right end (on the Patch tab: Update all while entries are out of date, else Write .fkp patch…).
 * **Status bar.** The same order on every tab: what is selected, where it is, its size, then the pending patch ("Patch: 3 pending, 1 out
@@ -79,7 +78,7 @@ restart: running jobs are cancelled first, the tabs free what they hold, and the
 
 ### Look and layout
 
-One design system for every tab (`tk_ui.h`, which lists the tokens and components): a dark (default) and a light theme, grouped content
+One design system for every tab: a dark (default) and a light theme, grouped content
 in titled frames, recessed wells for lists, tables and editors, property sheets with right-aligned labels, toolbars of named clusters, one
 accent-coloured primary action per tab, amber only for warnings, teal only for "changed", and an icon next to every status. Text is set in
 Segoe UI (from the Windows fonts folder; without it the embedded Noto Sans), code, ids, offsets and bytes in Cascadia Mono (in `fonts/`
@@ -99,9 +98,7 @@ their main content first: in Text & Data the record's values keep the room and U
 `fk_toolkit.ini` in the toolkit's user folder (`%APPDATA%\fk_toolkit\`, or `--user-dir <dir>`), next to Aurora's `imgui.ini`. It keeps
 the recent images (and when they were opened) and the last one, the export folder, the panel width, the theme (`ui_theme`), the text size
 (`ui_text_size`, percent), the game program of **Test in game…** (`test_game_program`, `test_game_own_saves`), the widths of the side lists (`viewer_list_w`, `scene_list_w`, `import_list_w`, `data_tree_w`) and the last
-folders of each dialog. On the first start the
-former viewer's `fk_modelview.ini` (`%APPDATA%\fk_modelview\`, or the same `--user-dir`) is taken over (its export folder); the old file
-is left alone. Tools > Open the settings folder shows it.
+folders of each dialog. Tools > Open the settings folder shows it.
 
 ## Making a mod
 
@@ -150,8 +147,6 @@ bytes of the game code outside its tables, text bank and cut-scenes, files of a 
 that jump backwards. Write a patched image or an `.fkp` for those instead. `mod.ini` gets the mod's name and a description; add
 `author = ...` and `version = ...` lines to it by hand (a later write keeps an existing `mod.ini`).
 
-**Coming:** new arenas, and more new monsters than the 68 the game takes today.
-
 ### Test in game
 
 **Test in game…** (the toolbar of the New arenas and Stages tabs, next to the primary slot) tries the place you are editing in the game
@@ -176,7 +171,7 @@ when the disc is a compressed image (a mod folder needs a plain one).
 
 ## Model Viewer tab
 
-Everything the former `fk_modelview` window did. The layout: the catalogue in a frame on the left (behind a divider), the 3D view in the
+The layout: the catalogue in a frame on the left (behind a divider), the 3D view in the
 middle, and frames on the right: **Model** (or **Texture file**) with the file, size, parts and bounds and **Open in Scene**, **Animation**,
 **Export** and **View** (each folds away with the chevron on its border). The toolbar has View (Reset camera, Play or Pause) and Export
 (Export folder…), and the primary **Export glTF…** at the right end. The status bar names the selection, its file and record, and its size.
@@ -206,7 +201,7 @@ middle, and frames on the right: **Model** (or **Texture file**) with the file, 
   cancelled batch says how far it got); the result stays in the panel and the log. The last folder that worked is remembered;
   `--export-dir` overrides it for a run.
 
-What the glTF export contains, and how it was verified: "glTF export" and "Verification" below.
+What the glTF export contains: "glTF export" below.
 
 **Open in Scene** (in the Model frame) puts the shown model into the Scene tab at its animation set and frame.
 
@@ -337,7 +332,7 @@ import, **In the patch** when the list holds this result.
 
 ## Patch tab
 
-The disc patcher (`fk_iso.h`; `fk_isotool` does the same from the command line, byte for byte). Toolbar: **Apply a .fkp patch…** (to the
+The disc patcher (`fk_isotool` does the same from the command line, byte for byte). Toolbar: **Apply a .fkp patch…** (to the
 pending list; the arrow beside it also applies one straight to a new patched image) and **Verify a patched image…**; the primary action
 at the right is **Update all (N)** while entries are out of date, else **Write .fkp patch…**.
 
@@ -894,7 +889,7 @@ model library, its lights and fog, and edits what the tab gives it.
 
 ### Editor layout
 
-The New arenas and Stages tabs share one layout (`tk_docks.h`): a view with three docks, so the view gets the room and every panel is
+The New arenas and Stages tabs share one layout: a view with three docks, so the view gets the room and every panel is
 one click or one key away.
 
 * **The view bar** runs across the top: the left dock's fold button at its left end, then the view's own clusters (in 3D the editor's
@@ -946,7 +941,7 @@ one click or one key away.
   a model's parts; with the joint they hang on and their polygon objects); picking a mesh marks it on the preview with its box and its
   own thumbnail in the corner. A mesh that cannot stand alone as a prop is greyed, with the reason in its tooltip. The numbering is the
   one a prop's `part` uses: model set 0 first, from its root joint depth first, a joint's own meshes before its children, no descent
-  below an instance joint (the archive walk `scene3d/s3d_arcinfo.cpp` and the drawn tree agree on every mesh of the disc).
+  below an instance joint.
 * **Outliner groups.** A tab may list objects under headings (props in their groups); a click on a heading selects its objects.
 * **The scenery meter** on the Assets tray's top line: the pieces' bytes (each rounded up to 32, prop groups included) against the place's scenery
   buffer (32 MB for a mod folder's place), red when past it.
@@ -1191,12 +1186,12 @@ Settings: the view and the folder of the dialogs are remembered. Edits live unti
 
 ## Command line
 
-`fk_toolkit [--disc <iso>] [options]`; with no options the GUI starts on the start screen. The options of the former `fk_modelview`:
+`fk_toolkit [--disc <iso>] [options]`; with no options the GUI starts on the start screen.
 
 | Option | What it does |
 |---|---|
 | `--disc <iso>` | open this image at start (`YUGIOH_DISC` works too); a wrong image ends the program with the reason |
-| `--window-pos X,Y`, `--window WxH` | window place and size (default 1280x720; test runs use the second monitor, `2080,100`) |
+| `--window-pos X,Y`, `--window WxH` | window place and size (default 1280x720) |
 | `--user-dir <dir>` | the user folder (settings, ImGui state) and the shader caches (`dawn_cache.db`, `pipeline_cache.db`); `PORT_CACHE_DIR` moves the caches on their own; the toolkit never touches a memory card |
 | `--no-verify` | accept a disc that is not the USA GYFEA4 (warnings instead) |
 | `--no-reopen` | do not reopen the last image at start |
@@ -1214,383 +1209,23 @@ Settings: the view and the folder of the dialogs are remembered. Edits live unti
 | `--import <gltf> --donor <id> --import-out <dat>` | model import onto a donor's skeleton and animations (`IMPORT.md`); `--tex-format cmpr\|rgb5a3\|rgba8`, `--keep-matanim`; with `--screenshot` the result is drawn |
 | `--gltf-prop <in.gltf\|.glb> --prop-out <file.dat>` | a static prop from a glTF ("Props from glTF"), with the conversion report on stdout; `--prop-scale N` (units per metre, default 10), `--tex-format auto\|cmpr\|rgb5a3\|rgba8`, `--max-texture N`, `--no-mipmaps`. No window and no disc; exit code 0 written, 1 refused (`--out` works for `--prop-out`) |
 | `--override <id>=<file.dat>` | show this archive for monster `<id>` instead of the disc's (repeatable) |
-| `--roundtrip <ids\|all>`, `--roundtrip-groups g,g` | archive writer test: write back byte for byte, and with every block moved (no window) |
-| `--arcdump <sel>` | joints, DObjs, PObjs, vertex formats and envelopes of an archive as the importer sees them |
-| `--dump-joints <sel,..\|all> --dump-out <dir> [--dump-step N]` | test option: every joint's matrix as the model is drawn (after the animation and the game's matrix setup, instance copies included; not taken from the export), at the rest pose and at every Nth game frame of every animation set; `<dir>/joints_monster_042.bin`: u32 `FKJ1`, u32 joints, u32 records, u32 0, then per record i32 set (-1 = rest), i32 frame and a row-major 3x4 float matrix per joint, in the export's `joint_N` order. `all` = the 187 monsters. Opens a window while it runs |
 | `--scene <file.fkscene>` | open a scene in the Scene tab; with `--scene-capture <png>` capture it and exit (`--capture-size WxH`, `--capture-transparent` or `--capture-opaque` override the file's capture settings; `--scene-frame-all` frames every visible model first) |
 | `--scene-joints <model> [--set N] [--frame F] [--keep-held] [--out <file>]` | one line per joint of a model at a pose: index, parent, flags, world position, game IK joint / IK target and the joint it follows / constrained joint and held item / mesh (Scene tab section); opens a window while it runs |
 | `--scene-anim <file.fkscene> --anim-out <path>` | an animated capture of a scene, then exit (`--anim-format apng\|gif\|png`, `--anim-frames A-B`, `--anim-set N`, `--anim-fps 30\|60`, `--turntable <deg>`, `--turntable-frames N`, `--capture-size WxH`, `--capture-transparent`) |
 | `--anim-census <txt> [--census-pngs <dir>] [--census-all]` | material, texture-swap and shape animations of every monster (`--census-all`: every model archive), one line per animated material, texture layer and shape, with the swap tables' images as PNG; no window |
-| `--test-ui <a,..>`, `--test-ui-file <f>` | test hooks (below) |
 
 The screenshot is the window as the compositor shows it (PrintWindow); a capture the compositor
-has not updated yet is one flat colour and is repeated up to six times. Screenshots, exports and imports from the command line are the
-same as the former `fk_modelview` (checked pixel by pixel and byte by byte, "Verification").
+has not updated yet is one flat colour and is repeated up to six times.
 
-Environment: `MV_DEBUG=1` prints the camera and viewport of the first frames. `PORT_CACHE_DIR=<dir>` puts the shader caches in `<dir>` (over
+Environment: `PORT_CACHE_DIR=<dir>` puts the shader caches in `<dir>` (over
 `--user-dir`); without either they are in `%APPDATA%\fk_toolkit\`.
+
+Options for testing the toolkit itself (`--test-ui`, `--roundtrip`, `--arcdump`, `--dump-joints`) are in "Test hooks".
 
 ## Test hooks
 
-Every tab can be driven without clicks (the native dialogs cannot be scripted, and a test run must never open one):
-
-* **Run folders**: every test run passes `--user-dir <scratch>`. It holds the settings and the shader caches, so a run writes nothing
-  into `%APPDATA%\fk_toolkit\`; `PORT_CACHE_DIR=<dir>` moves only the caches (for example to start from an empty cache).
-* `--test-ui a,b,c` or `--test-ui-file <file>` (one action per line, `#` comments) runs actions in order and exits when all ran
-  (status 1 when one failed). The runner waits between actions until no job runs, no dialog is waiting, no disc is loading and every
-  tab is idle.
-* **Dialog answers**: `TK_TEST_PICK_<ID>=<path>` answers the dialog `<id>` (upper case) from another thread, as the dialog would;
-  several answers for repeated dialogs are separated by `|` (the last one repeats); `cancel` answers like a cancelled dialog. During a test
-  run a dialog without an answer is cancelled and logged, never opened. `MV_TEST_PICK` still answers the export folder dialog.
-  Dialog ids: `start_fkp`, `data_export`, `data_import`, `data_dump`, `scripts_save_txt`, `scripts_save_lsc`, `scripts_open_txt`, `scripts_open_mission`, `scripts_export_dir`, `events_save_txt`, `events_open_txt`, `events_save_block`, `open_iso`, `export_dir`, `import_gltf`, `import_save_dat`, `patch_repl_file`, `patch_extract`, `patch_out_iso`,
-  `patch_mod_dir`, `patch_fkp_save`, `patch_fkp_open`, `patch_verify_iso`, `scene_open`, `scene_save`, `scene_capture`, `scene_bg_image`,
-  `stage_open`, `stage_save`, `stage_piece`, `monsters_open_mod`, `monsters_model`, `monsters_picture`, `skins_open_mod`, `skins_texture`,
-  `skins_save_original`, `test_game_program`.
-* **Test in game**: the actions `stages.testgame` and `arenas.testgame` press the button; `TK_TEST_GAME_ARGS` adds arguments after the toolkit's when it starts the game program (`|` between them; a test run
-  gives the program a window position, a scratch settings file and no sound this way); the environment (window position variables, cache
-  folders) is passed on to it. `tk_argrec` (built next to `fk_toolkit`) is a stand-in program that appends the arguments, the working folder
-  and the window variables it gets to the file `TK_ARGREC_OUT` names (`tools/testgame_test.py`).
-* **Actions** (`verb:arg`):
-  * app: `open` (the Open disc image dialog) or `open:<path>`, `recent:<n>`, `close`, `tab:<id>`, `wait:<frames>`,
-    `scroll:<part of a panel's name>,<pixels|top|end>` (scrolls the first scrollable panel whose ImGui name contains the part, such as
-    `##arright` or `##placeside`; the next frames show it, so a `shot:` can follow), `shot:<png>` (the
-    toolkit's own window capture), `expect:<text>` (a log line since the last expect contains the text; consecutive expects match in
-    order), `expectnot:<text>`, `mark`, `cancelsoon:<frames>` (cancel the jobs of the next action after that many frames), `log:1|0` (the
-    log strip), `about:1|0`, `exit`, `theme:dark|light`, `textsize:<percent>` (75 to 200; both saved like the View menu's),
-    `navkey:<tab|shift+tab|space|enter|esc|up|down|left|right>[*<n>]` (keyboard navigation through ImGui's input queue),
-    `expectpatchsummary:<text>` (the status bar's patch text contains it), `uigallery:1|0` (every component of `tk_ui.h` in one window, in the
-    current theme), `expectnotice:<text>` (the status bar's message, as shown, contains it), `noticeclick` (a click on that message: View >
-    Log at its line), `expectdropped:<text>` (the start screen's "Edits were not kept" banner contains it), `mouse:<x>,<y>` (the pointer
-    held there, window pixels, for hover states) and `mouse:off`, `mousedown:1|0` (the left button held down at that point, for pressed
-    states, and let go; move the pointer off the item first, or the release is a click), `navinfo` (logs where the keyboard focus is); the start screen: `start.applyfkp` (dialogs `start_fkp`, then
-    `open_iso`), `start.guide:<0..5>` (README, SCRIPTS, EVENTS, DATA, IMPORT, STAGES; a test run only logs the path), `start.reopen:1|0`;
-  * Model Viewer (`viewer.`): `select:<sel>`, `set:<n>`, `frame:<f>`, `expectmodel:<text>`, and `model`, `modeltex`, `tpl`,
-    `allmonsters`, `alltextures`, `browse` (also without the `viewer.` prefix, as in the former viewer); the view with the real mouse
-    (events through ImGui's input queue, one per frame): `viewdrag:<dx>,<dy>[,<button>]` (a drag from the view's middle; 0 left, 1 right,
-    2 middle), `viewwheel:<n>`, and the check `expectview:changed|same` (the camera since the last viewdrag or viewwheel); the same three
-    for Import (`import.`) and Scene (`scene.`), and `scene.viewclickjoint:<j>` (a real click on the joint's dot). They check that the
-    view takes the mouse in a tab that lays out its whole body; they work while the window does not have the keyboard focus (with the
-    focus, the platform layer puts the real pointer into ImGui every frame, which the Scene's `ringdrag` and `ikdrag` avoid with a
-    stand-in mouse);
-  * Import (`import.`): `gltf[:<path>]`, `donor:<id>`, `texfmt:auto|cmpr|rgb5a3|rgba8`, `keepmatanim:1|0`, `run`,
-    `preview:original|imported`, `expectpreview:original|imported`, `save`, `addpatch`, `showviewer`, `unoverride`, `newmonster` (the
-    result to a new monster);
-  * Patch (`patch.`): `addfile:<disc path>`, `addrecord:<disc path>:<index>`, `extract:<disc path>[:<index>]`, `remove:<i>`, `up:<i>`,
-    `down:<i>`, `clear`, `expectpending:<n>`, `name:<mod name>`, `writeiso`, `writemod`, `writefkp`, `applyfkp`, `applyfkpiso`,
-    `applyfkpmod`, `verify[:<image>]`, `verifylast`, `expectok:1|0`, `updateall`, `update:<i>` (the row's Update), `select:<i>|old<k>` (a
-    row of the pending list or a superseded one), `selectfile:<disc path>`, `filter:<text>`, and the checks `expectstale:<n>` (entries out
-    of date), `expectsuperseded:<n>`, `expectorigin:<i>:<tab id>` (the tab that built entry i; empty for one replaced by hand or from an
-    .fkp);
-  * Scripts (`scripts.`): `select:<file>` (`y01`), `loadtext[:<path>]`, `savetxt`, `savelsc`, `addpatch`, `build`, `revert`, `undo`, `redo`,
-    `edit:<line>:<text>`, `editsel:<text>`, `insert:<after line>:<text>`, `delete:<line>`, `find:<text>`, `goto:<label>`, `insertcmd:<command>`,
-    `beginedit:<line>` (the caret to the line's end, the editor focused), `openfinder[:<text>]`, `opendiff`, `closepopups`, and the checks `expectok:1|0`, `expecterrors:<n>`,
-    `expectwarnings:<n>`, `expectdiag:<text>`, `expecttext:<text>`, `expectnotext:<text>`, `expectlines:<n>`, `expectmodified:1|0`,
-    `expectchanges:<n>`, `expectsel:<line>`, `expectslot:<line>:<slot>`, `expectidentical` (the built file is the disc's file byte for byte),
-    `expectaddrefused`, `finder:<id>:<text>` (a message of the text bank contains the text). The Map view: `view:map`, `mapdrop:<unit>,<x>,<z>`
-    (a drop at that world point: into a base when it is inside one), `mapnode:<base>,owner|kind|attitude|value,<value>`, `mapselect:place:<n>|base:<n>`,
-    `mapzoom:<pixels per unit>[,<x>,<z>]` (0 fits), `mapbases` (logs the stage's bases), and the check `expectplace:<unit>,base:<b>` or
-    `expectplace:<unit>,map:<x>:<z>`. Enemy routes (on the open mission): `mapmode:units|routes`, `rtunit:<0..7>` (an empty slot is
-    refused), `rtroute:<r>`, `rtaddroute`, `rtdelroute[:<r>]`, `rtclick:<x>,<z>` (a click on the map: on one of the selected route's
-    lines, within 12 units, inserted there; snapped to a base as the setting says), `rtpoint:<x>,<z>|base:<n>` (appended),
-    `rtinsert:<k>:<x>,<z>|<k>:base:<n>`, `rtmove:<k>:<x>,<z>|<k>:base:<n>` (a drag of point k dropped there), `rtdelpoint[:<k>]` (the
-    Delete key), `rtmapclick:<x>,<z>` and `rtmapdrag:<x0>,<z0>,<x1>,<z1>` (real mouse events on the route map, one per frame; the
-    point must be in view, `mapzoom` places it), `rtset:weight=<n>|after=ai|stay|loop|start=ai|mission`, `rtsnap:1|0`, `rtundo`, `rtredo`, `rtsetkey` (Set a key),
-    `rtaddpatch` and `rtaddpatchbad` (which must be refused), `rtdump` (logs the routes text, the checks and the map marks), and the
-    checks `rtexpect:<text>` / `rtexpectnot:<text>` (a check's message), `rtexpectcount:<refused>,<game warnings>,<warnings>`,
-    `rtexpectroute:<r>:<points as written>` (`[912, -700], "base:1"`), `rtexpectpoint:<r>:<k>:<x>,<z>[,<tolerance>]|<r>:<k>:base:<n>`,
-    `rtexpectpoints:<r>:<n>`, `rtexpectroutes:<n>`, `rtexpectmark:<r>,<k>,pass|garrison|enter|taken`,
-    `rtexpectsection:<name>|none` (the mission's name in the file). New missions: `newmission:yugi|seto|joey`, `openmission:<mod folder>`, `nmset:<member>=<value>` (and `nmsetbad:`, which must be refused)
-    (`title`, `key`, `stage`, `deploy_max`, `allowed`, `required`, `enemy.<u>.marshal`, `.marshal_level`, `.monster.<k>.id|level|skill.<s>`,
-    `icon.<20..31>.x|y|image`), `nmline:<id>=<text>` (`\n` a line break; empty removes the line), `view:mission`; `select:newmission/y23`
-    picks one. The Bytes view: `view:text|bytes|both`,
-    `offsets:file|iso`, `clickbyte:<offset>[:shift]` (a click on a byte, offsets in hex), `hoverbyte:<offset>` (logs the hover text),
-    `scrolltext:<line>`, `scrollbytes:<row>` (a scroll as the user's), `copyhex`, `copyoffset` (a test run keeps the system clipboard
-    untouched), `openbytediff`, `exportbytes`, `exportchanges`, and the checks `expectbytesel:<a>-<b>|none` (the selected bytes, hex file
-    offsets), `expectbyteline:<offset>:<line>` (0 = no line), `expecttip:<text>`, `expectcopy:<text>`, `expectbytechanges:<n>` (bytes that
-    differ from the disc's file), `expectchangestext:<text>`, `expectlisting:<text>`, `expecttexttop:<line>`, `expectbytestop:<row>`.
-    Find: `findopen[:<query>]` (as Ctrl+F, with the prefill), `gotoopen` (Ctrl+G), `findquery:<text>`, `findmode:text|hex`,
-    `findpane:text|bytes`, `findcase:1|0`, `findword:1|0`, `findall:1|0`, `findnext`, `findprev`, `findclose` (Esc), `gotooffset:<hex>`,
-    `pickallhit:<i>`, and the checks `expectfind:<counter>` (`3 of 17`, `17 matches`, `No matches`), `expecthit:line:<n>|<a>-<b>` (the
-    current match), `expecthitat:...` (some match), `expectfindnote:<text>`, `expectfindquery:<text>`, `expectgotonote:<text>`,
-    `expectallhits:<n>`, `expectscript:<file>`. Replace and Go to: `replaceopen` (Ctrl+H), `replacequery:<text>`, `replaceone`,
-    `replaceall[:<expected count>]`, `gotoline:<n>` (also `gotooffset::<n>`). The editor, as the user types and clicks (the events go
-    through ImGui's input queue one step per frame; the runner waits for them): `focus`, `blur`, `key:<chord>[*<n>]` (`backspace`,
-    `ctrl+shift+left`, `alt+down`, `ctrl+/`, `shift+tab`, `enter*3`; keys `left right up down home end pgup pgdn backspace delete
-    enter tab esc space insert / [ ] a-z 0-9 f1-f12`), `type:<text>` (characters as typed; `\s` a space, `\t`, `\\`),
-    `click:<line>:<col>[:shift][:ctrl][:alt][:x2|:x3]` (1-based; `x2` double, `x3` triple click), `gutterclick:<line>[:shift]`,
-    `drag:<l1>:<c1>:<l2>:<c2>`, `setcaret:<line>:<col>`, `setsel:<anchor line>:<col>:<caret line>:<col>`, `back` (Alt+Left),
-    `setclipboard:<text>|@<file>` (a test run's own clipboard; `\n` for a line break), `autocomplete:1|0` (the tick box, saved),
-    `usemsg:<id>` (a double click in the lookup), `bench[:<n>]` (logs the time of a check), and the checks `expectcaret:<line>:<col>`,
-    `expectselection:<l1>:<c1>:<l2>:<c2>|none`, `expectseltext:<text>`, `expectline:<n>:<exact text>`, `expectraw:<n>:<words>` (the
-    line's `;~` bytes), `expectdoc:<file>` (the whole text), `expectclipboard:<text>`, `expectpopup:1|0`, `expectcompletion:<item>`
-    (offered), `expectcompsel:<item>` (chosen), `expectautocomplete:1|0`, `expectundo:<steps>`, `expectproblems:<line>:<text>` (the
-    squiggle's hover text), `expectclass:<n>:<word>:<class>` (the run of line n whose text is the word has that syntax class and the
-    class's colour and weight in the current theme; classes `plain command flow directive key number name string label comment`). The mouse position goes in with every button event, because the platform layer sets the real pointer
-    position each frame while the window has the focus.
-  * Scene (`scene.`): models `add:<monster id>|<group>:<id>`, `select:<i>`, `duplicate`, `delete`, `new`, `pos:x,y,z`, `rot:x,y,z`,
-    `scale:<s>`, `visible:1|0`, `set:<n>`, `frame:<f>`, `play:1|0`; posing `joint:<j>`, `jrot:<j>:x,y,z`, `jscale:<j>:x,y,z`,
-    `resetjoint[:<j>]`, `resetall`, `ring:<axis>:<degrees>` (what a drag of a ring does), `pickjoint:<j>` (a click on the joint's dot,
-    through the view's picking), `pickring:<axis>:<degrees>` (a click on the selected joint's ring, through the picking, then that turn),
-    `presetsave:<name>`, `presetapply:<name>`; background `bg:solid|gradient|image|arena|stage`, `bgtop:r,g,b`, `bgbottom:r,g,b`,
-    `bgimage:<path>`, `fit:0|1|2`, `arena:<n>`, `stage:<n>`, `time:0|1|2`, `envlights:1|0`, `envfog:1|0`, `animscenery:1|0`, `envinfo`
-    (logs the placements, lights and fog); camera `cam:<yaw deg>,<pitch deg>,<distance>`, `target:x,y,z`, `fov:<deg>`, `frameall`,
-    `frameenv`, `lights:<lit>,<ambient>,<diffuse>`; `capture:<png>[:<W>x<H>|:view][:t]` (`t` = transparent background), `tilesize:<n>`
-    (test: tiles of n pixels), `save:<path>`, `open:<path>`; checks `expectobjects:<n>`, `expectlabel:<text>`, `expectjoint:<j>`,
-    `expectjrot:<j>:x,y,z`, `expectjscale:<j>:x,y,z` (0.05 tolerance), `expectedited:<n>`, `expectjointmoved:<j>:1|0` (the joint's
-    position differs from the unedited pose), `expectcapture:ok|fail`, `expectpresets:<n>`, `expectenv:<pieces loaded>`. Joint moves
-    `jmove:<j>:x,y,z`; IK `ikadd:<end>`, `ikselect:<i>`, `ikroot:<j>`, `iksolver:twobone|ccd`, `iktarget:x,y,z`, `iktargetrel:dx,dy,dz`
-    (from where the end is now), `ikpole:x,y,z`, `ikpolenow`, `ikpoleflip` (the bend point mirrored across the root-target line), `ikpin:1|0`,
-    `iksolve`, `ikdrag:<dx>,<dy>` (a drag of the target square by that many pixels, through the view's own drag code with a stand-in
-    mouse: the platform layer would put the real pointer into ImGui every frame), `ringdrag` now uses the same stand-in, `ikstress:<max>`
-    (every joint as the end of a chain, both solvers, a target 0.37 of the chain's reach away: fails on any pose that is not finite,
-    logs the chains that stay farther than `max` of their reach and the game's own IK joints), `ikgoals`, and the checks
-    `expectikerror:<d>`, `expectikreach:1|0`, `expectikend:<d>` (after a fresh pose, pins included), `expectpoleside:1|0`,
-    `expectikstable:<deg>` (solving again changes no turn by more), `expectikchains:<n>`, `expectikgoal:<target>:<joint>`; animation
-    `animformat:apng|gif|png`, `animfps:30|60`, `animplay:1|0`, `animscene:1|0`, `animrange:<a>-[<b>]`, `animloop:1|0`,
-    `turntable:<deg>[:<frames>]`, `gifbg:transparent|r,g,b`, `cancelat:<frame>` (the next animation cancels itself there),
-    `anim:<path>[:<W>x<H>|:view][:t]`, and the checks `expectanimframes:<n>`, `expectfile:<path>`, `expectnofile:<path>`. Held items,
-    lights, framing: `keepheld:1|0`, `hideplace:1|0`, `fill:1|0`, `fillcolor:r,g,b`, `fillstrength:<s>`, `filldir:<yaw deg>,<height deg>`,
-    `fillfollows:1|0`, `frameopen:1|0` (frame every model when the scene opens), `framefit:<W>x<H>` (frame every model for that picture),
-    `camlog`, `envinfo:materials` (also every piece's materials), `piecemask:<piece>:<hex>` (test: hide parts of a piece), and the checks
-    `expectheld:<n>` (held items of the selected model), `expectkeepheld:1|0`, `expectjointdist:<a>:<b>:<min>:<max>` (world distance of two
-    joints of the selected model), `expecthideplace:1|0`, `expectfill:<on>,<r>,<g>,<b>,<strength>,<yaw deg>,<height deg>,<follows>`,
-    `expectdist:<min>:<max>` (the camera's distance). Model Viewer: `viewer.openinscene`. Dialog id `scene_anim`.
-  * Cut-scenes (`events.`): `select:<number>` (-1..50), `navigate:event:<group>/<number>|script:<n>` (as the Scripts tab's link),
-    `edit:<line>:<text>`, `insert:<after line>:<text>`, `delete:<line>`, `find:<text>` (the caret to the first line with it),
-    `setcaret:<line>:<col>`, `focus`, `key:<chord>` (`ctrl+f`, `enter`), `type:<text>`, `jumplabel:<label>`, `back`, `undo`, `redo`,
-    `revert[:all]`, `removemarks`, `insertcmd:<command>`, `usemessage:<id>` (a double click in the lookup), `findquery:<text>`,
-    `findall:1|0`, `findnext`, `findprev`, `replacequery:<text>`, `replaceone`, `replaceall`, `savetext`, `opentext`, `saveblock`,
-    `build`, `addpatch`, `popup:lookup|changes|room|close`, and the checks `expectselected:<number>`, `expectidentical` (the block, its
-    offset table and the ids rebuild to the disc's bytes), `expectok:1|0`, `expecterrors:<n>`, `expectwarnings:<n>`, `expectdiag:<text>`,
-    `expectused:<bytes>`, `expectchanged:<bytes that differ>`, `expecttext:<text>`, `expectnotext:<text>`, `expectline:<n>:<text>`,
-    `expectghost:<n>:<text>` (the message shown beside a line), `expectclass:<n>:<word>:<class>` (as the Scripts tab's),
-    `expectoffset:<n>:<hex>`, `expectcaretline:<n>`, `expecthits:<n>`,
-    `expectmodified:1|0`, `expectaddrefused`; More cut-scene numbers: `extend:1|0`, `newscript:<group>/<number>`,
-    `expectnewrefused:<group>/<number>`, `removescript` (the selected new one, the last), `undopatch`, `expectscripts:<n>` (scripts with an
-    id), `expectextended:1|0` (the build needs the code patch), `expectdiscpatched:1|0`. Scripts tab: `openevent` (the caret's `event`
-    line opens its cut-scene).
-  * Stages (`stages.`): painting, bases, pieces, the tile set and tiles by hand, stages started from a game stage, the mod folder's files and entry, the 3D view (strokes on the surface, bases and scenery with the handles, the map camera), props (`props.<verb>` as in New arenas, the scatter brush, footprints), the automatic beach and bridges, real mouse drags on the map and their checks, curves (real
-    clicks, drags, double clicks and keys on the map and in 3D, the derived cells), the rough brush and Ctrl + the wheel; the list is in
-    `STAGES.md`, "Test hooks";
-  * New monsters (`monsters.`): `new:<donor>`, `select:<key>|<index>`, `set:<entry>=<value>` (`key`, `id` (`auto` or a number),
-    `donor`, `basic_effect`, `effect_skin`, a member or a text, as typed; `\n` in a text is a line break) and `setbad:` (the same, which
-    must be refused), `model:<file>`, `picture:<file>`, `remove`, `openmod:<folder>`, `addpatch`, and the checks `expectcount:<n>`,
-    `expecterrors:<n>`, `expectwarnings:<n>`, `expectvalue:<entry>=<value>` (`id` is the planned id);
-  * The 3D editor (`<tab>.3d.`, in the New arenas tab `arenas.3d.`): selection `select:<i>[,<j>...]|none` (objects by index; the arenas'
-    placements are 0 to 19), `selecttag:<n>`, `selectmarker:<index>|<kind>,<id>`, `tool:select|move|turn|scale`, `time:0|1|2`,
-    `snap:grid|ground|angle=1|0`, `grid:<units>`, `anglestep:<degrees>`, `showgrid:1|0`, `envlights:1|0`, `envfog:1|0`, `animate:1|0`;
-    edits as the fields make them `move:dx,dy,dz` (every selected object), `setpos:x,y,z`, `setrot:x,y,z`, `scale:<s>|x,y,z`,
-    `turn:<axis 0-2>,<degrees>` (about the world axis, round the first object), `undo`, `redo`, `duplicate`, `delete`; the camera
-    `cam:<yaw deg>,<pitch deg>,<distance>`, `target:x,y,z`, `fov:<deg>`, `cammode:orbit|fly`, `frameall`, `framesel`, `look:1|0`,
-    `fly:<keys of wasdqe>,<frames>` (the keys held as with the right button); the view's own input with a stand-in mouse (one step per
-    frame): `pickobj:<i>` (a click on the object's triangle nearest the camera), `pickat:<fx>,<fy>` (a click at fractions of the view),
-    `pickmarker:<i>`, `handledrag:<handle>,<dx>,<dy>` (a drag of the selected object's or marker's handle by pixels: 0 to 2 an axis or a
-    ring, 3 the ground square or the middle box), `dropasset:<fx>,<fy>` (the browser's entry dropped there), `clickworld:x,y,z` and `dragworld:x0,y0,z0,x1,y1,z1[,<steps>]` (the left button
-    at a world point, dragged to another: a host's own tool such as a terrain brush); many objects `scatter:<asset>,<x>,<z>,<radius>,<count>,<seed>`
-    (`Editor::scatter` handed to `add_many`) and `scatterbad:` (the same, which the host must refuse); the browser
-    `browse:arena|stage|buildings|scene|monsters|mod`, `browsesel:<index>|<reference>`, `browsepart:<mesh>`, `filter:<text>`,
-    `place[:x,y,z]`, `placebad` (must be refused), `thumbsall` (every entry of the group asks for its thumbnail), `waitthumbs` (the
-    runner waits for the thumbnails); `capture:<png>` (the view's picture, looking through the battle camera its 4:3 part; the overlay
-    is not in it); and the checks `expectsel:<i,...>|none`, `expectmarkersel:<i>`, `expectpos:<i>:x,y,z`, `expectrot:<i>:x,y,z` (0.5),
-    `expectscale:<i>:x,y,z`, `expectobjects:<n>`, `expectshown:<n>` (objects with a piece drawn at the time of day), `expectdecor:<n>`,
-    `expectmarkers:<n>`, `expectloaded:<n>`, `expectparts[:<n>]` (the browser entry's meshes, counted from its triangles and from the tree
-    the model library draws, which must agree), `expectitems:<n>`, `expectitem:<i>=<text>`, `expectthumbs:<n>`, `expectgroupthumbs:<n>`
-    (entries of the group with a thumbnail), `expectthumbsnew:<n>` (rendered this run; the rest came from the cache), `expectundo:<n>`,
-    `expectredo:<n>`, `expectbudget:<bytes>`, `expectover:1|0`, `expectlook:1|0`, `expecttool:<tool>`, `expecttime:<t>`,
-    `expecteye:x,y,z` (the picture's eye, 1 unit), `expectreadonly:1|0`, `expectcapture:ok|fail`, `camlog`; for props
-    `selectgroup:<g>` (every object of an outliner group), `expectpivot:x,y,z` (where the main object's handles stand),
-    `expectlocked:<i>=0|1`, `checkparts:<reference>` and `checkpartsall:<group>` (every mesh of the asset, or of every asset of a browser
-    group, numbered alike by the archive walk, which is how a prop's `part` is numbered, and by the drawn tree; logs the meshes that cannot
-    stand alone), `expectpartok:<reference>,<mesh>=0|1`, `saverawall:<group>=<folder>` (every asset of a group as its archive bytes and a
-    line per asset with the walk's counts; disc content, for a scratch folder only);
-  * The editor layout (`arenas.` and `stages.`, "Editor layout"): `dock:<left|right|tray|all>=1|0` (as the fold buttons),
-    `dockkey:<[|]|\|left|right|tray>` (the key through ImGui's input queue), `docksize:<left|right|tray>=<CSS px>` (as a splitter),
-    `page:<tool|selected|arena|stage>`, `checks:1|0` (the Checks popup), `goto:<n>` and `gototext:<text>` (Go to of problem n, or of the
-    first problem holding the text), `outlfilter:<text>` (the outliner's filter), `docklog` (logs the docks' states and sizes, the view's
-    size, the page and the counts), and the checks `expectdock:<part>=1|0`, `expectpage:<page>`, `expectchecks:<errors>,<warnings>`,
-    `expectproblem:<n>=<text>`, `expectgo:<n>=1|0` (Go to offered), `expectpopup:1|0`; Stages also `outllog` (the outliner's rows and the
-    time it took), `expectoutl:<rows>` and `expectpick:<none|base|piece|prop|group|marker>[:<id>]` (what the Selected page shows).
-    `tools/layout_test.py` drives them;
-  * New arenas (`arenas.`): `new:<id>,<donor or -1>`, `select:<id>`, `set:<entry>=<value>` (`id`, `donor` (`none`), `like` (`donor`),
-    `scenery.<n>` (a reference or `none`), a member as typed, or `<member>=revert`) and `setbad:` (must be refused), `piecefile:<n>=<file>`,
-    `require:<mod folder>`, `openmod:<folder>`, `group:<0-3>` (Camera, Fog, Lights, Placements), `addpatch`, and the checks
-    `expectcount:<n>`, `expecterrors:<n>`, `expectwarnings:<n>`, `expectissue:<text>` (a line under Checks holds it),
-    `expectusable:<id>=0|1` (the arena view), `expectvalue:<member>=<shown>`;
-    the 3D view's overlays `ref:<0-18>|none` (a retail arena shown read only), `overlay:monsters|camera|lights=1|0`,
-    `camcell:a,<col>,<row>|b,<i>|c,<i>`, `look:1|0`, `monster:<side>,<slot>=<id|-1>`, `logmember:<member>` (logs its value), and the checks
-    `expectmonsterpos:<side>,<slot>=x,y,z`, `expectmarker:<kind>,<id>=x,y,z` (1 light, 2 grid camera position with id column * 3 + row,
-    3 B, 4 C, 5 monster, 6 the camera centre), `expectshown:<placement>=0|1`, `expectfog:<type>,#RRGGBBAA,<start>,<end>`,
-    `expectlight:<l>=<type>,#RRGGBBAA` (the view's time of day); props: `propmode:prop|placement` (what the browser places on a new
-    arena), and `props.<verb>` on the shown arena (a new one or `ref:<0-18>`): `place:<reference or file>[,<mesh>][=x,y,z]` (a prop whose
-    box's bottom middle stands at the point, else under the middle of the view) and `placebad:` (must be refused), `addfile:<.dat>`,
-    `newgroup:<name>`, `group:<g>,name|place|replace|show|fog|shadow=<value>` (`place=-1` the first free one, `show=1,1,0`),
-    `removegroup:<g>`, `selectgroup:<g>`, `selectprop:<n>[,<n>...]`, `togroup:<g>` (the selected props), `markmiddle:<n>`, `log` (the
-    place's checks, meters, placements and every prop with its middle), and the checks `expectcount:<n>`, `expectgroups:<n>`,
-    `expectprop:<n>=<asset>[,<mesh>][,g<group>]`, `expectpos|expectrot|expectscale:<n>=x,y,z`, `expectfoot|expectmiddle:<n>=x,y,z`,
-    `expectsamemiddle:<n>`, `expectplacement:<g>=<placement or -1>`, `expectmeters:<props>,<monsters>,<meshes>,<joints>`,
-    `expectdl:<display-list bytes kept>,<props left out for them>`, `expectdlfirst:<n>` (the first prop left out for them, -1 none),
-    `expecterrors:<n>`, `expectwarnings:<n>`, `expectline:<text>`, `expectfree:<text>` (the free placements as listed),
-    `expectshown:<n>=0|1`, `expectfile:<path in the mod>`; props from glTF: `gltfoptions:scale=<units per metre>,texture=auto|cmpr|rgb5a3|rgba8,mipmaps=0|1`
-    (what Add glTF uses next), `addgltf:<.gltf|.glb>` (converted, added to the Mod group and placed) and `addgltfbad:` (must be refused),
-    `setgltf:<path in the mod>=scale|texture|mipmaps,<value>` (a file's options), `reimport:<path in the mod>`, `gltfreport:<path in the
-    mod>` (the report into the log; `reimport:` of a file whose glTF is not known asks through the dialog `props_gltf_source`), and the
-    checks `expectgltf:<path in the mod>=<text of the source path>`, `expectgltfunknown:<path in the mod>`, `expectreport:<path in the
-    mod>=<text of a report line or the summary>`;
-  * Effect skins (`skins.`): `new[:<name>]`, `select:<name>`, `texture:<n>=<png>` and `texturebad:` (must be refused),
-    `saveoriginal:<n>=<png>`, `tint:r,g,b[,a]`, `hue:<degrees>`, `flag:<tint_screen|tint_models|basic|special>=0|1`,
-    `monster:<id>=<module or -1>|<skin>`, `openmod:<folder>`, `addpatch`, `expectcount:<n>`, `expecterrors:<n>`, `expectwarnings:<n>`;
-  * Text & Data (`data.`): `view:<table>|text` (`arena_light`, `stage_fog`, `enemy`...), `set:<section>:<key>=<value>`
-    (`set:monster.0:base_atk=3500`, `set:exp:level.2=60`, `set:monster.0:name=...`, `set:arena.4:env.2.light.6.color=#FF000080`,
-    `set:mission.0.0:enemy.0.monster.1.id=Seiyaryu`; as typed into a cell), `edit:<row>:<key>=<value>` (through the cell editor of the
-    current table; the row is its index in the table, the key the member without the section's path),
-    `canceledit`, `revert:<section>:<key>`, `text:<id>=<notation>`, `textwide:<id>=<notation>`, `selecttext:<id>`, `edittext:<text>`
-    (the editor of the selected message, `\n` for a line break, then as if the box was left), `edittextwide:<text>`, `reverttext:<id>`,
-    `revertall`, `undo`, `redo`, `addpatch`, `export[:<path>]`, `import[:<path>]`, `dump[:<path>]`, `filter:<text>`, `editedonly:1|0`,
-    `columns:<group>=1|0`, `columnsmenu` (the Columns… popup, when some groups do not fit), `usedall:<kind>` (Used by's "and N more" list of
-    that kind, e.g. `Enemy armies`), `opendiff`, `closepopups` (also closes those two), `gotochange:<n>`, `navigate:monster:<n>|marshal:<n>|skill:<n>|message:<id>` (as
-    another tab's link: `Tab::navigate` with that target selects the row or message and scrolls to it), the find actions `findopen[:<query>]`, `findquery:<text>`,
-    `findcase:1|0`, `findnext`, `findprev`, `findclose`, and the checks `expectvalue:<section>:<key>=<value>`,
-    `expectorig:<section>:<key>=<value>`, `expecttext:<id>=<text>` (line breaks as `[100]`), `expectchanges:<n>`, `expectfits:0|1|2`,
-    `expectrefused:<text>` (the last refusal contains the text), `expectaddrefused`, `expectstale:1|0`, `expectrows:<n>`,
-    `expectediting:1|0`, `expectfind:<counter>`, `expecthit:<row>:<key>|<row>:name|<id>`, `expectsel:...`.
-
-Example (open an image through the dialog hook, import onto monster 129, add it to the pending list, write an `.fkp`):
-
-    set TK_TEST_PICK_OPEN_ISO=F:\games\fbk.iso
-    set TK_TEST_PICK_PATCH_FKP_SAVE=F:\scratch\green.fkp
-    fk_toolkit --no-reopen --user-dir F:\scratch\u --test-ui "open,expect:opened,tab:import,import.gltf:F:/scratch/knight.gltf,import.donor:129,import.run,expect:Imported,import.addpatch,tab:patch,patch.writefkp,patch.expectok:1"
-
-## Writing a tab
-
-The tab framework is `tk_tab.h` (read its comments first). A tab is one file and one registration line:
-
-    // script/script_tab.cpp  (any folder directly under the toolkit's root; CMake globs */*_tab.cpp)
-    #include "tk_tab.h"
-    #include <imgui.h>
-
-    namespace {
-    class ScriptsTab : public tk::Tab {
-    public:
-        const char* id() const override { return "scripts"; }    // test actions "scripts.<verb>", settings keys
-        const char* title() const override { return "Scripts"; }
-        void draw_panel(tk::Context& ctx) override
-        {
-            ImGui::Text("%d files on %s", ctx.disc().iso ? ctx.disc().iso->n_files : 0, ctx.disc().name.c_str());
-        }
-    };
-    }
-    TK_REGISTER_TAB(ScriptsTab, 40);   // order: Model Viewer 10, Scene 15, Import 20, Scripts 40, Cut-scenes 45, Stages 47, New monsters 48,
-                                       // Effect skins 49, Text & Data 50, Patch 90
-
-A folder may add sources or libraries with a `tk_tab.cmake` file next to the tab (included by `CMakeLists.txt` after the `fk_toolkit`
-target exists, e.g. `target_sources(fk_toolkit PRIVATE ${CMAKE_CURRENT_LIST_DIR}/script_asm.c)`). Re-run CMake's configure (any build
-does it when the glob changes) after adding the file.
-
-What a tab gets through `tk::Context`:
-
-* the open disc (`disc()`: path, the nod reader `MvDisc`, the catalogue, the plain-image reader `FkDisc`, game id, SHA-1s) and the
-  `on_disc_opened` / `on_disc_closing` notifications;
-* settings (`setting`, `set_setting`: saved at once in `fk_toolkit.ini`);
-* the log and status bar (`log(Level, fmt, ...)`: start a tab's line with its name, "Scripts: …", and write a sentence for people; the
-  status bar shows it as "<Tab>: <sentence>", a note only on its own tab, a warning or error on every tab for 12 seconds);
-* background jobs (`start_job(JobSpec)`: `work` on a worker thread with `Job::progress`, `Job::cancelled`, `Job::log` and the
-  `FkProgress`/`FkLog` adapters for `fk_iso.h`; `done` on the main thread with the job's report). `JobSpec::engine` marks a job that uses
-  HSD or `MvDisc`: while it runs `engine_busy()` is true and the main thread leaves them alone;
-* native file dialogs (`open_file_dialog`, `save_file_dialog`, `folder_dialog`; answers on the main thread; the dialog `id` is the
-  test-hook name);
-* the Patch tab's pending list (`pending()`, `add_pending(...)`, `pending_changed()`);
-* the viewport (`wants_viewport()`, `draw_viewport_ui`, `render` for GX/HSD drawing; with `full_body()` the tab lays out the whole body
-  and places the view with `place_viewport`), the toolbar row (`toolbar`: `ui::toolbar_cluster`, `ui::toolbar_right`, `ui::primary_slot`;
-  buttons, icon buttons, split buttons and checkboxes move into the More menu on their own when the row is short, another widget in the
-  left part counts its width with `ui::toolbar_natural` and asks `ui::toolbar_room`), the status bar (`status`: selection, location, size) and the Edit, View and Tools menus (`edit_menu`, `view_menu`, `tools_menu`);
-* the shared 3D editor (`scene3d/s3d_editor.h`): a tab that edits a place derives from `s3d::Host` and owns an `s3d::Editor`; each frame
-  it fills the editor's objects (an asset by reference or a file of the mod, an optional single mesh, a free transform, whether it is drawn
-  and takes fog at the time of day), markers, decor models, the place's lights and fog and the scenery bytes, places `view_bar` and `view`
-  in its body and passes `draw_viewport_ui`, `render`, `frame`, `idle` and the `3d.` test actions on; the editor calls `Host::edited`,
-  `marker_moved`, `place_asset`, `duplicate`, `remove`, `add_objects`, `snapshot` and `restore`, so every edit lands in the tab's own data
-  (and, for a tab with tools of its own, `tool_active`, `tool_input`, `overlay` and `drop_snapshot`: `stage/stage3d.inc` is the example). Objects
-  carry their own rules next to the tab's (`whole`, `scalable`, `locked`, a `pivot` and a `foot` in model space), and `groups` gives the
-  outliner its headings;
-* props on any place (`scene3d/s3d_props.h`): keep an `s3d::PropsEdit` (its `PropsDoc` holds every place's props, groups and own files,
-  writes `data/props.toml` and reads it back); set its `changing` (push the editor's undo) and `changed` (your version, then rebuild the
-  objects); in the sync that fills the editor, call `check` with the place's `PropsBase` (which placements hold a piece, their bytes, the
-  arena it behaves like) and then `fill` (the props become objects after your own, tagged `kPropTag + n`); route `edited` through
-  `take_edits`, and `place_asset`, `duplicate`, `remove`, `refuse_asset` and `asset_bytes` to it when props are what the browser places;
-  append `doc.snapshot()` to your undo text; draw `frame` (the Props frame), `selected` (inside your Selected frame) and `meters` (under
-  the view), and pass `props.<verb>` test actions to `test_action`. On a map stage set `world_scale = 2` (the game draws scenery at
-  scale 2; positions stay world units). The document is one for every tab (`shared_props_doc()`, which `PropsEdit::doc` refers to):
-  keep your undo to your places (`doc.snapshot(1)` / `restore(s, 1)` for the arenas, `2` for the stages) and mix `doc.fingerprint()` into
-  the version of every pending entry that writes `data/props.toml`. `frame_extra` adds your own lines at the end of the Props frame;
-  `blocks`, `footprint` and `blocks_ui` / `blocks_note` serve "blocks units" (a footprint as wall cells, `stage/stage3d.inc`
-  `sync_feet`); `brush`, `brush_panel`, `ground` and `stroke_begin` / `stroke_dab` / `stroke_end` are the scatter brush, driven from
-  your `Host::tool_input`;
-* the design system (`tk_ui.h`: tokens, fonts, icons, frames, wells, tables, property sheets, buttons, checkboxes, segmented controls,
-  split buttons, banners, empty states, edited markers, the divider, sliders and drag fields, and `text_fit` for every list or table
-  cell whose text can be longer than the cell);
-* patch freshness: `patch_state(this, path, record)` gives the primary slot's state (Add to patch / In the patch / Update patch); a tab that
-  adds entries reports `patch_version` (changes with its content), and `patch_rebuild` / `patch_stale_note` for the Patch tab's Update;
-* test hooks (`test_action(verb, arg)`, `test_fail`, `idle()`).
-
-Every Tab and Context call is on the main thread; nothing may block it.
-
-## Files
-
-| File | What it is |
-|---|---|
-| `tk_main.cpp` | options, the command-line modes, Aurora and HSD start-up, `--override`, `--import` |
-| `tk_app.cpp/.h` | the application: window, menus, toolbar, tabs, status bar, log, start screen, disc loading, settings, jobs, dialogs, pending list, test runner |
-| `tk_tab.h` | the tab framework (Tab, Context, Job, JobSpec, PendingInfo, TK_REGISTER_TAB) |
-| `tk_ui.h/.cpp` | the design system: theme tokens, fonts, icons and components (frames, wells, tables, property sheets, toolbar, buttons, status texts) |
-| `third_party/fonts/` | Cascadia Mono (SIL OFL 1.1, copied to `fonts/` next to the program) and the embedded Noto Sans fallback (SIL OFL 1.1; `tools/make_fonts.py` makes it) |
-| `tk_tab_viewer.cpp`, `tk_viewer.h` | Model Viewer tab |
-| `tk_tab_import.cpp` | Import tab |
-| `tk_tab_patch.cpp` | Patch tab |
-| `script/scripts_tab.cpp`, `script/code_edit.h`, `script/code_edit.cpp`, `script/tk_tab.cmake` | Scripts tab and its code editor (links `fks_core`) |
-| `script/placement_view.cpp/.h` | the Scripts tab's Map view: placements and bases of a script on the map view |
-| `script/new_mission.cpp/.h` | new missions: the blank skeleton, the table entry, the lines, the Mission view, reading a mod folder back |
-| `script/route_view.cpp/.h`, `script/routes.cpp/.h` | the Map view's Enemy routes mode (the route editor on the map view), and its model, the `routes.toml` text written and read back, and the checks (no ImGui) |
-| `map/map_view.cpp/.h`, `map/fkm.h`, `map/fkm_stage.c`, `map/tk_tab.cmake` | the map view, a component any tab can use (a top-down stage with zoom, pan, markers, pick and drag; its API is in `map_view.h`), and the plain C stage reader under it (terrain grid, heights, base slots; `fkm_core`) |
-| `data/data_tab.cpp`, `data/tk_tab.cmake` | Text & Data tab (links `fkd_core`) |
-| `event/events_tab.cpp`, `event/tk_tab.cmake` | Cut-scenes tab (links `fke_core`; uses the Scripts tab's code editor) |
-| `event/fke*.c/.h` | the cut-scene engine: command table (`fke_ops.c`), the block in `main.dol`, disassembler, assembler, checker and summaries (`fke_core.c`) (`fke_core`, on top of `fks_core` and `fkd_core`); `event/fk_event.c` is the command-line tool; `EVENTS.md` |
-| `event/fke_patch.c/.h` | the "More cut-scene numbers" code patch: its 15 instructions, the area at the end of the text region, reading and writing them (`fke_patch`, no dependencies; the data engine uses it to keep its text below the area) |
-| `data/fkd*.c/.h` | the data engine: table descriptors (`fkd_tables.c`), values, text bank, layouts and output (`fkd_core.c`), the edits file (`fkd_toml.c`) (`fkd_core`); `data/fk_data.c` is the command-line tool; `DATA.md` |
-| `script/fks_*.c/.h` | the script engine: opcode table, disassembler, assembler, validator, disc and text-bank reader, byte map, hex listing and byte changes (`fks_bytes.c`) (`fks_core`); `script/fk_script.c` is the command-line tool; `SCRIPTS.md` |
-| `monsters/monsters_tab.cpp`, `monsters/newmon.cpp/.h` | New monsters tab and its engine (the set, checks, the mod-folder files, reading a folder back) |
-| `monsters/skins_tab.cpp`, `monsters/fxskin.cpp/.h`, `monsters/tk_tab.cmake` | Effect skins tab and its engine |
-| `tools/new_monster_test.py` | test of both tabs, the picture from a PNG and `fk_script --new-monster` |
-| `stage/stage_tab.cpp`, `stage/stage3d.inc`, `stage/tk_tab.cmake` | Stages tab (painter on the map view, bases, pieces, checks; links `fkst_core`); `stage3d.inc` is its 3D view (the host of the shared editor: the terrain painted on the surface, bases and scenery moved, the map camera) |
-| `stage/fkst_coast.c/.h`, `stage/stage_coast.inc` | the automatic sand beach and the bridges where roads cross rivers: the derived terrain, the crossings, the bridges' place and props, their checks and project lines (`fkst_coast`, in `fkst_core`); the tab's side (the Stage page's settings, the beach brush, the bridges on the map, in 3D, in the outliner and under Selected, test hooks) |
-| `tools/stage3d_test.py` | test of the Stages tab in 3D (strokes on the surface, bases and placements with the handles, the map camera, the mod folder and the project read back) |
-| `tools/routes_test.py` | test of the route editor (edits, the live checks, keys, the mod folder written and read back, a hand-written file's refusals) |
-| `stage/fkst*.c/.h` | the stage engine: terrain, painting, checks, generated scenery and minimap, the stage entry, the mod folder's files, the `.fkstage` project file (`fkst_core`, plain C, no disc); `stage/fk_stage.c` is the command-line tool; `STAGES.md` |
-| `scene/scene_tab.cpp`, `scene/tk_tab.cmake` | Scene tab (models, posing, backgrounds, captures, scene files, presets) |
-| `scene3d/s3d_editor.cpp/.h`, `scene3d/s3d_browser.cpp`, `scene3d/s3d_test.cpp`, `scene3d/s3d_math.h`, `scene3d/tk_tab.cmake` | the shared 3D editor: the picture, camera, picking, handles, snapping, undo, outliner, fields, scenery meter; the asset browser and its cached thumbnails; its `3d.` test hooks |
-| `scene3d/s3d_arcinfo.cpp/.h` | a model archive read as a prop's asset (header, model sets, joints, meshes numbered as a prop's `part`, which meshes can stand alone) |
-| `scene3d/s3d_props.cpp/.h`, `scene3d/s3d_props_ui.cpp` | props: the document and `data/props.toml`, the game's checks and the meters; props in the 3D editor, the Props frame, the selected prop, the `props.` test hooks |
-| `tk_limits.h` | what the game allows a mod folder's place: the 32 MB scene buffer and the props limits (one place for the arena and stage engines and the editor) |
-| `mv_gltfprop.c/.h` | props from glTF: a `.gltf`/`.glb` into a static model archive of the mod (joints, lit materials, textures, the limits, the report) |
-| `mv_gltf.c/.h` | glTF reading shared by the importer and the prop converter (the file, its buffers, node matrices, accessors, images) and the triangle strips |
-| `tools/gltf_prop_test.py`, `tools/gltf_test_models.py` | test of props from glTF (the converter on the command line and its archives read back, Add glTF in both tabs, Re-import, the mod folder, the stage project) and its test models, written without Blender |
-| `tools/props_test.py` | test of props (numbering, refusals, placing, handles, groups, checks, limits, undo, the game's arena 6, the mod folder and its read-back) |
-| `tools/dlmeter_test.py` | test of the display-list budget (the count per asset and per mesh, the props left out past 8 MB, the warning and Go to, both tabs) |
-| `scene3d/s3d_gfx.c/.h` | its C side: a model's triangles in model space and its single meshes (DObjs) numbered with their boxes, a ray against them, drawing one mesh alone (`s3d_gfx`, on `mv_core`) |
-| `arena/arenas_tab.cpp`, `arena/arena3d.inc` | New arenas tab; `arena3d.inc` is its 3D view (the host of the shared editor, the overlays and their frames) |
-| `tools/arena3d_test.py` | test of the 3D editor and the New arenas tab in 3D (edits, overlays, browser, thumbnails, the mod folder and its read-back) |
-| `scene/sc_doc.cpp/.h` | scene files (`.fkscene`) and pose presets (`.fkpose`) |
-| `scene/sc_ik.cpp/.h`, `scene/scene_ik_anim.inc` | IK solvers (two bones, joint by joint); the tab's IK and animated-capture parts |
-| `scene/sc_animenc.cpp/.h` | animated capture writers: APNG, GIF (median cut, LZW) and PNG frames |
-| `scene/sc_readback.cpp/.h` | GPU read-back of the 3D picture for captures (Aurora's encoder-task extension point and one of its internal headers) |
-| `scene/sc_image.c/.h`, `third_party/stb/` | background images through stb_image v2.29 (public domain or MIT, `third_party/stb/LICENSE`) |
-| `mv_stage.c/.h`, `mv_pose.c` | drawing several models in one picture (camera tiles, backgrounds, the viewer's or a game place's lights and fog), the game's arena and stage tables, joint edits on a pose |
-| `mv_census.c/.h` | the animation census (`--anim-census`) |
-| `tk_modelpane.cpp/.h` | a model in the view (camera, light, animation, view options), shared by the viewer and the import preview |
-| `tk_options.h` | the command-line options |
-| `isotool/fk_iso.c/.h` | the disc patcher library; `isotool/fk_isotool.c` its command-line front end |
-| `mv_*.c/.h` | the viewer and importer core (disc, catalogue, model, HSD drawing, export, archive graph and writer, glTF import, texture codecs) |
-| `tools/gltf_edit_test.py` | test edits of an exported glTF without Blender |
-| `tools/arena_check_test.py` | test of the checks that keep a battle from hanging or crashing as it starts (terrain ids, camera masks, duel and script arenas) |
-| `tools/make_fonts.py` | makes the embedded Noto Sans subset (`third_party/fonts/noto_sans_*.inc`) |
+Driving the toolkit without clicks (`--test-ui`, `--test-ui-file`), the test scripts, writing a tab and the source files are
+described in `DEVELOPING.md` in the toolkit's source.
 
 ## glTF export
 
@@ -1623,7 +1258,7 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
   matrix expects.
 * **Bind matrices with a scale** (the game's envelope matrices of scaled joints; 1,312 joints in 56 monsters): glTF allows them, but tools that build the
   armature's rest from the bind pose drop each joint's scale relative to its parent (Blender), which misplaces every joint below it and the
-  mesh with them (up to about 1% of the model's size before this was handled). Such a joint's vertices are bound to a bind helper instead,
+  mesh with them. Such a joint's vertices are bound to a bind helper instead,
   `joint_N_bind` (a child of `joint_N`, `extras.bind_of`): constant local matrix `V S^-1 V^T` (from the bind matrix `B = U S V^T`), inverse
   bind matrix `inverse(B V S^-1 V^T)` = the rotation `U V^T` with B's translation, so the skinning is the same and the bind pose has no
   scale (a stretch along turned axes takes two nodes, `joint_N_bind_stretch` and `joint_N_bind`). Every other node whose bind matrix holds
@@ -1657,653 +1292,6 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
 * **Textures**: PNG, 8-bit RGBA, real compression; I4/I8 decode as grey with alpha = intensity (as the GPU), palettes and CMPR are
   handled. A texture is written once per archive image.
 
-## Verification
-
-### The shader caches in the user folder; long curves drawn whole (2026-11-02)
-
-* With `--user-dir <dir>` the toolkit's shader caches (`dawn_cache.db`, `pipeline_cache.db`) are written into `<dir>`: during the
-  `paint`, `props`, `layout`, `vground` and `testgame` runs (each with `--user-dir`) the two files in `%APPDATA%\fk_toolkit\` kept
-  their modification times, and the caches appeared in the run folder. With `PORT_CACHE_DIR=<dir>` as well, the caches went into
-  `<dir>` and only the settings into the user folder.
-* `tools/paint_test.py` adds a winding coast of 120 points (about 2,500 cells of line): drawn whole on the map and in 3D
-  (`expectcurvedrawn`: 2,764 points at a step of 0.92 cells, the closing line under a cell). With the fine step alone the same check
-  fails: 4,096 points cut off and a closing line of 74 cells across the map. Suites: `paint` 29, `props` 25, `layout` 11, `vground` 30,
-  `testgame` 9 against `tk_argrec` and 4 with the real game program, all pass.
-
-### Props from glTF (2026-11-01)
-
-* `tools/gltf_prop_test.py` (40 checks, all pass): the test models of `tools/gltf_test_models.py` (a textured 1 m cube in a GLB, a
-  cut-out plane with an external PNG and a translucent pane, a two-node hierarchy with vertex colours, no normals, an animation and a
-  camera, a JPEG-textured cube, a 740 x 740 grid of 547,600 vertices, lines only, a JSON that ends early) converted on the command line
-  with their reports, refusals and options; every archive read back (one public `scene_data`, no external symbols, relocations inside
-  the data, the joints, meshes and passes the report counts); Add glTF in the New arenas tab (four files, two refused, a second scale
-  as `props/hierarchy_2.dat`), the display-list meter (1,728 bytes for nine props; the grid left out past 8 MB, Go to's first prop), the
-  Mod group's entries, Re-import with another scale, the mod folder (each `props/*.dat` byte for byte what the command line writes;
-  only the options as comments; no file of it, nor of the Stages tab's mod folder, holds the glTF's folder, the user folder or the
-  temporary folder), the folder opened again after the glTF was edited (the user folder's record gives the source; Re-import takes the
-  edit), the same folder with a fresh user folder (Re-import asks for the glTF), the Stages tab with a saved and reopened project (the
-  files made again from their glTF files). After the merge of Test in game: `props`, `layout`, `dlmeter` and `testgame` (9, against
-  `tk_argrec`) pass.
-* The importer after its glTF reader moved to `mv_gltf.c`: an edited Robotic Knight export (`tools/gltf_edit_test.py`) imports to the
-  same archive, byte for byte, as with the toolkit before the change; every other suite passes unchanged (vground 30, stage3d 15,
-  stageprops 22, props 25, arena3d 20, new_arena 7, mod_folder 25, routes 15, script_mode 9, layout 11, dlmeter 8, paint 28).
-* In the game (a mod folder the toolkit wrote: arena 20 with the cube, the plane and the hierarchy as props, beside a copy of a stage 27
-  mission whose open cells fight in arena 20, with the same files as stage props): the props draw on stage 27 and in the arena 20
-  battle by day and by night, lit by the place's environment; both battles play to their end; the Mods tab lists the mod with no
-  refusal. The game needed no change.
-
-### Test in game (2026-11-01)
-
-`tools/testgame_test.py <build folder> <iso>`: 9 checks against the stand-in program (`tk_argrec`): the refusals (a stage without a Try it
-with mission, an arena with an error in Checks: nothing asked, nothing started), the program asked for once (the dialog's test answer)
-and remembered, the arguments for stage 27 through y01 and for arena 20 at night (the disc, the test folder as the mods folder, the start
-in the place, the test save folder, the test hook's arguments last, the environment and the program's folder as its working folder passed
-on), the test folder (the stage's entry with its mission, the arenas after the arena test, a leftover folder removed), a program that is
-missing (refused) and **Test with my own saves** (no save folder given). `--game <program> --shots <folder>`: the same two places with
-the real game program, each run ending by itself; its own screenshots show stage 27's map with y01's first window and a battle on arena
-20 by night (about 50 and 20 seconds after the press). The suites `vground`, `stage3d`, `stageprops`, `props`, `arena3d`, `new_arena`,
-`mod_folder`, `routes`, `script_mode`, `layout`, `dlmeter` and `paint` still pass.
-
-### Painting stages without squares: curves, round brushes, the smooth map (2026-11-01)
-
-* `tools/paint_test.py`: about 200 actions in the tab plus fk_stage, all pass. Through real clicks, drags, double clicks and keys: a
-  river drawn point by point (Enter), a road freehand across it (simplified to a few points; its cells over the river's at the
-  crossing), a lake clicked and closed on its first point, a curve picked on its line, a point dragged (the cells follow; undo and redo),
-  a point added by a double click and removed with Delete, Escape; a wall painted under the road stays a wall, forest painted under the
-  river is kept and saved; Fill stops at curves; Ctrl + the wheel sizes the brush on the map and in 3D; the plain brush paints exactly
-  the cells whose middles lie in its circle, the rough edge wanders (cells outside, gaps inside); in 3D a river freehand and a road by
-  clicks on the ground; the project saved and read back identical, a project without curves saved again unchanged.
-* fk_stage writes the same 11 files as the tab for the same project. The river strip's sections lie on the drawn line (centre within
-  0.01 cells) and square to it (89 to 90 degrees), its water 3.00 cells for a width of 3; the surf's line 0 lies within 0.05 cells of the
-  drawn coast (90th percentile); a river ending on another is one mesh with a fan. `check` reports a curve off the map, a point past the
-  margin (an error), a coast crossing itself, rivers crossing without a fork, a river tighter than its width and a road ending a cell
-  short of the edge.
-* With the automatic beach and bridges: a road curve across a river curve gets one bridge (its crossing cells back to river), the drawn
-  river's water runs on under it, and the sand follows a drawn coast (278 cells on the test stage).
-### Beaches and bridges in the Stages tab (2026-11-01)
-
-* `tools/vground_test.py` (part 6, 14 checks; all 30 pass): a stage written by `fk_stage` with a sea, a winding river, a road across it
-  square, one at about 45 degrees and one ending at its bank. The sand covers 100% of the coastal cells, 91% two cells in and none four
-  cells in, 2.5 cells deep on average (the game's stage 3: 100%, 87%, 0%, 2.6), and never touches a road; the river has river cells on
-  every row; two bridges of `local:14:8` in placement 8, one square across the road (scale 1.004), one turned along the angled road; the
-  road ending at the bank gets none; the river's water runs on under the square bridge; the angled crossing and a river 12 cells wide
-  warn; a project of an earlier version writes no sand and no bridges; sand erased on two rows, the angled bridge removed and the other
-  turned by hand; a stage started from stage 7 with a road over its river gets one bridge in the first free placement. The tab: the same
-  stage, the brush (erase, give back), a bridge removed (its warning goes) and undone, a nudge and a turn, the bridge picked in 3D, the
-  settings off and on, saved and opened again with the erased sand and the edits; the tab writes the same files as `fk_stage`.
-* In the game (the proof stage 27, by day and at night; retail stage 3's beach and stage 7's bridge beside it): the sand along the coast,
-  both bridges standing where the tab shows them, the river running under them, and a team of Yugi's first mission walking over the
-  angled bridge along the road (14 units from its middle at the nearest).
-* The other suites (`stage3d`, `stageprops`, `props`, `arena3d`, `new_arena`, `mod_folder`, `routes`, `script_mode`, `layout`,
-  `dlmeter`) pass unchanged.
-
-### The display-list budget of props (2026-11-01)
-
-* `tools/dlmeter_test.py`: 101 actions plus a Stages run, all pass. Arena 20: one mesh of arena 6's castle (`battle:6:2` part 12: 160
-  bytes), then 49 tree rings (`battle:1:3`, 174,816 bytes each) in a second group: 47 fit (8,216,512 bytes), props 48 and 49 are left
-  out with one warning naming them, Go to selects prop 48, and one more castle mesh after them still fits (8,216,672 bytes). Arena 6: a
-  ring, the mesh and the whole castle, 322,720 bytes. Stages: a new stage with a ring and the castle, 322,560 bytes.
-* Against the game, with the test's mod folder (two places): its asset lines give 174,816 bytes for `battle:1:3` and 147,744 for
-  `battle:6:2`, the toolkit's counts; it left out exactly props 48 and 49 of arena 20 ("would pass 8 MB of display lists") and built
-  that group with 48 props, and arena 6 with all 3. The game prints no per-mesh count; a single mesh's bytes are checked by that boundary
-  only.
-* The other suites (`vground`, `stage3d`, `stageprops`, `props`, `arena3d`, `new_arena`, `mod_folder`, `routes`, `script_mode`,
-  `layout`) pass unchanged.
-
-### The editor layout of New arenas and Stages (2026-11-01)
-
-`tools/layout_test.py` (1600 x 900, then 1280 x 720 and text size 150 %): the three docks open at first (Stages with the tray folded), fold
-and open by their test hooks and by `[`, `]` and `\` through ImGui's input queue; the Inspector's pages; a real click on an object in the
-view opens Selected; the Checks summary counts a props group on placement 19 and an empty arena, its popup opens, and Go to selects the
-group's prop or opens the Arena page; in Stages a base on a wall goes to that base on Selected; 400 scattered props in the Stages
-outliner and its filter; the sizes and folded states come back in a second run; at 1280 x 720 the docks fold themselves and a dock the
-user opens stays open. The other suites pass unchanged but for the pages their controls moved to (`new_arena_test.py` opens the Arena
-page instead of scrolling the old right column).
-
-### Smooth rivers, coasts and forests in the Stages tab (2026-11-01)
-
-* `tools/vground_test.py` measures the shapes on a stage written by `fk_stage` (a river at 45 degrees forking south and east, a coast
-  drawn as a stair of single cells): the river's sections lie within 15 degrees of square to it and turn with it (none along the grid),
-  a 3-cell river's strip is 39 units wide, the fork is one mesh with a 15-triangle fan, the surf's u takes 1, 2/3, 1/3 and 0 (three
-  quads across), 95% of the shoreline's turns are under 12 degrees with none of its points on grid points, the ground has 106 sunk rim
-  points off the grid and the sea 474 points in its cut cells; the tab: a road against a forest's corner gives the forest cell the
-  road's single-corner transition, the cells inside keep the forest floor. All the earlier checks pass.
-* In the game (stage 27 painted again with the earlier lane's actions, carved by the new rule; day and night, the same views as before;
-  a retail stage 3 coast and stage 7 river beside them): the river a smooth strip, the coast a smooth shoreline with the surf's bands,
-  the road beside the forest without notches; a stage started from stage 5 keeps 97.4% of stage 5's ground polygons on its unchanged
-  cells exactly, as before.
-
-### Props on map stages in the Stages tab (2026-11-01)
-
-* `tools/stageprops_test.py`: 114 actions plus the checks of the written mod folder and the read-back project, all pass: the New arenas
-  and Stages tabs open on Day; a base building dropped on stage 27 (its foot on the surface) blocks units by default with 20 wall cells
-  under it, which follow it when it moves, become 88 when it turns 45 degrees and grows to scale 2, come back with undo and redo, go
-  when it is set not to block or removed and come back with undo; a monster blocks nothing; five buildings across the line between two
-  bases, which the walk check reports; a scatter stroke of a copse and a rock in a group of its own (12 props, one undo step), the
-  eraser (one undo step), a monster stroke that stops at the limit of 16 with the game's reason; the game's stage 3 read only (its
-  pieces locked, free placements 2, 4, 8, 18) with two props; the mod folder with `data/props.toml` (`[props.stage.27]`,
-  `[props.stage.3]`, the group names, `# prop.1.blocks = false`), and the terrain file with the village as wall cells; the stage project
-  read back with its 30 props and the same walk check. `stage3d_test.py` (many objects at once are now props), `props_test.py`,
-  `arena3d_test.py`, `new_arena_test.py`, `mod_folder_test.py`, `routes_test.py` and `script_mode_test.py` still pass.
-* In the game (in-app captures): the Riverlands stage 27 with a village of six base buildings
-  across the road from the camp to the sand fort and a scattered forest of 16 trees and rocks, and the game's stage 3 with four props,
-  written to one mod folder (with the Riverlands mission y23 and Try it with y01): the Mods tab lists it with no refusal and no
-  conflict; the village and the forest stand where the toolkit's map camera shows them, by day and by night (`tk_stage27_*` against
-  `game_stage27_*`); team 1 sent from the camp straight east to a point beyond the village stops at x = -128, the west edge of cell
-  (41, 72), the cell the toolkit's walk check names ("Bases 1 and 3: the straight line between them crosses a wall at cell (41, 72)"),
-  and stands there (`game_stage27_walk_stopped.png`); y04 on stage 3 shows its props (`game_stage3_*`).
-
-### Props in the New arenas tab (2026-11-01)
-
-* `tools/props_test.py`: 172 actions plus the checks of the written and read-back files, all pass: every mesh of the disc's 485 model
-  assets (3,246 meshes) numbered alike by the archive walk and the drawn tree; a monster's skinned mesh, a mesh an asset lacks and an
-  arena past 18 refused; a building dropped from the browser and placed at a point (its box's bottom middle on that point), duplicated
-  twice 40 units apart; the move handle (the middle on the 10-unit grid), the turn ring (30 degrees in 15-degree steps, the middle kept),
-  the scale handle's middle box (x1.8 evenly, the middle kept), a scale of 1.5, 2, 1.5 by the fields; a single mesh of arena 6's castle
-  (`battle:6:2` part 12) from the browser, a monster, a cut-scene model and a file of the mod's own; a night-only group, a renamed group
-  and props moved into it, the placements 5, 6 and 7 they fill; placement 19 and an occupied placement refused, the occupied one taken
-  with Replace; a seventeenth monster left out, sixteen undos; a removal undone and redone; the game's arena 6 (its pieces locked, free
-  placements 5-18, three props in two groups); the mod folder with `data/props.toml`, `props/rock.dat` and `data/arena.toml`, read back
-  with the same props, groups, names and values; a mod folder with props on arena 6 only (no `data/arena.toml`).
-  `arena3d_test.py` (with the game's arena 6 now showing its pieces locked rather than the whole view read only), `new_arena_test.py`,
-  `arena_check_test.py` and `mod_folder_test.py` still pass.
-* In the game: arena 20 from arena 1 with nine props in two groups (four copies of a base building, part 12 of arena 6's castle, a
-  building scaled 0.6, 1.4, 0.6, a Dark Magician, two windmill villages shown only at night) and the game's arena 6 with five (two
-  buildings, a Dark Magician, two night-only villages), written to a mod folder and played as the challenge duel (arena 20, and arena 6
-  through `scene_arg = 6`) and as the debug menu's night battle in arena 6: the game loads the mod with no refusal (Mods tab), builds
-  the groups (its sizes within 0.1% of the toolkit's estimate), and the toolkit's view through the battle camera (the duel's camera
-  cell and monsters) and the game's battle agree in where every prop stands; the night-only group shows at night only, in both.
-
-### The Stages tab in 3D (2026-11-01)
-
-* `tools/stage3d_test.py`: 154 actions through the view's own input plus 15 checks of the results, the written files and a read-back,
-  all pass: hills raised and smoothed with strokes on the surface, a river with the brush and the line tool (one undo step a stroke,
-  undo and redo), the generated ground rebuilt as the strokes paint (it takes about 1 ms to generate and 4 ms to load with its
-  triangles, so it is rebuilt at most 30 times a second while painting); the 2D map painting the same stage; base 0 moved with the
-  fields and turned past 180 degrees, then dragged with the move handle and turned with the vertical ring; two building pieces placed
-  from the browser, one moved and turned with the fields (340, 10, 180; 30 degrees), one with the handles; the ground and the sky not
-  selectable; scatter into the free placements and refused past them; a footprint written as wall cells and undone; the map camera's
-  eye at base 0 against the game's formula (900, 248.8, -466.3), its warning inside a tall hill and the cells where it ends in the
-  ground; pictures through it by day and by night; the stage entry with `place.<n>.pos.<k>` and `rot_deg`, read back by the tab and
-  written the same by `fk_stage export`. `arena3d_test.py`, `new_arena_test.py`, `arena_check_test.py`, `new_mission_test.py`,
-  `mod_folder_test.py` and `script_mode_test.py` still pass.
-* In the game: a stage edited only in 3D (hills, a river, both headquarters dragged and turned with the handles, two disc buildings in
-  placements 1 and 2 moved and turned), written to a mod folder and played as Yugi's first mission: the game loads it with no refusal
-  (Mods tab), its map opens with the camera on the player's base at turn 180, pitch -60.2 degrees, distance 500, the values the tab
-  starts with; the tab's view through its map camera at that base and the game's map agree in the framing, the base's model and
-  turn, the two placements, the river and the pointer's light, by day (08:05) and at night (19:45). The fort under the pointer looked
-  cream with orange roofs in the game and grey with red roofs in the tab: that is the game's highlight of whatever stands under the
-  pointer (a base or a unit pulses with an added colour, for a base 128, 96, 16 at full strength), not the lighting. With the pointer
-  moved off the base (the camera stays) and the tab's pointer light put at the same place (`stages.mappointer`), the two pictures
-  are the same pixel for pixel on the fort, its roofs and the ground by day (08:09), in the evening (17:39) and at night (19:49).
-
-### Enemy routes in the Scripts tab (2026-11-01)
-
-* `tools/routes_test.py <bin> <iso>`: 19 checks pass. A stage 27 with a wall painted in the Stages tab and a new mission on it: routes
-  made with the editor's actions (clicks, an insertion on a line, a drag into a base and out of it, a deleted point, a second route with
-  weight, after and start, Undo and Redo), the live checks (a wall point refused and the routes not added, a line through the wall, a
-  line passing a base, the base rules: entered, garrisoned, walked through on a loop), a new mission without a key (no routes until
-  **Set a key**), the story's ending (none), a route on mission y04; the mod folder's `data/routes.toml` read back (the new mission found
-  by its key) and written again byte for byte; the real mouse on the map (clicks add points, a click on a line inserts one, a point
-  dropped in a base snaps to it and dragged out again, the Delete key); a hand-written file: six refused entries named with their reasons, a section with a
-  multi-line array and comments read, an entry for a mission that is not open written back as read, the `.fkp` and the patched image
-  refused with the reason. `script_mode_test.py`, `new_mission_test.py` and `mod_folder_test.py`: 0 failed.
-* In the game (the routes debug view on): the toolkit's routes for a copy of a stage-27 test mod (y23: unit 1 with two routes of
-  weight 1 out of a walled keep's gate, unit 0 with `start = "mission"` through its own Sand Fort) and for y04's unit 1 (`start =
-  "mission"`), all in one mod folder: the Mods list shows the mod with no refusal; seed 11 took unit 1's route 0 and seed 12 its route
-  1, and the team walked each through the gate to the player's camp; unit 0 left at once, walked through the Sand Fort and attacked
-  the camp; y04's unit 1 left its base on its own and walked its points until the player's teams met it.
-
-### The 3D editor and the New arenas tab in 3D (2026-11-01)
-
-* `tools/arena3d_test.py`: 126 actions plus 21 checks of the results and the written files, then the read-back: all pass. The move handle moved a
-  placement 90 units on the grid, the turn ring 45 degrees in 15-degree steps; undo and redo of a move of two placements; a light's
-  marker dragged; duplicate, remove and undo; a building lifted 300 units put back on the floor by ground snapping; W in the fly camera; pieces placed by a click, a drop on the ground and from the Mod group (the file copied
-  to the new placement); single meshes and monsters refused; arena 6 read only; the castle piece of arena 6 (`battle:6:2`) has 25
-  meshes counted both ways; the monsters' positions; the battle camera's eye for grid position 3, 1 of arena 1, (52.7, 38.9, 149.2);
-  the thumbnails of all 135 arena pieces rendered, then read from the cache by the second run (none rendered again). `tools/new_arena_test.py` and `tools/arena_check_test.py` still pass.
-* In the game: arena 20 from arena 1, edited in the view (placement 3 moved 90 units and turned 45 degrees with the handles, placement 4
-  moved and turned, light 2 of the day dragged and recoloured blue, the day's fog blue from 150 to 1,200, the camera masks on grid
-  position 3, 1), written to a mod folder with the challenge's first duels in it, played as the challenge duel: the game loads it with
-  no refusal (Mods tab), the battle runs in arena 20 at camera position 3, 1 at depth 160. The toolkit's view through that camera
-  (with the duel's monsters picked under Monsters) and the game's battle agree in the camera, the scenery, the fog and where the
-  monsters stand; the same again at night after the camera position was dragged in the view.
-
-### New monsters, effect skins and pictures from PNGs (2026-10-31)
-
-* `tools/new_monster_test.py`: 11 checks, 0 failed (two new monsters, one with a fixed id, its own stats, texts, model and picture; a
-  skin given to a retail monster and to the new monster; a card picture from a PNG; refused values; the `.fkp` refused; the folder read
-  back into both tabs and written again byte for byte; a fixed id or a key twice; `fk_script --new-monster`). `new_mission_test.py`,
-  `mod_folder_test.py`, `arena_check_test.py` and `script_mode_test.py` (roundtrip 56/56) unchanged: 0 failed.
-* Played from the written folder: the new monster (fixed id 0xC0, its own picture and a model of its own) is listed in the challenge's
-  monster grid, goes into a formation (its name, stats and picture in the detail window, its model in the preview) and fights the
-  challenge battle to its end; a story script edited in the Scripts tab gives it at the start of a new game, it goes into the first
-  formation, the game is saved, and a load in a new run restores the formation with it. The game's mod list shows the mod with no
-  refusal. The skin: the battle demo's attacker plays module 172 with the skin's texture 45 and the green tint.
-* Import to New monster: Red-Eyes B. Dragon exported to glTF, imported onto itself, **New monster** (test action `import.newmonster`):
-  a new monster with donor 6 and the import as its own model (494,703 bytes), written to a mod folder.
-* Both themes and the 150 % text size looked at in screenshots of both tabs.
-
-### The Stages tab and fk_stage (2026-10-30)
-
-* A stage painted from blank through the test hooks (103 actions, 0 failures): hills with the height tools (real mouse drags on the map
-  and vertex edits), a river and a road with a bridge (lines), a forest (mouse drags), a walled compound with a gate, four bases with
-  names; the checks (a base on a wall is an error; closing the gate cuts base 0 off; undo takes both back), save, both themes, the 3D
-  preview with the donor's lights, Add to patch, the `.fkp` refused with the reason (no file written), the mod folder written.
-* The mod folder played: Yugi's first mission on the stage. The map, minimap and generated scenery draw; a team walked over the hills
-  stays on the terrain's own heights (174 samples within 0.1 of the terrain file's height, 0 to 174.6 units); ordered across the
-  compound's west wall it stops at the wall cell's edge; through the gate it goes in; a battle on a river cell was fought in arena 2;
-  the base names and descriptions show in the base list and the status window.
-* `fk_stage new --sample` / `mod` against the sample generator it was written from: the same files (the minimap byte for byte, the
-  archives of the same sizes and layout; heights differ in the last float bits). `mod_folder_test.py` 0 failed,
-  `new_mission_test.py` 0 failed, `fk_script roundtrip` 56/56, `fk_data roundtrip` and `fk_event roundtrip` byte-identical.
-
-### New missions, the Map view and the map view component (2026-10-30)
-
-Driven by the test hooks (no clicks; in-app captures only), window on the second monitor, a scratch user folder:
-
-* `tools/new_mission_test.py <bin> <iso>`: 16 checks pass: a new mission of Yugi's story written, checked (0 errors, 0 warnings),
-  refused by the `.fkp` and patched-image outputs, written as a mod folder (`missions/y23.lsc`, `data/mission.toml` with the entry,
-  key, own icon and army, `data/text.toml`), read back and written again to the same files; six broken copies of the skeleton give
-  their warning each; the 56 scripts of the disc still give one warning (S07) and round-trip 56/56.
-* `tools/script_mode_test.py` and `tools/mod_folder_test.py`: 0 failed.
-* `tools/arena_check_test.py <bin> <iso>` (2026-10-31): 12 checks pass: a stage with cells of ids 19 and 40 has two errors and writes
-  no mod folder, ids 16, 17 and the wall none; edits files that leave arenas 5, 6 and 7 with camera masks that hang the battle are
-  refused with the arena named, masks set through such a state that end usable are accepted, the disc's own camera table (arena 19's
-  zero masks) reads back; a duel in arena 19 is refused; a battle_point in arena 19 or 25 is an error, terrain and arena 14 pass.
-* The game, with the written mod folder as its mods folder and `--start-mission y23`: the story's map shows the mission's title and
-  its hub line with the hero's portrait, Team Make Up opens, START starts the map on stage 0, the briefing shows the mission's own
-  win and loss conditions, and the map plays. The map view's orientation (x to the right, z down) matches the game's minimap.
-
-### The redesign, follow-up: small windows and large text (2026-10-21)
-
-Driven by the test hooks (no clicks; in-app captures only), window on the second monitor, a scratch user folder:
-
-* Captures of every tab at 1280x720 and 1600x900, dark and light, text size 100 % and 125 % (dark also 150 %): the toolbars keep their
-  primary whole (captions and shortcuts go first, then the More menu, opened in a capture), Cut-scenes keeps Revert script and Revert
-  all in view at 1280x720, Text & Data shows about 10 rows of the record at 1280x720 and 8 at 125 %, the Used by list opens inside the
-  window; the Scripts, Cut-scenes and Files lists drop columns before the main one gets too short.
-* Hover, pressed and keyboard focus states of buttons, the primary, Delete line, list rows, tabs and checkboxes in both themes
-  (`mouse:`, `mousedown:`, `navkey:`).
-* Every earlier flow on the new build and on the build before it, with the same inputs: the same results. `fk_script roundtrip` 56/56,
-  `fk_event roundtrip` byte-identical, `fk_data roundtrip` byte-identical.
-
-Not verified: real clicks, drags and hover by a person, high-DPI.
-
-### The redesign, phase 2: Model Viewer, Scene, Import, Text & Data (2026-10-19)
-
-Driven by the test hooks (no clicks; in-app captures only), window on the second monitor, a scratch user folder:
-
-* Captures of the four tabs in the dark and the light theme at 1600x900 and 1280x720 (the viewer with a model and a texture file, the
-  Scene empty, with a posed model and an IK chain, in arena 6 at night, Import before and after an import, Text & Data's monsters with
-  edits, the messages, the arena lights, the missions and the changes window), compared with the Data board and the Patch tab.
-* Every earlier flow of these tabs on the new build and on the build before it, with the same inputs: the Scene's 15 flows and their
-  capture checks (seams, transparency, the animated captures, the fill light, the place's light), Text & Data's four flows, the GUI flows
-  with an import, and three new ones (the viewer's exports and a texture file, an import with preview, save, patch and viewer override,
-  Text & Data edits, messages, find, undo and the patch state): the same results. Flows that fail on both need actions or files no
-  longer there (`patch.verifylast`, a written image).
-* The view takes the real mouse in the tabs that lay out their whole body: drags orbit and pan, the wheel zooms, a click on a joint's dot
-  selects it (`viewdrag`, `viewwheel`, `viewclickjoint`), while the window has no keyboard focus.
-* The command-line screenshots (`--screenshot`, with and without `--shot-ui`); `fk_script roundtrip` 56/56, `fk_event roundtrip`
-  byte-identical, `fk_data roundtrip` byte-identical.
-
-Not verified: real clicks, drags and hover by a person, the native dialogs, high-DPI.
-
-### The redesign, phase 1: design system, shell, start screen, Patch tab (2026-10-19)
-
-Driven by the test hooks (no clicks; in-app captures only), window on the second monitor, a scratch user folder:
-
-* Captures of every tab in the dark and the light theme at 1600x900, and of the start screen and the Patch tab at 1280x720 and 1920x1080,
-  compared with the design boards.
-* Patch freshness: a script added from the Scripts tab, the game code from Text & Data, then a newer script edit: the entry is out of
-  date (the tab's badge, the row, the banner, the status bar), Update all builds it again, the older build stays listed as superseded; the
-  tab that built each entry (`patch.expectorigin`).
-* Write .fkp patch…: the tab's check rebuilds both entries from the written file with matching SHA-1; the start screen's Apply someone's
-  .fkp patch… then opens that file on the disc again (two entries in the list, built by no tab).
-* Text size 125 % and back (the fonts are rebuilt while the program runs), keyboard focus on the start screen.
-* Every earlier test flow of the toolkit (Scene, Text & Data, the code editor, Cut-scenes, the Bytes view, More cut-scene numbers, the GUI
-  flows; 42 flows at 1280x720) on the new build and on the build before it: the same results, except the code editor's mouse flow at
-  1280x720, where a shift-click on the last, partly hidden line now scrolls the editor while the button is down and selects one line more
-  (the editor is shorter by the toolbar row; the flow passes at 1600x900). Flows that failed before as well need input files that are no
-  longer kept (an `.fkp`, glTF models, a cut-scene text). `fk_script roundtrip` 56/56, `fk_event roundtrip` byte-identical, `fk_data
-  roundtrip` byte-identical.
-
-Not verified: real clicks and hover, the native dialogs, a system without Segoe UI (the embedded face), high-DPI.
-
-### The Scene tab: draw order, hidden parts, held items, fill light, framing (2026-10-18)
-
-* **Draw order.** The arenas' torch and window glows (arena 6 at night) drew as flat grey discs and squares that came out see-through in a
-  transparent capture, and with Rare objects on, arena 4's dust hid the sky or, depending on the frame of its animation, everything but a
-  few rocks (the "missing scenery" by day; it came and went because the dust pieces play an animation). Cause: those pieces write depth
-  where they are clear, and the tab drew them before the walls and the ground behind them, which then failed the depth test and left the
-  background showing. The battle puts the scenery into one bucket of its ordering table, which is drawn in the reverse order the pieces
-  were put in (the last placement first), each piece whole, and the monsters after it, sorted far to near; the tab now does the same.
-  The game's own battle demo (screenshots of arena 6 at night, arenas 7 and 2 by day, arena 8) shows the same
-  pictures as the tab after the change: warm torch glows on the wall, glowing windows, coloured light pools and reflections on arena 7's
-  floor, the light shaft of arena 8. The arenas shown by day (4, 5, 7 to 10) draw their full scenery at all three times of day, before and after;
-  arena 19 is empty in the game's data.
-* **Hidden parts.** One placement of all 20 arenas and 27 stages hides parts by time of day: arena 2's piece 1 hides its first, second and
-  fourth parts by day and at night and its third in the evening (the sunset strip on the sea). The tab hides them as the battle does
-  (counted as the game counts them); the day and night sea now ends in blue as in the battle demo.
-* **Held items.** `--scene-joints 24 --set 1 --frame 30`: staff joint 88 is 19.0 units from the hand joint 87; with Keep held items in
-  hand 1.196 (the staff's own place, as in sets 0, 2 to 4); frames 60, 106 and 110 the same; after the catch both states agree. Dark
-  Magician has one held item; his root and hidden joints 127 to 129 are constrained in every set and are left alone. Flow s20.
-* **Fill light.** Flow s21 and `check_new.py`: off by default; a light from the camera's side changes the model by 17 levels on average,
-  a rim from behind by 1.3 (its edges); the background and, in arena 6, every pixel that is not the model stay identical; the reopened scene
-  draws the same light (largest difference 1, from the six digits the file keeps).
-* **Only the models.** Flow s22: the transparent capture composited over magenta and green equals the opaque captures on those colours
-  (99.9% within 1 level), the models' opaque pixels equal the full arena picture (99% within 0 levels), tiled and single-tile captures agree.
-* **Framing.** Flow s23: every model inside the picture for 800x450 and 300x600 (the tighter side touches within a few per cent); the
-  scene-file mode and `--scene-frame-all` give the same picture as the panel's framing.
-* All earlier Scene flows (s1, s2_verify, s4_pose, s6_env, s7_viewer_8k, s8_bigwin, s9_drag, s10_ik, s12_stress, s14_anim, s15_gameik)
-  pass, with the seam, transparency and animation checks.
-
-### Dark Magician's staff and staff arm (2026-10-17)
-
-In animation set 1 (the attack) Dark Magician lets go of his staff at frame 1, it flies forward and up, hangs in the air (frames
-51-80) and comes back to the hand at frame 107. That is the model's own animation: the staff joint 88 has a position constraint to a
-hidden joint (144) that the set switches on from frame 0 to 106, and that joint starts on the grip and meets it again at frame 107
-within 0.001 units, which only holds when the arm's IK solve is the one the animation was made with. Checked:
-
-* **Joint matrices against the game's own drawing**: the game's model code, playing every set frame by frame as a battle does, and
-  the toolkit's `--dump-joints` give the same matrices bit for bit for all 187 monsters (every set, every frame, and the rest pose).
-* **IK sweep** of the 71 monsters with the game's IK (1,700 IK joints): the 400 targets a solve reads land on their goals within 0.002
-  units at every frame, apart from goals out of the chain's reach; one-frame turns of up to 174 degrees come from goals that jump
-  (or joints that no solve turns). Rigid pieces that leave their joint: Dark Magician's staff (24, 175) and monster 131's piece 37,
-  thrown along a constraint in set 1; the others (126, 152, 174, 183) move by their own keys or constraints in every set.
-* **Bind pose**: the staff now sits in the hand in the glTF bind pose (Blender 5.1.1: 1.260 units from the hand bone, was 6.463);
-  every joint of the Dark Magician export still matches the game's matrices in Blender through all 771 frames (largest 1.5e-6);
-  the export of the other 184 monsters is byte-identical; re-importing the new export onto Dark Magician draws the same as before
-  (10 pixels differ by 1 level).
-* The Model Viewer's rest pose (no animation) keeps the staff on the hidden joint, as the game's own code places it.
-
-### The Scene tab, stage 2: IK and animated captures (2026-10-17)
-
-* **IK.** Blue-Eyes' wing chain (end joint 22, root 14, two bones): a reachable target is reached (0.0000 from it), the middle joint
-  stays on the bend point's side and moves to the other side when the bend point is mirrored, solving again changes no turn, a target
-  out of reach (400 units away) gives the straight limb and the same pose on every solve, joint by joint reaches its target (0.011 after
-  16 sweeps), a pinned chain keeps its end on the target (0.0000) when the model moves and when the frame changes, a mouse drag of the
-  target square ends within 0.1, and the chain and turns come back from a scene file. Every joint as the end of a chain with both
-  solvers (a target 0.37 of the chain's reach away): Blue-Eyes 260 chains, Larvae Moth (a joint scaled to 0) 138, Rocket Warrior (joints
-  0.008 apart) 62, Dark Magician 58: no pose that is not finite; 98-100% end within 2% of their reach (the rest: chains through a joint
-  scaled to nothing or rebuilt by the game, logged). Chains through the game's own IK joints (128 in Rocket Warrior, 230 in Dark
-  Magician) are not turned there; moving Dark Magician's goal joint 131 turns its staff arm (130 turns the other arm), moving the
-  targets themselves does nothing, as the game's solve says.
-* **Animated captures.** APNG of 21 frames (set 0, frames 0-20) with a transparent background: every frame composited over magenta and
-  over green matches the frame drawn on that colour within 1 level of 255; delays 33.3 ms (16.7 at 60 fps, 21 frames for 10 game frames,
-  the half-frame poses differ); GIF of 21 frames decodes (Pillow), its opaque pixels are the APNG's (100.00% agree), 92% clear; the GIF
-  over a colour is opaque on that colour; 21 PNG frames, the first equal to the APNG's; a 24-frame 360-degree turntable; a cancel at
-  frame 5 of 24 leaves neither the file nor the `.partial`, and the next capture starts normally. The command line wrote a 36-frame
-  transparent turntable APNG.
-
-### The Scene tab (2026-10-17)
-
-* **Captures.** The same 640x480 picture (Blue-Eyes, Jellyfish, Pumpking) drawn as one tile and as twelve 200-pixel tiles: identical on
-  every tile border (largest difference 0), 3 of 307,200 pixels differ elsewhere (sub-pixel rasterisation inside a model); with a gradient
-  or an image background the borders differ by at most 1 level. A transparent capture composited over magenta and over green against the
-  picture drawn on that colour: largest difference 1 level of 255 (0.55% of the pixels partly transparent: edges and the Jellyfish), the
-  same for a tiled transparent capture. Captures of 7680x4320 (66 tiles), 3840x2160 transparent and 2500x1500 written; a window wider than
-  the 11-bit scissor limit (1800x950: the view runs in logical units) captures correctly after the first frames of a capture only draw (the
-  switch to pixel units takes a frame).
-* **Posing.** A turn of a joint moves its descendants and nothing else (world positions of the joints before and after); the edit stays
-  on top of another frame of the set; a click on a joint's projected dot selects it; a click on a ring finds that ring; turns about a
-  joint's own axes compose as expected (90 about x, then 45 about the new y: Rz(45) Rx(90)); presets and scene files read back the same
-  values.
-* **Backgrounds.** Arena 4 at its three times of day, arena 6 at night, arena 1 by day, stages 0 and 5, the viewer's lights in an arena,
-  an image background in fill and fit modes (2500x1500, six textures) and tiled.
-* **Facial animation census** (`--anim-census --census-all`): of the 601 model archives none animates a material colour or alpha, 120
-  scroll textures, 7 swap textures (Moisture Creature's radar screens, smoke and flame flipbooks of event scenes 16, 19 and 22 and arena
-  pieces 6/1, 7/2 and 13/0) and 4 have blend shapes (event scenes 01, 11, 14 and arena 8 piece 3). No monster has a facial texture swap or a
-  blend shape. The images of every swap table were looked at.
-* The earlier tabs' flows (Scripts editor e1-e5, Cut-scenes ev1-ev2, Text & Data data1, find_test1) give the same results as the build
-  without the Scene tab.
-
-### More cut-scene numbers (2026-10-17)
-
-See `EVENTS.md`, "Tested": a new cut-scene 51 (id 9100/0) built by the tab and by `fk_event build --extend` gives the same block; the
-patched `main.dol` reads back exactly (`fk_event roundtrip`, `check` 0 errors, `fuzz` 2,000 damaged copies of it and of the retail block
-round-trip); with the new script removed the build gives the retail `main.dol` byte for byte; a Text & Data edit added before or after
-the cut-scenes gives the same `main.dol` byte for byte; another tool's change to the 15 instructions is refused. The game, started with
-the image, plays story 1's opening, the new scene, a later scene of its own (by its id, from the moved tables) and mission 1's map talk.
-Two new flows of test hooks (83 actions: the option, a new cut-scene and its refusals, the Room window, the Scripts tab's completion of
-the new id and its link, both orders with the Text & Data tab, the image and `.fkp`), 0 failures; the earlier Cut-scenes and Scripts
-flows, `fk_event roundtrip`, `fk_script roundtrip` (56/56) and `fk_data roundtrip` still pass. On a console or in Dolphin: left to the user.
-
-### The Cut-scenes tab and fk_event (2026-10-17)
-
-See `EVENTS.md`, "Tested": `fk_event roundtrip` rebuilds the retail block, its offset table and its ids byte for byte (with and without
-comments), `fk_event check` finds 0 errors and 0 warnings, `fk_event fuzz` builds 2,000 damaged blocks back byte for byte; the worked
-example's block from the tab and from `fk_event` are the same, and its patched image passes verify. The tab through three flows of test
-hooks (145 actions: the retail block, the check's refusals, editing, find and replace, files, the Scripts tab's link, Add to patch alone and
-with a Text & Data edit, the image and `.fkp`), 0 failures; the Scripts and Text & Data tabs' flows still pass. Real clicks and keys and
-the image on a console or in Dolphin were left to the user.
-
-### Text & Data v2: arenas, stages, missions, units (2026-10-16)
-
-See `DATA.md`, "Tested": `fk_data roundtrip` re-applies a dump of 54,832 entries to the original and to a `main.dol` with every table
-byte cleared, both rebuilt byte-identical; the 42,273 new members equal an independent typed copy of the tables; an edit of a stage's
-fog and light, an arena's camera, a mission, an enemy unit and a start unit passes `fk_isotool verify` and `fk_data diff` reads back
-exactly those six changes, with the tab's `.fkp` and image equal to `fk_data`'s; in Dolphin a red day sun in arena 1 lights the
-attract battle red. The tab through a new flow of 170 hook actions (every new view, typed values, refusals, colours, light words,
-read-only, undo, changes, export and import, the patch outputs), 0 failures; the three earlier Text & Data flows, the Scripts tab's
-flows and `fk_script roundtrip` (56/56) still pass. Real clicks (the colour picker especially) were left to the user.
-
-### The Text & Data tab and fk_data (2026-10-16)
-
-See `DATA.md`, "Tested": `fk_data roundtrip` (every message through the notation, every original value inside its range, a dump of
-everything re-applied to a byte-identical `main.dol`, the three text layouts read back); every value equal to an independent typed copy
-of the tables (11,579 members, 4,787 messages); a patched image with a monster's attack and name, a skill card's value and a dialogue
-line edited passes `fk_isotool verify` and reads back exactly those four changes; the tab's `.fkp` and image equal `fk_data`'s; a
-patched image run in Dolphin shows the edited title and battle words from a bank written with sharing. The tab through its test hooks:
-three flows (values and refusals, names, undo and redo, find, filter, changes, export and import, wide text, the dump, text that does not
-fit, Add to patch, the Patch tab's `.fkp`, image and verify of a `main.dol` replacement), 0 failures; the Scripts tab's flows (Find,
-the Bytes view) still pass and `fk_script roundtrip` gives 56/56. Real clicks and keys were left to the user.
-
-### Every joint through every animation (2026-10-15)
-
-After the first Blender test the user opened a Blue-Eyes export in Blender and asked for every joint to be checked through its
-animations. Ground truth is `--dump-joints` (Command line): each joint's matrix as the model is drawn, taken from the drawing path
-(after the animation and the game's matrix setup), not from the export.
-
-* **Method.** Blender 5.1.1, headless, factory settings, default importer options, scene at 30 frames per second. For every joint,
-  every animation set and every game frame, Blender's evaluated bone world matrix (in glTF axes) against the game's. The importer turns
-  bones to point along their child and converts the axes, so each bone gets one constant correction `C_b = inverse(Blender bone world at
-  the rest pose) * (game rest matrix)`, measured on a second import of the same file without its animations (Blender then poses every bone
-  at the glTF rest values) and never fitted to an animated frame; `C_b` came out a rotation within 7e-5 in 185 models (Larvae Moth's joint scaled to 0 and one
-  joint of 183, 0.0095, are the exceptions; 183 still passes). Reported per
-  joint: translation error (absolute and relative to the model's size), rotation error (degrees, between the polar rotations; skipped for a
-  matrix scaled to 0), largest relative scale error. Also Blender's evaluated skinned vertices against the game's skinning of the
-  exported vertices (`sum w * game matrix * inverse bind * v`) at 2 frames per set (6 for Blue-Eyes). Thresholds: translation above 1e-4
-  of the model's size, rotation above 0.05 degrees, scale above 1e-3: ten times the noise floor of the models that are right (about
-  1e-5, 0.003 degrees, 3e-5) and far below anything visible. Scripts and the sheets are not part of the toolkit.
-* **Blue-Eyes White Dragon** (5 sets, 297 frames, 131 joints): worst translation 7.4e-6 of the size (0.001 units), rotation 0.0014
-  degrees, scale 3.0e-5; vertices 7.5e-6 of the size. Contact sheets of the toolkit's view next to Blender every 10 frames of each set
-  look the same.
-* **All 187 monsters** (all frames of all sets: 63,974 frames, 18,397 joints): every joint within the thresholds except Rocket Warrior
-  (174; 83 joints at 1.1e-3 of the size, 0.002 degrees: its joints 1 and 2 lie 0.008 units apart, and Blender's bone between them cannot
-  be held exactly; the glTF itself matches the game to 2e-4 units) and Larvae Moth's joint 33 (a matrix scaled to 0). Vertices: all within
-  1e-4 of the size but Rocket Warrior (1.1e-3). The six animated event scenes are within the thresholds too. The glTF composed by the
-  spec against the game, without Blender: at most 0.0055 units in a monster, except Larvae Moth's joint 34.
-* **What the check found and what was changed:** (1) local matrices that one node cannot hold (a stretch under an unevenly scaled parent,
-  a parent scaled to 0): written as two nodes, and every node's values now come from the game's matrices directly (up to 15.6 units
-  off before in 32 monsters, much more under a joint scaled to 0); (2) a channel one clip needs is written in every clip (Blender kept the previous clip's value when switching
-  actions); (3) bind matrices with a scale: bind helpers and straightened inverse bind matrices (Blender's vertices were up to 0.9% of the
-  size off in 18 monsters); (4) joints without a bind matrix get their bind pose in the skeleton root's space (Blender's bones lost
-  precision far from the origin: Ra, event scene 03). On the export of the first round the same sweep found 1,140 joints over the
-  thresholds and rotations up to 180 degrees; the exports before that also lacked whole one-pose animation sets (Blue-Eyes' sets 3 and 4).
-* Gates after the changes: 601 exports, the structural check (187 + 414 files), the archive writer round trip 601 of 601, re-imports onto
-  their donors (24, 35, 92, 104, 131, Blue-Eyes) drawn the same as with the previous toolkit and export.
-
-### Held animation channels, bind pose of rigid pieces, helper joints (2026-10-15)
-
-A Blender test found Dark Magician's and Dark Magician Girl's staffs turned about 90 degrees and their hat tips bent. Cause: a joint got an
-animation channel only when its value changed within the clip, so a joint the clip held at one value other than the rest pose kept its
-rest pose in every glTF reader (the staff joint 88's rotation, the hat tips). The staffs are plain rigid PObjs drawn with their joint's
-matrix, as exported; at game frame 0 the toolkit's drawing matrix of joint 88 and the glTF's composed node matrix now agree (row 1
-`0.7305 0.5550 0.2465`, translation `-1.231 16.363 2.905`; before, the glTF gave `0.8489 0.3157 0.2867`).
-
-* **Blender 5.1.1** (headless, factory settings, default importer options), silhouette against the toolkit's own screenshot from the same
-  camera, animation set 0 game frames 0 and 20, before and after: Dark Magician 0.875 / 0.872 -> 0.983 / 0.984 (set 3 frame 15: 0.983 ->
-  0.984), Dark Magician Girl 0.700 / 0.701 -> 0.982 / 0.982 (set 3 frame 15: 0.975 -> 0.984), Blue-Eyes 0.938 / 0.926 -> 0.952 / 0.945,
-  Dark Witch 0.897 / 0.902 -> 0.914 / 0.970, Gate Guardian 0.989 / 0.989 unchanged, Summoned Skull 0.970 / 0.950 -> 0.971 / 0.952,
-  Kuriboh 0.995 / 0.991 -> 0.995 / 0.995, Obelisk 0.939 / 0.938 -> 0.941 / 0.939, Alpha the Magnet Warrior 0.9907 -> 0.9903 at frame 20
-  (about 40 edge pixels; its frame-0 capture was incomplete), Hercules Beetle 0.986 / 0.986 -> 0.986 / 0.987. Spot checks with the
-  follow camera (silhouettes aligned, since the printed camera is not the capture's): Gaia the Dragon Champion 0.22 / 0.14 -> 0.94 /
-  0.94, Rocket Warrior 0.36 / 0.39 -> 0.94 / 0.93, Stuffed Animal 0.96 / 0.94 -> 0.994 / 0.994, Jellyfish 0.60 / 0.74 -> 0.985 / 0.987,
-  Invitation to a Dark Sleep 0.78 / 0.81 -> 0.994 / 0.994, Black Luster Soldier 0.51 / 0.51 -> 0.969 / 0.969, Moisture Creature 0.970 ->
-  0.978 (frame 20); with the fixed camera: Gamma the Magnet Warrior 0.32 / 0.31 -> 0.988 / 0.989, Armored Zombie 0.940 / 0.950 -> 0.985 /
-  0.988. What is left is edge antialiasing and the parts the game does not draw at that frame (Dark Witch's skirt at frame 0).
-* **The spec against the game's matrices**: (superseded the same day, see "Every joint through every animation" below: this check
-  compared with the matrices rebuilt from the decomposed values, so it could not see what a decomposition loses). Blender's evaluated meshes against a numpy skinning by the spec: Dark Magician set 0 frame 20 0.00006, Dark Magician Girl set 3
-  frame 15 0.012 (model size 24), Hercules Beetle set 1 frame 10 0.14 (model size 43) in two parts that use no helper joint (0.67 before;
-  probably Blender's handling of bones under scaled parents), the helper-skinned parts exact.
-* **Bind pose** (Blender's armature rest, which is what the inverse bind matrices describe): the staffs now sit at the hands of Dark
-  Magician and Dark Magician Girl, and Blender shows Dark Magician Girl in one T pose (before: the staffs floated above the heads and
-  Blender showed her arms raised, with the joints that have no inverse bind matrix of their own at their rest pose).
-* **How many models changed**: posed by the spec at set 0 frame 20, 74 of the 187 monsters move by more than 0.1% of their size between
-  the old and the new export; in 40 the skinned mesh and in 11 a rigid part moves by more than 1% (up to 38% of the size: Armored Zombie,
-  Gaia, Rocket Warrior, Stuffed Animal, Jellyfish, Dark Magician Girl, Invitation to a Dark Sleep, Black Luster Soldier...). The
-  clips: 902 instead of 704 (198 sets hold one pose; the old rule wrote no clip for them). Helper joints: Hercules Beetle only.
-* All 187 monsters, 24 event scenes and 390 scenery pieces export without failure and pass the structural check (`pygltflib`: accessors,
-  bounds, indices, skin joints and inverse bind matrix count, weights summing to 1, no cycles, images, samplers); the files are smaller
-  (monsters 302 -> 250 MB: channels whose values only had rounding noise are no longer written). The archive writer round trip is still
-  601 of 601. The Model Viewer panel's export (test hooks) writes the same files as `--export-all`.
-* **Import tab**: the new export of Dark Magician re-imported onto monster 24, drawn at set 0 frame 20: silhouette 1.0000 against the disc's
-  model, 6 pixels differing (the same with an export made before the change, and with the previous toolkit); Dark Magician Girl 0.9997
-  (as with the previous toolkit and export); Hercules Beetle (helper joints) 1.0000.
-* Not checked: other glTF readers than Blender, Blender's GUI, the shared-vertex PObj path (no archive has one).
-
-### The code editor of the Scripts tab (2026-10-16)
-
-The editor is written for the toolkit (`script/code_edit.h`, `code_edit.cpp`; no third-party editor widget). It takes ImGui's active id
-and the editing keys while it has the focus, as ImGui's own InputText does, so the tests drive it through ImGui's input queue (real key,
-character and mouse events, not calls into the editor). Flows (one action per line; each run starts with a fresh user folder):
-
-* mouse (36 actions): click, Shift+click, double and triple click, drag, gutter click and Shift+gutter click, Ctrl+click on two labels and
-  Alt+Left back twice;
-* keys (209): single-character Backspace and Delete, undo groups (three Backspaces one step, a Delete another), Ctrl+Y and Ctrl+Shift+Z,
-  a typed run undone in one step, joining lines with Backspace and Delete and splitting them with Enter (indentation kept, after a label
-  indented), the `;~` bytes following their command through Enter and Backspace, every movement key, Ctrl+Left/Right, Ctrl+Backspace and
-  Ctrl+Delete, Shift selections (arrows, Ctrl+Right, End, Home, Up/Down, Page Up/Down), Ctrl+A, a multi-line selection deleted as one edit,
-  Tab/Shift+Tab with and without a selection, Ctrl+/ (a commented command loses its slot, the next one moves up), Alt+Up/Down with the
-  bytes, Ctrl+D, Ctrl+Shift+K, Ctrl+Enter, and Revert undone and redone; after each round the build is the disc's file byte for byte;
-* clipboard (58): Ctrl+C/Ctrl+X of a whole line and its paste above the caret's line, a multi-line copy pasted over a selection (one undo
-  step), Ctrl+Insert / Shift+Delete / Shift+Insert, the paste of the whole `fk_script dump` of y01 over Ctrl+A (builds the disc's file,
-  the `;~` bytes are the lines' bytes again), and an edit typed over a selection saved as text and `.lsc`: `fk_script build` of the saved
-  text gives the saved `.lsc` byte for byte, which differs from the disc's file in the one byte edited;
-* Find and Replace (84): the match selected in the text, Ctrl+F starting with the selection, next and previous from the caret, Replace one,
-  Replace all (15 occurrences, the same bytes as before, one undo step, redo), Match case and Whole word, Go to `:200`, `line 120`, a line
-  outside the text and a hex offset, Insert command above a line and on a blank line with the value selected, a message id from the
-  lookup into `msg=`;
-* Autocomplete (100): command, argument, value, label and quoted-name lists, Enter, Tab, Down, Esc, typing past the list, Enter on a word
-  that is already the item (a new line), Ctrl+Space, and switched off (no list, Tab and Enter edit, no closing quote); the setting kept over
-  two restarts (three runs on one user folder);
-* all 56 scripts opened, unchanged, OK, and saved with Save .lsc: `fk_script bytediff` against the disc reports 0 changed bytes for each;
-  `fk_script roundtrip` 56/56;
-* review shots (squiggles, selection, the signature hint, Both view, Replace) and the check's time: about 2-3 ms for y01 (366 lines) and
-  Y22, so the check runs 0.25 s after the typing stops.
-
-The earlier flows pass unchanged against this build: Find (122 actions), Bytes view (113 and 32), Text & Data (105, 287, 170); the Text &
-Data flow that verifies `brief.iso` fails the same way with the build before this change (the image is no longer on the disk). One
-keyboard run lost a typed pair of characters once in about ten runs (no repeat on a rerun; probably the window losing the system focus,
-which empties ImGui's input queue).
-
-### Find and Go to in the Scripts tab (2026-10-15)
-
-Through the test hooks on y01 (122 actions, 0 failures): in the text, `Monster Reborn` gives 5 matches (the shop and reward comments)
-and wraps both ways with its note; `makhad` gives 3 matches, none with Match case, and 3 as `MAKHAD`; `flag` 36 matches, 18 as a whole
-word; `give` goes from 5 to 6 matches when a `give` line is inserted with the bar open and back to 5 after Revert; `Silver Fang` lands on
-a line that names it only in its comment. In the bytes, Text mode: `Monster Reborn` from the `.reward` line lands on `0x0099`; Hex mode:
-`1B 11 11` (and `1B1111`) is one match at `0x0099`-`0x009B`, `00 23 00 ??` gives 5 matches (y01's 5 `give` lines), a pattern across the
-rows `0x90`/`0xA0` is found, half a byte is refused. A 3-byte selection fills the query as hex. Go to `0x12E0` (and `12e0`) lands on
-slot 283 in file offsets and `0x56FFB780` in disc-image offsets; `0x4130`, `zz` and a file offset in disc-image mode are refused. In Both,
-a match in the bytes selects its text line and a match in the text selects its bytes. All scripts: `Polymerization` lists 16 matches and
-the first opens y06 at its line. The real keys (Ctrl+F, Ctrl+G, F3, Enter, Esc) and clicks were not pressed by a person.
-
-### The Bytes view of the Scripts tab (2026-10-15)
-
-* Listings: for all 56 scripts, `fk_script hexdump` plain, `--annotate` and `--annotate --iso-offsets` were parsed back into bytes (rows
-  and the folded empty-slot lines): 168 of 168 rebuild the disc's file byte for byte (SHA-1 equal). For the ISO-offset listings the image was
-  read at every row's offset: 9,604 rows of 9,604 equal. The tab's exported listing of `J05`, `S07`, `Y23`, `y01` is the same text as
-  `fk_script hexdump --annotate`.
-* Changes: y01's reward edited to `"Polymerization","Monster Reborn",none` gives exactly three rows, `0x0099`-`0x009B` (ISO `0x56FFA539`-
-  `0x56FFA53B`), `1B -> 2A`, `11 -> 1B`, `11 -> FF`; a `give` changed to Silver Fang gives its 4 changed bytes in 4 field rows; a line inserted
-  at slot 17 reports 288 moved commands (original slots 17-304 moved by +1), the two entry points and each rewritten slot.
-* Through the test hooks (window on the second monitor, scratch user folder, no clicks): the selection follows both ways for `.header`,
-  `.node`, `.reward`, `.messages`, `.place`, `.entry`, a one-slot command, `enemy_squad` (two slots) and a `.space` line; hover texts for a
-  header field, an argument, an opcode byte, an unread byte, the second slot of `enemy_squad` and an empty slot; copy as hex and copy offset
-  in both offset modes; scrolling either side of Both moves the other; both exports through the folder dialog hook. The earlier Scripts tab
-  flows (below) still pass, all 56 scripts still rebuild byte for byte through the tab, and `fk_script roundtrip` gives 56/56. The layout
-  was looked at in `shot:` captures. Real clicks, real scrolling and the native folder dialog were not exercised.
-
-### The Scripts tab (2026-10-15)
-
-Driven by the test hooks only (no clicks, no native dialog opened), window on the second monitor, a scratch user folder:
-
-* All 56 scripts of the disc selected one after the other: each rebuilds from its editor text to the disc's file byte for byte
-  (`scripts.expectidentical`), unedited.
-* The recruitment example of `SCRIPTS.md` loaded as text into `y01`, built (0 errors, 0 warnings), saved through the dialog hook as
-  `.lsc` (byte for byte the file `fk_script build` makes from the same text) and added to the Patch tab's list, from which an `.fkp` was
-  written.
-* Edits through the hooks: a command inserted from the opcode table, a bad message id (error shown with its line, Add to patch refused),
-  an unknown label, a script flag out of range, Undo and Redo, Revert (no differences from the disc afterwards), Save text and Open text
-  round trip, the message finder.
-* The layout was looked at in `shot:` captures of the toolkit's own window (list, editor with colours, gutter and error bars, the editing
-  line, the finder and the changes list). The real mouse and keyboard in the editor (click to edit, Up and Down, the right-click menu) and the
-  native file dialogs were not exercised.
-
-### The GUI (2026-10-15)
-
-Driven by the test hooks only (no clicks, no native dialog opened; the real clicks are left to the user), window on the second monitor,
-scratch user folders (the test scripts are not committed):
-
-* Start screen with no disc; Open ISO through the dialog hook; Close ISO; reopening from Recent; opening an image while one is open (the
-  first is closed, the pending list emptied); the last image reopened at the next start; `fk_modelview.ini` taken over.
-* Wrong images refused with the reason, no crash: a text file ("Unknown disc format"), a GameCube header with another game id ("this is
-  disc GALE01"), the image's first 1.7 MB with one `main.dol` byte changed ("main.dol SHA-1 ... is not the retail one"). (nod aborted the
-  process on the second before plain images were checked by `fk_iso` first.)
-* Model Viewer: models, a TPL picture, a pose; glTF, texture and TPL exports from the panel (`--test-ui` and the folder hook) are byte
-  for byte the former viewer's exports of the same entries; a cancelled "All monsters" batch stops between monsters and says how many it
-  wrote; the export folder refusals (cancelled dialog, a folder under a file, a missing drive) as before.
-* Import: the tinted, scaled Robotic Knight (129) of `tools/gltf_edit_test.py` imported in the tab; the archive is byte for byte the
-  former `fk_modelview --import` and the new `fk_toolkit --import` of the same glTF; preview original/imported; Save .dat; Add to patch;
-  Show in Model Viewer and removing the override; refusals shown: a broken JSON file, a missing file, RGBA8 textures over the record size.
-* Patch: the `.fkp` and the patched image written by the tab are byte for byte those of the former and the new `fk_isotool` (same
-  replacement); verify of the tab's image: 178 identical, 1 changed (record 129); a cancelled image write leaves no file and no
-  `.partial`; the open image as the output is refused (the tab and `fk_isotool`); an output on a missing drive fails with "cannot
-  create"; a damaged `.fkp` adds nothing ("rebuilt wrongly (damaged patch)"); an `.fkp` applied to the list and straight to an image
-  (identical to the image from the list); a grown whole file (`J01.lsc` 16,688 -> 40,000 bytes) moved to the free area plus a record,
-  verified (177 identical, 2 changed); reorder and remove in the pending list; extracting an original file. (The mod-folder output, now
-  shown disabled, was checked the same way before it was switched off.)
-* **Window sizes**: maximized, fullscreen, restored and dragged sizes from 700x500 to 1920x1080 in both 3D views (`window:` test action,
-  in-app captures).
-* The command-line modes: `--list`, `--info`, `--export-all` (3 monsters, 199 files), `--screenshot`, `--screenshot-dir`, `--import ...
-  --screenshot` and `--override ... --screenshot` give the same files and pixel-identical captures as the former `fk_modelview`.
-
-Not verified: real clicks (the user tests them), the native dialogs themselves (SDL3 `SDL_ShowOpenFileDialog`, `SDL_ShowSaveFileDialog`,
-`SDL_ShowOpenFolderDialog` parented to the window), high-DPI, an RVZ image, the free-space refusal on a full drive (only computed; the
-drive used had room), a non-ASCII path in the Import tab (refused with a message by design: the importer opens files with the system code
-page).
-
-### The viewer and exporter (2026-10-15, as `fk_modelview`)
-
-* **All 187 monsters, 24 event scenes and 390 scenery pieces export without failure** (601 model archives; 715,000 vertices and 1.06
-  million triangles in the monsters alone, 704 animation clips) and pass a structural check with `pygltflib` (accessors inside their views,
-  `POSITION` bounds equal to the data, indices in range, joint indices inside the skin, weights summing to 1, no cycles, images decode,
-  animation samplers valid).
-* **Geometry and skinning against the renderer.** For 21 monsters the exported rest pose was skinned in numpy, projected with the viewer's
-  camera and compared with the viewer's own render of the same archive (HSD, lit): the triangle mask of the glTF and the drawn pixels agree
-  with an intersection-over-union of 91 to 99.6% for 19 of them, 82.5% for Dark Witch (IK; her skirt is exported but not drawn by HSD at the
-  rest pose) and 87.9% for Alpha the Magnet Warrior. This is what found the instance joints, the weight-1 skin matrices, the IK joints and
-  the non-root envelope matrix (each was a visible hole before it was fixed).
-* **Textures and UVs.** The glTF rasterised with its own base-colour textures (z-buffered) against the render: luminance correlation 0.67
-  to 0.80 over 35,000 to 130,000 pixels for 8 monsters (a wrong UV or texture gives about 0; lighting only scales the colours).
-* **Textures.** `--export-textures` wrote 8,227 PNG files (189 MB): every image of the 293 TPL files of `Texture/*.MRG` that decodes and
-  every model's textures; the 10 members `0xB1-0xBA` of `PICTURE.MRG` are not TPL files (the model-only God entries have no picture) and
-  are skipped.
-* Not compared: the viewer against the game's own Team Make Up previews running on PC, a person looking at the glTF in Blender or another
-  renderer, exports of animations in another renderer.
-
 ## The four unused God models
 
 `0xB1-0xB3` and `0xB7` are cut-scene models that nothing in the game shows.
@@ -2317,31 +1305,3 @@ page).
 
 The battle Gods and their second forms have four to five animation sets (idle, move, attack...). The three appearance models and the title
 models `0xB8-0xBA` have one long animation each. Nothing in the game starts them; the viewer is the only way to see them.
-
-## Technical notes
-
-* HSD's camera sets the viewport with `GXSetViewportJitter(left, top, w, h, 0, 1, VIGetNextField())` for the interlaced render mode. With
-  field 0 Aurora's version shifts the top by -0.5 and nothing is drawn under the native viewport policy; the toolkit's VI shim returns 1.
-* GX keeps the scissor box in 11-bit fields with an offset of 342, so no scissor edge can lie past pixel 1705. HSD's camera scissors to
-  its viewport; in a window wider or taller than that (maximized or fullscreen on a 1080p screen) the box wrapped and the 3D view stayed
-  empty. There the toolkit sets the render mode to the framebuffer divided by a whole factor and lets Aurora's stretch policy map those
-  units onto the framebuffer (`mv_model.c`); smaller windows use pixel coordinates as before.
-* HSD starts without a disc open (Aurora's `DVDInit` does nothing), so the GUI starts before an image is chosen.
-* HSD (model loading, posing, the glTF bake, the importer) runs on a worker thread during the toolkit's engine jobs while the main thread
-  leaves it alone; exports and imports made that way are byte for byte those made on the main thread.
-* nod aborts the process (a Rust panic) on some malformed GameCube images (a valid header whose `main.dol` lies past the end of the file);
-  the toolkit checks plain images with `fk_iso` before nod sees them.
-
-## Extending it
-
-* Animations in glTF beyond bone TRS: shape animations as morph targets, material and texture animations (`KHR_animation_pointer` or a
-  texture-transform clip), the archive's camera and light animations as glTF cameras/lights.
-* Arenas as scenes: place each scenery piece with the game's placement lists and export a whole arena or stage as one glTF with
-  the lights and fog.
-* A batch "export everything" (monsters, scenes, scenery, textures, pictures) with an index file (names, ids, card numbers, animation
-  lengths).
-* Wireframe and normals views; per-scene lighting presets taken from the game's tables; a mask editor for the 256-bit PObj visibility mask
-  the game uses to hide parts.
-* Name the animation sets once their uses are catalogued (the game's cue tables give the animation id of each cue).
-* Model importer stage 2 (`IMPORT.md`), more tabs (the 51 event scripts, a block graph for the Scripts tab), drag and drop
-  of files onto the window, a texture atlas view, HD texture packs by texture hash.

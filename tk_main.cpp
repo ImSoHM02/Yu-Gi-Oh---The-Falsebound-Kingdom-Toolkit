@@ -113,7 +113,7 @@ void usage()
                 "  --info <sel,sel,..>          print what model archives hold (no window); sel = monster id, or group:id (1 scenes, 2 arena pieces id = arena*100+piece, 3 stage pieces)\n"
                 "  --select <monster:ID>        open an entry at start (ID may be 0x..)\n"
                 "  --export-dir <dir>           the export folder of the Model Viewer for this run (otherwise the last one used, kept in the user dir)\n"
-                "  --test-ui <a,..>             test hook: run actions without clicks, then exit (README.md \"Test hooks\"); --test-ui-file <f>: one per line\n"
+                "  --test-ui <a,..>             test hook: run actions without clicks, then exit (DEVELOPING.md \"Test hooks\"); --test-ui-file <f>: one per line\n"
                 "  --export-all <dir>           export every monster to glTF (+ PNG textures), then exit\n"
                 "  --export-ids <a,b,..>        with --export-all: only these ids\n"
                 "  --export-groups <g,g,..>     with --export-all: catalogue groups to export (0 monsters, 1 event scenes, 2 arena scenery, 3 stage scenery; default 0)\n"
@@ -391,7 +391,7 @@ int run_no_window(const tk::Options& o)
 
 /* --import on the command line (needs HSD up: the donor's rest pose comes from the game's own joint tree). Returns -1 to go on to
  * the window (a screenshot or export of the result was asked for), else the exit code. */
-/* --dump-joints: the joint matrices of models as drawn, for checking exports against the game's own matrices (README.md). */
+/* --dump-joints: the joint matrices of models as drawn, for checking exports against the game's own matrices (DEVELOPING.md). */
 int run_cli_dump_joints(const tk::Options& o, MvDisc* disc, MvCatalog* cat)
 {
     std::vector<int> entries;
