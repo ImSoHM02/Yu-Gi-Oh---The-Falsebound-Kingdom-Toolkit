@@ -565,7 +565,7 @@ int fk_disc_image_sha1(FkDisc* d, char hex[41], FkProgress* pr, const FkLog* log
     return 1;
 }
 
-/* fixed-stride record archives (the game's own reads: port/docs/mods.md "Archives with records") */
+/* fixed-stride record archives: the game reads each record at a fixed stride */
 uint32_t fk_record_stride(const char* path)
 {
     static const struct { const char* p; uint32_t s; } t[] = {
