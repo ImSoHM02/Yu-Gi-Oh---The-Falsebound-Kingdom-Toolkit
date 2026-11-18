@@ -157,7 +157,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     line opens its cut-scene).
   * Stages (`stages.`): painting, bases, pieces, the tile set and tiles by hand, stages started from a game stage, the mod folder's files and entry, the 3D view (strokes on the surface, bases and scenery with the handles, the map camera), props (`props.<verb>` as in New arenas, the scatter brush, footprints), the automatic beach and bridges, real mouse drags on the map and their checks, curves (real
     clicks, drags, double clicks and keys on the map and in 3D, the derived cells), the rough brush and Ctrl + the wheel; the list is in
-    `STAGES.md`, "Test hooks";
+    "Stages tab" below;
   * New monsters (`monsters.`): `new:<donor>`, `select:<key>|<index>`, `set:<entry>=<value>` (`key`, `id` (`auto` or a number),
     `donor`, `basic_effect`, `effect_skin`, a member or a text, as typed; `\n` in a text is a line break) and `setbad:` (the same, which
     must be refused), `model:<file>`, `picture:<file>`, `remove`, `openmod:<folder>`, `addpatch`, and the checks `expectcount:<n>`,
@@ -245,6 +245,60 @@ Example (open an image through the dialog hook, import onto monster 129, add it 
     set TK_TEST_PICK_OPEN_ISO=<your disc image>
     set TK_TEST_PICK_PATCH_FKP_SAVE=<work folder>\green.fkp
     fk_toolkit --no-reopen --user-dir <work folder>\u --test-ui "open,expect:opened,tab:import,import.gltf:<work folder>/knight.gltf,import.donor:129,import.run,expect:Imported,import.addpatch,tab:patch,patch.writefkp,patch.expectok:1"
+
+### Stages tab (`stages.`)
+
+`stages.<verb>` (above): `new:blank|sample[:seed]`, `vanilla:<stage>` (New > From a game stage), `tiles:<stage>`,
+`id:<n>`, `donor:<n>`, `name:<text>`, `mission:<y01|none>`, `open:<path>`, `save:<path>`, `mode:paint|height|tiles|bases`,
+`tile:<x>,<z>,<square>,<turn>|<x>,<z>,auto` (a hand-picked tile), `tilebrush:<square>,<turn>|auto` (the Tiles tool's square),
+`groundlook:<id>,<material>|<id>,auto`, `overview:own|stage`, `minimap:auto|own|game`, `carve`, `mapshow:kinds|ground`, the beach and
+bridges (`beach:on|off`, `beachwidth:<cells>`, `bridges:on|off`, `beachbrush:leave|erase|back` (then `paint:` dabs it), `bridgeoff:<n>`,
+`bridgeon:<n>`, `bridgenudge:<n>:<dx>,<dz>[,<turn>]`, `selectbridge:<n>`, `logcoast`, and the checks `expectbeach:<min>[,<max>]` (sand
+cells), `expectcrossing:<min>[,<max>]` (road cells made river), `expectbridges:<min>[,<max>]` (standing), `expectbridge:<n>:<x>,<z>,<turn>,<scale>[,<tolerance>]`,
+`expectpick:bridge[:<n>]`; bridges count from 1), `shape:brush|line|fill`, `kind:<id>`, `htool:raise|lower|smooth|flatten`,
+`brush:<cells>`, `rate:<strength>`, `paint:<x>,<z>` (one dab at a cell), `line:<x0>,<z0>,<x1>,<z1>`, `rect:<x0>,<z0>,<x1>,<z1>`, `fill:<x>,<z>`,
+`height:<x>,<z>,<amount>[,<level>]` (the height tool at a vertex), `base:<n>:<x>,<z>[,<radius>,<type>,<heading>]` (world units),
+`basename:<n>:<text>`, `basedesc:<n>:<text>`, `baseoff:<n>`, `selectbase:<n>`, `piece:<n>:gen:<vground|vforest|vriver|vriver2|vsea|vsea2|vsurf|building>|file:<path>|ref:<local:S:P>|vanilla|none`, `undo`,
+`redo`, `view:map|3d`, `tod:<0..2>`, `cam:<yaw deg>,<pitch deg>,<distance>`, `camtarget:<x>,<y>,<z>`, `ref:<stage>|none`, `fit`,
+`addpatch`, `mapdrag:<x0>,<z0>,<x1>,<z1>` and `mapclick:<x>,<z>` (real mouse events on the map, world units; they paint, drag bases or
+place them as the current tool does), `info` (logs the cell counts and the checks), and the checks `expecterrors:<n>`,
+`expectwarnings:<n>`, `expectissue:<text>`, `expectnoissue:<text>`, `expectunreachable:<n>`, `expectcell:<x>,<z>,<id>`,
+`expectheight:<x>,<z>,<min>,<max>` (a vertex), `expectbase:<n>:<x>,<z>|off`, `expectpreview:<pieces>` (the pieces the 3D view draws),
+`expectundo:<steps>`, `expecttile:<x>,<z>,<square>[,<turn>]` (the ground's tile of a cell), `expectfallback:<min>[,<max>]` (cells the
+tile set has no square for), `expectpalette:<ids>` (the palette's kinds in order, the wall last), `expectpiece:<n>:<text>` (the
+placement's model in words), `expectvanilla:<stage>|none`, `expectmod:<text>` and `expectnomod:<text>` (a file of the mod folder or a
+text of its stage entry), `logmod` (logs the files and the entry). `tools/vground_test.py` drives them. The 3D view: `mode:scenery`, `3d.<verb>` (the shared editor's verbs, "Test hooks" above: objects 0 to 19 are the
+placements, the base models are 10 to 17), `paint3d:<x0>,<z0>[,<x1>,<z1>]` (a click or a stroke of the current tool on the surface,
+world units, through the view's own input), `mapcam:<x>,<z>[,<yaw>,<pitch>,<distance>]` (degrees), `mapcambase:<n>`, `mapcamstart`, `mappointer:<x>,<z>|off` (where the pointer and its light stand; off: at the camera's point),
+`look:1|0`, `mapcamshow:1|0`, `mapcamscan:1|0`, `assets:1|0`, `footprint:<x>,<z>,<hx>,<hz>,<deg>[,<id>]` (wall cells, or the id, under a box
+on the ground), `footprintsel[:<id>]` (the selected object's box), `benchground:<n>` (logs how long the generated ground takes),
+`logbases` (logs the bases and the moved placements), and the checks `expectmapcam:<x>,<y>,<z>` (the camera's eye, 1 unit),
+`expectcamnote:1|0` (the camera's warning), `expectcamscan:<min>[,<max>]` (cells where it ends in the ground), `expectplace:<n>:<x>,<y>,<z>,<rx>,<ry>,<rz>|unset`,
+`expectheading:<n>:<deg>`, `expectgroundbuilds:<min>[,<max>]`, `expectstrokes3d:<n>`. Props: `mode:props`, `ptool:place|scatter`,
+`props.<verb>` on the stage shown (the New arenas tab's props verbs, "Test hooks" above, plus `blocks:<n>=0|1|auto`,
+`expectblocks:<n>=0|1`, `logbox:<n>` (the prop's box at its size and whether it blocks units), `brushasset:<reference>[,<mesh>]|none`,
+`brush:radius=<units>|density=<per 100 x 100>|size=<min>,<max>|turn=0|1|mode=paint|erase`, `expectstroke:<n>[,<max>]` (props the last
+stroke added or removed), `expectstopped:<text>|none` (why it stopped)), `scatter3d:<x0>,<z0>[,<x1>,<z1>]` (a stroke of the brush on the
+surface through the view's own input), `logfeet` (the footprint cells by row and their count), and the checks `expectfeet:<min>[,<max>]`
+(wall cells of the props' footprints), `expectwall:<cx>,<cz>,0|1` (whether the cell is a wall in the terrain the mod folder gets);
+`logbases` logs the bases of the stage shown (a retail one too). The 3D objects 20 on are the props. The layout ("Test hooks" above,
+"The editor layout"): `dock:`, `dockkey:`, `docksize:`, `page:<tool|selected|stage>`, `checks:`, `goto:`, `gototext:`, `docklog`,
+`outlfilter:<text>`, `outllog`, and the checks `expectdock:`, `expectpage:`, `expectchecks:`, `expectproblem:`, `expectgo:`,
+`expectpopup:`, `expectoutl:<rows>`, `expectpick:<none|base|piece|prop|group|marker|curve>[:<id>]`; `assets:1|0` folds or opens the Assets tray. Dialog ids: `stage_open`,
+`stage_save`, `stage_piece`, `props_file`. `tools/stage3d_test.py` and `tools/stageprops_test.py` drive all of it.
+
+Curves, brushes and the map (cells: column and row, 0 to 90 across the map): `mode:curves`, `ckind:road|river|coast`, `cwidth:<cells>`,
+`cland:0|1`, `ctint:0|1`, `curve:<kind>[,w=<cells>][,land]:<x,z x,z ...>` (a curve added, one undo step), `selectcurve:<i>[,<point>]|none`,
+`curveclick:<x>,<z>` and `curvedblclick:<x>,<z>` (a real click or double click on the view shown, map or 3D, with the current tool),
+`curvedrag:<x,z x,z ...>` (a real press at the first point, moved through the others, let go at the last), `curvekey:enter|escape|delete`,
+`curvepoint:<i>,<k>,<x>,<z>`, `curvewidth:<i>,<w>`, `curvedelete:<i>`, `rough:<0..1>`, `paintrough:<x>,<z>` (one dab with the rough
+edge), `brushwheel:<amount>` (Ctrl + the wheel over the view), `grid:0|1`, `logcurves`, `logwater` (the river lines and sea points the
+map's Ground view draws), and the checks `expectcurves:<n>`, `expectcurve:<i>,<kind>,<points>[,<width>]` (points 0: any),
+`expectcurvepoints:<i>,<min>,<max>`, `expectcurvedrawn:<i>` (drawn whole on the map and in 3D: no point cut off, no long
+jump, a coast's closing line short), `expectcovered:<x>,<z>,<0|curve + 1>`, `expecthand:<x>,<z>,<id>` (the painted cell, under a curve the
+kept one), `expectsel:<curve>[,<point>]`, `expectdrawing:<points>`, `expectkindcount:<id>,<min>,<max>`, `expectbrush:<min>,<max>`,
+`expectmapshow:kinds|ground`, `expectgrid:0|1`, `expectshore:<gx>,<gz>,<min>,<max>` (the shore field at a grid point),
+`expectriverlines:<min>[,<max>]`. `tools/paint_test.py` drives them.
 
 ## Tests
 
