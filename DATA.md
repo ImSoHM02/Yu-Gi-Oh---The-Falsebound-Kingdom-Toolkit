@@ -287,14 +287,14 @@ The 187 monsters (ids 0 to 0xBA): 0..0xB0 playable, 0xB4..0xB6 the Gods' second 
 | Member | Column | Bytes | Range | What it is |
 |---|---|---|---|---|
 | `name` | Name | message | text | The monster's name (message 0xB7 + id). |
-| `class_id` | Class | +0x00 bits 7-4 | 0 to 15 | High nibble of byte 0: the monster's class, 0 Dragon, 1 Spirit, 2 Beast, 3 Warrior, 4 Fiend, 5 Spellcaster, 6 Machine (its icon is index class + 0xB in the status window). The -Killer passive abilities, the class-bound cards and the class target modes test it. |
+| `class_id` | Class | +0x00 bits 7-4 | 0 to 15 | High nibble of byte 0: the monster's class, 0 Dragon, 1 Spirit, 2 Beast, 3 Warrior, 4 Fiend, 5 Spellcaster, 6 Machine (its icon is index class + 0xB in the status window). The -Killer Battle Arts, the class-bound items and the class target modes test it. |
 | `growth_class` | Growth class | +0x00 bits 3-0 | 0 to 11 | Row of the growth table (12 classes x 20 level groups). |
-| `slot_mask` | Model and start bits | +0x01 bits 7-4 | 0 to 15 | Bit 0: the model has a walk animation (set 4), bit 1: it has a special-attack animation (set 3); without the bit the idle animation (set 0) or the basic attack (set 1) plays instead. Bit 2: the monster is owned at the start of challenge mode. |
+| `slot_mask` | Model and start bits | +0x01 bits 7-4 | 0 to 15 | Bit 0: the model has a walk animation (set 4), bit 1: it has a Special animation (set 3); without the bit the idle animation (set 0) or the basic attack (set 1) plays instead. Bit 2: the monster is owned at the start of challenge mode. |
 | `energy` | Energy | +0x01 bits 3-0 | 0 to 12 | Starting energy (action points), 0 to 12. |
-| `move_kind` | Move kind | +0x02 bits 7-4 | 0 to 15 | How the unit moves on the map: 0 flying, 1 walking, 2 swimming (a Navy marshal makes swimmers a speed class faster; the Aerial trait sets 0). |
+| `move_kind` | Move kind | +0x02 bits 7-4 | 0 to 15 | How the unit moves on the map: 0 flying, 1 walking, 2 swimming (a Navy marshal makes swimmers a speed class faster; the Aerial ability sets 0). |
 | `speed` | Speed | +0x02 bits 3-0 | 0 to 4 | Map speed class, 0 (fastest) to 4 (slowest). |
 | `size_class` | Size class | +0x03 | 0 to 255 | High nibble x unit scale = the unit's radius on the map. |
-| `luck` | Luck | +0x04 | 0 to 255 | The luck stat (clamped 0 to 99): the attacker's critical-hit chance, and the target's chance to avoid a hit or a status (luck x 5 in 1,000, x 20 while guarding). The Lucky trait adds 10. |
+| `luck` | Luck | +0x04 | 0 to 255 | The luck stat (clamped 0 to 99): the attacker's critical-hit chance, and the target's chance to avoid a hit or a status (luck x 5 in 1,000, x 20 while guarding). The Lucky ability adds 10. |
 | `initiative` | Initiative | +0x05 | 0 to 255 | Base of the turn order, copied to the roster entry; lower acts first. |
 | `aff.0` | Affinity 0 | +0x06 | 0 to 255 | First of the three affinity values compared with the marshal's. |
 | `aff.1` | Affinity 1 | +0x07 | 0 to 255 | Second affinity value. |
@@ -302,7 +302,7 @@ The 187 monsters (ids 0 to 0xBA): 0..0xB0 playable, 0xB4..0xB6 the Gods' second 
 | `unk9` | Byte 09 | +0x09 | 0 to 255 | 0 in every monster; nothing is known to read it. |
 | `book_order` | Book order | +0x0A | 0 to 255 | Position in the card menu's book order (sort key 0). |
 | `alpha_order` | Alphabetical order | +0x0B | 0 to 255 | Position in the card menu's alphabetical order (sort key 1). |
-| `fx_module` | Special module | +0x0C (u16) bits 15-4 | 0 to 310, or 4095 (none) | Effect module of the special attack: slot n of effect/Z_MODULE.MRG (z000..z310); 4095 = none. |
+| `fx_module` | Special module | +0x0C (u16) bits 15-4 | 0 to 310, or 4095 (none) | Effect module of the Special: slot n of effect/Z_MODULE.MRG (z000..z310); 4095 = none. |
 | `fx_arg` | Module argument | +0x0C (u16) bits 3-0 | 0 to 15 | 4-bit argument passed to the effect module. |
 | `base_hp` | HP | +0x0E (u16) | 0 to 9999 | Life points at level 1. |
 | `base_atk` | ATK | +0x10 (u16) | 0 to 9999 | Attack at level 1. |
@@ -314,45 +314,45 @@ The 187 monsters (ids 0 to 0xBA): 0..0xB0 playable, 0xB4..0xB6 the Gods' second 
 | `anim_win.0.1` | Window A last | +0x1C (u16) | 0 to 65535 | Last frame of the first window. |
 | `anim_win.1.0` | Window B first | +0x1E (u16) | 0 to 65535 | Second window (counts back): first frame. |
 | `anim_win.1.1` | Window B last | +0x20 (u16) | 0 to 65535 | Second window: last frame. |
-| `pas.req_level` | Passive level | +0x22 | 0 to 99 | The passive ability is active from this level on; 0 = none. |
-| `pas.kind` | Passive kind | +0x23 | 0 to 255 | The game's "Battle Art": 0 a status on hit, 1-7 +value attack against class kind - 1 (the -Killer arts), 8 raises the target's initiative value, 9 may drain energy, 10 the attacks cannot be dodged. |
-| `pas.value` | Passive value | +0x24 (u16) | 0 to 65535 | Kind 0: high byte the status, low byte its chance or duration; kinds 1-7: the attack bonus. |
-| `fx.req_level` | Special level | +0x26 | 0 to 99 | The special attack is usable from this level on; 0 = none. |
-| `fx.target_kind` | Special effect kind | +0x27 | 0 to 255 | What the special attack does: 0 damage, 1 combination with the partners in value 2 (they must stand beside the user), 2 heal, 3 status, 4 revive (targets the fallen), 5 ATK, 6 initiative, 7 energy up or down, 8 damage that needs an equipped card with sub effect 2 (otherwise as 0). |
-| `fx.target_mode` | Special target mode | +0x28 | 0 to 255 | Which monsters the special attack targets (the same codes as a skill card's target mode). |
-| `fx.eff_up` | Special mode | +0x29 | 0 to 255 | Kinds 5-7: nonzero raises the stat, 0 lowers it. Kind 0: 2 subtracts the value, 1 also lowers the target's ATK by value 2. Kind 1: 0 one partner, else two. Kind 3: 0 (or an own target) always lands, else the target may resist. |
-| `fx.eff_val` | Special value | +0x2A (u16) | 0 to 65535 | Kinds 0, 1, 8: added to the ATK; kind 2: the heal (value x 100 + level x 50 hundredths of a percent of the maximum HP); kind 3: the status (8 = all); kinds 5-7: the amount. |
-| `fx.eff_val2` | Special value 2 | +0x2C (u16) | 0 to 65535 | Kind 0: ATK taken from the target (mode 1); kind 1: the partners' monster ids (low byte, and high byte for a second); kind 3: the status argument (0 cures). |
-| `trait.0.req_level` | Trait 0 level | +0x2E | 0 to 99 | The trait is active once the monster has reached this level; 0 = no trait. |
-| `trait.0.kind` | Trait 0 kind | +0x2F | 0 to 255 | Trait kind: 0 Swift, 1 Super Stamina (a status at battle start), 2 Status Guard, 3 Magic Craft (attack bonus), 4 Aerial (flies), 5 and 6 the sea monsters' land rules, 7-13 Road, Field, Wasteland, Forest, Mountain, Water and Castle Adept (on that terrain: -10 initiative, +500 ATK and DEF, +1 energy), 14 Night Adept, 15 Lucky (+10 luck), 16-20 magic level 1-5 (the magic cards the monster may carry), 21 Armor (less damage taken). The name shown is the game's description of the kind (message 0x7FE + kind). |
-| `trait.0.value` | Trait 0 value | +0x30 (u16) | 0 to 65535 | Argument of the trait: kind 3 adds it to the attack, kind 1 passes it to the status code. |
-| `trait.1.req_level` | Trait 1 level | +0x32 | 0 to 99 | The trait is active once the monster has reached this level; 0 = no trait. |
-| `trait.1.kind` | Trait 1 kind | +0x33 | 0 to 255 | Trait kind: 0 Swift, 1 Super Stamina (a status at battle start), 2 Status Guard, 3 Magic Craft (attack bonus), 4 Aerial (flies), 5 and 6 the sea monsters' land rules, 7-13 Road, Field, Wasteland, Forest, Mountain, Water and Castle Adept (on that terrain: -10 initiative, +500 ATK and DEF, +1 energy), 14 Night Adept, 15 Lucky (+10 luck), 16-20 magic level 1-5 (the magic cards the monster may carry), 21 Armor (less damage taken). The name shown is the game's description of the kind (message 0x7FE + kind). |
-| `trait.1.value` | Trait 1 value | +0x34 (u16) | 0 to 65535 | Argument of the trait: kind 3 adds it to the attack, kind 1 passes it to the status code. |
-| `trait.2.req_level` | Trait 2 level | +0x36 | 0 to 99 | The trait is active once the monster has reached this level; 0 = no trait. |
-| `trait.2.kind` | Trait 2 kind | +0x37 | 0 to 255 | Trait kind: 0 Swift, 1 Super Stamina (a status at battle start), 2 Status Guard, 3 Magic Craft (attack bonus), 4 Aerial (flies), 5 and 6 the sea monsters' land rules, 7-13 Road, Field, Wasteland, Forest, Mountain, Water and Castle Adept (on that terrain: -10 initiative, +500 ATK and DEF, +1 energy), 14 Night Adept, 15 Lucky (+10 luck), 16-20 magic level 1-5 (the magic cards the monster may carry), 21 Armor (less damage taken). The name shown is the game's description of the kind (message 0x7FE + kind). |
-| `trait.2.value` | Trait 2 value | +0x38 (u16) | 0 to 65535 | Argument of the trait: kind 3 adds it to the attack, kind 1 passes it to the status code. |
+| `battle_art.req_level` | Battle Art level | +0x22 | 0 to 99 | The Battle Art is active from this level on; 0 = none. |
+| `battle_art.kind` | Battle Art kind | +0x23 | 0 to 255 | 0 a status on hit, 1-7 +value attack against class kind - 1 (the -Killer Battle Arts), 8 raises the target's initiative value, 9 may drain energy, 10 the attacks cannot be dodged. |
+| `battle_art.value` | Battle Art value | +0x24 (u16) | 0 to 65535 | Kind 0: high byte the status, low byte its chance or duration; kinds 1-7: the attack bonus. |
+| `special.req_level` | Special level | +0x26 | 0 to 99 | The Special (the battle command next to ATTACK) is usable from this level on; 0 = none. |
+| `special.target_kind` | Special effect kind | +0x27 | 0 to 255 | What the Special does: 0 damage, 1 combination with the partners in value 2 (they must stand beside the user), 2 heal, 3 status, 4 revive (targets the fallen), 5 ATK, 6 initiative, 7 energy up or down, 8 damage that needs an equipped card with sub effect 2 (otherwise as 0). |
+| `special.target_mode` | Special target mode | +0x28 | 0 to 255 | Which monsters the Special targets (the same codes as an item's target mode). |
+| `special.eff_up` | Special mode | +0x29 | 0 to 255 | Kinds 5-7: nonzero raises the stat, 0 lowers it. Kind 0: 2 subtracts the value, 1 also lowers the target's ATK by value 2. Kind 1: 0 one partner, else two. Kind 3: 0 (or an own target) always lands, else the target may resist. |
+| `special.eff_val` | Special value | +0x2A (u16) | 0 to 65535 | Kinds 0, 1, 8: added to the ATK; kind 2: the heal (value x 100 + level x 50 hundredths of a percent of the maximum HP); kind 3: the status (8 = all); kinds 5-7: the amount. |
+| `special.eff_val2` | Special value 2 | +0x2C (u16) | 0 to 65535 | Kind 0: ATK taken from the target (mode 1); kind 1: the partners' monster ids (low byte, and high byte for a second); kind 3: the status argument (0 cures). |
+| `ability.0.req_level` | Ability 0 level | +0x2E | 0 to 99 | The ability is active once the monster has reached this level; 0 = no ability. |
+| `ability.0.kind` | Ability 0 kind | +0x2F | 0 to 255 | Ability kind: 0 Swift, 1 Super Stamina (a status at battle start), 2 Status Guard, 3 Magic Craft (attack bonus), 4 Aerial (flies), 5 and 6 the sea monsters' land rules, 7-13 Road, Field, Wasteland, Forest, Mountain, Water and Castle Adept (on that terrain: -10 initiative, +500 ATK and DEF, +1 energy), 14 Night Adept, 15 Lucky (+10 luck), 16-20 magic level 1-5 (the magic cards the monster may carry), 21 Armor (less damage taken). The name shown is the game's description of the kind (message 0x7FE + kind). |
+| `ability.0.value` | Ability 0 value | +0x30 (u16) | 0 to 65535 | Argument of the ability: kind 3 adds it to the attack, kind 1 passes it to the status code. |
+| `ability.1.req_level` | Ability 1 level | +0x32 | 0 to 99 | The ability is active once the monster has reached this level; 0 = no ability. |
+| `ability.1.kind` | Ability 1 kind | +0x33 | 0 to 255 | Ability kind: 0 Swift, 1 Super Stamina (a status at battle start), 2 Status Guard, 3 Magic Craft (attack bonus), 4 Aerial (flies), 5 and 6 the sea monsters' land rules, 7-13 Road, Field, Wasteland, Forest, Mountain, Water and Castle Adept (on that terrain: -10 initiative, +500 ATK and DEF, +1 energy), 14 Night Adept, 15 Lucky (+10 luck), 16-20 magic level 1-5 (the magic cards the monster may carry), 21 Armor (less damage taken). The name shown is the game's description of the kind (message 0x7FE + kind). |
+| `ability.1.value` | Ability 1 value | +0x34 (u16) | 0 to 65535 | Argument of the ability: kind 3 adds it to the attack, kind 1 passes it to the status code. |
+| `ability.2.req_level` | Ability 2 level | +0x36 | 0 to 99 | The ability is active once the monster has reached this level; 0 = no ability. |
+| `ability.2.kind` | Ability 2 kind | +0x37 | 0 to 255 | Ability kind: 0 Swift, 1 Super Stamina (a status at battle start), 2 Status Guard, 3 Magic Craft (attack bonus), 4 Aerial (flies), 5 and 6 the sea monsters' land rules, 7-13 Road, Field, Wasteland, Forest, Mountain, Water and Castle Adept (on that terrain: -10 initiative, +500 ATK and DEF, +1 energy), 14 Night Adept, 15 Lucky (+10 luck), 16-20 magic level 1-5 (the magic cards the monster may carry), 21 Armor (less damage taken). The name shown is the game's description of the kind (message 0x7FE + kind). |
+| `ability.2.value` | Ability 2 value | +0x38 (u16) | 0 to 65535 | Argument of the ability: kind 3 adds it to the attack, kind 1 passes it to the status code. |
 | `card_number` | Card number | `0x80179092` + id x 2 | 0 to 9999 | Card number (u16 table at 0x80179092). The key to the monster's model and picture: the first monster with a card number owns the record of MONSTER.MRG / PICTURE.MRG, so two monsters with one number share model and picture. 9999 = none. |
-| `special1_name` | Special 1 name | message | text | Name of the first special attack (message 0x1AB + id). |
-| `special1_desc` | Special 1 text | message | text | Description of the first special attack (0x690 + id, ids up to 0xB6). |
-| `special2_name` | Special 2 name | message | text | Name of the second special attack (message 0x266 + id). |
-| `special2_desc` | Special 2 text | message | text | Description of the second special attack (0x747 + id, ids up to 0xB6). |
-| `trait.0.name` | Trait 0 name | message | text | Name of trait 0 (message 0x321 + id * 3). |
-| `trait.1.name` | Trait 1 name | message | text | Name of trait 1 (message 0x321 + id * 3 + 1). |
-| `trait.2.name` | Trait 2 name | message | text | Name of trait 2 (message 0x321 + id * 3 + 2). |
+| `battle_art_name` | Battle Art name | message | text | Name of the Battle Art (message 0x1AB + id). |
+| `battle_art_desc` | Battle Art text | message | text | Description of the Battle Art (0x690 + id, ids up to 0xB6). |
+| `special_name` | Special name | message | text | Name of the Special (message 0x266 + id). |
+| `special_desc` | Special text | message | text | Description of the Special (0x747 + id, ids up to 0xB6). |
+| `ability.0.name` | Ability 0 name | message | text | Name of ability 0 (message 0x321 + id * 3). |
+| `ability.1.name` | Ability 1 name | message | text | Name of ability 1 (message 0x321 + id * 3 + 1). |
+| `ability.2.name` | Ability 2 name | message | text | Name of ability 2 (message 0x321 + id * 3 + 2). |
 
-### `skill`: Skill cards
+### `skill`: Items
 
-The 61 skill and magic cards. Rows: 61 at `0x801788BE`; sections `[skill.<id>]`.
+The 61 items, magic cards included. Rows: 61 at `0x801788BE`; sections `[skill.<id>]`.
 
 | Member | Column | Bytes | Range | What it is |
 |---|---|---|---|---|
 | `name` | Name | message | text | The card's name (message 0x552 + id). |
 | `unk0` | Level needed | +0x00 | 0 to 255 | The level a monster needs to carry the card; 0 = no monster can. Every original card has 1. |
-| `category` | Category | +0x01 bits 7-4 | 0 to 15 | Who may carry the card: 0 a permanent card (equipped, adds its value to ATK), 1-3 anyone (1 healing and revival, 2 other battle items, 3 map use), 4 a transformation item, 5-9 magic of level 1-5 (needs the matching magic trait; adds the user's power). |
+| `category` | Category | +0x01 bits 7-4 | 0 to 15 | Who may carry the card: 0 a permanent card (equipped, adds its value to ATK), 1-3 anyone (1 healing and revival, 2 other battle items, 3 map use), 4 a transformation item, 5-9 magic of level 1-5 (needs the matching magic ability; adds the user's power). |
 | `target_mode` | Target mode | +0x01 bits 3-0 | 0 to 15 | Who the card targets: 0 one own monster, 1 all own, 2 the user, 3 one enemy, 4 all enemies, 5 everyone, 6-12 every monster of class mode - 6 on both sides, 13 every Night Adept on both sides. For a permanent card (category 0): who may equip it, 0 any monster, 1-7 class mode - 1, 8 Spirit or Warrior, 9 the Harpie Ladies, 10 Basic Insect, 11 Kuriboh. |
 | `effect` | Effect | +0x02 | 0 to 255 | What the card does in battle: 0 heal (value percent of the maximum HP), 1 revive a fallen monster (half HP), 2 damage (value), 3 status (value the status, value 2 its argument, 0 cures), 4 ATK up (value), 5 ATK and energy down (value, value 2), 6 combination (Polymerization), 7 God summon (value the God). 8-10 are map-use codes with no effect. |
-| `sub_effect` | Sub effect | +0x03 | 0 to 255 | Permanent card: 0 a status on hit, 1 certain critical hits against class value 2 (negative: every class), 2 enables a special attack of effect kind 8, 3 the attacks cannot be dodged, 4 +1 energy and +10 luck. Heal: nonzero also cures every status. Damage: 0 adds the status in value 2 (high byte the status, low byte its argument), 6 drains value 2 energy. ATK up: 0 adds a status as damage does, 5 each other own monster gives value 2 percent of its HP to the boost, 6 adds value 2 energy. |
+| `sub_effect` | Sub effect | +0x03 | 0 to 255 | Permanent card: 0 a status on hit, 1 certain critical hits against class value 2 (negative: every class), 2 enables a Special of effect kind 8, 3 the attacks cannot be dodged, 4 +1 energy and +10 luck. Heal: nonzero also cures every status. Damage: 0 adds the status in value 2 (high byte the status, low byte its argument), 6 drains value 2 energy. ATK up: 0 adds a status as damage does, 5 each other own monster gives value 2 percent of its HP to the boost, 6 adds value 2 energy. |
 | `value` | Value | +0x04 (u16) | 0 to 65535 | Heal: percent of the maximum HP; damage and ATK cards: the amount (magic cards add the user's power); status: the status (8 = all); God summon: the God's monster id; permanent card: the ATK it adds. |
 | `value2` | Value 2 | +0x06 (u16) | 0 to 65535 | The second value of the effect (see Sub effect and Effect). |
 | `start_stock` | Start stock | +0x08 (u16) bits 15-15 | 0 to 1 | 1: three of these cards are in the stock of a new game. |
@@ -370,9 +370,9 @@ The 57 marshals. Rows: 57 at `0x80177F9E`; sections `[marshal.<id>]`.
 |---|---|---|---|---|
 | `name` | Name | message | text | The marshal's name (message 0x172 + id). |
 | `growth_class` | Growth class | +0x00 bits 7-4 | 0 to 9 | Row of the marshal growth table (10 classes). |
-| `stat_a` | Stat A | +0x00 bits 3-0 | 0 to 10 | Initial stat A (0 to 10): ATK/DEF bonus row of the affinity table. |
-| `stat_b` | Stat B | +0x01 bits 7-4 | 0 to 10 | Initial stat B (0 to 10): HP bonus row. |
-| `stat_c` | Stat C | +0x01 bits 3-0 | 0 to 10 | Initial stat C (0 to 10): energy bonus row. |
+| `battle_power` | Battle-P | +0x00 bits 3-0 | 0 to 10 | Initial Battle-P (0 to 10): ATK/DEF bonus row of the affinity table. |
+| `life_power` | Life-P | +0x01 bits 7-4 | 0 to 10 | Initial Life-P (0 to 10): HP bonus row. |
+| `action_power` | Action-P | +0x01 bits 3-0 | 0 to 10 | Initial Action-P (0 to 10): energy bonus row. |
 | `aff.0` | Affinity 0 | +0x02 | 0 to 255 | First affinity value, compared with the monsters'. |
 | `aff.1` | Affinity 1 | +0x03 | 0 to 255 | Second affinity value. |
 | `aff.2` | Affinity 2 | +0x04 | 0 to 255 | Third affinity value. |
@@ -408,9 +408,9 @@ Marshal growth: per class, the growth period of the three stats. Rows: 10 at `0x
 
 | Member | Column | Bytes | Range | What it is |
 |---|---|---|---|---|
-| `period.0` | Stat A | +0x00 | 0 to 255 | Growth period of stat A for the class. |
-| `period.1` | Stat B | +0x01 | 0 to 255 | Growth period of stat B. |
-| `period.2` | Stat C | +0x02 | 0 to 255 | Growth period of stat C. |
+| `period.0` | Battle-P | +0x00 | 0 to 255 | Growth period of Battle-P for the class. |
+| `period.1` | Life-P | +0x01 | 0 to 255 | Growth period of Life-P. |
+| `period.2` | Action-P | +0x02 | 0 to 255 | Growth period of Action-P. |
 
 ### `affinity`: Affinity bonus
 
@@ -680,7 +680,7 @@ The missions of the three stories: the stage, and which of the player's units ma
 
 ### `enemy`: Enemy armies
 
-The enemy army of each mission: eight units, each a marshal and three monsters with levels and skill cards. Rows: 424 at `0x8015911E`; sections `[mission.<id>.<id>]`, keys `enemy.<n>.<member>`.
+The enemy army of each mission: eight units, each a marshal and three monsters with levels and items. Rows: 424 at `0x8015911E`; sections `[mission.<id>.<id>]`, keys `enemy.<n>.<member>`.
 
 | Member | Column | Bytes | Range | What it is |
 |---|---|---|---|---|
@@ -688,19 +688,19 @@ The enemy army of each mission: eight units, each a marshal and three monsters w
 | `marshal` | Marshal | +0x01 | 0 to 255 | Marshal (0 to 0x38); 0x39 and up (the game uses 99 and 255) = no unit in this slot: its monsters are not read. |
 | `monster.0.level` | M0 level | +0x02 | 0 to 99 | The monster's level (it is built with the level-up rolls of its growth class). |
 | `monster.0.id` | M0 monster | +0x03 | 0 to 176, or 255 (none) | Monster id (0 to 0xB0, the playable monsters); 255 = no monster in this place. Ignored when the unit has no marshal. |
-| `monster.0.skill.0` | M0 card 1 | +0x04 | 0 to 60, or 255 (none) | Equipped skill card (0 to 0x3C), 255 = none. Its uses are set to the card's full charges. |
-| `monster.0.skill.1` | M0 card 2 | +0x05 | 0 to 60, or 255 (none) | Second equipped skill card, 255 = none. |
-| `monster.0.skill.2` | M0 card 3 | +0x06 | 0 to 60, or 255 (none) | Third equipped skill card, 255 = none. |
+| `monster.0.skill.0` | M0 card 1 | +0x04 | 0 to 60, or 255 (none) | Equipped item (0 to 0x3C), 255 = none. Its uses are set to the card's full charges. |
+| `monster.0.skill.1` | M0 card 2 | +0x05 | 0 to 60, or 255 (none) | Second equipped item, 255 = none. |
+| `monster.0.skill.2` | M0 card 3 | +0x06 | 0 to 60, or 255 (none) | Third equipped item, 255 = none. |
 | `monster.1.level` | M1 level | +0x07 | 0 to 99 | The monster's level (it is built with the level-up rolls of its growth class). |
 | `monster.1.id` | M1 monster | +0x08 | 0 to 176, or 255 (none) | Monster id (0 to 0xB0, the playable monsters); 255 = no monster in this place. Ignored when the unit has no marshal. |
-| `monster.1.skill.0` | M1 card 1 | +0x09 | 0 to 60, or 255 (none) | Equipped skill card (0 to 0x3C), 255 = none. Its uses are set to the card's full charges. |
-| `monster.1.skill.1` | M1 card 2 | +0x0A | 0 to 60, or 255 (none) | Second equipped skill card, 255 = none. |
-| `monster.1.skill.2` | M1 card 3 | +0x0B | 0 to 60, or 255 (none) | Third equipped skill card, 255 = none. |
+| `monster.1.skill.0` | M1 card 1 | +0x09 | 0 to 60, or 255 (none) | Equipped item (0 to 0x3C), 255 = none. Its uses are set to the card's full charges. |
+| `monster.1.skill.1` | M1 card 2 | +0x0A | 0 to 60, or 255 (none) | Second equipped item, 255 = none. |
+| `monster.1.skill.2` | M1 card 3 | +0x0B | 0 to 60, or 255 (none) | Third equipped item, 255 = none. |
 | `monster.2.level` | M2 level | +0x0C | 0 to 99 | The monster's level (it is built with the level-up rolls of its growth class). |
 | `monster.2.id` | M2 monster | +0x0D | 0 to 176, or 255 (none) | Monster id (0 to 0xB0, the playable monsters); 255 = no monster in this place. Ignored when the unit has no marshal. |
-| `monster.2.skill.0` | M2 card 1 | +0x0E | 0 to 60, or 255 (none) | Equipped skill card (0 to 0x3C), 255 = none. Its uses are set to the card's full charges. |
-| `monster.2.skill.1` | M2 card 2 | +0x0F | 0 to 60, or 255 (none) | Second equipped skill card, 255 = none. |
-| `monster.2.skill.2` | M2 card 3 | +0x10 | 0 to 60, or 255 (none) | Third equipped skill card, 255 = none. |
+| `monster.2.skill.0` | M2 card 1 | +0x0E | 0 to 60, or 255 (none) | Equipped item (0 to 0x3C), 255 = none. Its uses are set to the card's full charges. |
+| `monster.2.skill.1` | M2 card 2 | +0x0F | 0 to 60, or 255 (none) | Second equipped item, 255 = none. |
+| `monster.2.skill.2` | M2 card 3 | +0x10 | 0 to 60, or 255 (none) | Third equipped item, 255 = none. |
 
 ### `start_unit`: Start units
 
@@ -712,19 +712,19 @@ The player's ten units at the start of each story (unit n is formation n; its mo
 | `marshal` | Marshal | +0x01 | 0 to 255 | Marshal (0 to 0x38); 0x39 and up (the game uses 99 and 255) = no unit in this slot: its monsters are not read. |
 | `monster.0.level` | M0 level | +0x02 | 0 to 99 | The monster's level (it is built with the level-up rolls of its growth class). |
 | `monster.0.id` | M0 monster | +0x03 | 0 to 176, or 255 (none) | Monster id (0 to 0xB0, the playable monsters); 255 = no monster in this place. Ignored when the unit has no marshal. |
-| `monster.0.skill.0` | M0 card 1 | +0x04 | 0 to 60, or 255 (none) | Equipped skill card (0 to 0x3C), 255 = none. Its uses are set to the card's full charges. |
-| `monster.0.skill.1` | M0 card 2 | +0x05 | 0 to 60, or 255 (none) | Second equipped skill card, 255 = none. |
-| `monster.0.skill.2` | M0 card 3 | +0x06 | 0 to 60, or 255 (none) | Third equipped skill card, 255 = none. |
+| `monster.0.skill.0` | M0 card 1 | +0x04 | 0 to 60, or 255 (none) | Equipped item (0 to 0x3C), 255 = none. Its uses are set to the card's full charges. |
+| `monster.0.skill.1` | M0 card 2 | +0x05 | 0 to 60, or 255 (none) | Second equipped item, 255 = none. |
+| `monster.0.skill.2` | M0 card 3 | +0x06 | 0 to 60, or 255 (none) | Third equipped item, 255 = none. |
 | `monster.1.level` | M1 level | +0x07 | 0 to 99 | The monster's level (it is built with the level-up rolls of its growth class). |
 | `monster.1.id` | M1 monster | +0x08 | 0 to 176, or 255 (none) | Monster id (0 to 0xB0, the playable monsters); 255 = no monster in this place. Ignored when the unit has no marshal. |
-| `monster.1.skill.0` | M1 card 1 | +0x09 | 0 to 60, or 255 (none) | Equipped skill card (0 to 0x3C), 255 = none. Its uses are set to the card's full charges. |
-| `monster.1.skill.1` | M1 card 2 | +0x0A | 0 to 60, or 255 (none) | Second equipped skill card, 255 = none. |
-| `monster.1.skill.2` | M1 card 3 | +0x0B | 0 to 60, or 255 (none) | Third equipped skill card, 255 = none. |
+| `monster.1.skill.0` | M1 card 1 | +0x09 | 0 to 60, or 255 (none) | Equipped item (0 to 0x3C), 255 = none. Its uses are set to the card's full charges. |
+| `monster.1.skill.1` | M1 card 2 | +0x0A | 0 to 60, or 255 (none) | Second equipped item, 255 = none. |
+| `monster.1.skill.2` | M1 card 3 | +0x0B | 0 to 60, or 255 (none) | Third equipped item, 255 = none. |
 | `monster.2.level` | M2 level | +0x0C | 0 to 99 | The monster's level (it is built with the level-up rolls of its growth class). |
 | `monster.2.id` | M2 monster | +0x0D | 0 to 176, or 255 (none) | Monster id (0 to 0xB0, the playable monsters); 255 = no monster in this place. Ignored when the unit has no marshal. |
-| `monster.2.skill.0` | M2 card 1 | +0x0E | 0 to 60, or 255 (none) | Equipped skill card (0 to 0x3C), 255 = none. Its uses are set to the card's full charges. |
-| `monster.2.skill.1` | M2 card 2 | +0x0F | 0 to 60, or 255 (none) | Second equipped skill card, 255 = none. |
-| `monster.2.skill.2` | M2 card 3 | +0x10 | 0 to 60, or 255 (none) | Third equipped skill card, 255 = none. |
+| `monster.2.skill.0` | M2 card 1 | +0x0E | 0 to 60, or 255 (none) | Equipped item (0 to 0x3C), 255 = none. Its uses are set to the card's full charges. |
+| `monster.2.skill.1` | M2 card 2 | +0x0F | 0 to 60, or 255 (none) | Second equipped item, 255 = none. |
+| `monster.2.skill.2` | M2 card 3 | +0x10 | 0 to 60, or 255 (none) | Third equipped item, 255 = none. |
 
 ### `debug_duel`: Debug duels
 
@@ -732,25 +732,25 @@ The duels of the debug menu (set 0 offers entries 0 to 6, set 1 entries 0 to 9):
 
 | Member | Column | Bytes | Range | What it is |
 |---|---|---|---|---|
-| `scene_arg` | Scene value | +0x00 | 0 to 18 | The duel's battle arena (written to debug variable 3 of the scene state before the duel). Arena 19 has no camera positions and hangs the battle; there is no arena 20 or above. A mod's own arena (19 taken over, 20 to 49, New arenas tab, or one of a mod it requires) is taken too, for a mod folder only ("Units with new monsters"). |
+| `scene_arg` | Scene value | +0x00 | 0 to 18 | The duel's battle arena (written to debug variable 3 of the scene state before the duel). Arena 19 has no camera positions and hangs the battle; there is no arena 20 or above. |
 | `variant` | Variant | +0x01 | 0 to 2 | Written as the battle variant (0 to 2; the time of day). |
 | `foe.marshal_level` | Marshal level | +0x02 | 0 to 99 | The opponent marshal's level. |
 | `foe.marshal` | Marshal | +0x03 | 0 to 255 | Marshal (0 to 0x38); 0x39 and up (the game uses 99 and 255) = no unit in this slot: its monsters are not read. |
 | `foe.monster.0.level` | M0 level | +0x04 | 0 to 99 | The monster's level (it is built with the level-up rolls of its growth class). |
 | `foe.monster.0.id` | M0 monster | +0x05 | 0 to 176, or 255 (none) | Monster id (0 to 0xB0, the playable monsters); 255 = no monster in this place. Ignored when the unit has no marshal. |
-| `foe.monster.0.skill.0` | M0 card 1 | +0x06 | 0 to 60, or 255 (none) | Equipped skill card (0 to 0x3C), 255 = none. Its uses are set to the card's full charges. |
-| `foe.monster.0.skill.1` | M0 card 2 | +0x07 | 0 to 60, or 255 (none) | Second equipped skill card, 255 = none. |
-| `foe.monster.0.skill.2` | M0 card 3 | +0x08 | 0 to 60, or 255 (none) | Third equipped skill card, 255 = none. |
+| `foe.monster.0.skill.0` | M0 card 1 | +0x06 | 0 to 60, or 255 (none) | Equipped item (0 to 0x3C), 255 = none. Its uses are set to the card's full charges. |
+| `foe.monster.0.skill.1` | M0 card 2 | +0x07 | 0 to 60, or 255 (none) | Second equipped item, 255 = none. |
+| `foe.monster.0.skill.2` | M0 card 3 | +0x08 | 0 to 60, or 255 (none) | Third equipped item, 255 = none. |
 | `foe.monster.1.level` | M1 level | +0x09 | 0 to 99 | The monster's level (it is built with the level-up rolls of its growth class). |
 | `foe.monster.1.id` | M1 monster | +0x0A | 0 to 176, or 255 (none) | Monster id (0 to 0xB0, the playable monsters); 255 = no monster in this place. Ignored when the unit has no marshal. |
-| `foe.monster.1.skill.0` | M1 card 1 | +0x0B | 0 to 60, or 255 (none) | Equipped skill card (0 to 0x3C), 255 = none. Its uses are set to the card's full charges. |
-| `foe.monster.1.skill.1` | M1 card 2 | +0x0C | 0 to 60, or 255 (none) | Second equipped skill card, 255 = none. |
-| `foe.monster.1.skill.2` | M1 card 3 | +0x0D | 0 to 60, or 255 (none) | Third equipped skill card, 255 = none. |
+| `foe.monster.1.skill.0` | M1 card 1 | +0x0B | 0 to 60, or 255 (none) | Equipped item (0 to 0x3C), 255 = none. Its uses are set to the card's full charges. |
+| `foe.monster.1.skill.1` | M1 card 2 | +0x0C | 0 to 60, or 255 (none) | Second equipped item, 255 = none. |
+| `foe.monster.1.skill.2` | M1 card 3 | +0x0D | 0 to 60, or 255 (none) | Third equipped item, 255 = none. |
 | `foe.monster.2.level` | M2 level | +0x0E | 0 to 99 | The monster's level (it is built with the level-up rolls of its growth class). |
 | `foe.monster.2.id` | M2 monster | +0x0F | 0 to 176, or 255 (none) | Monster id (0 to 0xB0, the playable monsters); 255 = no monster in this place. Ignored when the unit has no marshal. |
-| `foe.monster.2.skill.0` | M2 card 1 | +0x10 | 0 to 60, or 255 (none) | Equipped skill card (0 to 0x3C), 255 = none. Its uses are set to the card's full charges. |
-| `foe.monster.2.skill.1` | M2 card 2 | +0x11 | 0 to 60, or 255 (none) | Second equipped skill card, 255 = none. |
-| `foe.monster.2.skill.2` | M2 card 3 | +0x12 | 0 to 60, or 255 (none) | Third equipped skill card, 255 = none. |
+| `foe.monster.2.skill.0` | M2 card 1 | +0x10 | 0 to 60, or 255 (none) | Equipped item (0 to 0x3C), 255 = none. Its uses are set to the card's full charges. |
+| `foe.monster.2.skill.1` | M2 card 2 | +0x11 | 0 to 60, or 255 (none) | Second equipped item, 255 = none. |
+| `foe.monster.2.skill.2` | M2 card 3 | +0x12 | 0 to 60, or 255 (none) | Third equipped item, 255 = none. |
 
 ### `mission_count`: Mission counts (read-only)
 

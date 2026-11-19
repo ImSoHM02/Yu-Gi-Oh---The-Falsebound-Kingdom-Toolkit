@@ -627,7 +627,7 @@ start a battle when a player unit out on the map comes within `radius` (plus its
 | `z` | 4 (s16) |  |
 | `radius` | 6 (u16) | reach added to the unit's own radius |
 | `enemy` | 10 | enemy unit 0..7 |
-| `arena` | 11 | battle arena 0..18; terrain (0xFF) takes it from the ground under the player unit; names: terrain=255 |
+| `arena` | 11 | battle arena 0..18, or 19..49 when the mod defines that arena (or a mod it requires); terrain (0xFF) takes it from the ground under the player unit; names: terrain=255 |
 | `win` | 12 (u16) | called when the player wins the battle (next = carry on, return = pop the call stack) |
 | `lose` | 14 (u16) | called when the player does not win (loses or draws) |
 
