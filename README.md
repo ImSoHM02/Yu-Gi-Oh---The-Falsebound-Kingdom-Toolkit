@@ -120,7 +120,7 @@ and the patched image refuse those with the reason.
 
 | What you want | Tab | In the mod folder |
 |---|---|---|
-| Stats, names and texts of monsters, marshals and skill cards; growth and experience; arenas and stages (scenery, fog, lights, battle camera); missions' armies, start units, debug duels; any message | Text & Data | `data/toolkit_edits.toml` |
+| Stats, names and texts of monsters, marshals and items; growth and experience; arenas and stages (scenery, fog, lights, battle camera); missions' armies, start units, debug duels; any message | Text & Data | `data/toolkit_edits.toml` |
 | A mission script changed | Scripts | `files/y01.lsc` |
 | A mission after a story's last one | Scripts, **New mission** | `missions/y23.lsc`, `data/mission.toml`, `data/text.toml` |
 | A new map stage | Stages | `data/stage27.toml`, `files/map027_map_027.dat`, `stage27/...` |
@@ -436,7 +436,7 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
   patch). **Errors**, **Warnings** and **Notes** are tick boxes with their counts that filter the list; the slot count ("305 of 1,024
   command slots used") is on the right. Each row has the status, the line, the message and, where the message itself says what would mend
   it (its own advice, or the valid range it names), a dim "Fix: …" line; **Go to line** selects the line, and a message about a
-  condition's taken block also offers **Go to the block**. Messages about the header (`node 3: …`, `reward skill card …`) point at their
+  condition's taken block also offers **Go to the block**. Messages about the header (`node 3: …`, `reward item …`) point at their
   directive line. **Build** runs the check with unreachable code included. A script with errors cannot be saved as `.lsc` or added to the
   patch.
 * **Selected line** (right): the caret's line and its label (or the label it is under), its slot ("(new)" for an added line; a label
@@ -447,8 +447,8 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
   same size and is written in place), and its state in the patch (Not added, Current, or Out of date with when it was built and how many
   lines changed since). **List changes…** lists the lines that differ from the disc's version, **Show bytes** the byte changes (below),
   and **Revert file** returns to the disc's version (Undo brings your edits back).
-* **Names on this line**: the messages, monsters, marshals and skill cards the caret's line names, with their ids; a name opens the
-  lookup at its id. **Look up a name…** looks up the game's message texts, monsters, marshals and skill cards by text or id (a double
+* **Names on this line**: the messages, monsters, marshals and items the caret's line names, with their ids; a name opens the
+  lookup at its id. **Look up a name…** looks up the game's message texts, monsters, marshals and items by text or id (a double
   click writes a message id into the `msg=` of the caret's line, or at the caret when the line has none); monsters, marshals and skill
   cards can also be typed as their name in quotes.
 * **Insert command…** lists every opcode by group with its meaning and a template of its arguments and puts the template at the caret: on
@@ -458,7 +458,7 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
 * **Autocomplete** (the tick box on the editor frame, also in the View menu; on by default and remembered in `fk_toolkit.ini`): while you
   type, a list offers command names (at the start of an indented line) and directives (after a `.`), the argument names of the line's
   command that are not written yet (`mode=`, `id=`, `taken=`), and values: the names a field knows (`dir=in`, `owner=player`,
-  `mode=start_unit`), labels and `next`/`return` for branch targets, and the game's monster, marshal and skill card names in quotes
+  `mode=start_unit`), labels and `next`/`return` for branch targets, and the game's monster, marshal and item names in quotes
   (`id="Silver Fang"`; for `give` and `remove` by the line's `mode`/`kind`). The list filters as you type (beginnings first, then words
   that contain the text); **Up/Down** (Page Up/Down) choose, **Enter** or **Tab** accept, **Esc** closes it, **Ctrl+Space** opens it
   anywhere. It never takes a key you meant as text: any other key is typed as usual, a space or a comma closes the list, and when the word
@@ -554,7 +554,7 @@ gifts of monsters, enemy squads, battles and the tests that tell when something 
   once the mod is out), the stage (0 to 28; the list names the game's missions on each stage,
   27 and 28 are a stage mod's), how many teams go, which start units may and must go, its own hub icons (number 20 to 31, x and y on
   the 640 x 480 picture, the picture of one of the game's icons 1 to 19), the enemy army (eight units: marshal and level, three
-  monsters with levels and skill cards; a unit without a marshal is not in the army, and the Map view draws its placement faint) and
+  monsters with levels and items; a unit without a marshal is not in the army, and the Map view draws its placement faint) and
   its lines (id, text, how many script lines use it; Add a line, and an unused line can be removed). Every value is checked as it is
   typed the way the game reads it (a line: printable ASCII and line breaks, 1 to 250 characters).
 * **View: Text / Bytes / Both.** The command names of the text are the toolkit's; the game only sees bytes. **Bytes** shows the file as a
@@ -644,7 +644,7 @@ edit in the editor ("Worked example in the editor").
 
 * **Guard every monster gift** with a test that the player does not own it yet (`if_monster_owned monster=... taken=next
   not_taken=<your block>`, or `taken=return` at the top of the block). A second `give` of a monster the player owns resets it: level back to
-  the given one, experience 0, out of its formation, and its three equipped skill cards are lost. Gift levels are 1 to 99.
+  the given one, experience 0, out of its formation, and its three equipped items are lost. Gift levels are 1 to 99.
 * **Make a one-time event run once**: set one of the 16 flags at the top of its block and test it first (`if_flag flag=14 value=1
   taken=return not_taken=next`, then `set_flag flag=14 value=1`), or use the owned test above. Check which flags the script already uses
   (Find `flag=`).
@@ -781,7 +781,7 @@ mod") and the primary slot.
   column, masks B and C a position 0 to 4; the start column is 2 when **like** is 14, 17 or 18, else 3), an empty arena without a
   camera. Warnings: no scenery piece, no camera position, another mod (required or beside it) that defines the same id.
 * **Arena** (the Inspector's Arena page): the **id** (the list shows ids other mods use), the **donor** (picking one sets every placement to the donor's own piece
-  by reference) and **like** (what it changes is in the tooltip: the trait terrain and base defence bonus, the map's sparks and water
+  by reference) and **like** (what it changes is in the tooltip: the terrain of the Adept abilities and base defence bonus, the map's sparks and water
   rings, the shore sounds of 2, the God-summon tint and camera of 14, 17 and 18), and whether a battle can use it.
 * **Selected** (the Inspector's Selected page; a click in the view or the outliner opens it): the selected placement's piece, its place and turn as fields, and per time of day whether it is shown (hidden, shown,
   one battle in ten) and takes fog; or the selected marker's settings.
@@ -1073,7 +1073,7 @@ You change what you want; the rest stays the donor's.
   the monster; type it, or **Pick** from the list, where the reserved ids 255, 439, 530 and 531 and the ids other monsters of the list
   hold are shown as unavailable) and the **donor**. Up to 9,809 new monsters; take fixed ids from a range of your own (5000 to 5099, say)
   so two mods rarely clash.
-* **Texts**: name, the two special attacks' names and texts, the three traits' names; an edited text has a teal bar and **Revert**
+* **Texts**: name, the Battle Art's and the Special's names and texts, the three abilities' names; an edited text has a teal bar and **Revert**
   (back to the donor's).
 * **Model and picture**: the picture the monster shows (its own or the donor's); **Choose model…** (a monster model archive of at most
   512 KB, as the Import tab's **Save .dat…** writes it; a whole record saved from the disc is cut to its archive), **Choose picture…**
@@ -1081,7 +1081,7 @@ You change what you want; the rest stays the donor's.
   as the model of a new monster with the import's donor. A model of its own is still moved by the donor's attack effect: pick a donor
   built the same way.
 * **Effects**: the basic attack's module (**donor** or `0` to `182`) and an effect skin's name (the Effect skins tab makes skins).
-* **Members**: every member of the monster record by group (stats, size, animation windows, passive ability, special attack, traits),
+* **Members**: every member of the monster record by group (stats, size, animation windows, Battle Art, Special, abilities),
   the value (click to edit; enum names work as in Text & Data), the donor's value beside it; edited ones are tinted teal. The tooltip
   names the member, its range and its key in the file. `book_order` and `alpha_order` (the card menu's sort numbers) take 0 to 9999.
 
@@ -1110,7 +1110,7 @@ run; and which basic-attack effect a monster plays. Mod folder only.
   take theirs in the New monsters tab.
 * **Skin**: its **name** (what monsters name it by), **Tint** (multiplies the colours the effect draws; the fourth value multiplies alpha),
   **Hue** (degrees, before the tint), **Tint also** screen copies and model copies (the see-through copies of monster models some effects
-  draw), **Used for** the basic and the special attack.
+  draw), **Used for** the basic attack and the Special.
 * **Battle effect textures**: the 66 pictures of the effect texture set, the disc's beside the skin's; **Choose PNG…** replaces one while
   an effect of a monster with the skin runs, **Save original…** writes the disc's picture as a PNG to start from (keep it for yourself),
   **Use the disc's** takes a replacement away.
@@ -1122,7 +1122,7 @@ the beam of Blue-Eyes White Dragon (module 172) uses 1, 2, 36, 37, 40, 45 and 49
 ## Text & Data tab
 
 The editor of the game's tables and text (`DATA.md` is the reference: every table and member, the text notation, the edits file and the
-budget; `fk_data` is the command-line twin). Monsters, skill cards, marshals, the growth and experience tables, the affinity tables,
+budget; `fk_data` is the command-line twin). Monsters, items, marshals, the growth and experience tables, the affinity tables,
 the arenas and stages (scenery, fog, lights, the battle camera), the missions with their enemy armies, the start units and all 4,791
 messages live in `main.dol`; the tab edits a copy of it, and **Add to patch** puts the result in the Patch tab's list. It needs a plain
 image.
@@ -1143,10 +1143,10 @@ image.
   popup. The grid: the id (monospace) and the row's name stay on the left; a group row names each group once over all its columns (the
   name stays in view while the table scrolls sideways; lines only between groups), and the column names wrap to two lines (a column is as
   wide as the wider line, so no name is cut in a word; one narrowed by hand ends in "…"); hovering one explains the member, its range and
-  its key in edits files. A value or name too long for its cell ends in "…" and the tooltip has it whole. Enums show their meaning (`75 (z075)`, `4095 (none)`, a trait kind with the game's own description), floats with a point, masks
+  its key in edits files. A value or name too long for its cell ends in "…" and the tooltip has it whole. Enums show their meaning (`75 (z075)`, `4095 (none)`, an ability kind with the game's own description), floats with a point, masks
   and flag bytes in hex (monospace), colours with a swatch (click it for a colour picker; the value is kept when the mouse is let go; or
   type `#RRGGBBAA` or `r g b a`), a light's six description words as its type reads them (the tooltip names the word: `cutoff`,
-  `ref_dist`, `k2`...). Monsters, marshals and skill cards show by name and can be typed by name. Edited cells are tinted teal with a
+  `ref_dist`, `k2`...). Monsters, marshals and items show by name and can be typed by name. Edited cells are tinted teal with a
   corner mark; the selected row is highlighted and the selected cell outlined. A read-only table says so and does not open the editor.
 * **Editing**: click a value. Enter keeps it, Up and Down keep it and edit the value above or below, Tab and Shift+Tab the next or
   previous column, Esc cancels. Numbers are decimal or `0x..`; enum names work too (`none`, `z075`, `yes`). A value outside the member's
@@ -1159,7 +1159,7 @@ image.
   of them): when the window is short, Raw bytes is one row (the address and the size, every byte in its tooltip) and Used by one link
   per kind; when it is very short (a large text size), Used by folds to its title (the chevron on its border opens it), Changes is one
   row and the Raw bytes row scrolls with the values.
-* **Used by**: what the tables say refers to the selection: a monster's, marshal's or skill card's rows in the enemy armies, start units
+* **Used by**: what the tables say refers to the selection: a monster's, marshal's or item's rows in the enemy armies, start units
   and debug duels, and the messages it owns; for a message, the rows that show it. Each is a link there. Each kind takes two lines at
   most: the links that fit, then **and N more**, a link that lists every one (a click there goes to it); in a short window each kind is
   one link with its count ("Enemy armies 113") that lists every one. The list opens under its link, or above it when that has more room,

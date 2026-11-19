@@ -873,7 +873,7 @@ void fkd_value_name(const FkdDb* db, const FkdTable* t, int row, const FkdField*
     }
     if (is_skill && f->en == FKD_EN_SUB_EFFECT) {
         if (cat == 0) {
-            static const char* const s[5] = { "a status on hit", "certain critical hits against class value 2", "enables a special attack",
+            static const char* const s[5] = { "a status on hit", "certain critical hits against class value 2", "enables a Special",
                                                "attacks cannot be dodged", "+1 energy, +10 luck" };
 
             if (v >= 0 && v <= 4) {
@@ -916,7 +916,7 @@ void fkd_enum_name(const FkdDb* db, int en, int32_t v, char* out, size_t n)
     case FKD_EN_FLAG:
         snprintf(out, n, "%s", v ? "yes" : "no");
         break;
-    case FKD_EN_TRAIT_KIND:
+    case FKD_EN_ABILITY_KIND:
         if (v >= 0 && 0x7FE + v <= 0x818) {
             char t[200];
 
@@ -924,7 +924,7 @@ void fkd_enum_name(const FkdDb* db, int en, int32_t v, char* out, size_t n)
             snprintf(out, n, "%s", t);
         }
         break;
-    case FKD_EN_PAS_KIND:
+    case FKD_EN_BATTLE_ART_KIND:
         if (v == 0) {
             snprintf(out, n, "a status on hit");
         } else if (v >= 1 && v <= 7) {
@@ -984,7 +984,7 @@ void fkd_enum_name(const FkdDb* db, int en, int32_t v, char* out, size_t n)
             snprintf(out, n, "%s", k[v]);
         }
         break;
-    case FKD_EN_FX_KIND:
+    case FKD_EN_SPECIAL_KIND:
         if (v >= 0 && v <= 8) {
             static const char* const k[9] = { "damage", "combination", "heal", "status", "revive", "ATK up or down", "initiative up or down",
                                               "energy up or down", "damage, needs an equipped card" };
@@ -992,7 +992,7 @@ void fkd_enum_name(const FkdDb* db, int en, int32_t v, char* out, size_t n)
             snprintf(out, n, "%s", k[v]);
         }
         break;
-    case FKD_EN_ABILITY:
+    case FKD_EN_MARSHAL_ABILITY:
         if (v >= 0 && v <= 4) {
             plain_text(db, 0x29 + v, out, n);
         }
@@ -1634,13 +1634,13 @@ typedef struct Block {
 static const Block k_blocks[] = {
     { 0xB7, 0xBB, 1, "monster %d name" },
     { 0x172, 0x39, 1, "marshal %d name" },
-    { 0x1AB, 0xBB, 1, "monster %d special attack 1 name" },
-    { 0x266, 0xBB, 1, "monster %d special attack 2 name" },
-    { 0x321, 0xBB * 3, 3, "monster %d trait %d name" },
-    { 0x552, 0x3D, 1, "skill card %d name" },
-    { 0x690, 0xB7, 1, "monster %d special attack 1 text" },
-    { 0x747, 0xB7, 1, "monster %d special attack 2 text" },
-    { 0x7FE, 27, 1, "description of trait kind %d" },
+    { 0x1AB, 0xBB, 1, "monster %d Battle Art name" },
+    { 0x266, 0xBB, 1, "monster %d Special name" },
+    { 0x321, 0xBB * 3, 3, "monster %d ability %d name" },
+    { 0x552, 0x3D, 1, "item %d name" },
+    { 0x690, 0xB7, 1, "monster %d Battle Art text" },
+    { 0x747, 0xB7, 1, "monster %d Special text" },
+    { 0x7FE, 27, 1, "description of ability kind %d" },
 };
 
 void fkd_text_role(const FkdDb* db, int id, char* out, size_t n)

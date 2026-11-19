@@ -1,7 +1,7 @@
 # The game's tables and text: reading, editing and patching them (`fk_data`, the Text & Data tab)
 
-Most of what makes a monster, a skill card or a marshal what it is lives in the game's program file, `main.dol`: base stats, growth,
-traits, passive abilities, special attacks, prices, card numbers, and all 4,791 messages of the game (names, descriptions, dialogue,
+Most of what makes a monster, an item or a marshal what it is lives in the game's program file, `main.dol`: base stats, growth,
+abilities, Battle Arts, Specials, prices, card numbers, and all 4,791 messages of the game (names, descriptions, dialogue,
 menu words). So do the scenes and the campaign: the scenery, fog and lights of the 20 battle arenas and the 27 map stages, the battle
 camera, the missions of the three stories with their enemy armies, and the units each story starts with. The Text & Data tab of
 `fk_toolkit` and its command-line twin `fk_data` read these from your own disc image, let you change them, and write the changed
@@ -38,14 +38,14 @@ are grouped in rows: the text and the card tables, then **Arenas** (Scenery, Fog
 Lights) and **Missions** (Missions, Enemy armies, Start units, Debug duels, Mission counts). Rows of those tables carry several ids
 ("4.2.6" is arena 4, time 2, light 6) and the row filter takes them ("4.2" shows the eight lights of arena 4 at time 2). Floats show as
 numbers with a point, masks and flag bytes in hex with their meaning beside them, colours with a swatch (a click on it opens a colour
-picker; the value is kept when the mouse is let go), monsters, marshals and skill cards by name (a name can be typed too).
+picker; the value is kept when the mouse is let go), monsters, marshals and items by name (a name can be typed too).
 
 ## What can be edited
 
 | Table | Rows | Where |
 |---|---|---|
-| `monster` | 187 monsters (ids `0x00`-`0xBA`): stats, growth class, energy, speed, size, affinities, the special-attack effect module, the passive ability, the special attack, three traits, the card number, and their names and texts | `MonsterDef` x 187 at `0x80175540`, card numbers `u16` x `0xBC` at `0x80179092` |
-| `skill` | 61 skill and magic cards: category, target mode, effect, values, shop price, refill price, uses, start stock, effect module, name | `SkillDef` x 61 at `0x801788BE` |
+| `monster` | 187 monsters (ids `0x00`-`0xBA`): stats, growth class, energy, speed, size, affinities, the Battle Art, the Special and its effect module, three abilities, the card number, and their names and texts | `MonsterDef` x 187 at `0x80175540`, card numbers `u16` x `0xBC` at `0x80179092` |
+| `skill` | 61 items, magic cards included: category, target mode, effect, values, shop price, refill price, uses, start stock, effect module, name | `SkillDef` x 61 at `0x801788BE` |
 | `marshal` | 57 marshals: growth class, stats A/B/C, affinities, ability and its level, name | `MarshalDef` x 57 at `0x80177F9E` |
 | `growth` | the monster level-up table: 12 classes x 20 groups of five levels | `GrowthRec` x 240 at `0x801782A0` |
 | `exp` | the experience needed for levels 1 to 100 | `u16` x 100 at `0x801781D8` |
@@ -55,14 +55,14 @@ picker; the value is kept when the mouse is let go), monsters, marshals and skil
 | `text` | the 4,791 messages (ids 4 and up; 0 to 3 are the newline, the space and the two glyph sets and cannot be edited) | `u32` x 4,791 at `0x800ECAA0`, glyph codes at `0x800F157C` (0x57940 bytes) |
 | `arena_place`, `arena_fog`, `arena_light`, `arena_camera` | the 20 battle arenas: 20 scenery placements each (model, position, rotation, visibility, fog and shadow flags, part masks per time of day), the fog and the eight lights of the three times of day, the battle camera (eye positions of three cursors, allowed positions, the largest offset); in files all four are `[arena.<n>]` | `ArenaDef` x 20 at `0x8015B230` (0x990 bytes each) |
 | `stage_place`, `stage_fog`, `stage_light` | the 27 map stages: the same placements, fog and lights; `[stage.<n>]` | `StageDef` x 27 at `0x80167170` (0x7A0 bytes each) |
-| `mission`, `enemy` | the 53 missions of the three stories (22 Yugi, 21 Seto, 10 Joey): the stage, how many units go, which may and which must go, and the enemy army (eight units: marshal, its level, three monsters with levels and skill cards); `[mission.<story>.<n>]` | `MissionDef` (0x8E bytes) arrays at `0x80159118`, `0x80159D4C`, `0x8015A8F4` |
-| `start_unit` | the ten units each story starts with (marshal, levels, monsters, skill cards); `[start_unit.<story>.<n>]` | `UnitSetup` x 3 x 10 at `0x8015B000` |
+| `mission`, `enemy` | the 53 missions of the three stories (22 Yugi, 21 Seto, 10 Joey): the stage, how many units go, which may and which must go, and the enemy army (eight units: marshal, its level, three monsters with levels and items); `[mission.<story>.<n>]` | `MissionDef` (0x8E bytes) arrays at `0x80159118`, `0x80159D4C`, `0x8015A8F4` |
+| `start_unit` | the ten units each story starts with (marshal, levels, monsters, items); `[start_unit.<story>.<n>]` | `UnitSetup` x 3 x 10 at `0x8015B000` |
 | `debug_duel` | the duels of the debug menu (an opponent unit and two debug values; not reached in normal play); `[debug_duel.<set>.<n>]` | 2 x 10 x 0x13 bytes at `0x8015AE80` |
 | `mission_count` | read-only: the number of missions of each story | `u8` x 3 at `0x8015AFFC` |
 
 All addresses are those of the USA `main.dol`; a `main.dol` with another section layout is refused. Multi-byte values are big-endian and
 bit-fields are counted from the most significant bit, as the game reads them. Every member has one name, used in the files, the grid's
-tooltips and the reference below; arrays and nested records are numbered from 0, so `trait.1.kind` is the second trait's kind. Members whose meaning is not known keep a neutral name (`unk9`, "Byte 09"): they can
+tooltips and the reference below; arrays and nested records are numbered from 0, so `ability.1.kind` is the second ability's kind. Members whose meaning is not known keep a neutral name (`unk9`, "Byte 09"): they can
 be edited, but nobody knows yet what that does. The ranges are what the game's code tolerates where that is known (levels 0 to 99,
 growth class 0 to 11, speed 0 to 4, energy 0 to 12, HP/ATK/DEF 0 to 9999, `fx_module` 0 to 310 or 4095, fog type 0 to 5, monster ids
 0 to 0xB0 in units); elsewhere the member's width. Every original value lies inside them.
@@ -111,7 +111,7 @@ hides parts of the model at time `t`. On the map only the time-0 bits are read (
 **Missions and units.** Missions are named by story and number: `[mission.0.3]` is Yugi's fourth mission (story 0 Yugi, 1 Seto, 2
 Joey). `deploy_max` is how many of the player's units can go, `allowed` the units that may be picked (bit n = the player's unit n,
 `0xFFFF` all) and `required` the ones that always go. Each mission's enemy army is eight units, `enemy.0` to `enemy.7`; a unit is a
-marshal with a level and three monsters with a level and up to three skill cards. A marshal value of `0x39` or more (the game uses 99
+marshal with a level and three monsters with a level and up to three items. A marshal value of `0x39` or more (the game uses 99
 and 255) leaves the slot empty, and a monster id of 255 an empty place. Enemy levels get +30 for every story the player has already
 finished. The start units (`[start_unit.<story>.<n>]`) are the same records: unit n is the player's formation n.
 
@@ -180,14 +180,14 @@ identical messages once. Both tabs build the same `main.dol` whichever of them w
 |---|---|
 | `0xB7` + id | monster names |
 | `0x172` + id | marshal names |
-| `0x1AB` + id, `0x266` + id | the names of a monster's two special attacks |
-| `0x321` + id x 3 + i | the names of a monster's three traits |
-| `0x552` + id | skill card names |
-| `0x690` + id, `0x747` + id | the descriptions of the two special attacks (ids up to `0xB6`) |
-| `0x7FE` + kind | the description of a trait kind (also the name the tab shows for a trait kind) |
+| `0x1AB` + id, `0x266` + id | the names of a monster's Battle Art and Special |
+| `0x321` + id x 3 + i | the names of a monster's three abilities |
+| `0x552` + id | item names |
+| `0x690` + id, `0x747` + id | the descriptions of the Battle Art and the Special (ids up to `0xB6`) |
+| `0x7FE` + kind | the description of an ability kind (also the name the tab shows for an ability kind) |
 | `0x35`-`0x40` | the battle command menu |
 
-The monster, marshal and skill grids show these messages as columns (`name`, `special1_name`, `trait.0.name`, ...); editing one there
+The monster, marshal and skill grids show these messages as columns (`name`, `battle_art_name`, `ability.0.name`, ...); editing one there
 edits the message.
 
 ## The edits file
@@ -198,7 +198,7 @@ Export and import use TOML: plain text that names each value, takes comments, an
     # Edits to Yu-Gi-Oh! The Falsebound Kingdom (USA, GYFEA4), made with the Falsebound Kingdom Toolkit.
     [monster.42]
     base_atk = 1500        # was 1200
-    trait.0.kind = 3
+    ability.0.kind = 3
     aff = [10, 20, 30]     # an array sets aff.0, aff.1, aff.2
     name = "My Dragon"     # the monster's name (message 0xB7 + 42)
 
@@ -269,9 +269,9 @@ Certain: every offset, width and bit position (they are the game's own types); t
 only through the start table (so sharing is safe); the glyph sets. Known in part: what
 many members do (the "What it is" column says what the game's code does with them; a member with a neutral name and label, such as
 `unk9` "Byte 09", is one the game is not known to read, or whose use is not known), and how long a text a window can show. The target
-modes, skill categories, effects and sub effects, the special attacks' effect kinds, the passive kinds, classes, move kinds and marshal
-abilities are named in the grid (a skill card's target mode and sub effect by what they mean for that card: a permanent card's target
-mode is who may equip it). The skill card member `unk0` is the level a monster needs to carry the card; its key keeps the old name, so
+modes, item categories, effects and sub effects, the Specials' effect kinds, the Battle Art kinds, classes, move kinds and marshal
+abilities are named in the grid (an item's target mode and sub effect by what they mean for that card: a permanent card's target
+mode is who may equip it). The item member `unk0` is the level a monster needs to carry the card; its key keeps the old name, so
 edits files stay readable.
 
 ## Field reference

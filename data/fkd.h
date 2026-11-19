@@ -4,7 +4,7 @@
  *
  * Everything it edits lives in main.dol's .rodata, at fixed addresses of the USA game (GYFEA4):
  *   - the static tables: monsters (MonsterDef, 0x3A bytes x 187 at 0x80175540), their card numbers (u16 x 0xBC at 0x80179092),
- *     marshals (MarshalDef, 10 x 57 at 0x80177F9E), skill cards (SkillDef, 14 x 61 at 0x801788BE), the experience table
+ *     marshals (MarshalDef, 10 x 57 at 0x80177F9E), items (SkillDef, 14 x 61 at 0x801788BE), the experience table
  *     (u16 x 100 at 0x801781D8), the monster growth table (5 x 240 at 0x801782A0), the marshal growth table (3 x 10 at 0x80178750),
  *     the affinity bonuses (u16 x 3 x 11 x 5 at 0x8017876E) and thresholds (u8 x 5 at 0x801788B8);
  *   - the scene tables: arenas (ArenaDef, 0x990 bytes x 20 at 0x8015B230: scenery placements, fog and lights of three times of
@@ -77,16 +77,16 @@ void fkd_diag(FkdDiag* d, int level, int line, const char* fmt, ...);
 typedef enum FkdEnum {
     FKD_EN_NONE = 0,
     FKD_EN_FX_MODULE,   /* effect module of Z_MODULE.MRG: z000..z310, 0xFFF = none */
-    FKD_EN_TRAIT_KIND,  /* named by the game's own description (message 0x7FE + kind) */
-    FKD_EN_PAS_KIND,    /* passive ability kind */
-    FKD_EN_TARGET_MODE, /* special-attack / skill target mode */
+    FKD_EN_ABILITY_KIND,    /* a monster ability: named by the game's own description (message 0x7FE + kind) */
+    FKD_EN_BATTLE_ART_KIND, /* Battle Art kind */
+    FKD_EN_TARGET_MODE,     /* Special / item target mode */
     FKD_EN_SKILL_CATEGORY,
     FKD_EN_SKILL_EFFECT,
     FKD_EN_CARD_NUMBER, /* 9999 = none */
     FKD_EN_FLAG,        /* 0 / 1 */
     FKD_EN_MONSTER,     /* monster id: its name */
     FKD_EN_MARSHAL,     /* marshal index: its name; 0x39 and up = no unit */
-    FKD_EN_SKILL,       /* skill card id: its name; 0xFF = none */
+    FKD_EN_SKILL,       /* item id: its name; 0xFF = none */
     FKD_EN_FOG_TYPE,    /* 0 none, 1 linear, 2 exp, 3 exp2, 4 reverse exp, 5 reverse exp2 */
     FKD_EN_LIGHT_FLAGS, /* high nibble the light type, low bits diffuse / specular / alpha / shadow */
     FKD_EN_UNIT_MASK,   /* bit n = the player's unit n */
@@ -96,9 +96,9 @@ typedef enum FkdEnum {
     FKD_EN_STORY,       /* 0 Yugi, 1 Seto, 2 Joey */
     FKD_EN_CLASS,       /* monster class: 0 Dragon .. 6 Machine */
     FKD_EN_MOVE_KIND,   /* 0 flying, 1 walking, 2 swimming */
-    FKD_EN_FX_KIND,     /* the special attack's effect kind 0..8 */
-    FKD_EN_ABILITY,     /* marshal ability: its name (message 0x29 + ability) */
-    FKD_EN_SUB_EFFECT,  /* a skill card's sub effect: what it means depends on the card's category and effect (fkd_value_name) */
+    FKD_EN_SPECIAL_KIND, /* the Special's effect kind 0..8 */
+    FKD_EN_MARSHAL_ABILITY, /* marshal ability: its name (message 0x29 + ability) */
+    FKD_EN_SUB_EFFECT,  /* an item's sub effect: what it means depends on the card's category and effect (fkd_value_name) */
     FKD_EN_COUNT
 } FkdEnum;
 
@@ -114,7 +114,7 @@ typedef enum FkdType {
 } FkdType;
 
 typedef struct FkdField {
-    const char* key;    /* member path, as in an exported file: "base_atk", "trait.1.kind"; text columns: "name" */
+    const char* key;    /* member path, as in an exported file: "base_atk", "ability.1.kind"; text columns: "name" */
     const char* label;  /* column header */
     uint16_t off;       /* byte offset in the row (or in the ext table) */
     uint8_t width;      /* 1, 2 or 4 bytes (big-endian); 0 = a text column (a message of the text bank) */
@@ -230,9 +230,9 @@ int fkd_changed(const FkdDb* db, const FkdTable* t, int row, const FkdField* f);
 void fkd_revert(FkdDb* db, const FkdTable* t, int row, const FkdField* f);
 /* The message of a text column for a row, or -1 when the column has no message for that row. */
 int fkd_field_message(const FkdTable* t, int row, const FkdField* f);
-/* The name of an enum value ("z112", "none", the game's description of a trait kind); "" when there is none. */
+/* The name of an enum value ("z112", "none", the game's description of an ability kind); "" when there is none. */
 void fkd_enum_name(const FkdDb* db, int en, int32_t value, char* out, size_t n);
-/* The same for a value of a row: members whose meaning depends on another member of the row (a skill card's target mode and sub
+/* The same for a value of a row: members whose meaning depends on another member of the row (an item's target mode and sub
  * effect, by its category and effect) are named for that row; any other member as fkd_enum_name. */
 void fkd_value_name(const FkdDb* db, const FkdTable* t, int row, const FkdField* f, int32_t value, char* out, size_t n);
 /* A value as the editor shows it and takes it back: "1500", "0x00F0", "-12.5", "#FF8020FF"; for a light description word, as the
@@ -263,7 +263,7 @@ int fkd_text_changed(const FkdDb* db, int id);
 void fkd_text_revert(FkdDb* db, int id);
 /* Width of the widest line in pixels (half-width glyphs 12, others 24) and the number of lines. */
 void fkd_text_metrics(const FkdDb* db, const uint16_t* codes, int n, int* width, int* lines);
-/* What the message is ("monster 42 name", "skill card 3 name", "special attack 1 of monster 7"), or "" for plain messages. */
+/* What the message is ("monster 42 name", "item 3 name", "monster 7 Battle Art name"), or "" for plain messages. */
 void fkd_text_role(const FkdDb* db, int id, char* out, size_t n);
 /* Warnings about a text that fits but may not show well (longer than the longest original of its block). */
 void fkd_text_advice(const FkdDb* db, int id, const uint16_t* codes, int n, char* out, size_t size);

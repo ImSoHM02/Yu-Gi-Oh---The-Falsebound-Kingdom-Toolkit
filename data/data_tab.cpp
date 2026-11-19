@@ -1,5 +1,5 @@
 /*
- * The Falsebound Kingdom Toolkit: the Text & Data tab. Edits the game's static tables (monsters, skill cards, marshals, growth,
+ * The Falsebound Kingdom Toolkit: the Text & Data tab. Edits the game's static tables (monsters, items, marshals, growth,
  * experience, affinity) and its 4,791 messages, all of which live in main.dol, through the engine fkd_core (data/fkd.h, DATA.md).
  * "Add to patch" puts the edited main.dol in the Patch tab's pending list (written in place into a patched image or an .fkp file);
  * the edits are exported and imported as a TOML file that people can read and share.
@@ -1151,7 +1151,7 @@ std::string table_name(const FkdTable* t)
 std::string record_name(const FkdTable* t)
 {
     static const char* const map[][2] = {
-        { "monster", "Monster" },        { "skill", "Skill card" },         { "marshal", "Marshal" },           { "growth", "Growth" },
+        { "monster", "Monster" },        { "skill", "Item" },         { "marshal", "Marshal" },           { "growth", "Growth" },
         { "exp", "Level" },              { "marshal_growth", "Marshal growth" }, { "affinity", "Affinity bonus" }, { "affinity_thresholds", "Threshold" },
         { "arena_place", "Arena placement" }, { "arena_fog", "Arena fog" }, { "arena_light", "Arena light" },   { "arena_camera", "Battle camera" },
         { "stage_place", "Stage placement" }, { "stage_fog", "Stage fog" }, { "stage_light", "Stage light" },   { "mission", "Mission" },
@@ -1503,7 +1503,7 @@ bool DataTab::record_span(const FkdTable* t, int row, uint32_t& a0, uint32_t& a1
     return any;
 }
 
-/* What refers to the selected row: the members of other tables that name it (monsters, marshals, skill cards by id) and the messages
+/* What refers to the selected row: the members of other tables that name it (monsters, marshals, items by id) and the messages
  * it owns; for a message, the rows that show it. Only what the tables say; nothing is guessed. */
 void DataTab::refresh_refs()
 {

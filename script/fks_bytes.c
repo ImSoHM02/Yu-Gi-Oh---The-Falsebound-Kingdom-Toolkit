@@ -18,7 +18,7 @@ enum {
     HK_X10,       /* gold / 10 */
     HK_OWNER,     /* 0 player, 1 enemy, 2 other, FF none */
     HK_FAC,       /* facility kind, FF none */
-    HK_SKILL,     /* skill card id, FF none */
+    HK_SKILL,     /* item id, FF none */
     HK_MSG,       /* u16 message id, FFFF none */
     HK_ENTRY,     /* u16 file offset of a slot */
     HK_PLACEMODE, /* 0 base, 1 map */
@@ -91,11 +91,11 @@ static void header_table(void)
         hadd(b + 3, 1, HK_FAC, 1 + i, ".node N facility_a=", "first facility (kinds 1..7, FF none)", "base %d facility a", i);
         hadd(b + 4, 1, HK_FAC, 1 + i, ".node N facility_b=", "second facility (kinds 1..7, FF none)", "base %d facility b", i);
         hadd(b + 5, 1, HK_X10, 1 + i, ".node N value=", "gold / 10 the player gets the first time a player unit takes the base", "base %d value", i);
-        hadd(b + 6, 1, HK_SKILL, 1 + i, ".node N card=", "a skill card the player gets, with the value in gold, the first time a player unit takes the base (FF none)",
+        hadd(b + 6, 1, HK_SKILL, 1 + i, ".node N card=", "an item the player gets, with the value in gold, the first time a player unit takes the base (FF none)",
              "base %d card", i);
         hadd(b + 7, 1, HK_NUM, 1 + i, ".node N chance=", "percent chance of the base's random event", "base %d chance", i);
         for (k = 0; k < 3; k++) {
-            hadd(b + 8 + (unsigned)k, 1, HK_SKILL, 1 + i, ".node N shop=a,b,c", "a skill card on sale in the base's shop (FF none)", "base %d shop card %d", i, k + 1);
+            hadd(b + 8 + (unsigned)k, 1, HK_SKILL, 1 + i, ".node N shop=a,b,c", "an item on sale in the base's shop (FF none)", "base %d shop card %d", i, k + 1);
         }
         hadd(b + 11, 5, HK_RAW, 1 + i, ".node N pad=", "bytes nothing reads (zero in every original)", "base %d pad", i);
         if (i == 7) {
@@ -107,8 +107,8 @@ static void header_table(void)
     }
     for (k = 0; k < 3; k++) {
         hadd(FKS_OFF_REWARD_SKILLS + (unsigned)k, 1, HK_SKILL, 9, ".reward skills=a,b,c",
-             k == 0 ? "the 1st of the three skill cards a win gives (FF none)" : k == 1 ? "the 2nd of the three skill cards a win gives (FF none)"
-                                                                               : "the 3rd of the three skill cards a win gives (FF none)",
+             k == 0 ? "the 1st of the three items a win gives (FF none)" : k == 1 ? "the 2nd of the three items a win gives (FF none)"
+                                                                               : "the 3rd of the three items a win gives (FF none)",
              "reward card %d", k + 1);
     }
     for (k = 0; k < 6; k++) {
@@ -890,7 +890,7 @@ int fks_hexdump(const uint8_t* lsc, size_t size, const char* file, const FksName
         fks_buf_puts(out, ";   0x0000-0x0010  mission settings: day sounds, mission number, start and end clock (day, hour, minute), facility prices / 10\n");
         fks_buf_puts(out, ";   0x0011-0x0098  8 bases of 17 bytes (base N at 0x11 + N * 0x11): owner, kind, facilities, value / 10, shop cards...;\n");
         fks_buf_puts(out, ";                  the last byte of base 7 (0x98) is the gold a win pays, / 10\n");
-        fks_buf_puts(out, ";   0x0099-0x009B  the three skill cards a win gives (FF = none)\n");
+        fks_buf_puts(out, ";   0x0099-0x009B  the three items a win gives (FF = none)\n");
         fks_buf_puts(out, ";   0x009C-0x00A7  six 16-bit message ids of the briefing: three win conditions, three lose conditions (FFFF = none)\n");
         fks_buf_puts(out, ";   0x00A8-0x0127  16 unit placements of 8 bytes (player units 0-7, then enemy units 0-7)\n");
         fks_buf_puts(out, ";   0x0128-0x012F  two 16-bit entry points (hub, map: file offsets of a slot) and 4 bytes nothing reads\n");

@@ -163,7 +163,7 @@ opens with both off).
   game's stage 3 averages 2.6) become wasteland, with the edge wandering by up to about a cell, every coastal field cell included. Cells
   of another kind stay as you painted them, and no sand is put beside a road, a mountain or another kind the tiles have no edge to
   sand for. **The sand plays as wasteland**: a battle on it is fought in arena 4 (the desert dunes) with the wasteland terrain for the
-  traits (units walk it as any open cell). The ground shows the tile set's sand square and its edges, the overview and the minimap paint
+  Adept abilities (units walk it as any open cell). The ground shows the tile set's sand square and its edges, the overview and the minimap paint
   it sand. It is made from your cells, not painted into them: the map, 3D view, ground, minimap, checks and terrain file show it, and
   switching it off gives your field back. The Terrain tool's **Sand beach** brush **Erase** takes the sand off the cells under the brush
   (they keep what you painted), **Give back** returns it. On a stage started from a game stage only the coast you changed gets sand.

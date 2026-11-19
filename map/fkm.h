@@ -31,7 +31,7 @@ extern "C" {
 #define FKM_RETAIL_STAGES 25      /* rows of the game's base table (stages 0..24) */
 #define FKM_BASE_TABLE 0x80181540u
 
-/* Terrain kinds, the game's own names (the Adept trait descriptions): what a cell id (an arena) looks like. */
+/* Terrain kinds, the game's own names (the Adept ability descriptions): what a cell id (an arena) looks like. */
 typedef enum FkmKind {
     FKM_KIND_ROAD = 0,
     FKM_KIND_FIELD,

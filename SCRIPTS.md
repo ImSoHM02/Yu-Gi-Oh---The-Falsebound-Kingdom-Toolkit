@@ -74,7 +74,7 @@ delete lines freely: every jump, call and entry point is a label and is resolved
 
 **Values.** Numbers are decimal (`30`) or hex (`0x1E`); signed ones (coordinates) may be negative. Where a value has well-known names the name works
 instead of the number (`dir=in`, `owner=player`, `kind=marshal`, `slot=clear`, `mode=start_unit`, `marshal=any`, `msg=none`, `base`/`map`, `none`;
-the reference below lists them). Monsters, marshals and skill cards can also be written as the game's own name in quotes (`id="Silver Fang"`,
+the reference below lists them). Monsters, marshals and items can also be written as the game's own name in quotes (`id="Silver Fang"`,
 `mon0="Blue-Eyes Ultimate Dragon"`): the name is looked up in the disc's text bank (needs `--iso`; capitals, spaces and punctuation do not matter;
 an ambiguous name is refused). Branch targets are a label, `next` (0, carry on), `return` (0xFFFF), `@N` (slot N) or a raw file offset. A
 missing argument is an error, except `taken`/`not_taken`/`win`/`lose` (`next`), `lvN`/`popup`/`marshal_level` (0) and the arguments whose "none"
@@ -91,11 +91,11 @@ multiples of 10, in the order of the facility kinds 1..7), `h08`, `h10` (unknown
 stand and of which type they are): `owner` (`player`, `enemy`, `other` = the third party, `none`), `attitude` (0..5, SUBJUGATED to REBELLIOUS in the base
 window; a player garrison heals twice a game minute at attitude 0 and every second minute at 5, an enemy garrison the other way round), `kind` (1 =
 headquarters), `facility_a`/`facility_b` (kinds 1..7: Anti-Air Cannon, Anti-Ground Cannon, Barricade, Healer, Watch Tower, Trade Union, Supply Unit;
-`none`), `value` and `card` (the gold, a multiple of 10, and the skill card, `none` or a card, that the player gets the first time a player unit takes
-the base), `chance` (percent chance of the base's random event), `shop` (up to three skill cards on sale), `pad`, `tag` (bytes nothing reads), and for
+`none`), `value` and `card` (the gold, a multiple of 10, and the item, `none` or a card, that the player gets the first time a player unit takes
+the base), `chance` (percent chance of the base's random event), `shop` (up to three items on sale), `pad`, `tag` (bytes nothing reads), and for
 base 7 `reward` instead of `tag`: the **gold the mission pays** on a win (the game reads that byte, x10, for opcode 39, and takes a tenth of the summed
 rating of the player's monsters off it). The first dumps called `attitude` and `card` `unk1` and `unk6`; the assembler reads both. `.reward
-skills=a,b,c` is the three skill cards a win gives. `.messages win=a,b,c lose=a,b,c` are the text bank ids of the briefing's win and lose conditions (`none` = unused).
+skills=a,b,c` is the three items a win gives. `.messages win=a,b,c lose=a,b,c` are the text bank ids of the briefing's win and lose conditions (`none` = unused).
 `.place N` (N = side * 8 + unit, 16 of them): where each unit starts: `mode=base base=B` (inside base B) or `mode=map x= z=` (on the map; other modes =
 unused). `.entry hub=L map=L tail=..`: see "How a script runs". `.code` starts the commands.
 
@@ -263,7 +263,7 @@ A patched image can place an edited file elsewhere: ISO offsets are those of the
 | `0010` | 1 | `h10` |
 | `0011` + N * `11` | 17 | base N (`.node N`): owner, attitude, kind, facility a, facility b, value / 10, card, chance, 3 shop cards, 5 pad bytes, tag |
 | `0098` | 1 | the last byte of base 7: the gold a win pays / 10 (`.node 7 ... reward`) |
-| `0099`-`009B` | 3 | the three reward skill cards (`.reward skills`), FF = none |
+| `0099`-`009B` | 3 | the three reward items (`.reward skills`), FF = none |
 | `009C`-`00A1` | 2 each | win condition messages 1-3 (`.messages win`), 16-bit, FFFF = none |
 | `00A2`-`00A7` | 2 each | lose condition messages 1-3 (`.messages lose`) |
 | `00A8` + P * 8 | 8 | unit placement P (`.place P`): tag a, tag b, mode, base, x (s16), z (s16) |
@@ -276,7 +276,7 @@ In a slot, byte +00 is the record kind: `00` a command (byte +01 is its opcode: 
 16 zero bytes are an empty slot. Arguments are at the byte offsets of the opcode reference below ("Byte"); 16-bit values are big-endian
 (high byte first: message `0x0A64` is the bytes `0A 64`). A branch target or entry point is the **file offset of a slot**, `0x130 + slot *
 0x10` (slot 100 is `07 70`); `00 00` = carry on, `FF FF` = return. `enemy_squad` (41 = `0x29`) uses two slots: its second slot holds
-`lv2` at +00, the third monster at +01 and its skill cards at +02..+04. The other bytes of a slot are not read: the original files have leftovers of the authoring
+`lv2` at +00, the third monster at +01 and its items at +02..+04. The other bytes of a slot are not read: the original files have leftovers of the authoring
 tool there (text such as `15commands`, float bit patterns), so leave them or write anything. In all 56 originals the base tag bytes are the
 base number + 1 (bases 0-6) and the placement tags are the side (0 player, 1 enemy) and the placement number; nothing reads them.
 
@@ -309,7 +309,7 @@ Errors stop the build (the game would hang, crash or read outside its data); war
 |---|---|
 | file size 0x4130; every argument fits its width; unknown arguments, missing arguments, unknown commands, duplicate or unknown labels; more commands than slots | error |
 | branch target not on a command boundary, before the first or past the last slot, or on an empty slot, an unknown record or the data half of `enemy_squad`; `goto` to 0; a jump or a call to its own slot (the game freezes) | error |
-| base number above 7, flag above 15, unit above 7, side above 2; message id past the text bank; skill card (give) out of range; start unit above 9; formation above 9 | error |
+| base number above 7, flag above 15, unit above 7, side above 2; message id past the text bank; item (give) out of range; start unit above 9; formation above 9 | error |
 | a path from the hub part reaches an opcode the hub does not know, or one from the map part reaches `icon_show`/`icon_hide`; a path reaches an empty slot, an unknown record or runs off the end of the file | error |
 | `fade_*` with a `dir` other than 0 and 1 (the fade never ends) | error |
 | `battle_point` with an `arena` of 19 (no camera positions: the battle hangs as it starts) or 20 and above (no such arena: it crashes); 0 to 18 and `terrain` are fine, and so are the mod's own arenas and those of the mods it requires (the New arenas tab; `fk_script check --arenas <mod folder> --iso <iso>`) | error |
@@ -416,7 +416,7 @@ Most conditions are `if the test holds call taken, else call not_taken` (0 = car
 
 **Other commands with quirks.** `enemy_squad` writes 0xBB into the loaded script where a monster byte is 0xFF, so the same
 `enemy_squad` line with an empty monster place must not run twice in one mission: the second run would take the place for a monster
-and write its skill cards through a roster entry that does not exist (no original script runs one twice). `event` with an id the game
+and write its items through a roster entry that does not exist (no original script runs one twice). `event` with an id the game
 does not have, inside a script scene, waits for the scene's dialogue host instead, likely for good (see `event` below). `fade_*` with a `dir` other than 0 and 1 never ends.
 
 ## Notes on what is certain
@@ -427,7 +427,7 @@ them), what the marker/skip sections of modes 0 and 1 are for (they are empty in
 window, 1 and 2 the upper ones, seen for 0 and 2). A marshal slot (`remove kind=marshal`, `unit_from_formation formation`, `if_marshal_owned`,
 `give mode=start_unit`) is the number of a start unit of the script's story, not a marshal id; the dump names the start unit's marshal in a
 `slot:` comment. Bytes of a command that its opcode does not read are kept in the `;~` comment and do nothing. Message ids are indexes into the
-game's text bank (monster names are `id + 0xB7`, marshal names `0x172 + id`, skill cards `0x552 + id`).
+game's text bank (monster names are `id + 0xB7`, marshal names `0x172 + id`, items `0x552 + id`).
 
 **Older names.** The assembler also reads the names that older text files use, so they build to the same bytes: `load_model` is `load_picture` (it loads a portrait or card picture, no model),
 `if_map_bit` is `if_cannon_fired`, `msg=keep` is `msg=none`, `if_marshal_owned marshal=` is `slot=`, and the `.node` keys `unk1` and `unk6` are
@@ -569,7 +569,7 @@ open the briefing window on a page and wait until the player closes it with A; A
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `mode` | 2 (u16) | the page: 0 = the win and lose conditions of the header (.messages), 1 = the results page (gold and skill cards; end_mission shows it); names: conditions=0, results=1 |
+| `mode` | 2 (u16) | the page: 0 = the win and lose conditions of the header (.messages), 1 = the results page (gold and items; end_mission shows it); names: conditions=0, results=1 |
 
 ### 27 `goto` (map and hub)
 
@@ -644,12 +644,12 @@ start a battle at a base between the first unit of its garrison (taken as a play
 
 ### 35 `give` (map and hub)
 
-give the player a monster (built at `level`; a monster the player has already is built again: its level reset, its experience 0, its skill cards taken off), a skill card, or the story's start unit `id` (its marshal unlocked, its monsters owned).
+give the player a monster (built at `level`; a monster the player has already is built again: its level reset, its experience 0, its items taken off), an item, or the story's start unit `id` (its marshal unlocked, its monsters owned).
 
 | Argument | Byte | Meaning |
 |---|---|---|
-| `mode` | 4 | 0 monster, 1 skill card, any other value the start unit; names: monster=0, skill=1, start_unit=2 |
-| `id` | 2 (u16) | monster id, skill card id or start unit 0..9 by mode |
+| `mode` | 4 | 0 monster, 1 item, any other value the start unit; names: monster=0, skill=1, start_unit=2 |
+| `id` | 2 (u16) | monster id, item id or start unit 0..9 by mode |
 | `level` | 5 | monster level (mode 0) |
 | `popup` | 6 | nonzero: show the 'has joined your army' window and wait until it is closed (mode 0; the story hub never shows it) |
 
@@ -680,7 +680,7 @@ hide location icon `icon` on the story hub's map (story hub only, as icon_show).
 
 ### 39 `end_mission`
 
-end the mission. Lost (result 0): back to the story hub, to play the same mission again. Won: the fanfare, the win gold (.node 7 reward, less a tenth of the summed rating of the player's monsters, never below 0) and the header's three skill cards, the results window, and on to the next mission when the player presses A.
+end the mission. Lost (result 0): back to the story hub, to play the same mission again. Won: the fanfare, the win gold (.node 7 reward, less a tenth of the summed rating of the player's monsters, never below 0) and the header's three items, the results window, and on to the next mission when the player presses A.
 
 | Argument | Byte | Meaning |
 |---|---|---|
@@ -696,7 +696,7 @@ start (close) or end (open) a script scene: close hides the map's play windows, 
 
 ### 41 `enemy_squad`
 
-build enemy unit `unit` from the command: a marshal and up to three monsters with their levels and skill cards, and load its pictures and its first monster's model (the command waits for the loads). The unit stays off the map until unit_on and unit_place. The levels are used as written (no bonus for cleared stories). Spans two command slots.
+build enemy unit `unit` from the command: a marshal and up to three monsters with their levels and items, and load its pictures and its first monster's model (the command waits for the loads). The unit stays off the map until unit_on and unit_place. The levels are used as written (no bonus for cleared stories). Spans two command slots.
 
 | Argument | Byte | Meaning |
 |---|---|---|

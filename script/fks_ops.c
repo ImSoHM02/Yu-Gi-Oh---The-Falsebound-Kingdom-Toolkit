@@ -99,7 +99,7 @@ static FksOp ops[] = {
     { 26, FLOW_NEXT, NO, 1, 0, "popup",
       "open the briefing window on a page and wait until the player closes it with A; A only reaches it inside a script scene "
       "(map_windows mode=close), so without one the script waits there forever",
-      { W("mode", 2, NUM, S_BRIEF, "the page: 0 = the win and lose conditions of the header (.messages), 1 = the results page (gold and skill cards; end_mission shows it)") } },
+      { W("mode", 2, NUM, S_BRIEF, "the page: 0 = the win and lose conditions of the header (.messages), 1 = the results page (gold and items; end_mission shows it)") } },
     { 27, FLOW_GOTO, YES, 1, 0, "goto", "continue at another command (nothing is pushed)", { JUMP(2) } },
     { 28, FLOW_NEXT, YES, 1, 0, "set_flag", "script flag = value",
       { B("flag", 2, FLAG, NULL, "script flag 0..15"), B("value", 3, NUM, NULL, "") } },
@@ -133,8 +133,8 @@ static FksOp ops[] = {
         WIN(6), LOSE(8) } },
     { 35, FLOW_NEXT, YES, 1, 0, "give",
       "give the player a monster (built at `level`; a monster the player has already is built again: its level reset, its experience 0, "
-      "its skill cards taken off), a skill card, or the story's start unit `id` (its marshal unlocked, its monsters owned)",
-      { B("mode", 4, NUM, S_GIVE, "0 monster, 1 skill card, any other value the start unit"), W("id", 2, NUM, NULL, "monster id, skill card id or start unit 0..9 by mode"),
+      "its items taken off), an item, or the story's start unit `id` (its marshal unlocked, its monsters owned)",
+      { B("mode", 4, NUM, S_GIVE, "0 monster, 1 item, any other value the start unit"), W("id", 2, NUM, NULL, "monster id, item id or start unit 0..9 by mode"),
         B("level", 5, NUM, NULL, "monster level (mode 0)"),
         B("popup", 6, NUM, NULL, "nonzero: show the 'has joined your army' window and wait until it is closed (mode 0; the story hub never shows it)") } },
     { 36, FLOW_NEXT, YES, 1, 0, "remove",
@@ -147,7 +147,7 @@ static FksOp ops[] = {
     { 38, FLOW_NEXT, ONLY, 1, 0, "icon_hide", "hide location icon `icon` on the story hub's map (story hub only, as icon_show)", { B("icon", 2, NUM, NULL, "0..19") } },
     { 39, FLOW_END, NO, 1, 0, "end_mission",
       "end the mission. Lost (result 0): back to the story hub, to play the same mission again. Won: the fanfare, the win gold (.node 7 "
-      "reward, less a tenth of the summed rating of the player's monsters, never below 0) and the header's three skill cards, the results "
+      "reward, less a tenth of the summed rating of the player's monsters, never below 0) and the header's three items, the results "
       "window, and on to the next mission when the player presses A",
       { B("result", 2, NUM, S_RESULT, "0 lost, nonzero won") } },
     { 40, FLOW_NEXT, YES, 1, 0, "map_windows",
@@ -155,7 +155,7 @@ static FksOp ops[] = {
       "dialogue host that `dialogue` needs; open brings the windows back and stops the host. Bracket dialogues and the briefing popup with it",
       { B("mode", 2, NUM, S_WINDOWS, "close (nonzero) starts the scene, open (0) ends it") } },
     { 41, FLOW_NEXT, NO, 2, 0, "enemy_squad",
-      "build enemy unit `unit` from the command: a marshal and up to three monsters with their levels and skill cards, and load its "
+      "build enemy unit `unit` from the command: a marshal and up to three monsters with their levels and items, and load its "
       "pictures and its first monster's model (the command waits for the loads). The unit stays off the map until unit_on and unit_place. "
       "The levels are used as written (no bonus for cleared stories). Spans two command slots",
       { B("unit", 3, UNIT, NULL, "enemy unit (formation and army slot) 0..7"), B("marshal", 5, MARSHAL, S_NOMARSHAL, "marshal id (0x39 = no marshal)"), B("marshal_level", 4, NUM, NULL, ""),

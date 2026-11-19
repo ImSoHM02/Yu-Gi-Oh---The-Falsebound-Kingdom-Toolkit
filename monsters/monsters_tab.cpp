@@ -896,7 +896,7 @@ void MonstersTab::frame_effects(Context& ctx, NewMonster& m)
             }
             ui::end_props();
         }
-        ui::text_dim("The special attack's module is the member fx_module under Members.");
+        ui::text_dim("The Special's module is the member fx_module under Members.");
     }
     ui::end_frame();
     (void)ctx;

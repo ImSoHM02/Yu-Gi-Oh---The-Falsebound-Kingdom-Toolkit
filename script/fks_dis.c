@@ -543,7 +543,7 @@ int fks_disassemble(const uint8_t* lsc, size_t size, const char* name, const Fks
                 int sk = lsc[FKS_OFF_REWARD_SKILLS + q];
 
                 if (sk != 0xFF && fks_skill_name(names, sk) != NULL) {
-                    fks_buf_printf(out, "%s %s", q == 0 ? "; reward skill cards:" : ",", fks_skill_name(names, sk));
+                    fks_buf_printf(out, "%s %s", q == 0 ? "; reward items:" : ",", fks_skill_name(names, sk));
                 }
             }
             fks_buf_putc(out, '\n');
