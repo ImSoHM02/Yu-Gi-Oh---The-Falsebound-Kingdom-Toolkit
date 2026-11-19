@@ -1664,6 +1664,19 @@ void App::Impl::draw_menu(float& height)
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("View")) {
+        if (ImGui::BeginMenu("Area")) {
+            for (int a = 0; a < kAreaCount; a++) {
+                if (ImGui::MenuItem(area_title((Area)a), nullptr, area_ == (Area)a)) {
+                    switch_area((Area)a, true);
+                }
+            }
+            ImGui::Separator();
+            bool ask = setting("ui_area_ask", "1") == "1";
+            if (ImGui::MenuItem("Ask at start", nullptr, ask)) {
+                set_setting("ui_area_ask", ask ? "0" : "1");
+            }
+            ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("Theme")) {
             if (ImGui::MenuItem("Dark", nullptr, ui::theme() == ui::Theme::Dark)) {
                 set_ui_theme(ui::Theme::Dark);
@@ -1694,6 +1707,9 @@ void App::Impl::draw_menu(float& height)
     }
     if (ImGui::BeginMenu("Tools")) {
         for (size_t i = 0; i < tabs.size(); i++) {
+            if (!tab_shown(i)) {
+                continue;
+            }
             if (ImGui::MenuItem(tabs[i]->title(), nullptr, (int)i == current, disc_open || !tabs[i]->needs_disc())) {
                 select_tab(tabs[i]->id());
             }
@@ -1777,7 +1793,35 @@ void App::Impl::draw_tab_strip(float y0, float& height)
     float top = bottom - tab_h;
     int clicked = -1;
 
+    /* the area switcher: what to work on, at the left end */
+    {
+        float tw = 0;
+        for (int a = 0; a < kAreaCount; a++) {
+            tw = std::max(tw, ImGui::CalcTextSize(area_title((Area)a)).x);
+        }
+        float cw = std::round(tw + ui::px(40));
+        float fh = ImGui::GetFrameHeight();
+        int pick = -1;
+        ImGui::SetCursorScreenPos(ImVec2(x, std::round(top + (tab_h - fh) * 0.5f)));
+        if (ui::begin_combo("##area", area_title(area_), cw)) {
+            for (int a = 0; a < kAreaCount; a++) {
+                if (ImGui::Selectable(area_title((Area)a), area_ == (Area)a)) {
+                    pick = a;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ui::tooltip("What you work on: the tabs shown (also View > Area)");
+        if (pick >= 0) {
+            switch_area((Area)pick, true);
+        }
+        x += cw + ui::px(12);
+    }
+
     for (size_t i = 0; i < tabs.size(); i++) {
+        if (!tab_shown(i)) {
+            continue;
+        }
         Tab* t = tabs[i].get();
         bool active = (int)i == current && (disc_open || !t->needs_disc());
         bool enabled = disc_open || !t->needs_disc();
@@ -1851,7 +1895,7 @@ void App::Impl::draw_tab_strip(float y0, float& height)
         int n = (int)tabs.size(), i = current;
         for (int k = 0; k < n; k++) {
             i = (i + (io.KeyShift ? n - 1 : 1)) % n;
-            if (disc_open || !tabs[(size_t)i]->needs_disc()) {
+            if (tab_shown((size_t)i) && (disc_open || !tabs[(size_t)i]->needs_disc())) {
                 break;
             }
         }
@@ -2609,7 +2653,9 @@ bool App::Impl::run_test_action(const std::string& action)
                 have += (have.empty() ? "" : ",") + std::string(tabs[i]->id());
             }
         }
-        if (have != arg) {
+        if (!tab_shown((size_t)current)) {
+            test_fail(std::string("the current tab ") + tabs[(size_t)current]->id() + " is not shown");
+        } else if (have != arg) {
             test_fail("tabs are " + have + ", not " + arg);
         } else {
             log(Level::Info, "[test-ui] ok: tabs %s", have.c_str());

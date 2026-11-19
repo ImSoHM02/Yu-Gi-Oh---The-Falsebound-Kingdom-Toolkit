@@ -119,10 +119,10 @@ def main():
             check(ok_run(rc, out), 'tabs_per_area: each area shows its tabs, Patch last', out)
 
         if want('switch_keeps_edits'):
-            line = '; area switch test'
-            acts = ['area:story', 'tab:scripts', 'scripts.select:y01', 'scripts.insert:1:' + line, 'scripts.expectmodified:1',
+            line = '    give mode=monster id="Silver Fang" level=7 popup=1'
+            acts = ['area:story', 'tab:scripts', 'scripts.select:y01', 'scripts.insert:146:' + line, 'scripts.expectmodified:1',
                     'area:maps', 'expecttabs:' + AREA_TABS['maps'], 'area:story', 'expecttabs:' + AREA_TABS['story'],
-                    'scripts.expecttext:' + line, 'scripts.expectmodified:1', 'expectnot:not kept']
+                    'scripts.expecttext:level=7 popup=1', 'scripts.expectmodified:1', 'expectnot:not kept']
             rc, out, _ = run('switch_keeps_edits', acts, ['--disc', iso])
             check(ok_run(rc, out), 'switch_keeps_edits: the script edit survives two switches, no lost-edits warning', out)
 
