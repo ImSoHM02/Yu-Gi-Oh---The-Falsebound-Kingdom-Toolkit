@@ -236,7 +236,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     (the editor of the selected message, `\n` for a line break, then as if the box was left), `edittextwide:<text>`, `reverttext:<id>`,
     `revertall`, `undo`, `redo`, `addpatch`, `export[:<path>]`, `import[:<path>]`, `dump[:<path>]`, `filter:<text>`, `editedonly:1|0`,
     `columns:<group>=1|0`, `columnsmenu` (the Columns… popup, when some groups do not fit), `usedall:<kind>` (Used by's "and N more" list of
-    that kind, e.g. `Enemy armies`), `opendiff`, `closepopups` (also closes those two), `gotochange:<n>`, `navigate:monster:<n>|marshal:<n>|skill:<n>|message:<id>` (as
+    that kind, e.g. `Enemy armies`), `opendiff`, `closepopups` (also closes those two), `gotochange:<n>`, `openmodel:<row>` (Open model under a row of the monster table), `navigate:monster:<n>|marshal:<n>|skill:<n>|message:<id>` (as
     another tab's link: `Tab::navigate` with that target selects the row or message and scrolls to it), the find actions `findopen[:<query>]`, `findquery:<text>`,
     `findcase:1|0`, `findnext`, `findprev`, `findclose`, and the checks `expectvalue:<section>:<key>=<value>`,
     `expectorig:<section>:<key>=<value>`, `expecttext:<id>=<text>` (line breaks as `[100]`), `expectchanges:<n>`, `expectfits:0|1|2`,

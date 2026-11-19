@@ -40,7 +40,10 @@ Double-click `fk_toolkit.exe`. The start screen has **Open disc image…** (a na
 **Apply someone's .fkp patch…** (it asks for the `.fkp` file, then for your disc image, and opens the Patch tab with the patch's entries in
 the pending list, ready to write a patched copy), the recently opened images with when they were opened (**Open** on each; a missing file
 says so), the option to reopen the last image at start (on by default), the guides (README, SCRIPTS, EVENTS, DATA, IMPORT and STAGES, opened with
-the program Windows uses for `.md` files, else Notepad; they are copied to `guides/` next to the program) and what each tab does. The tabs
+the program Windows uses for `.md` files, else Notepad; they are copied to `guides/` next to the program) and the question **What do you
+want to work on?**: Monsters, Battles & maps, Story, Explore the game or All tools, each naming its tabs. The window then shows only that
+area's tabs, and Patch in every area. Pick before or after opening the disc (the last image reopens in the background while you pick); **Ask at
+start** turns the question off. The tabs
 stay disabled until a disc is open. Opening runs in the background with a progress bar; the image is checked first:
 
 * a plain image must carry the GameCube disc magic, the game id `GYFEA4` and the retail `main.dol` (SHA-1
@@ -58,11 +61,15 @@ restart: running jobs are cancelled first, the tabs free what they hold, and the
 ### The window
 
 * **Menu bar.** File (Open disc image… `Ctrl+O`, Apply someone's .fkp patch…, Recent, Close disc image, Exit), Edit (the current tab's
-  edit commands), View (Theme: dark or light; Text size: 90 to 150 %; Log; the current tab's view options), Tools (switch tabs, the
+  edit commands), View (Area; Theme: dark or light; Text size: 90 to 150 %; Log; the current tab's view options), Tools (switch tabs, the
   current tab's tools, open the settings folder), Help (Guides, where the documentation is, About). The open disc is named at the right
   of the menu bar (file name, game id, retail or not; the full path as a tooltip).
+* **Areas.** The control at the left of the tabs (or View > Area) switches what you work on at any time; tabs are only hidden, so
+  edits and open files stay. A link into a tab of another area (Open model in Text & Data) switches area and says so in the status bar.
+  Text & Data shows the area's tables.
 * **Tabs.** Model Viewer, Scene, Import, Scripts, Cut-scenes, New arenas, Stages, New monsters, Effect skins, Text & Data,
-  Patch. The Patch tab carries the number of pending entries. `Ctrl+Tab` and `Ctrl+Shift+Tab` go to the next and previous tab.
+  Patch, as the area shows them. The Patch tab carries the number of pending entries. `Ctrl+Tab` and `Ctrl+Shift+Tab` go to the next and
+  previous tab.
 * **Toolbar row.** A full-width row under the tabs with the current tab's actions in named clusters, and the tab's one primary action at
   the right end (on the Patch tab: Update all while entries are out of date, else Write .fkp patch…).
 * **Status bar.** The same order on every tab: what is selected, where it is, its size, then the pending patch ("Patch: 3 pending, 1 out

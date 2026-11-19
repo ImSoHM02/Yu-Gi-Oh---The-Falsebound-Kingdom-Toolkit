@@ -331,6 +331,14 @@ private:
     bool layout_fits() const;
     void go_to_cell(const FkdTable* t, int row, int field);
     void pick_view(int i);
+    /* the area (tk_areas.h): the tree shows its groups (and the current table's); a table is remembered per area */
+    int view_cat(int i) const;
+    bool cat_shown(Context& ctx, int k) const;
+    void follow_area(Context& ctx);
+    std::string shown_cats(Context& ctx);
+    Area seen_area = Area::All;
+    bool area_checked = false;
+    int area_view[kAreaCount] = { -1, -1, -1, -1, -1 };
     void revert_all(Context& ctx);
     void revert_row(Context& ctx, const FkdTable* t, int r);
 
@@ -391,6 +399,7 @@ private:
 
 void DataTab::on_disc_opened(Context& ctx)
 {
+    area_checked = false;
     fkd_db_free(db);
     db = nullptr;
     open_error.clear();
@@ -1631,9 +1640,78 @@ const char* const kCats[5] = { "Text", "Monsters and marshals", "Arenas", "Stage
 const char* const kCatKeys[5] = { "", "Cards and levels", "Arenas", "Stages", "Missions" };
 } // namespace
 
+int DataTab::view_cat(int i) const
+{
+    if (i >= ntables()) {
+        return 0;
+    }
+    const char* c = fkd_table_at(i)->category != nullptr ? fkd_table_at(i)->category : "";
+    for (int k = 1; k < 5; k++) {
+        if (std::strcmp(c, kCatKeys[k]) == 0) {
+            return k;
+        }
+    }
+    return -1;
+}
+
+bool DataTab::cat_shown(Context& ctx, int k) const
+{
+    return area_has_data_category(ctx.area(), kCats[k]) || k == view_cat(view);
+}
+
+/* A new area: remember this one's table; a table the new area hides gives way to the one last used there, else its first. */
+void DataTab::follow_area(Context& ctx)
+{
+    Area a = ctx.area();
+    bool changed = a != seen_area;
+    if (changed) {
+        area_view[(int)seen_area] = view;
+        seen_area = a;
+    }
+    if (db == nullptr || (!changed && area_checked) || a == Area::Explore) {
+        return;
+    }
+    area_checked = true;
+    int vc = view_cat(view);
+    if (vc >= 0 && area_has_data_category(a, kCats[vc])) {
+        return;
+    }
+    int r = area_view[(int)a];
+    if (r >= 0 && r <= ntables() && view_cat(r) >= 0 && area_has_data_category(a, kCats[view_cat(r)])) {
+        pick_view(r);
+        return;
+    }
+    for (int k = 0; k < 5; k++) {
+        if (!area_has_data_category(a, kCats[k])) {
+            continue;
+        }
+        for (int i = 0; i <= ntables(); i++) {
+            if (view_cat(i) == k) {
+                pick_view(i);
+                return;
+            }
+        }
+    }
+}
+
+/* the groups the tree shows, in its order: "Text|Missions" */
+std::string DataTab::shown_cats(Context& ctx)
+{
+    std::string out;
+    for (int k = 0; k < 5; k++) {
+        bool any = false;
+        for (int i = 0; i <= ntables() && !any; i++) {
+            any = view_cat(i) == k;
+        }
+        if (any && cat_shown(ctx, k)) {
+            out += (out.empty() ? "" : "|") + std::string(kCats[k]);
+        }
+    }
+    return out;
+}
+
 void DataTab::draw_tree(Context& ctx, float height)
 {
-    (void)ctx;
     const ui::Palette& p = ui::pal();
     ui::FrameOpts fo;
     fo.height = height;
@@ -1663,6 +1741,9 @@ void DataTab::draw_tree(Context& ctx, float height)
         for (int k = 0; k < 5; k++) {
             std::vector<int> items;
             int edits = 0;
+            if (!cat_shown(ctx, k)) {
+                continue;
+            }
             if (k == 0) {
                 items.push_back(ntables());
                 edits = text_count;
@@ -3313,6 +3394,7 @@ void DataTab::draw_panel(Context& ctx)
         ui::end_frame();
         return;
     }
+    follow_area(ctx);
     refresh_budget();
     refresh_counts();
     find_keys(ctx);
@@ -3503,6 +3585,25 @@ bool DataTab::test_action(Context& ctx, const std::string& verb, const std::stri
             }
         }
         ctx.test_fail("data.view: no view " + arg);
+        return true;
+    }
+    if (verb == "expectcats") { /* the tree's groups, in order: <name|name|...> (the app's expectcats:) */
+        follow_area(ctx);
+        std::string have = shown_cats(ctx);
+        if (have != arg) {
+            ctx.test_fail("data groups are \"" + have + "\", not \"" + arg + "\"");
+        } else {
+            ctx.log(Level::Info, "[test-ui] ok: data groups %s", have.c_str());
+        }
+        return true;
+    }
+    if (verb == "openmodel") { /* openmodel:<row>: Open model under the monsters table's row */
+        int e = find_entry(ctx.disc().cat, "monster:" + arg);
+        if (view >= ntables() || std::strcmp(fkd_table_at(view)->key, "monster") != 0 || e < 0) {
+            ctx.test_fail("data.openmodel: not on the monster table, or no model for row " + arg);
+            return true;
+        }
+        viewer_show_entry(ctx, e);
         return true;
     }
     if (verb == "navigate") { /* navigate:monster:6 | marshal:N | skill:N | message:<id>, as another tab's link */

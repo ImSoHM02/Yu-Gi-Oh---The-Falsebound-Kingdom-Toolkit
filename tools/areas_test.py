@@ -9,7 +9,7 @@ In a temporary folder (deleted afterwards; TK_KEEP=1 keeps it), one toolkit run 
   cli_area_maps          --area maps starts in Battles & maps
   bad_area_falls_back    --area nope: All tools and one log line
   tabs_per_area          each area shows its tabs, in order, Patch last
-  switch_keeps_edits     an edited script line survives two area switches; no "edits were not kept" warning
+  switch_keeps_edits     an edited script line and a Text & Data value survive two area switches; no "edits were not kept" warning
   disc_opened_in_area    a disc opened in Explore the game shows only Model Viewer, Scene and Patch
   patch_across_areas     an entry added in Monsters stays pending in Explore the game; Update rebuilds it from the hidden tab
   cards_pick_before_disc a start-screen card picked before the disc opens applies when it opens, and is saved
@@ -121,8 +121,10 @@ def main():
         if want('switch_keeps_edits'):
             line = '    give mode=monster id="Silver Fang" level=7 popup=1'
             acts = ['area:story', 'tab:scripts', 'scripts.select:y01', 'scripts.insert:146:' + line, 'scripts.expectmodified:1',
+                    'tab:data', 'data.set:monster.0:base_atk=3500', 'tab:scripts',
                     'area:maps', 'expecttabs:' + AREA_TABS['maps'], 'area:story', 'expecttabs:' + AREA_TABS['story'],
-                    'scripts.expecttext:level=7 popup=1', 'scripts.expectmodified:1', 'expectnot:not kept']
+                    'scripts.expecttext:level=7 popup=1', 'scripts.expectmodified:1',
+                    'data.expectvalue:monster.0:base_atk=3500', 'expectnot:not kept']
             rc, out, _ = run('switch_keeps_edits', acts, ['--disc', iso])
             check(ok_run(rc, out), 'switch_keeps_edits: the script edit survives two switches, no lost-edits warning', out)
 

@@ -35,7 +35,9 @@ range, refused with the reason); edited cells are yellow and revert with a right
 editor; **Find** (Ctrl+F), **Changes**, **Undo**/**Redo**, **Export edits** and **Import edits** (the file below), and **Add to patch**,
 which puts the edited `main.dol` in the Patch tab's list. Its budget line shows how much of the text region the edits use. The views
 are grouped in rows: the text and the card tables, then **Arenas** (Scenery, Fog, Lights, Battle camera), **Stages** (Scenery, Fog,
-Lights) and **Missions** (Missions, Enemy armies, Start units, Debug duels, Mission counts). Rows of those tables carry several ids
+Lights) and **Missions** (Missions, Enemy armies, Start units, Debug duels, Mission counts). The tree shows the groups of the area you
+work in: Monsters and marshals in Monsters, Arenas and Stages in Battles & maps, the text and Missions in Story, all of them in All tools.
+Edits in hidden groups are kept and go into Add to patch. Rows of those tables carry several ids
 ("4.2.6" is arena 4, time 2, light 6) and the row filter takes them ("4.2" shows the eight lights of arena 4 at time 2). Floats show as
 numbers with a point, masks and flag bytes in hex with their meaning beside them, colours with a swatch (a click on it opens a colour
 picker; the value is kept when the mouse is let go), monsters, marshals and items by name (a name can be typed too).

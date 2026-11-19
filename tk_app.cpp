@@ -684,6 +684,16 @@ struct App::Impl : public Context {
         asking = false;
         for (size_t i = 0; i < tabs.size(); i++) {
             if (std::strcmp(tabs[i]->id(), id) == 0) {
+                if (!tab_shown(i)) {
+                    /* a link into a tab this area hides: the narrowest area that has it, and a note on the status bar */
+                    Area to = area_for_tab(id, area_);
+                    switch_area(to, true);
+                    std::string msg = std::string("Switched to ") + area_title(to) + " to open " + tabs[i]->title() + ".";
+                    add_log_from(Level::Info, "area: " + msg, tabs[i].get());
+                    note = log_lines.back();
+                    note_plain = msg;
+                    note_t = std::chrono::steady_clock::now();
+                }
                 select_req = (int)i;
                 current = (int)i;
                 focus_body = true;
