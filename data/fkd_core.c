@@ -785,7 +785,7 @@ static void unit_name(const FkdDb* db, int marshal, char* out, size_t n)
 
 void fkd_row_name(const FkdDb* db, const FkdTable* t, int row, char* out, size_t n)
 {
-    static const char* const stat_names[3] = { "stat A (ATK/DEF)", "stat B (HP)", "stat C (energy)" };
+    static const char* const stat_names[3] = { "Battle-P (ATK/DEF)", "Life-P (HP)", "Action-P (energy)" };
     int ids[3];
     char u[160];
 

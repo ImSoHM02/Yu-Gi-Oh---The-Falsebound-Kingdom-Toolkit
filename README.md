@@ -1081,7 +1081,7 @@ You change what you want; the rest stays the donor's.
   as the model of a new monster with the import's donor. A model of its own is still moved by the donor's attack effect: pick a donor
   built the same way.
 * **Effects**: the basic attack's module (**donor** or `0` to `182`) and an effect skin's name (the Effect skins tab makes skins).
-* **Members**: every member of the monster record by group (stats, size, animation windows, Battle Art, Special, abilities),
+* **Members**: every member of the monster record by group (stats, size, animation windows, Battle Arts (the Battle Art and the Special), abilities),
   the value (click to edit; enum names work as in Text & Data), the donor's value beside it; edited ones are tinted teal. The tooltip
   names the member, its range and its key in the file. `book_order` and `alpha_order` (the card menu's sort numbers) take 0 to 9999.
 

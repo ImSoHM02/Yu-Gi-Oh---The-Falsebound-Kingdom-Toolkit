@@ -46,7 +46,7 @@ picker; the value is kept when the mouse is let go), monsters, marshals and item
 |---|---|---|
 | `monster` | 187 monsters (ids `0x00`-`0xBA`): stats, growth class, energy, speed, size, affinities, the Battle Art, the Special and its effect module, three abilities, the card number, and their names and texts | `MonsterDef` x 187 at `0x80175540`, card numbers `u16` x `0xBC` at `0x80179092` |
 | `skill` | 61 items, magic cards included: category, target mode, effect, values, shop price, refill price, uses, start stock, effect module, name | `SkillDef` x 61 at `0x801788BE` |
-| `marshal` | 57 marshals: growth class, stats A/B/C, affinities, ability and its level, name | `MarshalDef` x 57 at `0x80177F9E` |
+| `marshal` | 57 marshals: growth class, Battle-P, Life-P and Action-P, affinities, ability and its level, name | `MarshalDef` x 57 at `0x80177F9E` |
 | `growth` | the monster level-up table: 12 classes x 20 groups of five levels | `GrowthRec` x 240 at `0x801782A0` |
 | `exp` | the experience needed for levels 1 to 100 | `u16` x 100 at `0x801781D8` |
 | `marshal_growth` | the marshal growth periods: 10 classes x 3 stats | `u8` x 30 at `0x80178750` |
