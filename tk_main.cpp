@@ -145,7 +145,8 @@ void usage()
                 "  --dump-joints <sel,..|all> --dump-out <dir> [--dump-step N]   test option: every joint's matrix as drawn, at the rest\n"
                 "                               pose and every Nth frame of every animation set, one binary file per model (README.md)\n"
                 "  --no-verify                  accept a disc that is not the USA GYFEA4\n"
-                "  --no-reopen                  do not reopen the last ISO at start\n");
+                "  --no-reopen                  do not reopen the last ISO at start\n"
+                "  --area <id>                  start in an area: monsters, maps, story, explore or all\n");
 }
 
 /* --gltf-prop: a static prop from a glTF, with the conversion report on stdout. 0 written, 1 refused. */
@@ -659,6 +660,7 @@ int main(int argc, char* argv[])
         else if (s == "--list") o.list = true;
         else if (s == "--no-verify") o.verify = false;
         else if (s == "--no-reopen") o.no_reopen = true;
+        else if (s == "--area") next(o.area);
         else if (s == "--no-anim") o.anim = false;
         else if (s == "--shot-ui") o.shot_ui = true;
         else if (s == "--shot-no-grid") o.shot_grid = false;

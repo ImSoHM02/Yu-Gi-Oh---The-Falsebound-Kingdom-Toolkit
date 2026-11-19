@@ -36,6 +36,7 @@ struct Options {
     int tex_format = -1;
     bool keep_matanim = false;
     bool no_reopen = false;                   /* --no-reopen: do not reopen the last ISO at start */
+    std::string area;                         /* --area <id>: the area for this run (tk_areas.h), no start-screen question */
     std::string scene_file;                   /* --scene <file.fkscene>: open it in the Scene tab at start */
     std::string scene_capture;                /* --scene-capture <png>: capture the scene, then exit */
     int capture_w = 0, capture_h = 0;         /* --capture-size WxH (0 = the scene file's) */

@@ -41,6 +41,7 @@
 #include <regex>
 #include <thread>
 
+#include "tk_areas.h"
 #include "tk_options.h"
 #include "tk_ui.h"
 #include "port_screenshot.h"
@@ -348,6 +349,41 @@ struct App::Impl : public Context {
     std::vector<std::unique_ptr<Tab>> tabs;
     int current = 0;
     int select_req = -1; /* a tab selected by code (applied with ImGuiTabItemFlags_SetSelected) */
+    /* the area (tk_areas.h): the tabs shown; area_tab: the tab last current in each area */
+    Area area_ = Area::All;
+    int area_tab[kAreaCount] = { -1, -1, -1, -1, -1 };
+    bool asking = false; /* the start screen asks what to work on (setting ui_area_ask; not a test or --area run) */
+    bool tab_shown(size_t i) const { return i < tabs.size() && area_has_tab(area_, tabs[i]->id()); }
+    void show_current()
+    {
+        if (tab_shown((size_t)current)) {
+            return;
+        }
+        for (size_t i = 0; i < tabs.size(); i++) {
+            if (tab_shown(i)) {
+                current = select_req = (int)i;
+                focus_body = true;
+                return;
+            }
+        }
+    }
+    /* the switcher (View > Area, the tab row's control, a start-screen card, the area: test action); saved as ui_area */
+    void switch_area(Area a, bool save)
+    {
+        area_tab[(int)area_] = current;
+        area_ = a;
+        asking = false;
+        if (save) {
+            set_setting("ui_area", area_id(a));
+        }
+        int t = area_tab[(int)a];
+        if (t >= 0 && tab_shown((size_t)t) && t != current) {
+            current = select_req = t;
+            focus_body = true;
+        }
+        show_current();
+    }
+    Area area() const override { return area_; }
 
     Disc disc_;
     bool disc_open = false;
@@ -2549,6 +2585,41 @@ bool App::Impl::run_test_action(const std::string& action)
         select_tab(arg.c_str());
         return true;
     }
+    if (verb == "area") { /* area:<id>: as the switcher */
+        Area ar;
+        if (!area_from_id(arg.c_str(), &ar)) {
+            test_fail("area: no area " + arg);
+            return true;
+        }
+        switch_area(ar, true);
+        return true;
+    }
+    if (verb == "expectarea") {
+        if (arg != area_id(area_)) {
+            test_fail(std::string("area is ") + area_id(area_) + ", not " + arg);
+        } else {
+            log(Level::Info, "[test-ui] ok: area %s", arg.c_str());
+        }
+        return true;
+    }
+    if (verb == "expecttabs") { /* the tabs the strip shows, in order: <id,id,...> */
+        std::string have;
+        for (size_t i = 0; i < tabs.size(); i++) {
+            if (tab_shown(i)) {
+                have += (have.empty() ? "" : ",") + std::string(tabs[i]->id());
+            }
+        }
+        if (have != arg) {
+            test_fail("tabs are " + have + ", not " + arg);
+        } else {
+            log(Level::Info, "[test-ui] ok: tabs %s", have.c_str());
+        }
+        return true;
+    }
+    if (verb == "expectcats") { /* Text & Data's groups in its tree: <name|name|...> */
+        Tab* d = find_tab("data");
+        return d != nullptr && as_tab(d, [&] { return d->test_action(*this, verb, arg); });
+    }
     if (verb == "wait") {
         test_wait = std::max(1, std::atoi(arg.c_str()));
         return true;
@@ -3061,6 +3132,19 @@ int App::run(const char* aurora_user_path, std::shared_ptr<void> preloaded)
     std::stable_sort(reg.begin(), reg.end(), [](const TabEntry& x, const TabEntry& y) { return x.order < y.order; });
     for (const TabEntry& e : reg) {
         a.tabs.push_back(e.factory());
+    }
+    /* the area: --area, else the saved one (All tools for test runs and --disc runs) */
+    {
+        bool cli = !o.area.empty();
+        std::string want = cli ? o.area : (!a.testing_ && o.disc.empty()) ? a.setting("ui_area", "all") : std::string("all");
+        Area ar = Area::All;
+        if (!area_from_id(want.c_str(), &ar)) {
+            a.log(Level::Info, "area: unknown \"%s\", using All tools", want.c_str());
+            ar = Area::All;
+        }
+        a.area_ = ar;
+        a.asking = !cli && !a.testing_ && o.disc.empty() && a.setting("ui_area_ask", "1") == "1";
+        a.show_current();
     }
     /* test actions */
     {

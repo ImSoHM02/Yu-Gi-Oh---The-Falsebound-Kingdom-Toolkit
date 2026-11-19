@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "mv_core.h"
+#include "tk_areas.h"
 #include "isotool/fk_iso.h"
 
 namespace tk {
@@ -166,7 +167,10 @@ public:
     virtual int rebuild_out_of_date() = 0;
 
     /* ---- tabs and the 3D viewport ---- */
+    /* Selects the tab; one hidden in the current area (tk_areas.h) switches to an area that has it, with a status note. */
     virtual void select_tab(const char* id) = 0;
+    /* The area the window shows (tk_areas.h): which tabs, and which Text & Data groups. */
+    virtual Area area() const = 0;
     virtual Tab* find_tab(const char* id) = 0;
     /* The viewport rectangle of the current frame (window pixels; right of the panel, between the toolbar and the status bar). */
     virtual void viewport_rect(float& x, float& y, float& w, float& h) const = 0;

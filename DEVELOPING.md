@@ -44,7 +44,9 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     order), `expectnot:<text>`, `mark`, `cancelsoon:<frames>` (cancel the jobs of the next action after that many frames), `log:1|0` (the
     log strip), `about:1|0`, `exit`, `theme:dark|light`, `textsize:<percent>` (75 to 200; both saved like the View menu's),
     `navkey:<tab|shift+tab|space|enter|esc|up|down|left|right>[*<n>]` (keyboard navigation through ImGui's input queue),
-    `expectpatchsummary:<text>` (the status bar's patch text contains it), `uigallery:1|0` (every component of `tk_ui.h` in one window, in the
+    `expectpatchsummary:<text>` (the status bar's patch text contains it), `area:<id>` (as the area switcher, saved), `expectarea:<id>`,
+    `expecttabs:<id,id,...>` (the tabs shown, in order; it also fails when the current tab is hidden), `expectcats:<name|name|...>` (Text
+    & Data's groups in its tree, in order), `uigallery:1|0` (every component of `tk_ui.h` in one window, in the
     current theme), `expectnotice:<text>` (the status bar's message, as shown, contains it), `noticeclick` (a click on that message: View >
     Log at its line), `expectdropped:<text>` (the start screen's "Edits were not kept" banner contains it), `mouse:<x>,<y>` (the pointer
     held there, window pixels, for hover states) and `mouse:off`, `mousedown:1|0` (the left button held down at that point, for pressed
