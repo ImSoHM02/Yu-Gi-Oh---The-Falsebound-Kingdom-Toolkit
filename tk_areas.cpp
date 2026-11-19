@@ -2,6 +2,7 @@
 #include "tk_areas.h"
 
 #include <cstring>
+#include <initializer_list>
 
 namespace tk {
 
