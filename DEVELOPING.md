@@ -44,12 +44,15 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     order), `expectnot:<text>`, `mark`, `cancelsoon:<frames>` (cancel the jobs of the next action after that many frames), `log:1|0` (the
     log strip), `about:1|0`, `exit`, `theme:dark|light`, `textsize:<percent>` (75 to 200; both saved like the View menu's),
     `navkey:<tab|shift+tab|space|enter|esc|up|down|left|right>[*<n>]` (keyboard navigation through ImGui's input queue),
-    `expectpatchsummary:<text>` (the status bar's patch text contains it), `uigallery:1|0` (every component of `tk_ui.h` in one window, in the
+    `expectpatchsummary:<text>` (the status bar's patch text contains it), `area:<id>` (as the area switcher, saved), `expectarea:<id>`,
+    `expecttabs:<id,id,...>` (the tabs shown, in order; it also fails when the current tab is hidden), `expectcats:<name|name|...>` (Text
+    & Data's groups in its tree, in order), `uigallery:1|0` (every component of `tk_ui.h` in one window, in the
     current theme), `expectnotice:<text>` (the status bar's message, as shown, contains it), `noticeclick` (a click on that message: View >
     Log at its line), `expectdropped:<text>` (the start screen's "Edits were not kept" banner contains it), `mouse:<x>,<y>` (the pointer
     held there, window pixels, for hover states) and `mouse:off`, `mousedown:1|0` (the left button held down at that point, for pressed
     states, and let go; move the pointer off the item first, or the release is a click), `navinfo` (logs where the keyboard focus is); the start screen: `start.applyfkp` (dialogs `start_fkp`, then
-    `open_iso`), `start.guide:<0..5>` (README, SCRIPTS, EVENTS, DATA, IMPORT, STAGES; a test run only logs the path), `start.reopen:1|0`;
+    `open_iso`), `start.guide:<0..5>` (README, SCRIPTS, EVENTS, DATA, IMPORT, STAGES; a test run only logs the path), `start.reopen:1|0`, `startcard:<area id>` (a card of
+    "What do you want to work on?"), `startcards:1|0` (that question shown, as at a start with Ask at start; test runs never ask);
   * Model Viewer (`viewer.`): `select:<sel>`, `set:<n>`, `frame:<f>`, `expectmodel:<text>`, and `model`, `modeltex`, `tpl`,
     `allmonsters`, `alltextures`, `browse` (also without the `viewer.` prefix); the view with the real mouse
     (events through ImGui's input queue, one per frame): `viewdrag:<dx>,<dy>[,<button>]` (a drag from the view's middle; 0 left, 1 right,
@@ -233,7 +236,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     (the editor of the selected message, `\n` for a line break, then as if the box was left), `edittextwide:<text>`, `reverttext:<id>`,
     `revertall`, `undo`, `redo`, `addpatch`, `export[:<path>]`, `import[:<path>]`, `dump[:<path>]`, `filter:<text>`, `editedonly:1|0`,
     `columns:<group>=1|0`, `columnsmenu` (the Columns… popup, when some groups do not fit), `usedall:<kind>` (Used by's "and N more" list of
-    that kind, e.g. `Enemy armies`), `opendiff`, `closepopups` (also closes those two), `gotochange:<n>`, `navigate:monster:<n>|marshal:<n>|skill:<n>|message:<id>` (as
+    that kind, e.g. `Enemy armies`), `opendiff`, `closepopups` (also closes those two), `gotochange:<n>`, `openmodel:<row>` (Open model under a row of the monster table), `navigate:monster:<n>|marshal:<n>|skill:<n>|message:<id>` (as
     another tab's link: `Tab::navigate` with that target selects the row or message and scrolls to it), the find actions `findopen[:<query>]`, `findquery:<text>`,
     `findcase:1|0`, `findnext`, `findprev`, `findclose`, and the checks `expectvalue:<section>:<key>=<value>`,
     `expectorig:<section>:<key>=<value>`, `expecttext:<id>=<text>` (line breaks as `[100]`), `expectchanges:<n>`, `expectfits:0|1|2`,

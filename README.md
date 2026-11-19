@@ -40,7 +40,10 @@ Double-click `fk_toolkit.exe`. The start screen has **Open disc image…** (a na
 **Apply someone's .fkp patch…** (it asks for the `.fkp` file, then for your disc image, and opens the Patch tab with the patch's entries in
 the pending list, ready to write a patched copy), the recently opened images with when they were opened (**Open** on each; a missing file
 says so), the option to reopen the last image at start (on by default), the guides (README, SCRIPTS, EVENTS, DATA, IMPORT and STAGES, opened with
-the program Windows uses for `.md` files, else Notepad; they are copied to `guides/` next to the program) and what each tab does. The tabs
+the program Windows uses for `.md` files, else Notepad; they are copied to `guides/` next to the program) and the question **What do you
+want to work on?**: Monsters, Battles & maps, Story, Explore the game or All tools, each naming its tabs. The window then shows only that
+area's tabs, and Patch in every area. Pick before or after opening the disc (the last image reopens in the background while you pick); **Ask at
+start** turns the question off. The tabs
 stay disabled until a disc is open. Opening runs in the background with a progress bar; the image is checked first:
 
 * a plain image must carry the GameCube disc magic, the game id `GYFEA4` and the retail `main.dol` (SHA-1
@@ -52,16 +55,21 @@ After loading, the SHA-1 of the whole image is computed in the background (about
 Patch tab shows it. **File > Close disc image** and opening another image work without a
 restart: running jobs are cancelled first, the tabs free what they hold, and the pending patch list is emptied.
 
-`fk_toolkit --disc <iso>` opens the image at start (a wrong image ends the program with the reason).
+`fk_toolkit --disc <iso>` opens the image at start (a wrong image ends the program with the reason). `--area <id>` starts in an area
+(`monsters`, `maps`, `story`, `explore` or `all`).
 
 ### The window
 
 * **Menu bar.** File (Open disc image… `Ctrl+O`, Apply someone's .fkp patch…, Recent, Close disc image, Exit), Edit (the current tab's
-  edit commands), View (Theme: dark or light; Text size: 90 to 150 %; Log; the current tab's view options), Tools (switch tabs, the
+  edit commands), View (Area; Theme: dark or light; Text size: 90 to 150 %; Log; the current tab's view options), Tools (switch tabs, the
   current tab's tools, open the settings folder), Help (Guides, where the documentation is, About). The open disc is named at the right
   of the menu bar (file name, game id, retail or not; the full path as a tooltip).
+* **Areas.** The control at the left of the tabs (or View > Area) switches what you work on at any time; tabs are only hidden, so
+  edits and open files stay. A link into a tab of another area (Open model in Text & Data) switches area and says so in the status bar.
+  Text & Data shows the area's tables.
 * **Tabs.** Model Viewer, Scene, Import, Scripts, Cut-scenes, New arenas, Stages, New monsters, Effect skins, Text & Data,
-  Patch. The Patch tab carries the number of pending entries. `Ctrl+Tab` and `Ctrl+Shift+Tab` go to the next and previous tab.
+  Patch, as the area shows them. The Patch tab carries the number of pending entries. `Ctrl+Tab` and `Ctrl+Shift+Tab` go to the next and
+  previous tab.
 * **Toolbar row.** A full-width row under the tabs with the current tab's actions in named clusters, and the tab's one primary action at
   the right end (on the Patch tab: Update all while entries are out of date, else Write .fkp patch…).
 * **Status bar.** The same order on every tab: what is selected, where it is, its size, then the pending patch ("Patch: 3 pending, 1 out
@@ -97,7 +105,7 @@ their main content first: in Text & Data the record's values keep the room and U
 
 `fk_toolkit.ini` in the toolkit's user folder (`%APPDATA%\fk_toolkit\`, or `--user-dir <dir>`), next to Aurora's `imgui.ini`. It keeps
 the recent images (and when they were opened) and the last one, the export folder, the panel width, the theme (`ui_theme`), the text size
-(`ui_text_size`, percent), the game program of **Test in game…** (`test_game_program`, `test_game_own_saves`), the widths of the side lists (`viewer_list_w`, `scene_list_w`, `import_list_w`, `data_tree_w`) and the last
+(`ui_text_size`, percent), the area (`ui_area`) and whether the start screen asks for one (`ui_area_ask`), the game program of **Test in game…** (`test_game_program`, `test_game_own_saves`), the widths of the side lists (`viewer_list_w`, `scene_list_w`, `import_list_w`, `data_tree_w`) and the last
 folders of each dialog. Tools > Open the settings folder shows it.
 
 ## Making a mod
@@ -1195,6 +1203,7 @@ Settings: the view and the folder of the dialogs are remembered. Edits live unti
 | `--user-dir <dir>` | the user folder (settings, ImGui state) and the shader caches (`dawn_cache.db`, `pipeline_cache.db`); `PORT_CACHE_DIR` moves the caches on their own; the toolkit never touches a memory card |
 | `--no-verify` | accept a disc that is not the USA GYFEA4 (warnings instead) |
 | `--no-reopen` | do not reopen the last image at start |
+| `--area <id>` | start in an area: `monsters`, `maps`, `story`, `explore` or `all` (for this run; an unknown one is `all`) |
 | `--list` | print the catalogue (904 entries), no window |
 | `--text <id,..>` | print messages of the game's text bank (monster names are message `id + 0xB7`) |
 | `--info <sel,..>` | print what archives hold (joints, DObjs, PObjs, textures, animation sets with frame counts, rest-pose bounds), no window. `sel` is a monster id or `group:id` (1 event scenes, 2 arena pieces `arena*100+piece`, 3 stage pieces) |
