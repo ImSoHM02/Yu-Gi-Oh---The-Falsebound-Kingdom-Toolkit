@@ -87,8 +87,8 @@ def main():
         rc, out = toolkit(tk, iso, tmp, [
             'tab:patch', 'patch.extract:Model/MONSTER.MRG:4',
             'tab:monsters', 'monsters.new:6', 'monsters.set:key=test_fire_drake', 'monsters.set:id=0xC0', 'monsters.set:name=Fire Drake',
-            'monsters.set:base_hp=4321', 'monsters.set:base_atk=3210', 'monsters.set:special1_desc=Burns one enemy.\\nTwo turns.',
-            'monsters.set:trait.0.name=Drake Scale', 'monsters.setbad:fx_module=5', 'monsters.setbad:id=0x10', 'monsters.setbad:base_hp=70000',
+            'monsters.set:base_hp=4321', 'monsters.set:base_atk=3210', 'monsters.set:battle_art_desc=Burns one enemy.\\nTwo turns.',
+            'monsters.set:ability.0.name=Drake Scale', 'monsters.setbad:fx_module=5', 'monsters.setbad:id=0x10', 'monsters.setbad:base_hp=70000',
             'monsters.setbad:name=Café', 'monsters.picture:' + pic, 'monsters.model:' + model, 'monsters.set:basic_effect=172',
             'monsters.set:effect_skin=test_green', 'monsters.new:54', 'monsters.set:key=test_guard', 'monsters.set:name=Iron Guard',
             'monsters.expecterrors:0', 'monsters.expectvalue:id=187', 'monsters.addpatch',
@@ -101,7 +101,7 @@ def main():
         check(rc == 0 and '0 failures' in out, 'toolkit: two new monsters, a skin and a picture from a PNG; refused values refused; .fkp refused; mod folder written', out)
         nm = read(os.path.join(mod1, 'data', 'new_monsters.toml'))
         check('[new_monster.test_fire_drake]' in nm and 'donor = 6' in nm and 'id = 192' in nm and 'base_hp = 4321' in nm and 'name = "Fire Drake"' in nm
-              and 'special1_desc = "Burns one enemy.\\nTwo turns."' in nm and 'model = "monsters/test_fire_drake/model.dat"' in nm
+              and 'ability.0.name = "Drake Scale"' in nm and 'battle_art_desc = "Burns one enemy.\\nTwo turns."' in nm and 'model = "monsters/test_fire_drake/model.dat"' in nm
               and 'basic_effect = 172' in nm and 'effect_skin = "test_green"' in nm and '[new_monster.test_guard]' in nm and 'fx_module' not in nm,
               'data/new_monsters.toml: both monsters with what differs from their donors', nm)
         md = read(os.path.join(mod1, 'monsters', 'test_fire_drake', 'model.dat'), 'rb')
@@ -124,6 +124,7 @@ def main():
             'data/new_monsters.toml', 'data/effect_skins.toml', 'monsters/test_fire_drake/model.dat', 'monsters/test_fire_drake/picture.tpl',
             'skins/test_green/texture45.png'])
         check(same, 'read back and written again: the same files')
+
 
         rc, out = toolkit(tk, iso, tmp, ['tab:monsters', 'monsters.new:6', 'monsters.set:id=0xC0', 'monsters.set:name=A', 'monsters.new:7',
                                           'monsters.set:id=0xC0', 'monsters.set:name=B', 'monsters.expecterrors:1', 'monsters.set:id=auto',

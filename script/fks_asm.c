@@ -29,7 +29,7 @@ typedef struct Line {
 
 typedef struct Val {
     int is_label;
-    int is_name; /* a quoted name whose kind (monster, marshal, skill card) depends on another argument */
+    int is_name; /* a quoted name whose kind (monster, marshal, item) depends on another argument */
     int num;
     char lab[48];
     char name[96];
@@ -347,7 +347,7 @@ static int parse_name_value(Asm* a, int line, const FksField* f, const char* s, 
     id = fks_name_lookup(a->names, f->sem, name);
     if (id == -1) {
         ERR(a, line, "no %s named \"%s\" (names as the game's text bank spells them, case and punctuation ignored)",
-            f->sem == SEM_MONSTER ? "monster" : f->sem == SEM_MARSHAL ? "marshal" : "skill card", name);
+            f->sem == SEM_MONSTER ? "monster" : f->sem == SEM_MARSHAL ? "marshal" : "item", name);
         return 0;
     }
     if (id == -2) {
@@ -798,7 +798,7 @@ static void add_label(Asm* a, const char* name, int slot, int line)
 }
 
 
-/* Quoted names in an argument that holds a monster, marshal or skill card id depending on another argument. */
+/* Quoted names in an argument that holds a monster, marshal or item id depending on another argument. */
 static void resolve_names(Asm* a, int line, Item* it)
 {
     const FksOp* op = it->op;
@@ -838,7 +838,7 @@ static void resolve_names(Asm* a, int line, Item* it)
             break;
         }
         if (sem < 0) {
-            ERR(a, line, "%s: a name does not fit here (it needs mode/kind to name a monster, marshal or skill card)", f->name);
+            ERR(a, line, "%s: a name does not fit here (it needs mode/kind to name a monster, marshal or item)", f->name);
             continue;
         }
         if (a->names == NULL) {
@@ -848,7 +848,7 @@ static void resolve_names(Asm* a, int line, Item* it)
         snprintf(q, sizeof(q), "%s", it->v[k].name);
         id = fks_name_lookup(a->names, sem, q);
         if (id < 0) {
-            ERR(a, line, id == -2 ? "\"%s\" matches more than one entry; use the number" : "no %s named \"%s\"", id == -2 ? q : (sem == SEM_MONSTER ? "monster" : sem == SEM_MARSHAL ? "marshal" : "skill card"), q);
+            ERR(a, line, id == -2 ? "\"%s\" matches more than one entry; use the number" : "no %s named \"%s\"", id == -2 ? q : (sem == SEM_MONSTER ? "monster" : sem == SEM_MARSHAL ? "marshal" : "item"), q);
             continue;
         }
         it->v[k].num = id;

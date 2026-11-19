@@ -7,8 +7,8 @@
  *
  * Ids: 19 (the game's own arena 19, which has no battle camera and hangs a battle) and 20 to 49. An arena starts as a copy of a
  * retail arena 0..18 (its donor: scenery placements, the fog and lights of the three times of day, the battle camera) or empty. `like`
- * (0..19) is the retail arena whose special cases it takes where the game tests an arena number: the trait terrain of the Adept
- * traits, the God-summon tint and camera of 14, 17 and 18 (which also start the camera cursor at column 2), the shore sounds of 2,
+ * (0..19) is the retail arena whose special cases it takes where the game tests an arena number: the terrain of the Adept
+ * abilities, the God-summon tint and camera of 14, 17 and 18 (which also start the camera cursor at column 2), the shore sounds of 2,
  * the map's sparks and water rings. Scenery placement n shows piece n: a file of the mod, `battle:<arena 0-18>:<piece>` or
  * `local:<stage 0-26>:<piece>` (read from the player's disc; nothing copied). A placement without a piece is empty.
  *

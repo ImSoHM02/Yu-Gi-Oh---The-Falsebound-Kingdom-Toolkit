@@ -587,7 +587,7 @@ private:
     bool names_in_data = false;       /* a name link opened the Text & Data tab */
     std::map<std::string, std::vector<int>> label_refs; /* label -> the lines that name it */
     struct NameRef {
-        int kind; /* 0 message, 1 monster, 2 marshal, 3 skill card */
+        int kind; /* 0 message, 1 monster, 2 marshal, 3 item */
         int id;
     };
     void names_of_line(const Script& s, int line, std::vector<NameRef>& out) const;
@@ -1053,7 +1053,7 @@ void ScriptsTab::recolor(Line& l)
     /* the class of one value (an item of a comma separated list) */
     auto value_cls = [&](const std::string& key, const std::string& item) -> Cls {
         if (item[0] == '"') {
-            return Cls::Name; /* the assembler looks every quoted value up as a monster, marshal or skill card name */
+            return Cls::Name; /* the assembler looks every quoted value up as a monster, marshal or item name */
         }
         if (is_number(item) || (item.size() > 1 && item[0] == '@' && is_number(item.substr(1)))) {
             return Cls::Number;
@@ -2431,7 +2431,7 @@ bool ScriptsTab::ed_complete(const std::vector<Line>& lines, Pos caret, bool exp
             if ((sem == SEM_MONSTER || sem == SEM_MARSHAL || sem == SEM_SKILL) && names != nullptr && (quoted || !bare.empty() || explicit_request)) {
                 /* monsters: the table, then the new monsters with a fixed id */
                 int n = sem == SEM_MONSTER ? FKS_MONSTER_TABLE + fks_new_monster_count(names) : sem == SEM_MARSHAL ? FKS_MARSHAL_COUNT : FKS_SKILL_COUNT;
-                const char* what = sem == SEM_MONSTER ? "monster" : sem == SEM_MARSHAL ? "marshal" : "skill card";
+                const char* what = sem == SEM_MONSTER ? "monster" : sem == SEM_MARSHAL ? "marshal" : "item";
                 std::set<std::string> seen;
 
                 for (int i = 0; i < n; i++) {
@@ -5024,7 +5024,7 @@ void ScriptsTab::revert_line(Context& ctx, int line)
     editor.bind(&s->lines, &s->ed);
 }
 
-/* The messages, monsters, marshals and skill cards a line names (from the build of the line, so quoted names count too). */
+/* The messages, monsters, marshals and items a line names (from the build of the line, so quoted names count too). */
 void ScriptsTab::names_of_line(const Script& s, int line, std::vector<NameRef>& out) const
 {
     out.clear();
@@ -5410,7 +5410,7 @@ void ScriptsTab::draw_names(Context& ctx)
         names_of_line(*s, std::max(0, std::min(s->ed.caret.line, (int)s->lines.size() - 1)), refs);
         if (refs.empty()) {
             ImGui::PushTextWrapPos(0.0f);
-            ui::text_dim("No message, monster, marshal or skill card on this line.");
+            ui::text_dim("No message, monster, marshal or item on this line.");
             ImGui::PopTextWrapPos();
         } else if (ui::begin_props("##nameprops", 56)) {
             for (size_t i = 0; i < refs.size(); i++) {
@@ -5463,7 +5463,7 @@ void ScriptsTab::draw_names(Context& ctx)
                 } else {
                     const char* nm = names == nullptr ? nullptr : r.kind == 1 ? fks_monster_name(names, r.id) : r.kind == 2 ? fks_marshal_name(names, r.id)
                                                                                                                              : fks_skill_name(names, r.id);
-                    const char* what = r.kind == 1 ? "monster" : r.kind == 2 ? "marshal" : "skill card";
+                    const char* what = r.kind == 1 ? "monster" : r.kind == 2 ? "marshal" : "item";
                     std::string tip = std::string("Look up this ") + what;
 
                     if (nm == nullptr || nm[0] == '\0') {
@@ -5477,7 +5477,7 @@ void ScriptsTab::draw_names(Context& ctx)
             ui::end_props();
         }
         ImGui::Dummy(ImVec2(1, ui::px(4)));
-        if (ui::button("Look up a name" TK_ELLIPSIS, 0, nullptr, "Look up message texts, monsters, marshals and skill cards of the game by text or id (not only those on this line)")) {
+        if (ui::button("Look up a name" TK_ELLIPSIS, 0, nullptr, "Look up message texts, monsters, marshals and items of the game by text or id (not only those on this line)")) {
             open_finder = true;
         }
         if (names_in_data) {
@@ -5561,15 +5561,15 @@ void ScriptsTab::use_message_id(Context& ctx, const std::string& id)
 void ScriptsTab::draw_finder(Context& ctx)
 {
     if (open_finder) {
-        ImGui::OpenPopup("Find a message, monster, marshal or skill card");
+        ImGui::OpenPopup("Find a message, monster, marshal or item");
         open_finder = false;
     }
     ImGui::SetNextWindowSize(ImVec2(ui::px(760), ui::px(460)), ImGuiCond_Appearing);
-    if (!ImGui::BeginPopupModal("Find a message, monster, marshal or skill card", nullptr, ImGuiWindowFlags_None)) {
+    if (!ImGui::BeginPopupModal("Find a message, monster, marshal or item", nullptr, ImGuiWindowFlags_None)) {
         return;
     }
     Script* s = current();
-    static const char* const tabs[] = { "Messages", "Monsters", "Marshals", "Skill cards" };
+    static const char* const tabs[] = { "Messages", "Monsters", "Marshals", "Items" };
 
     ui::segmented("##ftabs", &find_tab, tabs, 4);
     ImGui::SameLine(0, ui::px(12));
@@ -5646,7 +5646,7 @@ void ScriptsTab::draw_finder(Context& ctx)
     }
     ImGui::Dummy(ImVec2(1, ui::px(2)));
     ui::rich("Double-click a row: a message id goes into the `msg=` of the caret's line (or at the caret) and onto the clipboard. Monsters, marshals "
-             "and skill cards can also be written as their name in quotes, for example `id=\"Silver Fang\"`.",
+             "and items can also be written as their name in quotes, for example `id=\"Silver Fang\"`.",
              0, ui::Font::Caption, ui::pal().dim);
     ImGui::Dummy(ImVec2(1, ui::px(4)));
     if (ui::button("Close") || (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsAnyItemActive())) {

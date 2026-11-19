@@ -164,7 +164,7 @@ static void check_value(Chk* c, int slot, const FksOp* op, const FksField* f, in
         break;
     case SEM_SKILL:
         if (!sentinel && v >= FKS_SKILL_COUNT) {
-            slot_msg(c, 1, slot, "%s: skill card 0x%02X does not exist (0..0x3C)", f->name, v);
+            slot_msg(c, 1, slot, "%s: item 0x%02X does not exist (0..0x3C)", f->name, v);
         }
         break;
     case SEM_ARENA:
@@ -242,7 +242,7 @@ static void check_op(Chk* c, int slot, const FksOp* op, const int* v)
                 slot_msg(c, 1, slot, "give: level %d (1..99 expected)", v[2]);
             }
         } else if (v[0] == 1 && v[1] >= FKS_SKILL_COUNT) {
-            slot_msg(c, 2, slot, "give: skill card 0x%02X does not exist (0..0x3C)", v[1]);
+            slot_msg(c, 2, slot, "give: item 0x%02X does not exist (0..0x3C)", v[1]);
         } else if (v[0] == 2 && v[1] >= 10) {
             slot_msg(c, 2, slot, "give: start unit %d does not exist (0..9)", v[1]);
         }
@@ -1073,7 +1073,7 @@ int fks_check_ex(const uint8_t* lsc, size_t size, const FksNames* names, const F
         }
         for (k = 0; k < 3; k++) {
             if (n[8 + k] != 0xFF && n[8 + k] >= FKS_SKILL_COUNT) {
-                fks_diag(d, 1, 0, "node %d: shop skill card 0x%02X does not exist", i, n[8 + k]);
+                fks_diag(d, 1, 0, "node %d: shop item 0x%02X does not exist", i, n[8 + k]);
             }
         }
         if ((n[3] != 0xFF && n[3] > 7) || (n[4] != 0xFF && n[4] > 7)) {
@@ -1084,7 +1084,7 @@ int fks_check_ex(const uint8_t* lsc, size_t size, const FksNames* names, const F
         int s = lsc[FKS_OFF_REWARD_SKILLS + k];
 
         if (s != 0xFF && s >= FKS_SKILL_COUNT) {
-            fks_diag(d, 1, 0, "reward skill card 0x%02X does not exist", s);
+            fks_diag(d, 1, 0, "reward item 0x%02X does not exist", s);
         }
     }
     for (k = 0; k < 6; k++) {

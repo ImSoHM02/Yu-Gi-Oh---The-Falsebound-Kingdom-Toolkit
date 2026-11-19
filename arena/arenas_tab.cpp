@@ -90,7 +90,7 @@ bool piece_file_ok(const std::vector<uint8_t>& b, std::string& why)
 }
 
 const char* const k_like_what =
-    "Where the game treats arenas by number, the arena behaves like this retail arena: the trait terrain of the Adept traits and the base "
+    "Where the game treats arenas by number, the arena behaves like this retail arena: the terrain of the Adept abilities and the base "
     "defence bonus (0 road, 1 forest, 2 and 3 water...), the map's sparks and water rings on its cells, the shore sounds of 2, and the "
     "God-summon tint and camera of 14, 17 and 18 (which also start the battle camera's cursor at column 2). 19: none of these.";
 

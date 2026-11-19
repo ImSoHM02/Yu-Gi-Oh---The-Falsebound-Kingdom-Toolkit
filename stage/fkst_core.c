@@ -20,7 +20,7 @@
 #endif
 
 const FkstKind fkst_kinds[] = {
-    { FKST_ROAD, "Road", "Battles in the open here are fought in arena 0, a road (the road terrain of the Adept traits).", { 192, 168, 118 } },
+    { FKST_ROAD, "Road", "Battles in the open here are fought in arena 0, a road (the road terrain of the Adept abilities).", { 192, 168, 118 } },
     { FKST_FIELD, "Field", "Arena 16, a field.", { 108, 156, 70 } },
     { FKST_WASTE, "Wasteland", "Arena 4, a wasteland.", { 156, 128, 86 } },
     { FKST_FOREST, "Forest", "Arena 1, a forest. The map shows falling leaves over it.", { 52, 104, 44 } },

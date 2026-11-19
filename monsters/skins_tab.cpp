@@ -436,7 +436,7 @@ void SkinsTab::frame_skin(Context& ctx, FxSkin& k)
                 version++;
             }
             ImGui::SameLine();
-            if (ui::checkbox("Special attack", &k.special)) {
+            if (ui::checkbox("Special", &k.special)) {
                 version++;
             }
             ui::end_props();

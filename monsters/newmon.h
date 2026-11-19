@@ -31,7 +31,7 @@ namespace tk {
 #define NMON_MAX (NMON_ID_LAST - NMON_ID_FIRST + 1 - 4) /* without the reserved ids */
 #define NMON_ORDER_LAST 9999      /* book_order and alpha_order of a new monster: 0 to 9999 */
 #define NMON_CARD_LAST 9998       /* card_number of a monster with its own model: 0 to 9998, unique (9999 is the blank card) */
-/* 255 (the byte-wide "none" of the game's tables and scripts) and 439, 530, 531 (their trait-name text would be a description's):
+/* 255 (the byte-wide "none" of the game's tables and scripts) and 439, 530, 531 (their ability-name text would be a description's):
  * the game never defines a monster at these ids. */
 inline bool nmon_id_reserved(int id)
 {
@@ -58,7 +58,7 @@ struct NewMonster {
     int id = 0;        /* 0 = automatic, else a fixed id NMON_ID_FIRST..NMON_ID_LAST, not reserved */
     int donor = 0;
     std::map<std::string, int32_t> vals; /* member key -> value; a member not in the map has the donor's value */
-    std::map<std::string, NmText> texts; /* text key (name, trait.0.name, special1_name...) */
+    std::map<std::string, NmText> texts; /* text key (name, ability.0.name, battle_art_name...) */
     int basic_effect = -1;               /* -1: the donor's module */
     std::string effect_skin;             /* an effect skin named by another part of the mod ("" = none) */
     std::vector<uint8_t> model;          /* its own model (empty: the donor's) */
@@ -92,7 +92,7 @@ std::string nmon_text(const FkdDb* db, const NewMonster& m, const FkdField* f, b
 /* Sets a text (checked: glyphs the game has, at most 250 characters, not empty); text equal to the donor's clears the edit. */
 bool nmon_set_text(const FkdDb* db, NewMonster& m, const FkdField* f, const std::string& text, bool wide, std::string& why);
 /* Sets any entry by its key as typed or as a mod file writes it: "key", "id" ("auto" or a number), "donor", "basic_effect" ("donor"
- * or a number), "effect_skin", a member ("base_atk", "trait.1.kind") or a text ("name"). */
+ * or a number), "effect_skin", a member ("base_atk", "ability.1.kind") or a text ("name"). */
 bool nmon_set(const FkdDb* db, NewMonster& m, const std::string& key, const std::string& value, std::string& why);
 /* A new monster from a donor, with a key that no other monster of `set` has. */
 NewMonster nmon_make(const FkdDb* db, int donor, const std::vector<NewMonster>& set);
@@ -103,7 +103,7 @@ std::vector<int> nmon_plan_ids(const std::vector<NewMonster>& set);
 /* Every problem of the set (errors refuse Add to patch). */
 /* `skins`: names of skins the same mod defines (no warning for those), or NULL. */
 std::vector<NmIssue> nmon_check(const FkdDb* db, const std::vector<NewMonster>& set, const std::vector<std::string>* skins = nullptr);
-/* The special-attack modules a monster may name (the effect modules the game has, 4095 = none). */
+/* The Special modules a monster may name (the effect modules the game has, 4095 = none). */
 bool nmon_fx_module_ok(int v);
 
 /* Checks a model file (a monster model archive, at most 512 KB) and a picture (a 96 x 96 CMPR texture); the reason. */

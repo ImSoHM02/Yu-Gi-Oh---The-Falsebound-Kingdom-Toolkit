@@ -21,9 +21,10 @@ namespace tk {
 
 namespace {
 
-const char* const k_text_keys[] = { "name", "trait.0.name", "trait.1.name", "trait.2.name", "special1_name", "special1_desc", "special2_name", "special2_desc" };
+const char* const k_text_keys[] = { "name", "ability.0.name", "ability.1.name", "ability.2.name", "battle_art_name",
+                                    "battle_art_desc", "special_name", "special_desc" };
 
-/* The special-attack modules the game has (slots of effect/Z_MODULE.MRG that hold a module), and 306, which a retail skill card names. */
+/* The Special modules the game has (slots of effect/Z_MODULE.MRG that hold a module), and 306, which a retail item names. */
 const int k_fx_modules[] = { 8,   9,   10,  20,  30,  34,  37,  39,  42,  47,  48,  61,  64,  68,  69,  71,  75,  88,  94,  97,  98,  110, 111, 121, 132,
                              149, 150, 151, 154, 162, 163, 164, 168, 171, 175, 180, 181, 182, 257, 261, 267, 269, 270, 271, 273, 276, 278, 298, 299, 310, 306 };
 
@@ -587,7 +588,7 @@ std::vector<NmIssue> nmon_check(const FkdDb* db, const std::vector<NewMonster>& 
         if (m.vals.count("fx_module") == 0 && db != nullptr) {
             int32_t fx = nmon_value(db, m, value_field("fx_module"));
             if (!nmon_fx_module_ok(fx)) {
-                add(1, mi, "the donor's special module " + std::to_string(fx) + " names no effect module the game has");
+                add(1, mi, "the donor's Special module " + std::to_string(fx) + " names no effect module the game has");
             }
         }
         for (const auto& kv : m.texts) {

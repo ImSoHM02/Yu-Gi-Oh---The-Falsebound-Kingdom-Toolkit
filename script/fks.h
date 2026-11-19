@@ -132,7 +132,7 @@ typedef enum FksSem {
     SEM_MSG,     /* message id of the text bank (0xFFFF = none) */
     SEM_MONSTER, /* monster id (MonsterDef index) */
     SEM_MARSHAL, /* marshal id (MarshalDef index) */
-    SEM_SKILL,   /* skill card id (SkillDef index) */
+    SEM_SKILL,   /* item id (SkillDef index) */
     SEM_BASE,    /* base (node) 0..7 */
     SEM_FLAG,    /* script flag 0..15 */
     SEM_SIDE,    /* unit group: 0 player, 1 enemy (2 = the bases, only where the interpreter indexes it) */
