@@ -352,7 +352,12 @@ struct App::Impl : public Context {
     /* the area (tk_areas.h): the tabs shown; area_tab: the tab last current in each area */
     Area area_ = Area::All;
     int area_tab[kAreaCount] = { -1, -1, -1, -1, -1 };
-    bool asking = false; /* the start screen asks what to work on (setting ui_area_ask; not a test or --area run) */
+    /* the start screen's question "What do you want to work on?" (setting ui_area_ask; never in a test or --area run): `cards` shows the
+     * cards on the start screen; `asking` keeps the start screen up while the last image reopens at start, until a card, a tab or the
+     * switcher is picked (reopen_hold: that image) */
+    bool cards = false;
+    bool asking = false;
+    std::string reopen_hold;
     bool tab_shown(size_t i) const { return i < tabs.size() && area_has_tab(area_, tabs[i]->id()); }
     void show_current()
     {
@@ -668,8 +673,15 @@ struct App::Impl : public Context {
         return f();
     }
 
+    /* a start-screen card: the area, and the start screen gives way to the tabs when a disc is open */
+    void pick_card(Area a)
+    {
+        switch_area(a, true);
+        log(Level::Info, "area: %s", area_title(a));
+    }
     void select_tab(const char* id) override
     {
+        asking = false;
         for (size_t i = 0; i < tabs.size(); i++) {
             if (std::strcmp(tabs[i]->id(), id) == 0) {
                 select_req = (int)i;
@@ -731,6 +743,7 @@ struct App::Impl : public Context {
     void draw_status(float& height);
     void draw_log_strip(float y_bottom, float& height);
     void draw_start_screen(float x, float y, float w, float h);
+    void draw_area_cards(float col_w);
     void draw_about();
     void draw_error_popup();
     void update_title();
@@ -931,6 +944,13 @@ void App::Impl::install_disc(std::shared_ptr<Loaded> ld)
     disc_open = true;
     dropped_notes.clear();
     installs++;
+    if (asking && disc_.path != reopen_hold) {
+        asking = false;
+    }
+    reopen_hold.clear();
+    if (!asking) {
+        cards = false;
+    }
     remember_recent(disc_.path);
     log(Level::Info, "opened %s: %s, main.dol %s%s, %d catalogue entries%s", disc_.name.c_str(), disc_.game_id.c_str(),
         disc_.dol_sha1.empty() ? "(not read)" : disc_.dol_sha1.c_str(), disc_.retail ? " (retail)" : " (NOT the retail one)", disc_.cat->n,
@@ -1823,7 +1843,7 @@ void App::Impl::draw_tab_strip(float y0, float& height)
             continue;
         }
         Tab* t = tabs[i].get();
-        bool active = (int)i == current && (disc_open || !t->needs_disc());
+        bool active = (int)i == current && (disc_open || !t->needs_disc()) && !asking;
         bool enabled = disc_open || !t->needs_disc();
         int badge = std::strcmp(t->id(), "patch") == 0 && disc_open ? pending_.n : 0;
         float tw = fb->CalcTextSizeA(fb->FontSize, FLT_MAX, 0, t->title()).x;
@@ -1884,7 +1904,9 @@ void App::Impl::draw_tab_strip(float y0, float& height)
         const char* why = loading ? "Opening the disc image" TK_ELLIPSIS : "Open a disc image to use the tabs.";
         ImFont* c = ui::font(ui::Font::Caption);
         float w = c->CalcTextSizeA(c->FontSize, FLT_MAX, 0, why).x;
-        dl->AddText(c, c->FontSize, ImVec2(io.DisplaySize.x - w - ui::px(10), std::round(y0 + (height - c->FontSize) * 0.5f)), p.dim, why);
+        if (io.DisplaySize.x - w - ui::px(10) >= x + ui::px(16)) {
+            dl->AddText(c, c->FontSize, ImVec2(io.DisplaySize.x - w - ui::px(10), std::round(y0 + (height - c->FontSize) * 0.5f)), p.dim, why);
+        }
     }
     ImGui::End();
     if (clicked >= 0) {
@@ -2051,7 +2073,7 @@ void App::Impl::draw_status(float& height)
     if (!disc_open) {
         parts.push_back(loading ? "Opening " + file_name_of(loading_path) + TK_ELLIPSIS : std::string("No disc open"));
     } else {
-        if (cur != nullptr) {
+        if (cur != nullptr && !asking) {
             as_tab(cur, [&] { cur->status(*this, parts); });
         }
         parts.push_back(pending_summary());
@@ -2272,6 +2294,50 @@ void App::Impl::apply_fkp_after_open()
     as_tab(p, [&] { return p->navigate(*this, "fkp:" + fkp); });
 }
 
+/* "What do you want to work on?": the five areas, each naming its tabs; the current one selected */
+void App::Impl::draw_area_cards(float col_w)
+{
+    const ui::Palette& p = ui::pal();
+    ui::FrameOpts fo;
+    fo.width = col_w;
+    if (ui::begin_frame("What do you want to work on?", fo)) {
+        ImFont* fb = ui::font(ui::Font::BodyBold);
+        ImFont* fc = ui::font(ui::Font::Caption);
+        float row_h = std::round(fb->FontSize + fc->FontSize + ui::px(18));
+        if (ui::begin_well("##areas", ImVec2(0, row_h * (float)kAreaCount + 2.0f), ImGuiWindowFlags_NoScrollbar)) {
+            float rw = ImGui::GetContentRegionAvail().x;
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+            for (int a = 0; a < kAreaCount; a++) {
+                ImGui::PushID(a);
+                ImVec2 rp = ImGui::GetCursorScreenPos();
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                if (ImGui::Selectable("##card", area_ == (Area)a, ImGuiSelectableFlags_None, ImVec2(rw, row_h))) {
+                    pick_card((Area)a);
+                }
+                if (a + 1 < kAreaCount) {
+                    float ly = std::floor(rp.y + row_h) - 0.5f;
+                    dl->AddLine(ImVec2(rp.x, ly), ImVec2(rp.x + rw, ly), p.line2, 1.0f);
+                }
+                float ty = std::round(rp.y + ui::px(8));
+                float tx = rp.x + ui::px(12), tw = rw - ui::px(24);
+                std::string t = ui::fit(area_title((Area)a), tw, ui::Font::BodyBold);
+                std::string b = ui::fit(area_blurb((Area)a), tw, ui::Font::Caption);
+                dl->AddText(fb, fb->FontSize, ImVec2(tx, ty), p.text, t.c_str());
+                dl->AddText(fc, fc->FontSize, ImVec2(tx, std::round(ty + fb->FontSize + ui::px(3))), p.dim, b.c_str());
+                ImGui::PopID();
+            }
+            ImGui::PopStyleVar();
+        }
+        ui::end_well();
+        bool ask = setting("ui_area_ask", "1") == "1";
+        if (ui::checkbox("Ask at start", &ask, "Show this question when the toolkit starts (also View > Area)")) {
+            set_setting("ui_area_ask", ask ? "1" : "0");
+        }
+        ui::rich("Patch is in every area. Switch any time at the left of the tabs.", 0, ui::Font::Caption, p.dim);
+    }
+    ui::end_frame();
+}
+
 void App::Impl::draw_start_screen(float x, float y, float w, float h)
 {
     const ui::Palette& p = ui::pal();
@@ -2323,6 +2389,9 @@ void App::Impl::draw_start_screen(float x, float y, float w, float h)
                 }
             }
         } else {
+            if (disc_open) {
+                ui::rich("**" + disc_.name + "** is open: pick what to work on.", col_w);
+            }
             if (ui::button("Open disc image" TK_ELLIPSIS, ui::Button_Primary | ui::Button_Large, nullptr, "Choose your .iso or .gcm image (Ctrl+O)", !dlg_open)) {
                 open_iso_dialog();
             }
@@ -2359,6 +2428,10 @@ void App::Impl::draw_start_screen(float x, float y, float w, float h)
             }
         }
         ImGui::Dummy(ImVec2(1, ui::px(6)));
+        if (cards && !two) {
+            draw_area_cards(col_w);
+            ImGui::Dummy(ImVec2(1, ui::px(4)));
+        }
 
         /* Recent */
         std::vector<std::string> rec = recent();
@@ -2478,9 +2551,16 @@ void App::Impl::draw_start_screen(float x, float y, float w, float h)
     {
         ui::FrameOpts fo;
         fo.width = col_w;
-        if (ui::begin_frame("What each tab does", fo)) {
+        if (cards) {
+            if (two) {
+                draw_area_cards(col_w);
+            }
+        } else if (ui::begin_frame("What each tab does", fo)) {
             if (ui::begin_props("##tabs", 104, ui::PropsLook::Strong)) {
                 for (auto& t : tabs) {
+                    if (!area_has_tab(area_, t->id())) {
+                        continue;
+                    }
                     ui::prop_label(t->title());
                     ui::rich(tab_blurb(t->id()));
                 }
@@ -2636,6 +2716,19 @@ bool App::Impl::run_test_action(const std::string& action)
             return true;
         }
         switch_area(ar, true);
+        return true;
+    }
+    if (verb == "startcard") { /* startcard:<id>: a start-screen card */
+        Area ar;
+        if (!area_from_id(arg.c_str(), &ar)) {
+            test_fail("startcard: no area " + arg);
+            return true;
+        }
+        pick_card(ar);
+        return true;
+    }
+    if (verb == "startcards") { /* startcards:1|0: the start screen's question shown, as at a start with ui_area_ask */
+        cards = asking = arg != "0";
         return true;
     }
     if (verb == "expectarea") {
@@ -3020,7 +3113,7 @@ int App::Impl::run_loop()
             can_show = cur != nullptr && (disc_open || !cur->needs_disc());
             float top = menu_h + strip_h;
 
-            if (!can_show) {
+            if (!can_show || asking) {
                 draw_start_screen(0, top, W, std::max(10.0f, H - top - status_h - log_h));
                 vp_w = vp_h = 0;
             } else {
@@ -3189,7 +3282,7 @@ int App::run(const char* aurora_user_path, std::shared_ptr<void> preloaded)
             ar = Area::All;
         }
         a.area_ = ar;
-        a.asking = !cli && !a.testing_ && o.disc.empty() && a.setting("ui_area_ask", "1") == "1";
+        a.cards = a.asking = !cli && !a.testing_ && o.disc.empty() && a.setting("ui_area_ask", "1") == "1";
         a.show_current();
     }
     /* test actions */
@@ -3227,6 +3320,7 @@ int App::run(const char* aurora_user_path, std::shared_ptr<void> preloaded)
     } else if (!o.no_reopen && a.setting("reopen_last", "1") == "1" && !a.setting("last_iso").empty()) {
         std::error_code ec;
         if (fs::exists(u8path(a.setting("last_iso")), ec)) {
+            a.reopen_hold = a.asking ? a.setting("last_iso") : std::string();
             a.open_iso(a.setting("last_iso"));
         }
     }

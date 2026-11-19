@@ -51,7 +51,8 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     Log at its line), `expectdropped:<text>` (the start screen's "Edits were not kept" banner contains it), `mouse:<x>,<y>` (the pointer
     held there, window pixels, for hover states) and `mouse:off`, `mousedown:1|0` (the left button held down at that point, for pressed
     states, and let go; move the pointer off the item first, or the release is a click), `navinfo` (logs where the keyboard focus is); the start screen: `start.applyfkp` (dialogs `start_fkp`, then
-    `open_iso`), `start.guide:<0..5>` (README, SCRIPTS, EVENTS, DATA, IMPORT, STAGES; a test run only logs the path), `start.reopen:1|0`;
+    `open_iso`), `start.guide:<0..5>` (README, SCRIPTS, EVENTS, DATA, IMPORT, STAGES; a test run only logs the path), `start.reopen:1|0`, `startcard:<area id>` (a card of
+    "What do you want to work on?"), `startcards:1|0` (that question shown, as at a start with Ask at start; test runs never ask);
   * Model Viewer (`viewer.`): `select:<sel>`, `set:<n>`, `frame:<f>`, `expectmodel:<text>`, and `model`, `modeltex`, `tpl`,
     `allmonsters`, `alltextures`, `browse` (also without the `viewer.` prefix); the view with the real mouse
     (events through ImGui's input queue, one per frame): `viewdrag:<dx>,<dy>[,<button>]` (a drag from the view's middle; 0 left, 1 right,
