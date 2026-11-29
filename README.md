@@ -25,14 +25,15 @@ reimplementation on SDL3 and WebGPU), the game-format converter and the game's m
 
     git clone --recurse-submodules https://github.com/ImSoHM02/Yu-Gi-Oh---The-Falsebound-Kingdom-PC.git fbk
     cd fbk
-    git clone <this repository> toolkit
+    git clone https://github.com/ImSoHM02/Yu-Gi-Oh---The-Falsebound-Kingdom-Toolkit.git toolkit
     python tools/pcbuild.py --build-dir <build dir> configure
     python tools/pcbuild.py --build-dir <build dir> build fk_toolkit
     python tools/pcbuild.py --build-dir <build dir> build fk_isotool
 
 The parent project adds `toolkit/` when it is there; `fk_stage`, `fk_script`, `fk_data` and `fk_event` build the same way, and a plain
 `build` builds them all. Windows, clang-cl (that repository's README lists what the build needs). `fk_isotool` is plain C with no Aurora (`isotool/fk_iso.c` and `isotool/fk_isotool.c`) and builds on its own with any
-C compiler.
+C compiler. The parts that come from that repository (Aurora, the model library and the libraries they bring) are credited in
+its `CREDITS.md`.
 
 ## Starting it
 
@@ -1314,3 +1315,17 @@ the converted descriptors, with HSD's own matrices where the descriptor is not e
 
 The battle Gods and their second forms have four to five animation sets (idle, move, attack...). The three appearance models and the title
 models `0xB8-0xBA` have one long animation each. Nothing in the game starts them; the viewer is the only way to see them.
+
+## Credits
+
+* Fonts, in `third_party/fonts/` with their licences (`README.md` there): Cascadia Mono by Microsoft and Noto Sans by the Noto
+  Project Authors, both under the SIL Open Font License 1.1 (`OFL-CascadiaMono.txt`, `OFL-NotoSans.txt`).
+* `stb_image.h` by Sean Barrett (https://github.com/nothings/stb), the image reader of the Scene tab's backgrounds; its licence is
+  in `third_party/stb/LICENSE`.
+* [Aurora](https://github.com/encounter/aurora) by encounter and the libraries it brings (SDL3, Dawn, Dear ImGui with FreeType, zlib
+  and others).
+
+## Licence
+
+No licence has been chosen yet: all rights reserved. The credits for imported code, libraries and community research are in the
+Credits section above.
