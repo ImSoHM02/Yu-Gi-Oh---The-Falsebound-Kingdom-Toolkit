@@ -282,6 +282,10 @@ int main(int argc, char** argv)
     int id = 27, sample = 0, seed = 1, i, tiles = -1, vanilla = -1;
     static FkstStage s;
 
+    if (argc >= 2 && (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)) {
+        usage();
+        return 0;
+    }
     if (argc < 3) {
         return usage();
     }

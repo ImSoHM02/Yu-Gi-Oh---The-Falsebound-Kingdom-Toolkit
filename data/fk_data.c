@@ -550,9 +550,9 @@ int main(int argc, char** argv)
     int npos = 0, i, flags = 0, markdown = 0, rc = 0;
     FkdDb* db;
 
-    if (argc < 2) {
+    if (argc < 2 || (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)) {
         usage();
-        return 2;
+        return argc < 2 ? 2 : 0;
     }
     cmd = argv[1];
     for (i = 2; i < argc; i++) {
