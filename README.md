@@ -12,6 +12,8 @@ The game's file formats, data and rules are written up on the project's website:
 
 Releases are on the [Releases page](https://github.com/ImSoHM02/Yu-Gi-Oh---The-Falsebound-Kingdom-Toolkit/releases). The first one
 is a Windows pre-release: unzip it anywhere and start `fk_toolkit.exe`.
+It needs the Microsoft Visual C++ Redistributable (x64); most PCs already have it. If the toolkit says `VCRUNTIME140.dll` or
+`MSVCP140.dll` is missing, install it from Microsoft: <https://aka.ms/vs/17/release/vc_redist.x64.exe>.
 
 The zip holds:
 
