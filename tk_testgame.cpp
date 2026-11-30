@@ -1,5 +1,5 @@
 /*
- * "Test in game…": see tk_testgame.h and README.md "Test in game".
+ * "Test in game…": see tk_testgame.h and MANUAL.md "Test in game".
  */
 #include "tk_testgame.h"
 

@@ -31,7 +31,7 @@ Double-click `fk_toolkit.exe` and open your disc image (File > Open disc image�
    * **Write patched ISO…** for an emulator or the console (a new file; never the open image), then "Verify the image just written";
    * **Write .fkp patch…** to share; whoever has the game applies it in their Patch tab (**Apply a .fkp patch…**, or its arrow for a
      new image straight away) or with `fk_isotool patch --patch`.
-   * **Mod folder…** for a game that loads mods from a folder: the archive goes to `files/Model/MONSTER.MRG/<id>.dat` (README,
+   * **Mod folder…** for a game that loads mods from a folder: the archive goes to `files/Model/MONSTER.MRG/<id>.dat` (MANUAL,
      "Patch tab", has the whole layout).
 
    Any other disc file or record can be replaced by hand in the Patch tab (select it, **Replace file…** / **Replace record…**).
@@ -153,7 +153,7 @@ loads and decodes the same (`--roundtrip`, `DEVELOPING.md`).
   leaves nothing. An `.fkp` whose entries do not all rebuild adds nothing.
 * `mod` (or `patch ... --mod-dir <folder>`, also with `--no-iso`) writes the replacements as a mod folder: `mod.ini`, `files/<disc
   path>` for whole files, `files/<archive>/<index>.<ext>` for records, and for `main.dol` its table and text edits in
-  `data/toolkit_edits.toml` and its cut-scene block in `data/events.bin` (README, "Patch tab", has the layout and what is refused).
+  `data/toolkit_edits.toml` and its cut-scene block in `data/events.bin` (MANUAL, "Patch tab", has the layout and what is refused).
   When an entry cannot go into a mod folder nothing is written and the reason is printed (status 1); with `patch` the image is
   written all the same.
 * `verify` compares the file tables and every file's SHA-1 and `main.dol`, lists changed files and records, and checks placement and

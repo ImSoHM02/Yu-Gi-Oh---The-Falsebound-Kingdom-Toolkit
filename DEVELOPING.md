@@ -1,11 +1,11 @@
 # Developing the Falsebound Kingdom Toolkit
 
 For people who change the toolkit itself: test options and hooks, the test scripts, how a tab is written, the source
-files and technical notes. How to build it is in `README.md`, "Build"; how to use it is in `README.md` and the other guides.
+files and technical notes. How to build it is in `README.md`, "Build"; how to use it is in `MANUAL.md` and the other guides.
 
 ## Test options
 
-Command-line options for checking the toolkit itself (the user options are in `README.md`, "Command line"):
+Command-line options for checking the toolkit itself (the user options are in `MANUAL.md`, "Command line"):
 
 | Option | What it does |
 |---|---|
@@ -51,7 +51,7 @@ Every tab can be driven without clicks (the native dialogs cannot be scripted, a
     Log at its line), `expectdropped:<text>` (the start screen's "Edits were not kept" banner contains it), `mouse:<x>,<y>` (the pointer
     held there, window pixels, for hover states) and `mouse:off`, `mousedown:1|0` (the left button held down at that point, for pressed
     states, and let go; move the pointer off the item first, or the release is a click), `navinfo` (logs where the keyboard focus is); the start screen: `start.applyfkp` (dialogs `start_fkp`, then
-    `open_iso`), `start.guide:<0..5>` (README, SCRIPTS, EVENTS, DATA, IMPORT, STAGES; a test run only logs the path), `start.reopen:1|0`, `startcard:<area id>` (a card of
+    `open_iso`), `start.guide:<0..5>` (MANUAL, SCRIPTS, EVENTS, DATA, IMPORT, STAGES; a test run only logs the path), `start.reopen:1|0`, `startcard:<area id>` (a card of
     "What do you want to work on?"), `startcards:1|0` (that question shown, as at a start with Ask at start; test runs never ask);
   * Model Viewer (`viewer.`): `select:<sel>`, `set:<n>`, `frame:<f>`, `expectmodel:<text>`, and `model`, `modeltex`, `tpl`,
     `allmonsters`, `alltextures`, `browse` (also without the `viewer.` prefix); the view with the real mouse
@@ -333,7 +333,7 @@ an optional third argument, a folder for the pictures they take. The docstring a
 | `tools/script_mode_test.py` | `fk_script`'s script-mode checks (markers, the main loop's skip); its first argument is `fk_script.exe` itself |
 | `tools/stage3d_test.py` | the Stages tab in 3D: strokes on the surface, bases and placements with the handles, the map camera, the mod folder and the project read back |
 | `tools/stageprops_test.py` | props on map stages in the Stages tab, footprints as wall cells |
-| `tools/syntax_colours_test.txt` | a `--test-ui-file` script: every syntax class of both code editors (README "Colour key") on sample lines of y01 and cut-scene 2, in the dark and the light theme; it reverts its lines and writes nothing (`fk_toolkit --disc <iso> --no-reopen --user-dir <work folder> --test-ui-file tools/syntax_colours_test.txt`) |
+| `tools/syntax_colours_test.txt` | a `--test-ui-file` script: every syntax class of both code editors (MANUAL "Colour key") on sample lines of y01 and cut-scene 2, in the dark and the light theme; it reverts its lines and writes nothing (`fk_toolkit --disc <iso> --no-reopen --user-dir <work folder> --test-ui-file tools/syntax_colours_test.txt`) |
 | `tools/testgame_test.py` | **Test in game…** in the Stages and New arenas tabs, against `tk_argrec` (needs it in the build folder); `--game <game program> --shots <folder>` runs the real game program instead |
 | `tools/tk_argrec.c` | a stand-in game program for `testgame_test.py`, built next to `fk_toolkit`: appends its arguments, working folder and window variables to the file `TK_ARGREC_OUT` names |
 | `tools/vground_test.py` | the Stages tab's game-tile grounds, stages started from a game stage, the beach and bridges, in the tab and in `fk_stage` (`TK_SHOTS=<folder>` keeps the pictures) |

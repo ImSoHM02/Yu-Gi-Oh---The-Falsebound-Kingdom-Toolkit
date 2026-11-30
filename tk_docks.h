@@ -1,6 +1,6 @@
 /*
  * The Falsebound Kingdom Toolkit: the editor layout of the place tabs (New arenas, Stages): a view with three docks. Built only from
- * tk_ui.h components and ui::pal() colours; README.md "The 3D editor" shows where things sit.
+ * tk_ui.h components and ui::pal() colours; MANUAL.md "The 3D editor" shows where things sit.
  *
  *   +---------------------------------------------------------------------------------------------+
  *   | [<] view bar: the tab's own clusters ...................................  Checks summary [v] [>] |

@@ -1,6 +1,6 @@
 /*
  * The Falsebound Kingdom Toolkit: the design system ("Property Sheet"). Every tab draws with these tokens and components so the
- * whole program reads as one tool. tk_ui.cpp holds the implementation; README.md "Look and layout" shows the screens.
+ * whole program reads as one tool. tk_ui.cpp holds the implementation; MANUAL.md "Look and layout" shows the screens.
  *
  * ---- Tokens ------------------------------------------------------------------------------------------------------------------
  * Two themes (View > Theme, setting `ui_theme` = dark | light), read through ui::pal():

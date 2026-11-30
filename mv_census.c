@@ -1,7 +1,7 @@
 /*
  * The animation census (fk_toolkit --anim-census): which archives carry material animations (colour, alpha, texture scrolls,
  * texture swaps) and shape animations, per animation set, and on which joint and mesh part they sit. Made to answer whether the
- * game's monsters have facial animation data (README.md "Scene tab", "Expressions"). Walks the converted descriptors only: the
+ * game's monsters have facial animation data (MANUAL.md "Scene tab", "Expressions"). Walks the converted descriptors only: the
  * material animation tree mirrors the joint tree (one HSD_MatAnim per DObj of the joint, one HSD_TexAnim per texture layer), the
  * shape animation tree likewise (one HSD_ShapeAnim list per DObj).
  */

@@ -6,7 +6,7 @@
  * Started without options (a double click) it opens the GUI with a start screen (Open ISO..., recent images); with --disc the disc
  * is opened at once. The tabs: Model Viewer (every model archive and TPL texture of the disc drawn with the game's own HSD library
  * through Aurora; glTF 2.0 and PNG export), Import (glTF onto a donor monster) and Patch (patched images, PC-port mod folders and
- * .fkp patch files; fk_isotool is its command-line twin). Every option of the former fk_modelview works as before; README.md lists
+ * .fkp patch files; fk_isotool is its command-line twin). Every option of the former fk_modelview works as before; MANUAL.md lists
  * them. The program reads the user's disc and never writes to it.
  *
  * This file: options, the command-line modes that need no window (--list, --text, --info, --arcdump, --roundtrip), starting
@@ -143,7 +143,7 @@ void usage()
                 "                               monster (--census-all: every model archive), the swap images as PNG\n"
                 "  --arcdump <sel>              print the joints, DObjs, PObjs and vertex formats of an archive\n"
                 "  --dump-joints <sel,..|all> --dump-out <dir> [--dump-step N]   test option: every joint's matrix as drawn, at the rest\n"
-                "                               pose and every Nth frame of every animation set, one binary file per model (README.md)\n"
+                "                               pose and every Nth frame of every animation set, one binary file per model (MANUAL.md)\n"
                 "  --no-verify                  accept a disc that is not the USA GYFEA4\n"
                 "  --no-reopen                  do not reopen the last ISO at start\n"
                 "  --area <id>                  start in an area: monsters, maps, story, explore or all\n");
@@ -258,7 +258,7 @@ int run_no_window(const tk::Options& o)
             }
             mv_model_free(m);
         }
-    } else if (!o.anim_census.empty()) { /* material, texture and shape animations of every monster (README.md "Expressions") */
+    } else if (!o.anim_census.empty()) { /* material, texture and shape animations of every monster (MANUAL.md "Expressions") */
         FILE* f = std::fopen(o.anim_census.c_str(), "w");
         MvCensusCounts all{};
         int with_swap = 0, with_shape = 0, with_mat = 0, with_ik = 0, n = 0;
@@ -446,7 +446,7 @@ int run_cli_dump_joints(const tk::Options& o, MvDisc* disc, MvCatalog* cat)
     return failed ? 1 : 0;
 }
 
-/* --scene-joints: one line per joint of a model at a pose, as the Scene tab poses it (README.md "Command line"). */
+/* --scene-joints: one line per joint of a model at a pose, as the Scene tab poses it (MANUAL.md "Command line"). */
 int run_cli_scene_joints(const tk::Options& o, MvDisc* disc, MvCatalog* cat)
 {
     std::string sel = o.scene_joints;
