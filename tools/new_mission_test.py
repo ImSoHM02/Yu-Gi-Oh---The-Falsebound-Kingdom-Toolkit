@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test of new missions (README "Scripts tab", SCRIPTS.md "New missions") and the structure checks.
+"""Test of new missions (MANUAL "Scripts tab", SCRIPTS.md "New missions") and the structure checks.
 
     python tools/new_mission_test.py <folder with fk_toolkit and fk_script> <iso>
 

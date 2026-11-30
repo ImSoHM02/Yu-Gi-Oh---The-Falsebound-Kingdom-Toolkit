@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test of the Stages tab in 3D (README "Stages tab", STAGES.md "The 3D view", "Test hooks").
+"""Test of the Stages tab in 3D (MANUAL "Stages tab", STAGES.md "The 3D view", "Test hooks").
 
     python tools/stage3d_test.py <folder with fk_toolkit and fk_stage> <iso> [<mod folder to keep>]
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test of props from glTF (README "Props from glTF", "Test hooks").
+"""Test of props from glTF (MANUAL "Props from glTF", "Test hooks").
 
     python tools/gltf_prop_test.py <folder with fk_toolkit> <iso> [<folder for screenshots>]
 

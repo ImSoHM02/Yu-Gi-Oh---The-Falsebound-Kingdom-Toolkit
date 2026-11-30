@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test of the display-list budget of props (README "Props", "The 3D editor", "Test hooks").
+"""Test of the display-list budget of props (MANUAL "Props", "The 3D editor", "Test hooks").
 
     python tools/dlmeter_test.py <folder with fk_toolkit> <iso> [<folder for pictures>]
 

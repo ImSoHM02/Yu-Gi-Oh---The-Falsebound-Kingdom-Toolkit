@@ -1,6 +1,6 @@
 /*
  * Props: models placed on a battle arena or a map stage with a position, a turn and a scale per axis, in groups, written to a mod
- * folder as data/props.toml (README "Props"). Any place tab can use them:
+ * folder as data/props.toml (MANUAL "Props"). Any place tab can use them:
  *
  *   - PropsDoc holds every place's props and groups and the mod's own model files; it writes data/props.toml (prop numbers stay as
  *     they were made) and reads it back from a mod folder;

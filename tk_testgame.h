@@ -1,5 +1,5 @@
 /*
- * The Falsebound Kingdom Toolkit: "Test in game…" (README.md "Test in game"). The New arenas and Stages tabs put their place into the
+ * The Falsebound Kingdom Toolkit: "Test in game…" (MANUAL.md "Test in game"). The New arenas and Stages tabs put their place into the
  * Patch tab's list, write the whole list as a mod folder into a test folder of the user folder and start the game program the user chose
  * there, straight in the place: a stage on its map (through its "Try it with" mission), an arena in a battle. The program runs on its
  * own: the toolkit never waits for it and never stops it.

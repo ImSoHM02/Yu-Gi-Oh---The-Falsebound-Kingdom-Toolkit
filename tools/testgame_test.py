@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test of "Test in game…" in the Stages and New arenas tabs (README "Test in game").
+"""Test of "Test in game…" in the Stages and New arenas tabs (MANUAL "Test in game").
 
     python tools/testgame_test.py <folder with fk_toolkit and tk_argrec> <iso> [--game <game program> --shots <folder>]
 

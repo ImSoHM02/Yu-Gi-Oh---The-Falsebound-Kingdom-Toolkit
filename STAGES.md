@@ -32,7 +32,7 @@ changes ("A stage started from a game stage" below).
 
 A mission is played on a stage when its table entry names it. **Try it with** (in the Stage frame) adds that entry for one mission
 (`y01` is Yugi's first), to try the stage out. **Test in game…** in the toolbar starts the game program on the stage's map
-through that mission (README "Test in game").
+through that mission (MANUAL "Test in game").
 
 ### Terrain kinds
 
@@ -240,7 +240,7 @@ stage's own; its tile set too.
 
 ## The tab
 
-The tab has the toolkit's editor layout (README, "Editor layout"): the view bar across the top, the **Scene** dock on the left, the map
+The tab has the toolkit's editor layout (MANUAL, "Editor layout"): the view bar across the top, the **Scene** dock on the left, the map
 or the 3D view in the middle with the **Assets** tray under it, and the **Inspector** on the right with its pages **Tool**, **Selected**
 and **Stage**. Each dock folds to a thin rail (`[`, `]` and `\`, or the chevrons) and keeps its size and state between runs.
 
@@ -351,7 +351,7 @@ is drawn at the map's size, as the stage's own pieces are (the map draws scenery
   drops. Move, turn and scale it with the handles or the fields under **Selected** (free values; the scale field is the prop's own,
   the map's 2 left out), several at once, Ctrl+D, Delete; the stage's own placements stay as they are. The **Props** frame lists the
   groups with the placement each fills (on the Tool page), and the meters on the Assets tray's top line count the props, monsters, meshes and joints against the
-  place's limits (512, 16, 2,048, 8,192) and the scenery against the scene buffer, as in the New arenas tab ("Props" in the README).
+  place's limits (512, 16, 2,048, 8,192) and the scenery against the scene buffer, as in the New arenas tab ("Props" in the MANUAL).
 * **Scatter.** A brush that paints props on the ground: put one or a few assets on it (select one in Assets, **Add the selected
   asset**; one is picked at random for each prop), set the radius, the density (props per 100 x 100 world units: every prop keeps
   about that spacing from every other), the size range and **Random turn**, then drag on the ground. Each prop stands on the terrain
@@ -475,7 +475,7 @@ With bridges the entry ends with the stage's own props section (the game reads p
     prop.4032.scale = [1.128, 1, 1]              # stretched to reach the banks
     prop.4032.group = 19
 
-And in `data/props.toml` (README, "Props"; `# prop.<n>.blocks` is the toolkit's own note of a prop whose **Blocks units** differs
+And in `data/props.toml` (MANUAL, "Props"; `# prop.<n>.blocks` is the toolkit's own note of a prop whose **Blocks units** differs
 from the default, read back by the toolkit, skipped by the game):
 
     [props.stage.27]

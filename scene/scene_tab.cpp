@@ -2,7 +2,7 @@
  * The Falsebound Kingdom Toolkit: the Scene tab. Monsters (and any other model of the catalogue) placed together, posed joint by joint on
  * top of any animation frame, in front of a colour, a gradient, an image or one of the game's own battle arenas and map stages with
  * their lights and fog; captures at the view's size or up to 8K, opaque or with a transparent background; scene files and pose presets.
- * README.md "Scene tab".
+ * MANUAL.md "Scene tab".
  *
  * Drawing goes through mv_stage.h (the game's HSD library, as the Model Viewer). Captures are drawn tile by tile into the corner of the
  * framebuffer and read back from the GPU (sc_readback.h); a transparent capture draws every tile twice, on black and on white, and

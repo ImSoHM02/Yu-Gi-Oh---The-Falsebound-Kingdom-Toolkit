@@ -29,7 +29,7 @@ compares it. Do not share dumps or patched images: they contain the game. Share 
 
 ## The Text & Data tab
 
-`fk_toolkit` has a **Text & Data** tab (the toolkit's `README.md`, "Text & Data tab"): a grid per table with named columns, enums shown
+`fk_toolkit` has a **Text & Data** tab (the toolkit's `MANUAL.md`, "Text & Data tab"): a grid per table with named columns, enums shown
 by name, rows named from the game's own text, a row filter and column groups; a click on a value edits it (checked against the member's
 range, refused with the reason); edited cells are yellow and revert with a right click; the **Text** view lists every message with an
 editor; **Find** (Ctrl+F), **Changes**, **Undo**/**Redo**, **Export edits** and **Import edits** (the file below), and **Add to patch**,
@@ -263,7 +263,7 @@ changed bytes; it is checked against the receiver's retail `main.dol` (SHA-1) be
 The Patch tab's **Mod folder...** (and `fk_isotool mod`) does not copy `main.dol`: it reads the edits back out of it and writes them to
 `data/toolkit_edits.toml` in the edits-file format (the members by key, as an export), every changed message as its glyph codes with the text
 in a comment (`2848 = [8237, 8271, ...]  # Mod folder test`), so the folder gives the same values and the same codes. A `main.dol` that
-differs anywhere else is refused for the folder (README, "Patch tab").
+differs anywhere else is refused for the folder (MANUAL, "Patch tab").
 
 ## Notes on what is certain
 
@@ -769,4 +769,4 @@ How many missions each story has (22, 21, 10). Not editable: the mission arrays 
 * A preview of a message in the game's own font (the font is in `main.dol` at `0x80148EBC`), with the windows' real widths.
 * Names for the debug duels' values.
 * New monsters, missions, stages and messages need larger tables than the game has: not possible by editing `main.dol` in place. They
-  go into a mod folder instead: the New monsters tab, Scripts' **New mission**, the Stages tab (README, "Making a mod").
+  go into a mod folder instead: the New monsters tab, Scripts' **New mission**, the Stages tab (MANUAL, "Making a mod").

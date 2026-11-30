@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test models for the glTF prop converter, written without Blender (README "Props from glTF").
+"""Test models for the glTF prop converter, written without Blender (MANUAL "Props from glTF").
 
     python tools/gltf_test_models.py <folder>
 
