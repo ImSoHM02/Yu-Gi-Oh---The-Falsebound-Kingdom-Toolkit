@@ -1,5 +1,5 @@
 /*
- * The Falsebound Kingdom Toolkit: command-line options (every option of the former fk_modelview keeps working; README.md lists
+ * The Falsebound Kingdom Toolkit: command-line options (every option of the former fk_modelview keeps working; MANUAL.md lists
  * them). Parsed once in tk_main.cpp; tabs read them through tk::options().
  */
 #ifndef TK_OPTIONS_H
@@ -19,7 +19,7 @@ struct Options {
     int shot_set = -1;
     float shot_frame = 0;
     std::string export_ids, info_ids, export_groups;
-    std::string test_ui;                      /* --test-ui a,b,c (README.md "Test hooks") */
+    std::string test_ui;                      /* --test-ui a,b,c (MANUAL.md "Test hooks") */
     std::string test_ui_file;                 /* --test-ui-file <file>: one action per line */
     std::string roundtrip, roundtrip_groups;  /* archive writer round trip (mv_arctest.c) */
     std::string arcdump;                      /* --arcdump */

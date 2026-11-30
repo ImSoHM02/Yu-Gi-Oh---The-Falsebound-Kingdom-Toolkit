@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test of the areas (README "The window"; tk_areas.h): which tabs and Text & Data groups each area shows, the switcher, the start screen's
+"""Test of the areas (MANUAL "The window"; tk_areas.h): which tabs and Text & Data groups each area shows, the switcher, the start screen's
 question and --area.
 
     python tools/areas_test.py <folder with fk_toolkit> <iso> [<folder for pictures>] [--case <name>[,<name>...]]

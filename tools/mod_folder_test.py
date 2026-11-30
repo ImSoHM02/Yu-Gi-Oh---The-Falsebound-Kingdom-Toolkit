@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test of the mod-folder output (fk_isotool mod, the Patch tab's "Mod folder..."; README "Patch tab", IMPORT.md).
+"""Test of the mod-folder output (fk_isotool mod, the Patch tab's "Mod folder..."; MANUAL "Patch tab", IMPORT.md).
 
     python tools/mod_folder_test.py <folder with fk_isotool, fk_script, fk_data, fk_event> <iso>
 

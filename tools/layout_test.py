@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test of the editor layout of the New arenas and Stages tabs (README "The 3D editor", "Editor layout"; tk_docks.h).
+"""Test of the editor layout of the New arenas and Stages tabs (MANUAL "The 3D editor", "Editor layout"; tk_docks.h).
 
     python tools/layout_test.py <folder with fk_toolkit> <iso> [<folder for pictures>]
 

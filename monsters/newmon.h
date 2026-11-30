@@ -4,7 +4,7 @@
  * member of the donor's monster record, its card number (so its model and picture), its eight texts, its sounds and its basic-attack
  * effect. The modder changes members and texts, and may give it a model and a picture of its own.
  *
- * In a mod folder (README "Making a mod"):
+ * In a mod folder (MANUAL "Making a mod"):
  *
  *     data/new_monsters.toml           [new_monster.<key>] donor = 6, the members and texts that differ from the donor's
  *     monsters/<key>/model.dat         its own model (a monster model archive, at most 512 KB), when it has one

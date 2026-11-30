@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test of the New monsters and Effect skins tabs (README "New monsters tab", "Effect skins tab", "Making a mod").
+"""Test of the New monsters and Effect skins tabs (MANUAL "New monsters tab", "Effect skins tab", "Making a mod").
 
     python tools/new_monster_test.py <folder with fk_toolkit and fk_script> <iso>
 

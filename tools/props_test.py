@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test of props in the New arenas tab (README "Props", "The 3D editor", "Test hooks").
+"""Test of props in the New arenas tab (MANUAL "Props", "The 3D editor", "Test hooks").
 
     python tools/props_test.py <folder with fk_toolkit and fk_stage> <iso>
 

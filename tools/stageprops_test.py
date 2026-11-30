@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test of props on map stages in the Stages tab (README "Stages tab", STAGES.md "Props", "Test hooks").
+"""Test of props on map stages in the Stages tab (MANUAL "Stages tab", STAGES.md "Props", "Test hooks").
 
     python tools/stageprops_test.py <folder with fk_toolkit> <iso> [<mod folder to keep>]
 

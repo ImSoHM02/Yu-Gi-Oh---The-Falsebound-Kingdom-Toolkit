@@ -1,6 +1,6 @@
 /*
  * Static props from glTF: a .gltf or .glb of the modder's own becomes a model archive the game reads as a prop (an HSD archive with
- * scene_data, one model set, no external symbols, no animations). See mv_gltfprop.c and README.md "Props from glTF".
+ * scene_data, one model set, no external symbols, no animations). See mv_gltfprop.c and MANUAL.md "Props from glTF".
  */
 #ifndef MV_GLTFPROP_H
 #define MV_GLTFPROP_H

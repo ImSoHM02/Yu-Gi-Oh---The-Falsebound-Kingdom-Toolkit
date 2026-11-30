@@ -1,6 +1,6 @@
 /*
  * The Falsebound Kingdom Toolkit: the Scripts tab's code editor. One multi-line document (a list of lines) with a free caret, a
- * selection, the usual code-editor keys (README.md "Scripts tab", "Editor keys"), a gutter (line number, command slot, problem and
+ * selection, the usual code-editor keys (MANUAL.md "Scripts tab", "Editor keys"), a gutter (line number, command slot, problem and
  * change bars), syntax colours, Find marks, squiggles under lines with problems, label links (Ctrl+click) and an optional completion
  * popup. Written for the toolkit (no third-party editor widget): it draws with ImGui's draw list and reads ImGui's keyboard and mouse
  * state the way ImGui's own InputText does (it takes the active id and owns the editing keys while it has the focus).
@@ -42,7 +42,7 @@ struct ClsStyle {
     bool bold;
 };
 ClsStyle cls_style(Cls c);           /* the colour and weight in the current theme */
-const char* cls_name(Cls c);         /* "command", "flow", ... (test hooks, README) */
+const char* cls_name(Cls c);         /* "command", "flow", ... (test hooks, MANUAL.md) */
 bool cls_by_name(const std::string& name, Cls& out);
 
 /* A coloured run of a line (the segments of a line joined are exactly its text). */

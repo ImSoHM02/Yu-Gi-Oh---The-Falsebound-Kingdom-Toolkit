@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test of the route editor (README "Scripts tab", SCRIPTS.md "Enemy routes").
+"""Test of the route editor (MANUAL "Scripts tab", SCRIPTS.md "Enemy routes").
 
     python tools/routes_test.py <folder with fk_toolkit> <iso>
 

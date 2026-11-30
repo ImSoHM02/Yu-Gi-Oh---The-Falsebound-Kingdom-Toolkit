@@ -2,7 +2,7 @@
  * The Falsebound Kingdom Toolkit: the application (tk_tab.h's Context). The window and frame loop, the menu bar, the toolbar
  * row, the tab bar, the status bar and log, the start screen, the open disc (loaded in the background), the settings file
  * (fk_toolkit.ini in the user dir), background jobs, native file dialogs through SDL3 and their test answers, the Patch tab's
- * pending list, and the --test-ui runner. README.md describes the program; the tabs live in tk_tab_*.cpp.
+ * pending list, and the --test-ui runner. MANUAL.md describes the program; the tabs live in tk_tab_*.cpp.
  */
 #include "tk_app.h"
 
@@ -1534,7 +1534,7 @@ void App::Impl::set_ui_theme(ui::Theme t)
 namespace {
 
 const char* const k_guides[][3] = {
-    { "Getting started", "Opening a disc, the tabs, patches.", "README.md" },
+    { "Getting started", "Opening a disc, the tabs, patches.", "MANUAL.md" },
     { "Editing mission scripts", "Commands, the checker, a worked example.", "SCRIPTS.md" },
     { "Editing cut-scenes", "Cut-scene commands and new scenes.", "EVENTS.md" },
     { "Editing text and data", "Tables, the text bank and its space.", "DATA.md" },
@@ -2626,7 +2626,7 @@ void App::Impl::draw_about()
             ui::rich("The guides come with the toolkit, in `guides/` next to the program (Help > Guides opens them):");
             ImGui::Spacing();
             if (ui::begin_props("##docs", 110)) {
-                ui::prop_rich("README.md", "What the toolkit is, every tab and the command-line options.");
+                ui::prop_rich("MANUAL.md", "Opening a disc, every tab, making a mod and the command-line options.");
                 ui::prop_rich("SCRIPTS.md", "Mission scripts: commands, the checker, a worked example (`fk_script`).");
                 ui::prop_rich("EVENTS.md", "Cut-scenes and new cut-scene numbers (`fk_event`).");
                 ui::prop_rich("DATA.md", "The game's tables and the text bank (`fk_data`).");
@@ -2990,7 +2990,7 @@ bool App::Impl::run_test_action(const std::string& action)
         start_apply_fkp();
         return true;
     }
-    if (verb == "start.guide") { /* start.guide:<0..5>: README, SCRIPTS, EVENTS, DATA, IMPORT, STAGES (a test run only logs the path) */
+    if (verb == "start.guide") { /* start.guide:<0..5>: MANUAL, SCRIPTS, EVENTS, DATA, IMPORT, STAGES (a test run only logs the path) */
         int i = std::atoi(arg.c_str());
         if (i < 0 || i > 4) {
             return false;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test of the shared 3D editor and the New arenas tab in 3D (README "New arenas tab", "The 3D editor", "Test hooks").
+"""Test of the shared 3D editor and the New arenas tab in 3D (MANUAL "New arenas tab", "The 3D editor", "Test hooks").
 
     python tools/arena3d_test.py <folder with fk_toolkit and fk_stage> <iso>
 

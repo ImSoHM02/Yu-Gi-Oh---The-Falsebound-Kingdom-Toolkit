@@ -36,7 +36,7 @@ argument names, labels and the game's names), a check that runs as you type with
 opcode table, Find and Replace (Ctrl+F, Ctrl+H; Find also in the bytes) and Go to a line or offset (Ctrl+G), a lookup of the game's message
 texts and names, Build, Save text, Save .lsc, Revert, Undo and a list of the changes against the disc's version. **Add to patch** puts the built file in the Patch tab's list, which writes a patched image
 or an `.fkp` file. Its **Map** view places the units and sets the bases' owners, and draws and checks the mission's enemy routes ("Enemy
-routes" below). The toolkit's `README.md` ("Scripts tab") describes it.
+routes" below). The toolkit's `MANUAL.md` ("Scripts tab") describes it.
 
 ## The text format
 
@@ -195,7 +195,7 @@ To see it from a fresh game, put the hook on base 1 (the player's own headquarte
 
 The same kind of event as above, done step by step in the toolkit's Scripts tab, and inserted in the **middle** of `y01` instead of at the
 end: when the map of mission 1 opens, before Shimon's first line, Mako greets Yugi and Blue-Eyes White Dragon (Azrael) joins the army, but
-only if the player does not own it yet (so a retry does not give it again, see "Editing tips" in the toolkit's `README.md`). The new lines
+only if the player does not own it yet (so a retry does not give it again, see "Editing tips" in the toolkit's `MANUAL.md`). The new lines
 push every later command back by one or eleven slots; every jump, call and entry point that pointed at them is a label and moves with them.
 
 1. **Open** the disc image (**Open ISO...**), go to the **Scripts** tab and pick `y01.lsc` in the list. Leave **Autocomplete** ticked.
@@ -298,7 +298,7 @@ that inserts or deletes lines moves every later slot and every target behind it:
 much, and shows each rewritten slot with its old and new bytes. Applying such an edit in a hex editor means rewriting all of those slots;
 the assembler does it for you.
 
-The **Bytes view** of the Scripts tab (`README.md`) shows the same: the build of the text as rows, the fields in colour, the meaning of a
+The **Bytes view** of the Scripts tab (`MANUAL.md`) shows the same: the build of the text as rows, the fields in colour, the meaning of a
 byte on hover, the selection synced with the text, the changes against the disc's file, and the two exports.
 
 ## Checks (`fk_script build` and `check`)
@@ -337,7 +337,7 @@ The 56 original scripts pass with 0 errors; the one warning is real (`S07` comma
 
 ## New missions
 
-A story can get missions after its last one: the Scripts tab's **New mission…** writes one from a blank skeleton (README, "Scripts
+A story can get missions after its last one: the Scripts tab's **New mission…** writes one from a blank skeleton (MANUAL, "Scripts
 tab"). It plays from a mod folder only (the game on a disc has no room for more), which holds three parts:
 
     missions/y23.lsc          the script, in the same format as the 56 others
@@ -355,7 +355,7 @@ which also checks that every id has a line) takes both.
 
 An enemy team walks straight at what its AI picked and stops at the first wall in its way. A mod folder can give the enemy units of a
 mission (the game's or a new one) **routes**: points the team walks through in straight lines, up to 8 routes a unit, of which one is
-chosen at random by weight when the mission starts. The Scripts tab draws and edits them in the Map view's **Enemy routes** mode (README,
+chosen at random by weight when the mission starts. The Scripts tab draws and edits them in the Map view's **Enemy routes** mode (MANUAL,
 "Scripts tab"); the file is `data/routes.toml`:
 
     [enemy_route.y23.1]
