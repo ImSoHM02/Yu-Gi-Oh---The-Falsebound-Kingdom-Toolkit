@@ -338,6 +338,38 @@ an optional third argument, a folder for the pictures they take. The docstring a
 | `tools/tk_argrec.c` | a stand-in game program for `testgame_test.py`, built next to `fk_toolkit`: appends its arguments, working folder and window variables to the file `TK_ARGREC_OUT` names |
 | `tools/vground_test.py` | the Stages tab's game-tile grounds, stages started from a game stage, the beach and bridges, in the tab and in `fk_stage` (`TK_SHOTS=<folder>` keeps the pictures) |
 
+## Making a release
+
+A release is a zip of one folder, `fk_toolkit-<version>-windows-x64`, made from a build of the checkout the toolkit builds in
+(`README.md`, "Build"), under that checkout's own release rules: `tools/package.py` loads its `tools/package.py` (the DLL and notices
+checks) and its `tools/content_scan.py`.
+
+1. Build the whole project in a fresh build folder (it builds the toolkit and the game program next to it) and run the tests the
+   changes since the last release need ("Tests").
+2. If the checkout's `dist/THIRD_PARTY_NOTICES.txt` changed (a library or its version did): `python tools/gen_notices.py` rewrites
+   `dist/THIRD_PARTY_NOTICES.txt` here (the entries of the libraries the toolkit links and the DLLs it loads, their `In:` lines naming
+   the toolkit's files, plus Cascadia Mono, Noto Sans and stb_image from `third_party/`). A new entry there stops it until it is put
+   in `TAKE` or `SKIP` in the script. Review the diff and commit it.
+3. Tag the version (`git tag v0.1.0`) or give it with `--version`; by default the name carries `git describe --tags --always --dirty`.
+4. `python tools/package.py --build-dir <build> --out <folder> --dol <the disc's main.dol> --disc <image> --zip`. It copies
+   `fk_toolkit.exe`, `fk_isotool.exe`, `fk_script.exe`, `fk_data.exe`, `fk_event.exe`, `fk_stage.exe`, the DLLs they load (from
+   their import tables, plus `dxcompiler.dll` and `dxil.dll`, which Dawn loads at run time for the D3D12 backend), `fonts/` (Cascadia
+   Mono and its licence), `guides/` (every tracked top-level `*.md` but `DESIGN.md`, `PRODUCT.md` and `DEVELOPING.md`; Help > Guides
+   opens them there), a copy of `README.md` at the top (its links to the guides pointing into `guides/`), `THIRD_PARTY_NOTICES.txt`
+   and the six `.pdb` files (`--no-pdb` leaves them out), and nothing else. The texts get Windows line ends. The folder is
+   `<out>/fk_toolkit-<version>-windows-x64`; the zip, next to it, holds its files at the top level. It fails
+   * on a DLL import that is neither shipped nor a part of Windows or the Visual C++ runtime;
+   * on a shipped DLL or a linked library without a notices entry, on a third-party library linked into a command-line tool (the
+     notices say those have only the toolkit's own code), and on notices older than what `gen_notices.py` writes;
+   * on a guide the Help menu names (`k_guides` in `tk_app.cpp`) that is not shipped, and on any other file in the folder;
+   * on game data from the disc that the content scan finds in the programs, the DLLs, the fonts or the symbols. `--disc` also scans
+     for the tables in host layout, written by the game program of the same build folder into a temporary folder that is deleted.
+5. Unzip it into an empty folder, start `fk_toolkit.exe` from there once with a disc and a scratch `--user-dir`, and run each
+   command-line tool's `--help`.
+
+The toolkit has no starter pipeline cache: its shaders are compiled on first use and kept in its cache folder. A release needs the
+Visual C++ Redistributable (x64) on the user's PC and is not signed.
+
 ## Writing a tab
 
 The tab framework is `tk_tab.h` (read its comments first). A tab is one file and one registration line:

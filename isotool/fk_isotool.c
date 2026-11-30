@@ -42,9 +42,9 @@ int main(int argc, char** argv)
     FkJob j = { 0 };
     int i, ok = 1, no_iso = 0;
 
-    if (argc < 2) {
+    if (argc < 2 || (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)) {
         usage();
-        return 2;
+        return argc < 2 ? 2 : 0;
     }
     cmd = argv[1];
     for (i = 2; i < argc; i++) {

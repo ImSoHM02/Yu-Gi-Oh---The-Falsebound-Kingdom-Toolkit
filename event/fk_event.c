@@ -617,7 +617,7 @@ static int cmd_ops(int argc, char** argv)
 
 int main(int argc, char** argv)
 {
-    if (argc < 2) {
+    if (argc < 2 || (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)) {
         fprintf(stderr,
                 "fk_event: cut-scene (event script) disassembler / assembler / checker (Yu-Gi-Oh! The Falsebound Kingdom, USA)\n"
                 "  fk_event list      <iso|main.dol>\n"
@@ -630,7 +630,7 @@ int main(int argc, char** argv)
                 "  fk_event block     <iso|main.dol> -o <block.bin>\n"
                 "  fk_event ops       [--markdown]\n"
                 "Put a built main.dol into a patched disc copy with: fk_isotool patch --disc <iso> --out <new.iso> --file main.dol=<built main.dol>\n");
-        return 2;
+        return argc < 2 ? 2 : 0;
     }
     if (strcmp(argv[1], "list") == 0) {
         return cmd_list(argc - 2, argv + 2);

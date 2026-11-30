@@ -935,7 +935,7 @@ static int cmd_ops(int argc, char** argv)
 
 int main(int argc, char** argv)
 {
-    if (argc < 2) {
+    if (argc < 2 || (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)) {
         fprintf(stderr,
                 "fk_script: mission script disassembler / assembler / validator (Yu-Gi-Oh! The Falsebound Kingdom, USA)\n"
                 "  fk_script list      <iso>\n"
@@ -947,7 +947,7 @@ int main(int argc, char** argv)
                 "  fk_script hexdump   <iso|file.lsc|file.txt> [--script y01] [--annotate] [--iso-offsets] [--iso <iso>] [-o <file.txt>]\n"
                 "  fk_script bytediff  <original: iso|file.lsc|file.txt> <new: file.lsc|file.txt> [--script y01] [--iso <iso>] [-o <file.txt>]\n"
                 "Put a built script into a patched disc copy with: fk_isotool patch --disc <iso> --out <new.iso> --file y01.lsc=<built file>\n");
-        return 2;
+        return argc < 2 ? 2 : 0;
     }
     if (strcmp(argv[1], "list") == 0) return cmd_list(argc, argv);
     if (strcmp(argv[1], "dump") == 0) return cmd_dump(argc, argv);
