@@ -6,6 +6,8 @@ maker and an attack-effect skin editor in one window, with more tools to come as
 library (HSD) through Aurora. The toolkit writes your changes as a patched copy of your disc image, as a `.fkp` patch file to share,
 or as a mod folder.
 
+The game's file formats, data and rules are written up on the project's website: <https://snorl.ax/fbk/>.
+
 ## Download
 
 Releases are on the [Releases page](https://github.com/ImSoHM02/Yu-Gi-Oh---The-Falsebound-Kingdom-Toolkit/releases). The first one
