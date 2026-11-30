@@ -2992,7 +2992,7 @@ bool App::Impl::run_test_action(const std::string& action)
     }
     if (verb == "start.guide") { /* start.guide:<0..5>: MANUAL, SCRIPTS, EVENTS, DATA, IMPORT, STAGES (a test run only logs the path) */
         int i = std::atoi(arg.c_str());
-        if (i < 0 || i > 4) {
+        if (i < 0 || i >= (int)(sizeof(k_guides) / sizeof(k_guides[0]))) {
             return false;
         }
         open_guide(i);
