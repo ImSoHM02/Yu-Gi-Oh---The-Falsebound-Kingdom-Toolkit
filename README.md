@@ -60,6 +60,11 @@ The parent project adds `toolkit/` when it is there; `fk_stage`, `fk_script`, `f
 C compiler. The parts that come from that repository (Aurora, the model library and the libraries they bring) are credited in
 its `CREDITS.md`.
 
+## Use of AI
+
+This project was made with heavy use of AI: most of the code, the tools and the docs were written by Claude (Anthropic) working as
+coding agents under the maintainer's direction, and the maintainer decides, reviews and tests.
+
 ## Credits
 
 * Fonts, in `third_party/fonts/` with their licences (`README.md` there): Cascadia Mono by Microsoft and Noto Sans by the Noto
