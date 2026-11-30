@@ -10,8 +10,9 @@ repository) with exactly what a user needs:
   fk_toolkit.exe and the command-line tools (fk_isotool, fk_script, fk_data, fk_event, fk_stage); the DLLs they load from their own
   folder (found from their import tables, plus the two shader compiler DLLs Dawn loads at run time); fonts/ (Cascadia Mono and its
   licence); guides/ (the user guides: every tracked top-level *.md but the developer files, where Help > Guides opens them) and a
-  copy of README.md at the top; THIRD_PARTY_NOTICES.txt (dist/, written by tools/gen_notices.py); and the programs' .pdb files
-  (symbols for crash reports; --no-pdb leaves them out). The guides and the notices get Windows line ends.
+  copy of README.md at the top (its links to the guides pointing into guides/); THIRD_PARTY_NOTICES.txt (dist/, written by
+  tools/gen_notices.py); and the programs' .pdb files (symbols for crash reports; --no-pdb leaves them out). The guides, the README
+  and the notices get Windows line ends.
 
 Fails (exit status 1, folder left for inspection) when
   * a program or DLL imports a DLL that is neither next to it nor a part of Windows or the Visual C++ runtime;
@@ -218,7 +219,10 @@ def main() -> int:
     for n in guides:
         pkg.write_crlf(TOOLKIT / n, out / GUIDES / n)
         files.append(f"{GUIDES}/{n}")
-    pkg.write_crlf(TOOLKIT / "README.md", out / "README.md")
+    # the front page at the top too, its links to the guides pointing into guides/ (the copy there keeps the links as written)
+    front = (TOOLKIT / "README.md").read_text(encoding="utf-8")
+    front = re.sub(r"\]\((" + "|".join(re.escape(g) for g in guides) + r")([#)])", rf"]({GUIDES}/\1\2", front)
+    (out / "README.md").write_bytes(front.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8"))
     pkg.write_crlf(NOTICES, out / "THIRD_PARTY_NOTICES.txt")
     files += ["README.md", "THIRD_PARTY_NOTICES.txt"]
     pdbs = []

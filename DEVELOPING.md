@@ -355,8 +355,9 @@ checks) and its `tools/content_scan.py`.
    `fk_toolkit.exe`, `fk_isotool.exe`, `fk_script.exe`, `fk_data.exe`, `fk_event.exe`, `fk_stage.exe`, the DLLs they load (from
    their import tables, plus `dxcompiler.dll` and `dxil.dll`, which Dawn loads at run time for the D3D12 backend), `fonts/` (Cascadia
    Mono and its licence), `guides/` (every tracked top-level `*.md` but `DESIGN.md`, `PRODUCT.md` and `DEVELOPING.md`; Help > Guides
-   opens them there), a copy of `README.md` at the top, `THIRD_PARTY_NOTICES.txt` and the six `.pdb` files (`--no-pdb` leaves them
-   out), and nothing else. The guides and the notices get Windows line ends. It fails
+   opens them there), a copy of `README.md` at the top (its links to the guides pointing into `guides/`), `THIRD_PARTY_NOTICES.txt`
+   and the six `.pdb` files (`--no-pdb` leaves them out), and nothing else. The texts get Windows line ends. The folder is
+   `<out>/fk_toolkit-<version>-windows-x64`; the zip, next to it, holds its files at the top level. It fails
    * on a DLL import that is neither shipped nor a part of Windows or the Visual C++ runtime;
    * on a shipped DLL or a linked library without a notices entry, on a third-party library linked into a command-line tool (the
      notices say those have only the toolkit's own code), and on notices older than what `gen_notices.py` writes;
